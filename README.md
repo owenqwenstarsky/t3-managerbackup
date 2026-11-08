@@ -130,8 +130,10 @@ in `.env` for one version of each language instead. Once the stack is up, the da
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as
-API-equivalent value. OpenAI/Codex models ship without a price, so the dashboard
-doesn't invent one; add a rule to include them.
+API-equivalent value. OpenAI prices use the short-context (≤272K input) tier,
+so very long prompts are underestimated. Models with no published price (e.g.
+gpt-oss) stay unpriced rather than getting an invented number; add a rule to
+include them.
 
 ## Operations
 
