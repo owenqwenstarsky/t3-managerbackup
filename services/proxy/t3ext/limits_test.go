@@ -2,11 +2,19 @@ package t3ext
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -228,5 +236,177 @@ func TestSnapshotHeadersOnly(t *testing.T) {
 	s = c.Snapshot(context.Background(), nil, b, false)
 	if s.Source != "none" || s.Windows == nil {
 		t.Fatalf("empty snapshot = %+v", s)
+	}
+}
+
+func TestParseCodexResetCredits(t *testing.T) {
+	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	body := []byte(`{
+	  "plan_type":"pro",
+	  "rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_after_seconds":600}},
+	  "rate_limit_reset_credits":{"available_count":2,"credits":[
+	    {"id":"rc_1","granted_at":"2026-11-01T10:00:00Z","expires_at":1795000000},
+	    {"id":42,"granted_at":1794000000000,"expires_at":null}
+	  ]}
+	}`)
+	l, err := parseCodexUsage(body, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := l.ResetCredits
+	if rc == nil || rc.Available != 2 || len(rc.Credits) != 2 {
+		t.Fatalf("reset_credits = %+v", rc)
+	}
+	if c := rc.Credits[0]; c.ID != "rc_1" || c.GrantedAt == nil || c.GrantedAt.Day() != 1 || c.ExpiresAt == nil || c.ExpiresAt.Unix() != 1795000000 {
+		t.Fatalf("credit 0 = %+v", c)
+	}
+	if c := rc.Credits[1]; c.ID != "42" || c.GrantedAt == nil || c.GrantedAt.Unix() != 1794000000 || c.ExpiresAt != nil {
+		t.Fatalf("credit 1 = %+v", c)
+	}
+	// The overlay copies the live struct, so newer headers keep reset_credits.
+	l.Source = "live"
+	t0 := now
+	l.ObservedAt = &t0
+	t1 := now.Add(time.Minute)
+	m := overlaySignals(l, &AccountLimits{Source: "headers", ObservedAt: &t1, Windows: []LimitWindow{{ID: "5h", UsedPercent: 3, WindowSeconds: 18000}}})
+	if m == l || m.ResetCredits == nil || m.ResetCredits.Available != 2 {
+		t.Fatalf("overlay dropped reset_credits: %+v", m)
+	}
+
+	none, _ := parseCodexUsage([]byte(`{"plan_type":"plus"}`), now)
+	if none.ResetCredits != nil {
+		t.Fatalf("missing field should leave reset_credits nil, got %+v", none.ResetCredits)
+	}
+	zero, _ := parseCodexUsage([]byte(`{"rate_limit_reset_credits":{"available_count":0}}`), now)
+	if zero.ResetCredits == nil || zero.ResetCredits.Available != 0 {
+		t.Fatalf("zero = %+v", zero.ResetCredits)
+	}
+}
+
+func TestLimitsCacheRefreshBypassesThrottle(t *testing.T) {
+	var calls atomic.Int32
+	c := NewLimitsCache(func(context.Context, *config.Config, *coreauth.Auth) (*AccountLimits, error) {
+		calls.Add(1)
+		return &AccountLimits{}, nil
+	})
+	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	a := &coreauth.Auth{ID: "a1", Provider: "codex"}
+	c.Get(context.Background(), nil, a, false)
+	c.Get(context.Background(), nil, a, true)
+	if calls.Load() != 1 {
+		t.Fatal("forced get inside 30s should use the cache")
+	}
+	c.Refresh(context.Background(), nil, a)
+	if calls.Load() != 2 {
+		t.Fatal("refresh should refetch inside the 30s throttle")
+	}
+	c.Get(context.Background(), nil, a, true)
+	if calls.Load() != 2 {
+		t.Fatal("a get right after refresh should use the fresh result")
+	}
+}
+
+func TestConsumeResetCreditRoute(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var (
+		mu        sync.Mutex
+		available = 1
+		consumes  int
+		gotBody   map[string]string
+		gotHeader http.Header
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/usage":
+			_, _ = fmt.Fprintf(w, `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000}},"rate_limit_reset_credits":{"available_count":%d}}`, available)
+		case r.Method == http.MethodPost && r.URL.Path == "/consume":
+			consumes++
+			gotHeader = r.Header.Clone()
+			raw, _ := io.ReadAll(r.Body)
+			gotBody = nil
+			_ = json.Unmarshal(raw, &gotBody)
+			available--
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	oldUsage, oldConsume := codexUsageURL, codexResetConsumeURL
+	codexUsageURL, codexResetConsumeURL = srv.URL+"/usage", srv.URL+"/consume"
+	defer func() { codexUsageURL, codexResetConsumeURL = oldUsage, oldConsume }()
+	t.Setenv("MANAGEMENT_PASSWORD", "secret")
+
+	mgr := coreauth.NewManager(nil, nil, nil)
+	ctx := context.Background()
+	for _, a := range []*coreauth.Auth{
+		{ID: "cx", Provider: "codex", Metadata: map[string]any{"access_token": "tok", "account_id": "acct-1"}},
+		{ID: "cl", Provider: "claude", Metadata: map[string]any{"access_token": "tok"}},
+		{ID: "nokey", Provider: "codex", Metadata: map[string]any{}},
+	} {
+		if _, err := mgr.Register(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := gin.New()
+	Mount(e, nil, mgr)
+	post := func(id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/t3/v1/limits/"+id+"/reset-credit", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post("cx")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consume: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := uuid.Parse(gotBody["redeem_request_id"]); err != nil || len(gotBody) != 1 {
+		t.Fatalf("body = %v", gotBody)
+	}
+	if gotHeader.Get("Authorization") != "Bearer tok" || gotHeader.Get("ChatGPT-Account-Id") != "acct-1" ||
+		gotHeader.Get("User-Agent") != codexProbeUA || gotHeader.Get("Content-Type") != "application/json" {
+		t.Fatalf("headers = %v", gotHeader)
+	}
+	var l AccountLimits
+	if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
+		t.Fatal(err)
+	}
+	if l.AuthID != "cx" || l.Source != "live" || l.ResetCredits == nil || l.ResetCredits.Available != 0 {
+		t.Fatalf("fresh limits after consume = %s", rec.Body)
+	}
+
+	rec = post("cx")
+	if rec.Code != http.StatusConflict || consumes != 1 {
+		t.Fatalf("second consume: %d %s (consumes=%d)", rec.Code, rec.Body, consumes)
+	}
+	if rec = post("missing"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown id: %d", rec.Code)
+	}
+	if rec = post("cl"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("claude: %d", rec.Code)
+	}
+	if rec = post("nokey"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+
+	// Upstream failure maps to 502.
+	codexResetConsumeURL = srv.URL + "/broken"
+	mu.Lock()
+	available = 1
+	mu.Unlock()
+	// A fresh handler has no cached snapshot, so it sees the banked reset again.
+	h := &handler{limits: NewLimitsCache(nil), auths: mgr}
+	r := gin.New()
+	r.POST("/limits/:id/reset-credit", h.consumeResetCredit)
+	req := httptest.NewRequest(http.MethodPost, "/limits/cx/reset-credit", nil)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("upstream failure: %d %s", rec.Code, rec.Body)
 	}
 }

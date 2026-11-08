@@ -59,3 +59,22 @@ export function splitWindows(l: AccountLimits | undefined, now = Date.now()): { 
   while (main.length < 2 && other.length) main.push(other.shift()!);
   return { main, other };
 }
+
+/** Banked usage-limit resets an account can redeem, with the soonest expiry. */
+export function resetCredits(l: AccountLimits | undefined, now = Date.now()): { available: number; nextExpiry?: number } | undefined {
+  const rc = l?.reset_credits;
+  if (!rc) return undefined;
+  const expiries = (rc.credits ?? [])
+    .map((c) => (c.expires_at ? Date.parse(c.expires_at) : NaN))
+    .filter((t) => !Number.isNaN(t) && t > now)
+    .sort((a, b) => a - b);
+  return { available: Math.max(0, rc.available ?? 0), nextExpiry: expiries[0] };
+}
+
+/** True while the proxy is holding the account back after errors or a limit. */
+export function isCoolingDown(a: { unavailable?: boolean; quotaBlocked?: boolean; nextRetryAfter?: string }, now = Date.now()): boolean {
+  if (a.unavailable || a.quotaBlocked) return true;
+  if (!a.nextRetryAfter) return false;
+  const t = Date.parse(a.nextRetryAfter);
+  return !Number.isNaN(t) && t > now;
+}

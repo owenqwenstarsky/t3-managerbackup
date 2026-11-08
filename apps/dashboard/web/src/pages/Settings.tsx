@@ -1,52 +1,150 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, GitBranch, KeyRound, Package, Plus, RotateCcw, SquareTerminal, Trash2 } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Bot, Calculator, GitBranch, KeyRound, Network, Package, Plus, RotateCcw, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
 import { normalizeGiteaUrl } from "../../../server/gitea";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, PriceRule, Settings } from "../../../server/shared/types";
-import { Button, Card, Field, Modal, Notice, SectionTitle, Spinner, Toggle, inputClass, cx } from "../components/ui";
+import { errorMessage, useConfirm, useToast } from "../components/feedback";
+import { Button, Card, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
-import { ago } from "../lib/format";
+import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
 
 // CodeMirror is large: load it only when Settings is opened.
 const MarkdownEditor = lazy(() => import("../components/MarkdownEditor").then((m) => ({ default: m.MarkdownEditor })));
 
 type SettingsResponse = Settings & { defaultPricing: PriceRule[] };
 
+type SettingsPatch = Partial<{ tsAuthKey: string; hostnamePrefix: string; image: string; pricing: PriceRule[] }>;
+type SaveFn = (patch: SettingsPatch, opts: { success: string; onSuccess?: () => void }) => void;
+
+const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
+  { id: "tailnet", label: "Tailnet", icon: <Network className="size-4" /> },
+  { id: "tools", label: "Environment tools", icon: <Wrench className="size-4" /> },
+  { id: "git", label: "Git", icon: <GitBranch className="size-4" /> },
+  { id: "gitea", label: "Gitea CLI", icon: <SquareTerminal className="size-4" /> },
+  { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
+  { id: "pricing", label: "Pricing", icon: <Calculator className="size-4" /> },
+];
+
 export function SettingsPage() {
+  useDocumentTitle("Settings");
   const qc = useQueryClient();
+  const toast = useToast();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/settings") });
   const save = useMutation({
-    mutationFn: (patch: Partial<{ tsAuthKey: string; hostnamePrefix: string; image: string; pricing: PriceRule[] }>) =>
-      api<Settings>("/settings", { method: "PUT", body: patch }),
+    mutationFn: (patch: SettingsPatch) => api<Settings>("/settings", { method: "PUT", body: patch }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
   });
-  if (!q.data) return q.error ? <Notice tone="critical">{(q.error as Error).message}</Notice> : <Spinner />;
+  const onSave: SaveFn = (patch, opts) =>
+    save.mutate(patch, {
+      onSuccess: () => {
+        toast.success(opts.success);
+        opts.onSuccess?.();
+      },
+      onError: (e) => toast.error("Could not save settings", errorMessage(e)),
+    });
+
+  const [params, setParams] = useHashParams();
+  const [current, setCurrent] = useState(params.get("section") ?? SECTIONS[0].id);
+  const jumped = useRef(false);
+  // Jump to the linked section once the cards have rendered.
+  useEffect(() => {
+    if (!q.data || jumped.current) return;
+    jumped.current = true;
+    const id = params.get("section");
+    if (id) document.getElementById(`section-${id}`)?.scrollIntoView({ block: "start" });
+  }, [q.data, params]);
+  // Highlight the section being read.
+  useEffect(() => {
+    if (!q.data) return;
+    const els = SECTIONS.map((x) => document.getElementById(`section-${x.id}`)).filter((e): e is HTMLElement => !!e);
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setCurrent(top.target.id.replace(/^section-/, ""));
+      },
+      { rootMargin: "-80px 0px -60% 0px" },
+    );
+    els.forEach((e) => io.observe(e));
+    return () => io.disconnect();
+  }, [q.data]);
+  const jump = (id: string) => {
+    setCurrent(id);
+    setParams({ section: id });
+    document.getElementById(`section-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const header = <PageHeader title="Settings" description="Stored on the host in the dashboard's data volume." />;
+  if (!q.data) {
+    return (
+      <div className="space-y-6 max-w-5xl">
+        {header}
+        {q.error ? (
+          <Notice tone="critical" title="Could not load settings" action={<Button size="sm" onClick={() => q.refetch()}>Retry</Button>}>
+            {errorMessage(q.error)}
+          </Notice>
+        ) : (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="h-48 rounded-[14px]" />)
+        )}
+      </div>
+    );
+  }
   const s = q.data;
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-ink-3 mt-0.5">Stored on the host in the dashboard's data volume.</p>
+    <div className="space-y-6">
+      {header}
+      <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
+        <nav aria-label="Settings sections" className="sticky top-14 z-20 -mx-4 mb-4 border-b border-line bg-page/90 px-4 py-2 backdrop-blur lg:top-20 lg:mx-0 lg:mb-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
+          <ul className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
+            {SECTIONS.map((x) => (
+              <li key={x.id}>
+                <a
+                  href={`#/settings?section=${x.id}`}
+                  aria-current={current === x.id ? "location" : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    jump(x.id);
+                  }}
+                  className={cx(
+                    "flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition",
+                    current === x.id ? "bg-surface-2 text-ink" : "text-ink-3 hover:text-ink",
+                  )}
+                >
+                  {x.icon}
+                  {x.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="max-w-5xl min-w-0 space-y-6 [&>[id^=section-]]:scroll-mt-32 lg:[&>[id^=section-]]:scroll-mt-20">
+          <TailnetCard s={s} onSave={onSave} saving={save.isPending} />
+          <ImageCard image={s.image} />
+          <GitCard s={s} />
+          <GiteaCard s={s} />
+          <AgentInstructionsCard s={s} />
+          <PricingCard s={s} onSave={onSave} saving={save.isPending} />
+        </div>
       </div>
-      {save.error && <Notice tone="critical">{(save.error as Error).message}</Notice>}
-      <TailnetCard s={s} onSave={(p) => save.mutate(p)} saving={save.isPending} />
-      <ImageCard image={s.image} />
-      <GitCard s={s} />
-      <GiteaCard s={s} />
-      <AgentInstructionsCard s={s} />
-      <PricingCard s={s} onSave={(pricing) => save.mutate({ pricing })} saving={save.isPending} />
     </div>
   );
 }
 
-function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: { tsAuthKey?: string; hostnamePrefix?: string; image?: string }) => void; saving: boolean }) {
+function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: SaveFn; saving: boolean }) {
+  const confirm = useConfirm();
   const [key, setKey] = useState("");
   const [prefix, setPrefix] = useState(s.hostnamePrefix);
   const [image, setImage] = useState(s.image);
+  useEffect(() => {
+    setPrefix(s.hostnamePrefix);
+    setImage(s.image);
+  }, [s.hostnamePrefix, s.image]);
+  const defaultsDirty = prefix !== s.hostnamePrefix || image !== s.image;
+  useUnsavedChangesGuard(defaultsDirty || !!key.trim(), "Your tailnet settings aren't saved yet. Leave without saving?");
+  const saveKey = () => onSave({ tsAuthKey: key.trim() }, { success: "Tailscale auth key saved", onSuccess: () => setKey("") });
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-tailnet">
       <SectionTitle title="Tailnet and environments" subtitle="Used when creating new environments. Existing ones keep their settings." />
       <div className="grid md:grid-cols-2 gap-5">
         <Field
@@ -59,12 +157,31 @@ function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: {
           }
         >
           <div className="flex gap-2">
-            <input className={inputClass} type="password" placeholder={s.tsAuthKeySet ? "Paste a new key to replace it" : "tskey-auth-…"} value={key} onChange={(e) => setKey(e.target.value)} />
-            <Button loading={saving} disabled={!key.trim()} onClick={() => { onSave({ tsAuthKey: key.trim() }); setKey(""); }}>
+            <input
+              className={inputClass}
+              type="password"
+              autoComplete="off"
+              placeholder={s.tsAuthKeySet ? "Paste a new key to replace it" : "tskey-auth-…"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && key.trim() && saveKey()}
+            />
+            <Button loading={saving} disabled={!key.trim()} onClick={saveKey}>
               Save
             </Button>
             {s.tsAuthKeySet && (
-              <Button variant="ghost" onClick={() => onSave({ tsAuthKey: "" })}>
+              <Button
+                variant="ghost"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Clear the saved Tailscale auth key?",
+                    body: "New environments will each show a login link to join your tailnet instead. Existing environments aren't affected.",
+                    confirmLabel: "Clear key",
+                    danger: true,
+                  });
+                  if (ok) onSave({ tsAuthKey: "" }, { success: "Tailscale auth key cleared" });
+                }}
+              >
                 Clear
               </Button>
             )}
@@ -78,7 +195,7 @@ function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: {
             <input className={cx(inputClass, "font-mono text-xs")} value={image} onChange={(e) => setImage(e.target.value)} />
           </Field>
           <div className="col-span-2">
-            <Button size="sm" loading={saving} disabled={prefix === s.hostnamePrefix && image === s.image} onClick={() => onSave({ hostnamePrefix: prefix, image })}>
+            <Button size="sm" loading={saving} disabled={!defaultsDirty} onClick={() => onSave({ hostnamePrefix: prefix, image }, { success: "Environment defaults saved" })}>
               Save environment defaults
             </Button>
           </div>
@@ -94,7 +211,7 @@ function ImageCard({ image }: { image: string }) {
   const info = q.data;
   const tc = info?.toolchains;
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-tools">
       <SectionTitle
         title="Environment tools"
         subtitle={
@@ -106,7 +223,11 @@ function ImageCard({ image }: { image: string }) {
         }
       />
       {q.isLoading ? (
-        <Spinner />
+        <div className="grid md:grid-cols-2 gap-x-6 gap-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-12" />
+          ))}
+        </div>
       ) : q.error ? (
         <Notice tone="critical">{(q.error as Error).message}</Notice>
       ) : info?.missing ? (
@@ -125,7 +246,9 @@ function ImageCard({ image }: { image: string }) {
               <Package className="size-3.5" />
               <span className="font-mono">{info.name}</span>
             </span>
-            <span>built {ago(Date.parse(tc.built || info.created || ""))}</span>
+            <span>
+              <RelativeTime value={tc.built || info.created} prefix="built" />
+            </span>
             {tc.toolchains === "minimal" && <span className="text-ink-2">minimal build: one version per language</span>}
           </div>
           <div className="grid md:grid-cols-2 gap-x-6 gap-y-3">
@@ -169,10 +292,11 @@ function ImageCard({ image }: { image: string }) {
   );
 }
 
-function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: PriceRule[]) => void; saving: boolean }) {
+function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: SaveFn; saving: boolean }) {
   const [rows, setRows] = useState<PriceRule[]>(s.pricing);
   useEffect(() => setRows(s.pricing), [s.pricing]);
   const dirty = JSON.stringify(rows) !== JSON.stringify(s.pricing);
+  useUnsavedChangesGuard(dirty, "Your pricing changes aren't saved yet. Leave without saving?");
   const update = (i: number, patch: Partial<PriceRule>) => setRows((r) => r.map((row, j) => (j === i ? { ...row, ...patch } : row)));
   const numInput = (i: number, field: keyof Pick<PriceRule, "input" | "output" | "cacheRead" | "cacheWrite">) => (
     <input
@@ -180,12 +304,13 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
       min={0}
       step="0.01"
       className={cx(inputClass, "h-8 text-right tabular")}
+      aria-label={`${rows[i].match || "New rule"} ${field}`}
       value={rows[i][field]}
       onChange={(e) => update(i, { [field]: Number(e.target.value) })}
     />
   );
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-pricing">
       <SectionTitle
         title="Pricing"
         subtitle="USD per million tokens, used for cost estimates. The first rule whose pattern matches a model wins; * matches anything. Subscription accounts aren't billed per token, so these show API-equivalent value."
@@ -194,7 +319,12 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
             <Button size="sm" variant="ghost" icon={<RotateCcw className="size-4" />} onClick={() => setRows(s.defaultPricing)}>
               Defaults
             </Button>
-            <Button size="sm" variant="primary" loading={saving} disabled={!dirty} onClick={() => onSave(rows.filter((r) => r.match.trim()))}>
+            {dirty && (
+              <Button size="sm" variant="ghost" onClick={() => setRows(s.pricing)}>
+                Discard
+              </Button>
+            )}
+            <Button size="sm" variant="primary" loading={saving} disabled={!dirty} onClick={() => onSave({ pricing: rows.filter((r) => r.match.trim()) }, { success: "Pricing saved" })}>
               Save pricing
             </Button>
           </div>
@@ -216,14 +346,14 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
             {rows.map((r, i) => (
               <tr key={i} className="border-b border-line last:border-0">
                 <td className="py-1.5 pl-5 pr-2">
-                  <input className={cx(inputClass, "h-8 font-mono text-xs")} value={r.match} onChange={(e) => update(i, { match: e.target.value })} placeholder="gpt-6*" />
+                  <input aria-label="Model pattern" className={cx(inputClass, "h-8 font-mono text-xs")} value={r.match} onChange={(e) => update(i, { match: e.target.value })} placeholder="gpt-6*" />
                 </td>
                 <td className="py-1.5 px-2">{numInput(i, "input")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "output")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "cacheRead")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "cacheWrite")}</td>
                 <td className="py-1.5 pr-5 text-right">
-                  <Button size="sm" variant="ghost" aria-label="Remove rule" icon={<Trash2 className="size-4" />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
+                  <IconButton label={`Remove rule ${r.match || ""}`.trim()} tooltipSide="top" icon={<Trash2 className="size-4" />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
                 </td>
               </tr>
             ))}
@@ -318,7 +448,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
   const sync = useMutation({ mutationFn: () => api<GitReply>("/git/sync", { method: "POST" }), onSuccess: done });
 
   return (
-    <Card className="p-5 space-y-6">
+    <Card className="p-5 space-y-6" id="section-git">
       <SectionTitle
         title="Git"
         subtitle="Pushed into every environment, existing and new: HTTPS tokens for your git servers, and a commit author that names the environment, so every commit can be traced back to where it was made."
@@ -355,7 +485,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[13px] truncate">{g.allowHttp ? `http://${g.host}` : g.host}</div>
                   <div className="text-xs text-ink-3">
-                    Token set · updated {ago(g.updatedAt)}
+                    Token set · <RelativeTime value={g.updatedAt} prefix="updated" />
                     {g.customUsername && " · custom username"}
                     {g.allowHttp && <span className="text-ink-2"> · plain HTTP allowed (token sent unencrypted)</span>}
                   </div>
@@ -364,7 +494,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
                   <Button size="sm" onClick={() => setChanging(g.host)}>
                     Change token
                   </Button>
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${g.host}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.host)} />
+                  <IconButton label={`Remove ${g.host}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.host)} />
                 </div>
               </div>
             ))}
@@ -620,7 +750,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
   const error = remove.error || makeDefault.error || sync.error;
 
   return (
-    <Card className="p-5 space-y-6">
+    <Card className="p-5 space-y-6" id="section-gitea">
       <SectionTitle
         title="Gitea CLI"
         subtitle={
@@ -665,7 +795,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
                     {g.isDefault && <span className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 font-sans text-[11px] text-ink-2">Default</span>}
                   </div>
                   <div className="text-xs text-ink-3">
-                    Token set · updated {ago(g.updatedAt)}
+                    Token set · <RelativeTime value={g.updatedAt} prefix="updated" />
                     {g.url.startsWith("http://") && <span className="text-ink-2"> · plain HTTP (token sent unencrypted)</span>}
                   </div>
                 </div>
@@ -678,7 +808,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
                   <Button size="sm" onClick={() => setChanging(g.url)}>
                     Change token
                   </Button>
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${g.url}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.url)} />
+                  <IconButton label={`Remove ${g.url}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.url)} />
                 </div>
               </div>
             ))}
@@ -833,7 +963,15 @@ function AuthorSection({ s, onDone }: { s: SettingsResponse; onDone: (r: GitRepl
   const sample = envs.data?.[0];
   const vars = { env: sample?.name ?? "alice", owner: sample?.owner ?? (sample ? undefined : "Alice Example"), hostname: sample?.hostname ?? `${s.hostnamePrefix}alice` };
   const dirty = enabled !== s.gitAuthor.enabled || name !== s.gitAuthor.name || email !== s.gitAuthor.email;
-  const save = useMutation({ mutationFn: () => api<GitReply>("/git/author", { method: "PUT", body: { enabled, name, email } }), onSuccess: onDone });
+  const toast = useToast();
+  useUnsavedChangesGuard(dirty, "Your commit author changes aren't saved yet. Leave without saving?");
+  const save = useMutation({
+    mutationFn: () => api<GitReply>("/git/author", { method: "PUT", body: { enabled, name, email } }),
+    onSuccess: (r) => {
+      onDone(r);
+      toast.success("Commit author saved");
+    },
+  });
   const previewName = fillTemplate(name, vars);
   const previewEmail = fillTemplate(email, vars).replace(/[<>\s]/g, "");
   return (
@@ -946,13 +1084,9 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   const dirty = draft !== s.agentInstructions;
   const tooLong = draft.length > MAX_AGENT_INSTRUCTIONS;
 
-  // Ask before leaving the page with unsaved changes.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  // Ask before leaving the page (or switching pages) with unsaved changes.
+  useUnsavedChangesGuard(dirty, "Your agent instructions aren't saved yet. Leave without saving?");
+  const toast = useToast();
 
   const done = (r: AgentReply) => {
     qc.setQueryData<SettingsResponse>(["settings"], (old) => (old ? { ...old, ...r.settings } : old));
@@ -960,13 +1094,16 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   };
   const save = useMutation({
     mutationFn: () => api<AgentReply>("/agents/instructions", { method: "PUT", body: { instructions: draft } }),
-    onSuccess: done,
+    onSuccess: (r) => {
+      done(r);
+      toast.success("Agent instructions saved");
+    },
   });
   const sync = useMutation({ mutationFn: () => api<AgentReply>("/agents/sync", { method: "POST" }), onSuccess: done });
   const error = save.error || sync.error;
 
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-agents">
       <SectionTitle
         title="Agent instructions"
         subtitle={

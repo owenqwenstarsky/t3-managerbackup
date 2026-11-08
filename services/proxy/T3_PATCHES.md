@@ -44,6 +44,7 @@ is built before the service starts.
     - Claude: `GET https://api.anthropic.com/api/oauth/usage`, sent through upstream's Anthropic uTLS client.
     - Codex: `GET https://chatgpt.com/backend-api/wham/usage`, with the account's proxy settings.
   - **Caching:** results are cached per credential for 5 minutes (1 minute after a failure), and concurrent requests share one fetch.
+  - **Banked resets (Codex):** the usage response's `rate_limit_reset_credits` becomes `reset_credits: {"available": <int>, "credits": [{"id", "granted_at", "expires_at"}]}` (credits and timestamps optional; timestamps are parsed from RFC 3339 or unix numbers). Redeeming one calls the **private, undocumented** ChatGPT endpoint `POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume` with `{"redeem_request_id": "<uuid v4>"}` and the usage call's headers. If OpenAI changes or removes it, the reset route answers 502.
   - **Headers:** between live checks, the rate-limit headers upstream already captures on every proxied response (`QuotaState.Signals`) are laid over the cached result when they are newer.
   - It relies on upstream's `Auth.Metadata["access_token"]`/`["account_id"]`, `Auth.Quota.Signals` and `claudeauth.NewAnthropicHttpClient`; check those still exist after an upstream pull.
 - **API.** All routes require `Authorization: Bearer $MANAGEMENT_PASSWORD`, except `health`.
@@ -56,6 +57,7 @@ is built before the service starts.
   - `GET /t3/v1/usage/export.csv`
   - `GET|PUT|DELETE /t3/v1/keys/:fingerprint`: labels keys with the T3 environment name. `PUT` accepts `{"api_key": "..."}` to fingerprint server-side.
   - `GET /t3/v1/limits?refresh=1&id=<auth id>`: subscription limits per account. `refresh=1` bypasses the cache, but at most once every 30 seconds per account.
+  - `POST /t3/v1/limits/:id/reset-credit`: redeems one banked usage-limit reset on a Codex account (`:id` is the auth id or index), then refetches its limits past the 30-second throttle. 200 returns the fresh account entry (same shape as one `/limits` account; if the refetch fails it still answers 200, with `error` set). 404 unknown account, 400 not codex or no access token, 409 `{"error":"no banked resets available"}` when the known count is 0, 502 `{"error": ...}` when ChatGPT rejects the redeem. Requests for the same account are serialized so a double click cannot redeem twice.
   - `POST /t3/v1/oauth/codex-device`, `GET|DELETE /t3/v1/oauth/codex-device/:id`: ChatGPT sign-in by device code, no redirect pasting
   - Dimensions are `key`, `account`, `model` and `provider`. Steps are `minute`, `5m`, `15m`, `hour`, `6h`, `day` and `week`. `tz` is in minutes east of UTC and aligns day and week buckets; weeks start on Monday.
 - **Off switch.** Set `T3EXT_ENABLED=false` to turn t3ext off entirely.
