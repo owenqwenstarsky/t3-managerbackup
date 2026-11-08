@@ -1,5 +1,5 @@
 import { config } from "./config.js";
-import type { Account, LimitsResponse } from "./shared/types.js";
+import type { Account, AccountLimits, LimitsResponse } from "./shared/types.js";
 
 export class ProxyError extends Error {
   constructor(
@@ -53,6 +53,7 @@ function withKeyLock<T>(fn: () => Promise<T>): Promise<T> {
 
 interface RawCredential {
   id: string;
+  auth_index?: string;
   name: string;
   provider?: string;
   type?: string;
@@ -111,6 +112,7 @@ export const proxy = {
     const data = await call<{ files?: RawCredential[] }>("GET", `${M}/credentials`);
     return (data.files ?? []).map((f) => ({
       id: f.id,
+      authIndex: f.auth_index || undefined,
       name: f.name,
       provider: (f.provider || f.type || "unknown").toLowerCase(),
       label: f.label || undefined,
@@ -142,8 +144,20 @@ export const proxy = {
   async verifyAccount(name: string): Promise<unknown> {
     return call("POST", `${M}/credentials/verify`, { name });
   },
-  async resetCooldowns(): Promise<void> {
-    await call("POST", `${M}/routing/cooldown/reset`, {});
+  /** Clears one credential's cooldown and per-model quota blocks. The proxy needs its auth_index. */
+  async resetCooldown(authIndex: string): Promise<void> {
+    await call("POST", `${M}/routing/cooldown/reset`, { auth_index: authIndex });
+  },
+  /** The proxy has no "reset all", so reset every account that has an index. */
+  async resetAllCooldowns(): Promise<{ reset: number; failed: { name: string; error: string }[] }> {
+    const accounts = await this.accounts();
+    const targets = accounts.filter((a) => a.authIndex);
+    const results = await Promise.allSettled(targets.map((a) => this.resetCooldown(a.authIndex!)));
+    const failed: { name: string; error: string }[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "rejected") failed.push({ name: targets[i].email || targets[i].name, error: (r.reason as Error)?.message ?? String(r.reason) });
+    });
+    return { reset: targets.length - failed.length, failed };
   },
   async routing(): Promise<{ strategy?: string }> {
     return call<{ strategy?: string }>("GET", `${M}/config/routing`).catch(() => ({}));
@@ -182,6 +196,11 @@ export const proxy = {
       id: opts.id,
     });
     return { accounts: data.accounts ?? [], ttl_seconds: data.ttl_seconds ?? 300 };
+  },
+
+  /** Redeems one of a ChatGPT account's banked usage-limit resets; returns its fresh limits. */
+  async consumeResetCredit(authId: string): Promise<AccountLimits> {
+    return call<AccountLimits>("POST", `/t3/v1/limits/${encodeURIComponent(authId)}/reset-credit`, {});
   },
 
   // --- usage ------------------------------------------------------------------

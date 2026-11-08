@@ -135,9 +135,22 @@ api.delete("/accounts/:name", async (c) => {
   await proxy.deleteAccount(c.req.param("name"));
   return c.json({ ok: true });
 });
-api.post("/accounts/cooldowns/reset", async (c) => {
-  await proxy.resetCooldowns();
+api.post("/accounts/cooldowns/reset", async (c) => c.json(await proxy.resetAllCooldowns()));
+/** Looks an account up by its credential name, as the other account routes address it. */
+async function accountByName(name: string) {
+  const account = (await proxy.accounts()).find((a) => a.name === name);
+  if (!account) throw new HttpError(404, `No account named ${name}`);
+  return account;
+}
+api.post("/accounts/:name/cooldown/reset", async (c) => {
+  const account = await accountByName(c.req.param("name"));
+  if (!account.authIndex) throw new HttpError(409, "The proxy didn't report an index for this account, so its cooldown can't be reset");
+  await proxy.resetCooldown(account.authIndex);
   return c.json({ ok: true });
+});
+api.post("/accounts/:name/reset-credit", async (c) => {
+  const account = await accountByName(c.req.param("name"));
+  return c.json(await proxy.consumeResetCredit(account.id));
 });
 api.get("/routing", async (c) => c.json(await proxy.routing()));
 api.put("/routing", async (c) => {

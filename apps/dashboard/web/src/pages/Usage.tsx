@@ -1,6 +1,6 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Activity, CalendarRange, Download, Filter, RefreshCw, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity, ArrowDown, ArrowUp, CalendarRange, Download, Filter, Pause, Play, RefreshCw, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { BreakdownRow, CostedMetrics, UsageDim, UsageSummary, UsageTimeseries } from "../../../server/shared/types";
 import {
   Delta,
@@ -19,9 +19,11 @@ import {
   tokenMixLegend,
   type Metric,
 } from "../components/charts";
-import { Button, Card, Notice, Segmented, Select, Spinner, cx, inputClass } from "../components/ui";
+import { errorMessage } from "../components/feedback";
+import { Button, Card, Notice, Segmented, Select, Skeleton, Tooltip, cx, inputClass } from "../components/ui";
 import { api, qs } from "../lib/api";
 import { dateTime, ms, num, pct, usd } from "../lib/format";
+import { useHashParams } from "../lib/hooks";
 
 const RANGES = [
   { value: "1h", label: "1H", ms: 3_600_000 },
@@ -85,14 +87,46 @@ function combine(ts: UsageTimeseries | undefined) {
   });
 }
 
-export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<UsageDim, string>> }) {
-  const [range, setRange] = useState<RangeKey>("24h");
-  const [custom, setCustom] = useState(() => ({ from: Date.now() - 7 * 86_400_000, to: Date.now() }));
-  const [step, setStep] = useState("auto");
-  const [group, setGroup] = useState<UsageDim | "none">("key");
-  const [metric, setMetric] = useState<Metric>("cost");
-  const [filters, setFilters] = useState<Partial<Record<UsageDim, string>>>(initialFilters ?? {});
-  const [breakdownDim, setBreakdownDim] = useState<UsageDim>("key");
+const DIMS: UsageDim[] = ["key", "account", "model", "provider"];
+const pick = <T extends string>(v: string | null, allowed: readonly T[], fallback: T): T => (v && (allowed as readonly string[]).includes(v) ? (v as T) : fallback);
+
+/**
+ * The whole view (range, interval, grouping, metric, breakdown and filters)
+ * lives in the URL, so a reload or a shared link shows the same thing.
+ */
+export function UsagePage() {
+  const qc = useQueryClient();
+  const [params, setParams] = useHashParams();
+  const range = pick<RangeKey>(params.get("range"), RANGES.map((r) => r.value), "24h");
+  const custom = useMemo(() => {
+    const to = Number(params.get("to")) || Date.now();
+    const from = Number(params.get("from")) || to - 7 * 86_400_000;
+    return { from: Math.min(from, to - 60_000), to };
+  }, [params]);
+  const step = params.get("step") ?? "auto";
+  const group = pick<UsageDim | "none">(params.get("group"), [...DIMS, "none"], "key");
+  const metric = pick<Metric>(params.get("metric"), ["cost", "tokens", "requests"], "cost");
+  const breakdownDim = pick<UsageDim>(params.get("bd"), DIMS, "key");
+  const filters = useMemo(() => {
+    const f: Partial<Record<UsageDim, string>> = {};
+    for (const d of DIMS) {
+      const v = params.get(d);
+      if (v) f[d] = v;
+    }
+    return f;
+  }, [params]);
+  const setRange = (r: RangeKey) =>
+    setParams(r === "custom" ? { range: r, from: params.get("from") ?? custom.from, to: params.get("to") ?? custom.to } : { range: r === "24h" ? undefined : r, from: undefined, to: undefined });
+  const setCustom = (fn: (c: { from: number; to: number }) => { from: number; to: number }) => {
+    const next = fn(custom);
+    setParams({ from: next.from, to: next.to });
+  };
+  const setStep = (v: string) => setParams({ step: v === "auto" ? undefined : v });
+  const setGroup = (v: UsageDim | "none") => setParams({ group: v === "key" ? undefined : v });
+  const setMetric = (v: Metric) => setParams({ metric: v === "cost" ? undefined : v });
+  const setBreakdownDim = (v: UsageDim) => setParams({ bd: v === "key" ? undefined : v });
+  const setFilter = (dim: UsageDim, value: string | undefined) => setParams({ [dim]: value });
+  const clearFilters = () => setParams(Object.fromEntries(DIMS.map((d) => [d, undefined])));
   const [auto, setAuto] = useState(true);
   const [now, setNow] = useState(() => Date.now());
 
@@ -128,6 +162,10 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
       api<UsageTimeseries>(`/usage/timeseries${qs({ ...base, group, step: step === "auto" ? undefined : step, limit: 8 })}`),
     placeholderData: keepPreviousData,
   });
+  const refreshAll = () => {
+    setNow(Date.now());
+    for (const key of ["usage-summary", "usage-ts", "usage-events", "usage-live"]) void qc.invalidateQueries({ queryKey: [key] });
+  };
   const live = useQuery({
     queryKey: ["usage-live"],
     queryFn: () => api<{ last_minute: CostedMetrics; last_5_minutes: CostedMetrics; points: { t: number; requests: number; total: number }[]; active_keys: number }>("/usage/live"),
@@ -148,13 +186,14 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
     <div className="space-y-5">
       {/* Filter row */}
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r.value, label: r.label }))} />
+        <Segmented label="Time range" value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r.value, label: r.label }))} />
         {range === "custom" && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5">
             <CalendarRange className="size-4 text-ink-3" />
             <input
               type="datetime-local"
-              className={cx(inputClass, "!w-auto h-8 text-[13px]")}
+              aria-label="From"
+              className={cx(inputClass, "!w-auto min-w-0 flex-1 sm:flex-none h-8 text-[13px]")}
               value={toLocalInput(custom.from)}
               max={toLocalInput(custom.to)}
               onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: new Date(e.target.value).getTime() }))}
@@ -162,7 +201,8 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
             <span className="text-ink-3 text-sm">to</span>
             <input
               type="datetime-local"
-              className={cx(inputClass, "!w-auto h-8 text-[13px]")}
+              aria-label="To"
+              className={cx(inputClass, "!w-auto min-w-0 flex-1 sm:flex-none h-8 text-[13px]")}
               value={toLocalInput(custom.to)}
               min={toLocalInput(custom.from)}
               onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: new Date(e.target.value).getTime() }))}
@@ -174,13 +214,23 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
         <span className="text-xs text-ink-3 hidden md:inline">
           {dateTime(window_.from)} – {dateTime(window_.to)}
         </span>
-        <Button size="sm" variant="ghost" icon={<RefreshCw className={cx("size-4", fetching && "animate-spin")} />} onClick={() => setNow(Date.now())}>
-          {auto && range !== "custom" ? "Live" : "Refresh"}
+        {range !== "custom" && (
+          <Tooltip align="end" content={auto ? "Updating every 30 seconds. Click to pause." : "Paused. Click to resume live updates."}>
+            <Button size="sm" variant="ghost" aria-pressed={auto} icon={auto ? <Pause className="size-4" /> : <Play className="size-4" />} onClick={() => setAuto((a) => !a)}>
+              <span className="inline-flex items-center gap-1.5">
+                {auto && <span className="size-1.5 rounded-full bg-good animate-pulse" aria-hidden />}
+                {auto ? "Live" : "Paused"}
+              </span>
+            </Button>
+          </Tooltip>
+        )}
+        <Button size="sm" variant="ghost" icon={<RefreshCw className={cx("size-4", fetching && "animate-spin")} />} onClick={refreshAll}>
+          Refresh
         </Button>
         <Button
           size="sm"
           icon={<Download className="size-4" />}
-          onClick={() => window.open(`/api/usage/export.csv${qs({ from: window_.from, to: window_.to, ...filters })}`, "_blank")}
+          onClick={() => window.open(`/api/usage/export.csv${qs({ from: window_.from, to: window_.to, ...filters })}`, "_blank", "noopener")}
         >
           CSV
         </Button>
@@ -192,26 +242,41 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
           {activeFilters.map(([dim, value]) => (
             <span key={dim} className="inline-flex items-center gap-1 rounded-full bg-accent-wash px-2.5 py-1 text-ink">
               <span className="text-ink-3">{DIM_LABEL[dim]}:</span> {filterLabel(dim, value)}
-              <button aria-label="Remove filter" onClick={() => setFilters((f) => ({ ...f, [dim]: undefined }))} className="ml-0.5 text-ink-3 hover:text-ink">
+              <button aria-label={`Remove ${DIM_LABEL[dim]} filter`} onClick={() => setFilter(dim, undefined)} className="ml-0.5 text-ink-3 hover:text-ink">
                 <X className="size-3.5" />
               </button>
             </span>
           ))}
-          <button onClick={() => setFilters({})} className="text-ink-3 hover:text-ink underline-offset-2 hover:underline">
+          <button onClick={clearFilters} className="text-ink-3 hover:text-ink underline-offset-2 hover:underline">
             Clear all
           </button>
         </div>
       )}
 
-      {error && <Notice tone="critical" title="Usage data unavailable">{(error as Error).message}</Notice>}
+      {error && (
+        <Notice tone="critical" title="Usage data unavailable" action={<Button size="sm" onClick={refreshAll}>Retry</Button>}>
+          {errorMessage(error)}
+        </Notice>
+      )}
       {s && s.unpricedModels.length > 0 && (
         <Notice tone="warning" title="Some models have no price">
           {s.unpricedModels.join(", ")} {s.unpricedModels.length === 1 ? "is" : "are"} excluded from cost estimates
-          ({num(t?.unpriced_tokens)} tokens). Add a price in Settings → Pricing.
+          ({num(t?.unpriced_tokens)} tokens). Add a price in{" "}
+          <a href="#/settings?section=pricing" className="text-accent hover:underline">
+            Settings → Pricing
+          </a>
+          .
         </Notice>
       )}
 
       {/* KPI tiles */}
+      {summary.isLoading ? (
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-[104px] rounded-[14px]" />
+          ))}
+        </div>
+      ) : (
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <StatTile
           label="Estimated cost"
@@ -253,6 +318,7 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
           deltaNode={t && p && p.requests > 0 && <Delta cur={t.p95_latency_ms} prev={p.p95_latency_ms} upIsGood={false} />}
         />
       </div>
+      )}
 
       {/* Main chart */}
       <Card className="p-5">
@@ -268,6 +334,7 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
+              label="Metric"
               value={metric}
               onChange={setMetric}
               options={[
@@ -292,7 +359,7 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
           </div>
         </div>
         {loading ? (
-          <div className="h-[280px] grid place-items-center"><Spinner /></div>
+          <Skeleton className="h-[280px]" />
         ) : ts.data && ts.data.total.requests > 0 ? (
           <>
             <StackedTimeChart series={ts.data.series} metric={metric} stepMs={ts.data.stepMs} windowMs={windowMs} colorScope={ts.data.group} />
@@ -350,24 +417,34 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h2 className="text-[15px] font-semibold">Breakdown</h2>
-            <p className="text-[13px] text-ink-3 mt-0.5">Change is against the previous {RANGES.find((r) => r.value === range)?.label ?? "period"} window. Select a row to filter.</p>
+            <p className="text-[13px] text-ink-3 mt-0.5">Change is against the previous {RANGES.find((r) => r.value === range)?.label ?? "period"} window. Select a row to filter; select a column to sort.</p>
           </div>
           <Segmented
+            label="Break down by"
             value={breakdownDim}
             onChange={setBreakdownDim}
             options={(["key", "account", "model", "provider"] as UsageDim[]).map((d) => ({ value: d, label: DIM_PLURAL[d] }))}
           />
         </div>
-        <BreakdownTable
-          rows={s?.breakdown[breakdownDim] ?? []}
-          dim={breakdownDim}
-          active={filters[breakdownDim]}
-          onSelect={(v) => setFilters((f) => ({ ...f, [breakdownDim]: f[breakdownDim] === v ? undefined : v }))}
-        />
+        {summary.isLoading ? (
+          <div className="space-y-2">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-9" />
+            ))}
+          </div>
+        ) : (
+          <BreakdownTable
+            key={breakdownDim}
+            rows={s?.breakdown[breakdownDim] ?? []}
+            dim={breakdownDim}
+            active={filters[breakdownDim]}
+            onSelect={(v) => setFilter(breakdownDim, filters[breakdownDim] === v ? undefined : v)}
+          />
+        )}
       </Card>
 
       <div className="grid xl:grid-cols-[1fr_320px] gap-5">
-        <RecentRequests filters={filters} from={window_.from} />
+        <RecentRequests filters={filters} from={window_.from} to={range === "custom" ? window_.to : undefined} windowKey={range === "custom" ? `${window_.from}-${window_.to}` : range} />
         <Card className="p-5 self-start">
           <h2 className="text-[15px] font-semibold">Right now</h2>
           <p className="text-[13px] text-ink-3 mt-0.5 mb-4">Last 60 minutes, per minute</p>
@@ -397,8 +474,17 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
                 <span>now</span>
               </div>
             </>
+          ) : live.error ? (
+            <p className="text-sm text-ink-3">Live data unavailable: {errorMessage(live.error)}</p>
           ) : (
-            <Spinner />
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="h-11" />
+                ))}
+              </div>
+              <Skeleton className="h-14" />
+            </div>
           )}
         </Card>
       </div>
@@ -406,39 +492,132 @@ export function UsagePage({ initialFilters }: { initialFilters?: Partial<Record<
   );
 }
 
+type SortCol = "label" | "requests" | "input" | "cache_read" | "output" | "total" | "cost" | "change" | "failures";
+const SORT_VALUE: Record<SortCol, (r: BreakdownRow) => number | string> = {
+  label: (r) => r.label.toLowerCase(),
+  requests: (r) => r.current.requests,
+  input: (r) => r.current.input,
+  cache_read: (r) => r.current.cache_read,
+  output: (r) => r.current.output,
+  total: (r) => r.current.total,
+  cost: (r) => r.current.cost ?? -1,
+  change: (r) => {
+    const cur = r.current.cost ?? r.current.total;
+    const prev = r.previous.cost ?? r.previous.total;
+    return prev ? (cur - prev) / prev : cur ? Number.POSITIVE_INFINITY : 0;
+  },
+  failures: (r) => r.current.failures,
+};
+
+function SortHeader({
+  col,
+  sort,
+  onSort,
+  children,
+  className,
+}: {
+  col: SortCol;
+  sort: { col: SortCol; dir: "asc" | "desc" } | null;
+  onSort: (c: SortCol) => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const active = sort?.col === col;
+  const right = className?.includes("text-right");
+  return (
+    <th className={cx("font-medium py-2 px-3", className)} aria-sort={active ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}>
+      <button
+        type="button"
+        onClick={() => onSort(col)}
+        className={cx("inline-flex items-center gap-1 rounded hover:text-ink", active && "text-ink", right && "flex-row-reverse")}
+      >
+        {children}
+        {active ? (
+          sort!.dir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />
+        ) : (
+          <ArrowDown className="size-3 opacity-0" aria-hidden />
+        )}
+      </button>
+    </th>
+  );
+}
+
 function BreakdownTable({ rows, dim, active, onSelect }: { rows: BreakdownRow[]; dim: UsageDim; active?: string; onSelect: (v: string) => void }) {
+  const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" } | null>(null);
+  const sorted = useMemo(() => {
+    if (!sort) return rows;
+    const get = SORT_VALUE[sort.col];
+    return [...rows].sort((a, b) => {
+      const x = get(a);
+      const y = get(b);
+      const c = typeof x === "string" ? x.localeCompare(y as string) : (x as number) - (y as number);
+      return sort.dir === "asc" ? c : -c;
+    });
+  }, [rows, sort]);
+  const onSort = (col: SortCol) =>
+    setSort((s) => (s?.col === col ? (s.dir === "desc" ? { col, dir: "asc" } : null) : { col, dir: col === "label" ? "asc" : "desc" }));
   if (!rows.length) return <p className="py-8 text-center text-sm text-ink-3">No data for this period.</p>;
   return (
     <div className="overflow-x-auto -mx-5">
       <table className="w-full text-[13px] tabular">
         <thead>
           <tr className="text-left text-ink-3 border-b border-line">
-            <th className="font-medium py-2 pl-5 pr-3">{DIM_LABEL[dim]}</th>
-            <th className="font-medium py-2 px-3 w-40">Share of tokens</th>
-            <th className="font-medium py-2 px-3 text-right">Requests</th>
-            <th className="font-medium py-2 px-3 text-right">Input</th>
-            <th className="font-medium py-2 px-3 text-right">Cache read</th>
-            <th className="font-medium py-2 px-3 text-right">Output</th>
-            <th className="font-medium py-2 px-3 text-right">Total tokens</th>
-            <th className="font-medium py-2 px-3 text-right">Est. cost</th>
-            <th className="font-medium py-2 px-3 text-right">Change</th>
-            <th className="font-medium py-2 pl-3 pr-5 text-right">Errors</th>
+            <SortHeader col="label" sort={sort} onSort={onSort} className="pl-5">
+              {DIM_LABEL[dim]}
+            </SortHeader>
+            <SortHeader col="total" sort={sort} onSort={onSort} className="w-40">
+              Share of tokens
+            </SortHeader>
+            <SortHeader col="requests" sort={sort} onSort={onSort} className="text-right">
+              Requests
+            </SortHeader>
+            <SortHeader col="input" sort={sort} onSort={onSort} className="text-right">
+              Input
+            </SortHeader>
+            <SortHeader col="cache_read" sort={sort} onSort={onSort} className="text-right">
+              Cache read
+            </SortHeader>
+            <SortHeader col="output" sort={sort} onSort={onSort} className="text-right">
+              Output
+            </SortHeader>
+            <SortHeader col="total" sort={sort} onSort={onSort} className="text-right">
+              Total tokens
+            </SortHeader>
+            <SortHeader col="cost" sort={sort} onSort={onSort} className="text-right">
+              Est. cost
+            </SortHeader>
+            <SortHeader col="change" sort={sort} onSort={onSort} className="text-right">
+              Change
+            </SortHeader>
+            <SortHeader col="failures" sort={sort} onSort={onSort} className="text-right pr-5">
+              Errors
+            </SortHeader>
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {sorted.map((r) => {
             const color = seriesColor(dim, r.value);
+            const selected = active === r.value;
             return (
               <tr
                 key={r.value}
                 onClick={() => onSelect(r.value)}
-                className={cx("border-b border-line last:border-0 cursor-pointer hover:bg-surface-2", active === r.value && "bg-accent-wash")}
+                className={cx("border-b border-line last:border-0 cursor-pointer hover:bg-surface-2", selected && "bg-accent-wash")}
               >
                 <td className="py-2.5 pl-5 pr-3">
-                  <span className="inline-flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    title={selected ? "Remove this filter" : `Show only ${r.label}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect(r.value);
+                    }}
+                    className="inline-flex items-center gap-2 min-w-0 rounded text-left"
+                  >
                     <span className="size-2.5 rounded-[3px] shrink-0" style={{ background: color }} />
                     <span className="truncate max-w-64 text-ink font-medium">{r.label}</span>
-                  </span>
+                  </button>
                 </td>
                 <td className="py-2.5 px-3">
                   <div className="flex items-center gap-2">
@@ -487,11 +666,16 @@ interface EventRow {
   cost: number | null;
 }
 
-function RecentRequests({ filters, from }: { filters: Partial<Record<UsageDim, string>>; from: number }) {
+/**
+ * Request log. A rolling range keys the query by its name rather than its
+ * moving start, so loaded "older" pages survive the 30-second refresh. The
+ * proxy has no `to` filter, so a custom range starts paging from its end.
+ */
+function RecentRequests({ filters, from, to, windowKey }: { filters: Partial<Record<UsageDim, string>>; from: number; to?: number; windowKey: string }) {
   const [failedOnly, setFailedOnly] = useState(false);
   const q = useInfiniteQuery({
-    queryKey: ["usage-events", filters, failedOnly, from],
-    initialPageParam: 0,
+    queryKey: ["usage-events", filters, failedOnly, windowKey],
+    initialPageParam: to ? to + 1 : 0,
     queryFn: ({ pageParam }) =>
       api<{ events: EventRow[] }>(`/usage/events${qs({ ...filters, limit: 25, before: pageParam || undefined, failed: failedOnly ? "1" : undefined, from })}`),
     getNextPageParam: (last) => (last.events.length === 25 ? last.events[last.events.length - 1].ts : undefined),
@@ -506,6 +690,7 @@ function RecentRequests({ filters, from }: { filters: Partial<Record<UsageDim, s
           <p className="text-[13px] text-ink-3 mt-0.5">Every upstream attempt, newest first</p>
         </div>
         <Segmented
+          label="Request status"
           value={failedOnly ? "failed" : "all"}
           onChange={(v) => setFailedOnly(v === "failed")}
           options={[
@@ -515,7 +700,15 @@ function RecentRequests({ filters, from }: { filters: Partial<Record<UsageDim, s
         />
       </div>
       {q.isLoading ? (
-        <Spinner />
+        <div className="space-y-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-8" />
+          ))}
+        </div>
+      ) : q.error ? (
+        <Notice tone="critical" title="Could not load requests">
+          {errorMessage(q.error)}
+        </Notice>
       ) : rows.length === 0 ? (
         <p className="py-8 text-center text-sm text-ink-3">No requests in this period.</p>
       ) : (
@@ -536,7 +729,11 @@ function RecentRequests({ filters, from }: { filters: Partial<Record<UsageDim, s
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id + e.ts} className="border-b border-line last:border-0">
-                  <td className="py-2 pl-5 pr-3 text-ink-2 whitespace-nowrap">{dateTime(e.ts)}</td>
+                  <td className="py-2 pl-5 pr-3 text-ink-2 whitespace-nowrap">
+                    <time dateTime={new Date(e.ts).toISOString()} title={new Date(e.ts).toLocaleString()}>
+                      {dateTime(e.ts)}
+                    </time>
+                  </td>
                   <td className="py-2 px-3 truncate max-w-40">{e.key_label}</td>
                   <td className="py-2 px-3 font-mono text-xs truncate max-w-48">{e.model ?? "–"}</td>
                   <td className="py-2 px-3 text-ink-2 truncate max-w-48">{e.account_label}</td>

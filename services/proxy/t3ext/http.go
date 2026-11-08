@@ -56,6 +56,7 @@ func Mount(e *gin.Engine, cfg *config.Config, auths *coreauth.Manager) {
 	g.GET("/usage/live", h.live)
 	g.GET("/usage/export.csv", h.exportCSV)
 	g.GET("/limits", h.listLimits)
+	g.POST("/limits/:id/reset-credit", h.consumeResetCredit)
 	g.GET("/keys", h.listKeys)
 	g.PUT("/keys/:key", h.putKey)
 	g.DELETE("/keys/:key", h.deleteKey)
@@ -95,6 +96,10 @@ type handler struct {
 
 	mu      sync.Mutex
 	devices map[string]*deviceSession
+
+	// resetLocks holds one *sync.Mutex per auth id so concurrent reset
+	// requests for the same account cannot redeem twice.
+	resetLocks sync.Map
 }
 
 func (h *handler) store(c *gin.Context) *Store {
@@ -457,4 +462,56 @@ func (h *handler) listLimits(c *gin.Context) {
 	}
 	wg.Wait()
 	c.JSON(http.StatusOK, gin.H{"accounts": out, "ttl_seconds": int(limitsTTL.Seconds())})
+}
+
+// findLimitsAuth looks a credential up by id or index, as listLimits matches ?id=.
+func (h *handler) findLimitsAuth(id string) *coreauth.Auth {
+	if h.auths == nil || id == "" {
+		return nil
+	}
+	for _, a := range h.auths.List() {
+		if a != nil && (a.ID == id || a.Index == id) {
+			a.EnsureIndex()
+			return a
+		}
+	}
+	return nil
+}
+
+// consumeResetCredit redeems one banked ChatGPT usage-limit reset for a codex
+// credential and returns the account's fresh limits.
+func (h *handler) consumeResetCredit(c *gin.Context) {
+	a := h.findLimitsAuth(strings.TrimSpace(c.Param("id")))
+	if a == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "unknown account"})
+		return
+	}
+	if !strings.EqualFold(a.Provider, "codex") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "banked resets exist only for ChatGPT (codex) accounts"})
+		return
+	}
+	if metaString(a, "access_token") == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "account has no OAuth access token"})
+		return
+	}
+	lock, _ := h.resetLocks.LoadOrStore(a.ID, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+
+	ctx := c.Request.Context()
+	// Unknown (nil) means the usage lookup did not report banked resets; try anyway.
+	if cur, _, _ := h.limits.Get(ctx, h.cfg, a, false); cur != nil && cur.ResetCredits != nil && cur.ResetCredits.Available == 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "no banked resets available"})
+		return
+	}
+	if err := consumeCodexResetCredit(ctx, h.cfg, a); err != nil {
+		log.WithError(err).WithField("auth_id", a.ID).Warn("t3ext: redeeming a banked Codex reset failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	log.WithField("auth_id", a.ID).Info("t3ext: redeemed a banked Codex reset")
+	// The redeem succeeded, so answer 200 even if the refetch fails; the
+	// snapshot carries the error and any stale data.
+	c.JSON(http.StatusOK, h.limits.RefreshSnapshot(context.WithoutCancel(ctx), h.cfg, a))
 }
