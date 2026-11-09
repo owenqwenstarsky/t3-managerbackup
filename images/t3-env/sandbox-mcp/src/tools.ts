@@ -2,7 +2,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { describeError } from "./daytona.js";
+import { SIZE_NAMES, type Size, describeError, describeSize } from "./provider.js";
 import type { ExecResult, Manager } from "./manager.js";
 
 export const TOOL_NAMES = [
@@ -45,18 +45,19 @@ export function registerTools(server: McpServer, manager: Manager): void {
   server.registerTool(
     "sandbox_create",
     {
-      title: "Create a Daytona sandbox",
+      title: "Create a cloud sandbox",
       description:
-        "Create a cloud Linux sandbox (Daytona) for builds and tests this environment can't run itself, e.g. Docker or heavy test suites. " +
+        "Create a cloud Linux sandbox (Ubuntu, root via sudo, Docker installed) for builds and tests this environment can't run itself, e.g. Docker or heavy test suites. " +
         "Next: sandbox_upload_repo, then sandbox_exec. Always sandbox_delete it when done. " +
-        "It stops after a few idle minutes and is then deleted automatically. Number per environment is limited; reuse one per task.",
+        "It stops after a few idle minutes and is then deleted automatically. Number per environment is limited; reuse one per task. " +
+        "For a specific toolchain image, run it with Docker inside the sandbox (docker run node:22 ...).",
       inputSchema: {
         name: z.string().max(63).optional().describe("Optional name"),
-        snapshot: z.string().optional().describe("Daytona snapshot to start from (default: the organisation's default)"),
-        image: z.string().optional().describe('Public Docker image with a tag instead of a snapshot, e.g. "node:22" or "python:3.13". Slower to start.'),
-        cpu: z.number().int().min(1).max(16).optional().describe("vCPUs (only with image)"),
-        memory: z.number().int().min(1).max(64).optional().describe("GiB of RAM (only with image)"),
-        disk: z.number().int().min(1).max(100).optional().describe("GiB of disk (only with image)"),
+        size: z
+          .enum(SIZE_NAMES as [Size, ...Size[]])
+          .optional()
+          .describe(`Machine size (default set by the admin, usually "default"). ${SIZE_NAMES.map((s) => `${s}: ${describeSize(s)}`).join("; ")}. The admin may cap the largest size.`),
+        fromSnapshot: z.string().max(200).optional().describe("Saved snapshot to start from, if the admin told you about one (default: the admin's default, else a clean machine)"),
         envVars: z.record(z.string(), z.string()).optional().describe("Environment variables for the sandbox"),
       },
       annotations: { destructiveHint: false, openWorldHint: true },
@@ -68,7 +69,7 @@ export function registerTools(server: McpServer, manager: Manager): void {
     "sandbox_list",
     {
       title: "List sandboxes",
-      description: "List this environment's Daytona sandboxes with state, age and whether this session created them.",
+      description: "List this environment's cloud sandboxes with state, size, age and whether this session created them.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -137,7 +138,7 @@ export function registerTools(server: McpServer, manager: Manager): void {
       description: "Copy one file from the sandbox into this environment, e.g. a test report or build artifact. Archive directories with tar first.",
       inputSchema: {
         sandboxId,
-        remotePath: z.string().min(1).describe("File in the sandbox (relative paths are under its home)"),
+        remotePath: z.string().min(1).describe("File in the sandbox (relative paths are under its home, /home/user)"),
         localPath: z.string().min(1).describe("Destination here (relative to the current directory)"),
         overwrite: z.boolean().optional().describe("Replace an existing local file"),
       },

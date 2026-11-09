@@ -7,7 +7,6 @@ import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
 import { checkPassword, clearSession, isAuthenticated, issueSession, requireAuth } from "./auth.js";
 import { config } from "./config.js";
-import { DAYTONA_LIMITS, DAYTONA_TARGETS, normalizeApiUrl, testDaytonaKey, validateDaytona, type DaytonaSettings } from "./daytona.js";
 import { docker, imageExists, imageInfo } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -15,9 +14,10 @@ import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.j
 import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
 import { proxy, ProxyError } from "./proxy.js";
+import { normalizeApiUrl, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type SandboxSettings } from "./sandbox.js";
 import { settings } from "./settings.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
-import type { AgentSyncResult, DaytonaSyncResult, GiteaSyncResult, GitSyncResult, UsageDim } from "./shared/types.js";
+import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, SandboxSyncResult, UsageDim } from "./shared/types.js";
 
 const app = new Hono();
 
@@ -393,19 +393,19 @@ api.put("/agents/instructions", async (c) => {
 });
 api.post("/agents/sync", agentsReply);
 
-// --- Daytona sandboxes (MCP server registered in every environment) ---------
-async function syncDaytona(): Promise<DaytonaSyncResult> {
+// --- Cloud sandboxes (MCP server registered in every environment) ----------
+async function syncSandbox(): Promise<SandboxSyncResult> {
   try {
-    return await envs.syncDaytona();
+    return await envs.syncSandbox();
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
     const why = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "Docker isn't reachable" : err.message;
     return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
   }
 }
-const daytonaReply = async (c: Context) => c.json({ settings: settings.public(), sync: await syncDaytona() });
-const limit = (k: keyof typeof DAYTONA_LIMITS) => z.number().int().min(DAYTONA_LIMITS[k].min).max(DAYTONA_LIMITS[k].max);
-api.put("/daytona", async (c) => {
+const sandboxReply = async (c: Context) => c.json({ settings: settings.public(), sync: await syncSandbox() });
+const limit = (k: keyof typeof SANDBOX_LIMITS) => z.number().int().min(SANDBOX_LIMITS[k].min).max(SANDBOX_LIMITS[k].max);
+api.put("/sandbox", async (c) => {
   const input = await body(
     c,
     z.object({
@@ -413,49 +413,53 @@ api.put("/daytona", async (c) => {
       /** Empty or missing: keep the saved key. */
       apiKey: z.string().max(500).optional(),
       apiUrl: z.string().max(300).optional(),
-      target: z.enum(DAYTONA_TARGETS).optional(),
       maxSandboxes: limit("maxSandboxes").optional(),
       autoStopMinutes: limit("autoStopMinutes").optional(),
       maxCommandTimeoutSec: limit("maxCommandTimeoutSec").optional(),
+      defaultSize: z.enum(SANDBOX_SIZES).optional(),
+      maxSize: z.enum(SANDBOX_SIZES).optional(),
       defaultSnapshot: z.string().max(200).optional(),
+      providerEnvironment: z.string().max(200).optional(),
     }),
   );
-  const cur = settings.raw.daytona;
-  const next: DaytonaSettings = {
+  const cur = settings.raw.sandbox;
+  const next: SandboxSettings = {
     enabled: input.enabled ?? cur.enabled,
     apiKey: input.apiKey?.trim() || cur.apiKey,
     apiUrl: input.apiUrl === undefined ? cur.apiUrl : normalizeApiUrl(input.apiUrl),
-    target: input.target ?? cur.target,
     maxSandboxes: input.maxSandboxes ?? cur.maxSandboxes,
     autoStopMinutes: input.autoStopMinutes ?? cur.autoStopMinutes,
     maxCommandTimeoutSec: input.maxCommandTimeoutSec ?? cur.maxCommandTimeoutSec,
+    defaultSize: input.defaultSize ?? cur.defaultSize,
+    maxSize: input.maxSize ?? cur.maxSize,
     defaultSnapshot: input.defaultSnapshot === undefined ? cur.defaultSnapshot : input.defaultSnapshot.trim(),
+    providerEnvironment: input.providerEnvironment === undefined ? cur.providerEnvironment : input.providerEnvironment.trim(),
     updatedAt: Date.now(),
   };
-  checkOrThrow(validateDaytona(next));
-  settings.update({ daytona: next });
-  return daytonaReply(c);
+  checkOrThrow(validateSandbox(next));
+  settings.update({ sandbox: next });
+  return sandboxReply(c);
 });
-/** Removes the key, which also turns Daytona off. */
-api.delete("/daytona/key", async (c) => {
-  settings.update({ daytona: { ...settings.raw.daytona, apiKey: "", enabled: false, updatedAt: Date.now() } });
-  return daytonaReply(c);
+/** Removes the key, which also turns cloud sandboxes off. */
+api.delete("/sandbox/key", async (c) => {
+  settings.update({ sandbox: { ...settings.raw.sandbox, apiKey: "", enabled: false, updatedAt: Date.now() } });
+  return sandboxReply(c);
 });
-api.post("/daytona/sync", daytonaReply);
+api.post("/sandbox/sync", sandboxReply);
 /**
- * Checks a key against Daytona: a key typed in (not saved yet) at the URL
- * typed in, or the saved key at the saved URL. The saved key is never sent
- * to a URL that hasn't been saved with it.
+ * Checks a key against the provider: a key typed in (not saved yet) at the
+ * URL typed in, or the saved key at the saved URL. The saved key is never
+ * sent to a URL that hasn't been saved with it.
  */
-api.post("/daytona/test", async (c) => {
+api.post("/sandbox/test", async (c) => {
   const input = await body(c, z.object({ apiKey: z.string().max(500).optional(), apiUrl: z.string().max(300).optional() }));
-  const cur = settings.raw.daytona;
+  const cur = settings.raw.sandbox;
   const typed = input.apiKey?.trim();
   const target = typed
     ? { apiKey: typed, apiUrl: input.apiUrl === undefined ? cur.apiUrl : normalizeApiUrl(input.apiUrl) }
     : { apiKey: cur.apiKey, apiUrl: cur.apiUrl };
-  checkOrThrow(validateDaytona({ ...cur, ...target, enabled: false }));
-  return c.json(await testDaytonaKey(target));
+  checkOrThrow(validateSandbox({ ...cur, ...target, enabled: false }));
+  return c.json(await testSandboxKey(target));
 });
 
 app.route("/api", api);
@@ -495,12 +499,12 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
       if (r.outdated.length) console.warn(`agent instructions need a newer image in: ${r.outdated.join(", ")}`);
     })
     .catch(() => undefined);
-  // And the Daytona MCP server registration.
+  // And the sandbox MCP server registration (also removes the old Daytona one).
   envs
-    .syncDaytona()
+    .syncSandbox()
     .then((r) => {
-      if (r.failed.length) console.warn(`Daytona settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-      if (settings.raw.daytona.enabled && r.outdated.length) console.warn(`Daytona needs a newer image in: ${r.outdated.join(", ")}`);
+      if (r.failed.length) console.warn(`cloud sandbox settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+      if (settings.raw.sandbox.enabled && r.outdated.length) console.warn(`cloud sandboxes need a newer image in: ${r.outdated.join(", ")}`);
     })
     .catch(() => undefined);
 });

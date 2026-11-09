@@ -7,8 +7,20 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { type DaytonaConfig, loadConfig } from "./config.js";
-import { type SandboxClient, type SandboxInfo, SdkClient, ToolError, isLive } from "./daytona.js";
+import { type SandboxConfig, loadConfig } from "./config.js";
+import {
+  SIZES,
+  type SandboxClient,
+  type SandboxInfo,
+  SdkClient,
+  type Size,
+  ToolError,
+  describeSize,
+  isDead,
+  isLive,
+  isUsable,
+  sizeRank,
+} from "./provider.js";
 import { packRepo } from "./git.js";
 import { ENV_NAME, STREAM_LIMIT, formatAge, formatBytes, shq, truncateMiddle } from "./output.js";
 
@@ -18,12 +30,14 @@ export const LABEL_SESSION = "t3m-session";
 export const LOG_DIR = "/tmp/t3m-logs";
 export const DEFAULT_EXEC_TIMEOUT_SEC = 600;
 export const MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+/** Extend a sandbox's auto-stop deadline at most this often. */
+export const EXTEND_EVERY_MS = 60_000;
 
 export interface ManagerOptions {
-  loadConfig?: () => DaytonaConfig;
-  clientFor?: (cfg: DaytonaConfig) => SandboxClient;
+  loadConfig?: () => SandboxConfig;
+  clientFor?: (cfg: SandboxConfig) => SandboxClient;
   sessionId?: string;
-  /** Poll interval while a command runs (also keeps the sandbox from auto-stopping). */
+  /** Poll interval while a command runs. */
   pollMs?: number;
   cwd?: () => string;
   now?: () => number;
@@ -31,11 +45,8 @@ export interface ManagerOptions {
 
 export interface CreateInput {
   name?: string;
-  snapshot?: string;
-  image?: string;
-  cpu?: number;
-  memory?: number;
-  disk?: number;
+  size?: Size;
+  fromSnapshot?: string;
   envVars?: Record<string, string>;
 }
 
@@ -75,11 +86,11 @@ export interface DownloadInput {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function defaultClientFactory(): (cfg: DaytonaConfig) => SandboxClient {
+function defaultClientFactory(): (cfg: SandboxConfig) => SandboxClient {
   let key = "";
   let client: SandboxClient | undefined;
   return (cfg) => {
-    const k = `${cfg.apiKey}\n${cfg.apiUrl ?? ""}\n${cfg.target ?? ""}`;
+    const k = `${cfg.apiKey}\n${cfg.apiUrl ?? ""}`;
     if (!client || k !== key) {
       client = new SdkClient(cfg);
       key = k;
@@ -90,8 +101,8 @@ function defaultClientFactory(): (cfg: DaytonaConfig) => SandboxClient {
 
 export class Manager {
   readonly sessionId: string;
-  private readonly loadCfg: () => DaytonaConfig;
-  private readonly clientFor: (cfg: DaytonaConfig) => SandboxClient;
+  private readonly loadCfg: () => SandboxConfig;
+  private readonly clientFor: (cfg: SandboxConfig) => SandboxClient;
   private readonly pollMs: number;
   private readonly cwd: () => string;
   private readonly now: () => number;
@@ -99,6 +110,8 @@ export class Manager {
   private readonly created = new Map<string, SandboxClient>();
   /** Where sandbox_upload_repo put the code, per sandbox: the default cwd for exec. */
   private readonly repoDirs = new Map<string, string>();
+  /** When this session last moved each sandbox's auto-stop deadline. */
+  private readonly extendedAt = new Map<string, number>();
   private lastClient: SandboxClient | undefined;
   private lastEnv: string | undefined;
 
@@ -111,7 +124,7 @@ export class Manager {
     this.now = opts.now ?? Date.now;
   }
 
-  private ctx(): { cfg: DaytonaConfig; client: SandboxClient } {
+  private ctx(): { cfg: SandboxConfig; client: SandboxClient } {
     const cfg = this.loadCfg();
     const client = this.clientFor(cfg);
     this.lastClient = client;
@@ -119,12 +132,12 @@ export class Manager {
     return { cfg, client };
   }
 
-  private envLabels(cfg: DaytonaConfig) {
+  private envLabels(cfg: SandboxConfig) {
     return { [LABEL_MANAGED]: "1", [LABEL_ENV]: cfg.envName };
   }
 
   /** Fetches a sandbox and refuses one that isn't this environment's. */
-  private async owned(client: SandboxClient, cfg: DaytonaConfig, id: string): Promise<SandboxInfo> {
+  private async owned(client: SandboxClient, cfg: SandboxConfig, id: string): Promise<SandboxInfo> {
     if (!id?.trim()) throw new ToolError("sandboxId is required. sandbox_list shows this environment's sandboxes.");
     const s = await client.get(id.trim());
     if (s.labels[LABEL_MANAGED] !== "1" || s.labels[LABEL_ENV] !== cfg.envName) {
@@ -133,55 +146,81 @@ export class Manager {
     return s;
   }
 
-  private async running(client: SandboxClient, cfg: DaytonaConfig, id: string): Promise<SandboxInfo> {
+  private async running(client: SandboxClient, cfg: SandboxConfig, id: string): Promise<SandboxInfo> {
     const s = await this.owned(client, cfg, id);
-    if (s.state !== "started") {
+    if (!isUsable(s)) {
+      if (isLive(s)) throw new ToolError(`Sandbox ${s.id} is still starting (${s.state}). Try again in a few seconds.`);
       throw new ToolError(
-        `Sandbox ${s.id} is ${s.state}, not started. Sandboxes stop after ${cfg.autoStopMinutes} idle minutes and are then deleted; create a new one.`,
+        `Sandbox ${s.id} is ${s.state}, not running${s.error ? ` (${s.error})` : ""}. Sandboxes stop after ${cfg.autoStopMinutes} idle minutes and are then deleted; create a new one.`,
       );
     }
+    await this.touch(client, cfg, s.id);
     return s;
+  }
+
+  /**
+   * The provider stops a sandbox at a fixed deadline; moving the deadline on
+   * every use makes that an idle timeout. Throttled, and never fails a tool call.
+   */
+  private async touch(client: SandboxClient, cfg: SandboxConfig, id: string, force = false): Promise<void> {
+    const now = this.now();
+    if (!force && now - (this.extendedAt.get(id) ?? -Infinity) < EXTEND_EVERY_MS) return;
+    this.extendedAt.set(id, now);
+    await client.extend(id, cfg.autoStopMinutes * 60).catch(() => undefined);
+  }
+
+  /** Deletes the records of this environment's stopped or failed sandboxes. Best effort. */
+  private async sweep(client: SandboxClient, all: SandboxInfo[]): Promise<void> {
+    await Promise.allSettled(all.filter(isDead).map((s) => client.remove(s.id)));
   }
 
   async create(input: CreateInput) {
     const { cfg, client } = this.ctx();
-    const live = (await client.list(this.envLabels(cfg))).filter(isLive);
+    const all = await client.list(this.envLabels(cfg));
+    await this.sweep(client, all);
+    const live = all.filter(isLive);
     if (live.length >= cfg.maxSandboxes) {
       throw new ToolError(
         `This environment already has ${live.length} sandbox(es), the limit is ${cfg.maxSandboxes}: ${live.map((s) => `${s.id} (${s.state})`).join(", ")}. Delete one you no longer need with sandbox_delete.`,
       );
     }
-    const wantsResources = input.cpu !== undefined || input.memory !== undefined || input.disk !== undefined;
-    if (wantsResources && !input.image) {
-      throw new ToolError("cpu, memory and disk can only be set together with image (for example image: \"node:22\"). Snapshots have fixed sizes.");
+    const size = input.size ?? cfg.defaultSize;
+    if (!(size in SIZES)) throw new ToolError(`Unknown size ${size}. Sizes: ${Object.keys(SIZES).join(", ")}.`);
+    if (sizeRank(size) > sizeRank(cfg.maxSize)) {
+      throw new ToolError(`Size ${size} is above this environment's limit, ${cfg.maxSize} (${describeSize(cfg.maxSize)}). Pick ${cfg.maxSize} or smaller, or ask an admin to raise the limit.`);
     }
     for (const k of Object.keys(input.envVars ?? {})) {
       if (!ENV_NAME.test(k)) throw new ToolError(`Invalid environment variable name: ${k}`);
     }
     const s = await client.create({
-      name: input.name,
-      image: input.image,
-      snapshot: input.image ? undefined : input.snapshot || cfg.defaultSnapshot,
-      resources: wantsResources ? { cpu: input.cpu, memory: input.memory, disk: input.disk } : undefined,
+      name: input.name?.trim() || undefined,
+      size,
+      fromSnapshot: input.fromSnapshot?.trim() || cfg.defaultSnapshot,
       envVars: input.envVars,
       labels: { ...this.envLabels(cfg), [LABEL_SESSION]: this.sessionId },
-      autoStopInterval: cfg.autoStopMinutes,
-      // Deleted as soon as it stops: an idle or orphaned sandbox removes itself.
-      autoDeleteInterval: 0,
+      // Stops after this long unless used again (see touch); its disk is erased when it stops.
+      ttlSeconds: cfg.autoStopMinutes * 60,
+      environment: cfg.providerEnvironment,
     });
     this.created.set(s.id, client);
+    this.extendedAt.set(s.id, this.now());
     return {
       sandboxId: s.id,
       name: s.name,
       state: s.state,
-      resources: `${s.cpu} vCPU, ${s.memory} GiB RAM, ${s.disk} GiB disk`,
+      size: s.size ?? size,
+      resources: `${s.cpu} vCPU, ${s.memory} GB RAM, ${s.disk} GB disk`,
+      docker: "Docker is available inside the sandbox (e.g. docker run node:22 ...).",
       note: `Stops after ${cfg.autoStopMinutes} idle minutes and is then deleted. Delete it with sandbox_delete as soon as you're done. Sandboxes in use by this environment: ${live.length + 1}/${cfg.maxSandboxes}.`,
     };
   }
 
   async list() {
     const { cfg, client } = this.ctx();
-    const all = (await client.list(this.envLabels(cfg))).filter(isLive);
+    const found = await client.list(this.envLabels(cfg));
+    await this.sweep(client, found);
+    const all = found.filter(isLive);
+    await Promise.all(all.filter((s) => s.labels[LABEL_SESSION] === this.sessionId && isUsable(s)).map((s) => this.touch(client, cfg, s.id)));
     const now = this.now();
     return {
       limit: cfg.maxSandboxes,
@@ -190,7 +229,8 @@ export class Manager {
         name: s.name,
         state: s.state,
         age: s.createdAt ? formatAge(now - Date.parse(s.createdAt)) : undefined,
-        resources: `${s.cpu} vCPU, ${s.memory} GiB RAM, ${s.disk} GiB disk`,
+        size: s.size,
+        resources: `${s.cpu} vCPU, ${s.memory} GB RAM, ${s.disk} GB disk`,
         createdByThisSession: s.labels[LABEL_SESSION] === this.sessionId,
         repoDir: this.repoDirs.get(s.id),
       })),
@@ -278,26 +318,33 @@ export class Manager {
       `if command -v bash >/dev/null 2>&1; then SH=bash; else SH=sh; fi`,
       `$S env ${envArgs} "$SH" -c ${shq(input.command)} ${marker} </dev/null >${shq(out)} 2>${shq(err)}`,
     ].join("\n");
-    const sessionId = `t3m-${tag}`;
     const started = this.now();
-    const cmdId = await client.startCommand(s.id, sessionId, `sh -c ${shq(wrapper)}`);
+    const processId = await client.startCommand(s.id, `sh -c ${shq(wrapper)}`);
     let exitCode: number | undefined;
     let timedOut = false;
+    let finished = false;
     try {
       for (;;) {
-        exitCode = await client.commandExitCode(s.id, sessionId, cmdId);
-        if (exitCode !== undefined) break;
+        exitCode = await client.commandExitCode(s.id, processId);
+        if (exitCode !== undefined) {
+          finished = true;
+          break;
+        }
         const elapsed = (this.now() - started) / 1000;
         if (elapsed >= timeoutSec) {
           timedOut = true;
-          await this.kill(client, s.id, marker);
+          await this.kill(client, s.id, processId, marker);
+          finished = true;
           break;
         }
         onProgress?.(Math.round(elapsed), timeoutSec);
+        // A long command keeps its sandbox from stopping.
+        await this.touch(client, cfg, s.id);
         await sleep(Math.min(this.pollMs, Math.max(50, (timeoutSec - elapsed) * 1000)));
       }
     } finally {
-      await client.endSession(s.id, sessionId).catch(() => undefined);
+      // Polling failed: don't leave the command running unattended.
+      if (!finished) await this.kill(client, s.id, processId, marker);
     }
     const [stdout, stderr] = await Promise.all([this.readLog(client, s.id, out), this.readLog(client, s.id, err)]);
     return {
@@ -312,7 +359,10 @@ export class Manager {
     };
   }
 
-  private async kill(client: SandboxClient, id: string, marker: string): Promise<void> {
+  private async kill(client: SandboxClient, id: string, processId: string, marker: string): Promise<void> {
+    // The provider stops the process and what it started; the marker kill
+    // below catches anything that escaped (e.g. a daemonized child).
+    await client.stopCommand(id, processId).catch(() => undefined);
     // Each match is a process-group leader (setsid), so pkill -g takes its children
     // too (dash's kill builtin can't signal a group). The [x] trick keeps pgrep
     // from matching this script's own command line.
@@ -340,13 +390,27 @@ export class Manager {
     const remote = await this.resolvePath(client, s.id, input.remotePath.trim());
     const local = path.resolve(this.cwd(), input.localPath);
     if (existsSync(local) && !input.overwrite) throw new ToolError(`${local} already exists. Pass overwrite: true to replace it.`);
-    const size = await client.fileSize(s.id, remote);
-    if (size > MAX_DOWNLOAD_BYTES) {
-      throw new ToolError(`${remote} is ${formatBytes(size)}; downloads are limited to ${formatBytes(MAX_DOWNLOAD_BYTES)}. Compress or split it in the sandbox first.`);
+    // Files can only be transferred from some directories: copy others to the staging directory first.
+    const { roots, staging } = await client.transferDirs(s.id);
+    const inRoot = roots.some((r) => remote === r || remote.startsWith(r.endsWith("/") ? r : `${r}/`));
+    let from = remote;
+    if (!inRoot) {
+      from = path.posix.join(staging, `t3m-dl-${randomUUID()}`);
+      const r = await client.run(s.id, `sh -c ${shq(`if [ -d ${shq(remote)} ]; then echo "is a directory" >&2; exit 2; fi; cp -- ${shq(remote)} ${shq(from)}`)} 2>&1`, 600);
+      if (r.exitCode !== 0) throw new ToolError(`Couldn't read ${remote}: ${truncateMiddle(r.output.trim(), 1024)}${r.output.includes("is a directory") ? ". Archive directories with tar first." : ""}`);
     }
-    await mkdir(path.dirname(local), { recursive: true });
-    await client.download(s.id, remote, local);
-    return { sandboxId: s.id, remotePath: remote, localPath: local, size: formatBytes(size) };
+    try {
+      const info = await client.fileInfo(s.id, from);
+      if (info.isDir) throw new ToolError(`${remote} is a directory. Archive it with tar first, then download the archive.`);
+      if (info.size > MAX_DOWNLOAD_BYTES) {
+        throw new ToolError(`${remote} is ${formatBytes(info.size)}; downloads are limited to ${formatBytes(MAX_DOWNLOAD_BYTES)}. Compress or split it in the sandbox first.`);
+      }
+      await mkdir(path.dirname(local), { recursive: true });
+      await client.download(s.id, from, local);
+      return { sandboxId: s.id, remotePath: remote, localPath: local, size: formatBytes(info.size) };
+    } finally {
+      if (from !== remote) await client.run(s.id, `rm -f ${shq(from)}`, 30).catch(() => undefined);
+    }
   }
 
   async remove(sandboxId: string) {
@@ -355,6 +419,7 @@ export class Manager {
     await client.remove(s.id);
     this.created.delete(s.id);
     this.repoDirs.delete(s.id);
+    this.extendedAt.delete(s.id);
     return { sandboxId: s.id, deleted: true };
   }
 

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, NOT_CONFIGURED } from "../src/config.js";
-import { describeError } from "../src/daytona.js";
-import { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION, Manager } from "../src/manager.js";
+import { EXTEND_EVERY_MS, LABEL_ENV, LABEL_MANAGED, LABEL_SESSION, Manager } from "../src/manager.js";
+import { describeError } from "../src/provider.js";
 import { LocalClient, config } from "./fake.js";
 
 function gitRepo(): string {
@@ -34,32 +34,51 @@ afterEach(async () => {
 });
 
 describe("create", () => {
-  it("labels the sandbox and sets the self-deleting timers", async () => {
+  it("labels the sandbox, sets the auto-stop deadline and attaches no account secrets", async () => {
     const r = await mgr({ autoStopMinutes: 20 }).create({});
     const p = client.creates[0]!;
     expect(p.labels).toEqual({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice", [LABEL_SESSION]: "sess-1" });
-    expect(p.autoStopInterval).toBe(20);
-    expect(p.autoDeleteInterval).toBe(0);
+    expect(p.ttlSeconds).toBe(20 * 60);
+    expect(p.environment).toBeUndefined();
+    expect(p.size).toBe("default");
     expect(r.sandboxId).toBe("sb-1");
+    expect(r.resources).toBe("4 vCPU, 8 GB RAM, 51 GB disk");
+  });
+
+  it("attaches the provider environment the admin named", async () => {
+    await mgr({ providerEnvironment: "ci" }).create({});
+    expect(client.creates[0]!.environment).toBe("ci");
   });
 
   it("enforces the per-environment cap, counting other sessions but not other environments", async () => {
     client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice", [LABEL_SESSION]: "other" });
     client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "bob" });
-    client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "destroyed");
+    client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "archived");
     const m = mgr({ maxSandboxes: 2 });
     await m.create({});
     await expect(m.create({})).rejects.toThrow(/limit is 2/);
   });
 
-  it("uses the default snapshot unless an image is given, and only allows resources with an image", async () => {
-    const m = mgr({ defaultSnapshot: "daytona-medium" });
+  it("deletes the records of stopped or failed sandboxes of this environment only", async () => {
+    const stopped = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "archived");
+    const failed = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "error");
+    const stopping = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "archiving");
+    const bobs = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "bob" }, "archived");
+    const l = await mgr().list();
+    expect(client.removed.sort()).toEqual([stopped.id, failed.id].sort());
+    expect(client.boxes.has(stopping.id)).toBe(true);
+    expect(client.boxes.has(bobs.id)).toBe(true);
+    expect(l.sandboxes).toEqual([]);
+  });
+
+  it("uses the default size and snapshot, and enforces the largest size", async () => {
+    const m = mgr({ defaultSnapshot: "web-stack", defaultSize: "small", maxSize: "large", maxSandboxes: 5 });
     await m.create({});
-    expect(client.creates[0]!.snapshot).toBe("daytona-medium");
-    await m.create({ image: "node:22", cpu: 2 });
-    expect(client.creates[1]!.snapshot).toBeUndefined();
-    expect(client.creates[1]!.resources).toEqual({ cpu: 2, memory: undefined, disk: undefined });
-    await expect(mgr({ maxSandboxes: 5 }).create({ cpu: 2 })).rejects.toThrow(/only be set together with image/);
+    expect(client.creates[0]).toMatchObject({ size: "small", fromSnapshot: "web-stack" });
+    await m.create({ size: "large", fromSnapshot: "other" });
+    expect(client.creates[1]).toMatchObject({ size: "large", fromSnapshot: "other" });
+    await expect(m.create({ size: "xlarge" })).rejects.toThrow(/above this environment's limit, large/);
+    expect(client.creates).toHaveLength(2);
   });
 
   it("rejects bad environment variable names", async () => {
@@ -91,9 +110,11 @@ describe("ownership", () => {
     ]);
   });
 
-  it("explains a stopped sandbox", async () => {
-    const s = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "stopped");
-    await expect(mgr().exec({ sandboxId: s.id, command: "true" })).rejects.toThrow(/is stopped, not started/);
+  it("explains a stopped or starting sandbox", async () => {
+    const s = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "archived");
+    await expect(mgr().exec({ sandboxId: s.id, command: "true" })).rejects.toThrow(/is archived, not running/);
+    const t = client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice" }, "provisioning");
+    await expect(mgr().exec({ sandboxId: t.id, command: "true" })).rejects.toThrow(/still starting/);
   });
 });
 
@@ -167,7 +188,28 @@ describe("upload and exec", () => {
     expect(r.durationSec).toBeLessThan(10);
     const left = execFileSync("sh", ["-c", "pgrep -f 'sleep 3[0]' || true"], { encoding: "utf8" });
     expect(left.trim()).toBe("");
+    expect(client.stopped).toHaveLength(1);
   }, 20_000);
+
+  it("moves the auto-stop deadline on use, at most once a minute, and while a command runs", async () => {
+    let t = 1_000_000;
+    const m = new Manager({ loadConfig: () => config({ autoStopMinutes: 10 }), clientFor: () => client, sessionId: "s", pollMs: 20, now: () => t });
+    const { sandboxId } = await m.create({});
+    await m.exec({ sandboxId, command: "true" });
+    expect(client.extends).toEqual([]); // just created
+    t += EXTEND_EVERY_MS;
+    await m.exec({ sandboxId, command: "true" });
+    await m.list();
+    expect(client.extends).toEqual([{ id: sandboxId, ttlSeconds: 600 }]);
+    // A long command: the clock moves a minute per poll.
+    const poll = setInterval(() => (t += EXTEND_EVERY_MS), 15);
+    try {
+      await m.exec({ sandboxId, command: "sleep 0.3", timeoutSec: 100_000 });
+    } finally {
+      clearInterval(poll);
+    }
+    expect(client.extends.length).toBeGreaterThan(2);
+  });
 
   it("truncates long output to its start and end", async () => {
     const m = mgr();
@@ -194,6 +236,21 @@ describe("upload and exec", () => {
     const d = await m.download({ sandboxId, remotePath: "out/r.txt", localPath: "reports/r.txt" });
     expect(readFileSync(d.localPath, "utf8")).toBe("report\n");
     await expect(m.download({ sandboxId, remotePath: "out/r.txt", localPath: "reports/r.txt" })).rejects.toThrow(/already exists/);
+    await expect(m.download({ sandboxId, remotePath: "out", localPath: "dir" })).rejects.toThrow(/is a directory/);
+  });
+
+  it("downloads a file from outside the transferable directories through the staging directory", async () => {
+    const local = mkdtempSync(path.join(tmpdir(), "t3m-dl-"));
+    const elsewhere = mkdtempSync(path.join(tmpdir(), "t3m-elsewhere-"));
+    writeFileSync(path.join(elsewhere, "log.txt"), "outside\n");
+    const m = new Manager({ loadConfig: () => config(), clientFor: () => client, sessionId: "s", pollMs: 50, cwd: () => local });
+    const { sandboxId } = await m.create({});
+    const d = await m.download({ sandboxId, remotePath: path.join(elsewhere, "log.txt"), localPath: "log.txt" });
+    expect(readFileSync(d.localPath, "utf8")).toBe("outside\n");
+    const staging = client.boxes.get(sandboxId)!.staging;
+    expect(client.downloads.at(-1)!.startsWith(`${staging}/t3m-dl-`)).toBe(true);
+    expect(existsSync(client.downloads.at(-1)!)).toBe(false);
+    await expect(m.download({ sandboxId, remotePath: path.join(elsewhere, "nope"), localPath: "x" })).rejects.toThrow(/Couldn't read/);
   });
 });
 
@@ -208,7 +265,7 @@ describe("cleanup and configuration", () => {
     expect(client.boxes.has(other.id)).toBe(true);
   });
 
-  it("still cleans up after Daytona was disabled mid-session", async () => {
+  it("still cleans up after sandboxes were disabled mid-session", async () => {
     let enabled = true;
     const m = new Manager({
       loadConfig: () => {
@@ -220,7 +277,7 @@ describe("cleanup and configuration", () => {
     });
     await m.create({});
     enabled = false;
-    await expect(m.list()).rejects.toThrow(/Settings → Daytona/);
+    await expect(m.list()).rejects.toThrow(/Settings → Cloud sandboxes/);
     expect(await m.cleanup()).toEqual(["sb-1"]);
   });
 

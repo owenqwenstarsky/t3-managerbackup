@@ -1,15 +1,15 @@
-# Keeps the Daytona MCP server's SDKs current. Each update PR changes
-# package-lock.json, which also runs the live Daytona contract test
-# (.github/workflows/daytona-live.yml) when the DAYTONA_API_KEY secret is set.
+# Keeps the sandbox MCP server's SDKs current. Each update PR changes
+# package-lock.json, which also runs the live sandbox contract test
+# (.github/workflows/sandbox-live.yml) when the SANDBOX_API_KEY secret is set.
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /images/t3-env/daytona-mcp
+    directory: /images/t3-env/sandbox-mcp
     schedule:
       interval: weekly
     groups:
       sdks:
-        patterns: ["@daytona/sdk", "@modelcontextprotocol/sdk", "zod"]
+        patterns: ["@boatdev/sdk", "@modelcontextprotocol/sdk", "zod"]
       dev:
         dependency-type: development
     ignore:

@@ -8,7 +8,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { ToolError } from "./daytona.js";
+import { ToolError } from "./provider.js";
 
 const execFileP = promisify(execFile);
 

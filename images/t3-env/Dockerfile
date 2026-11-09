@@ -17,13 +17,13 @@ ARG AGENT_NODE=24
 FROM tailscale/tailscale:stable AS tailscale
 FROM node:${AGENT_NODE}-trixie-slim AS agentnode
 
-# The Daytona MCP server (daytona-mcp/), tested and bundled into one file.
+# The cloud sandbox MCP server (sandbox-mcp/), tested and bundled into one file.
 # The full node image: the tests need git and procps.
-FROM node:${AGENT_NODE}-trixie AS daytona-mcp
+FROM node:${AGENT_NODE}-trixie AS sandbox-mcp
 WORKDIR /src
-COPY daytona-mcp/package.json daytona-mcp/package-lock.json ./
+COPY sandbox-mcp/package.json sandbox-mcp/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY daytona-mcp/ ./
+COPY sandbox-mcp/ ./
 RUN npm run typecheck && npm test && npm run build
 
 FROM ${BASE_IMAGE}
@@ -111,9 +111,9 @@ RUN mkdir -p /etc/t3m /var/lib/tailscale /var/run/tailscale && chmod 700 /etc/t3
 COPY entrypoint.sh /usr/local/bin/t3-env-entrypoint
 COPY lib/ /usr/local/lib/t3m/
 COPY test/smoke.sh /usr/local/lib/t3m/smoke.sh
-COPY share/DAYTONA.md /usr/local/share/t3m/DAYTONA.md
+COPY share/SANDBOX.md /usr/local/share/t3m/SANDBOX.md
 # Runs on the agents' own Node, like claude and codex (see lib/configure-mcp.sh).
-COPY --from=daytona-mcp /src/dist/server.mjs /opt/t3m/daytona-mcp/server.mjs
+COPY --from=sandbox-mcp /src/dist/server.mjs /opt/t3m/sandbox-mcp/server.mjs
 RUN chmod +x /usr/local/bin/t3-env-entrypoint /usr/local/lib/t3m/*.sh
 
 # Runtime: dev's own installs (cargo install, pip --user, npm prefix,

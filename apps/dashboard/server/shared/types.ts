@@ -1,6 +1,6 @@
 // Types shared by the dashboard server and web UI.
 
-import type { PublicDaytona } from "../daytona.js";
+import type { PublicSandbox } from "../sandbox.js";
 
 export type EnvPhase =
   | "creating"
@@ -243,18 +243,18 @@ export interface Settings {
   giteaServers: { url: string; isDefault: boolean; updatedAt: number }[];
   /** Markdown added to ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md in every environment. */
   agentInstructions: string;
-  /** Daytona sandboxes. The API key is never sent to the browser. */
-  daytona: PublicDaytona;
+  /** Cloud sandboxes for the agents. The API key is never sent to the browser. */
+  sandbox: PublicSandbox;
 }
 
-/** Result of pushing the Daytona settings into environment containers. */
-export interface DaytonaSyncResult {
+/** Result of pushing the cloud sandbox settings into environment containers. */
+export interface SandboxSyncResult {
   synced: number;
   /** Running environments where the MCP server was registered (or removed) right away. */
   applied: string[];
   /** Stopped environments: they pick the change up on their next start. */
   unchecked: string[];
-  /** Running on an image without the Daytona server: rebuild the image and update the environment. */
+  /** Running on an image without the sandbox MCP server: rebuild the image and update the environment. */
   outdated: string[];
   failed: { env: string; error: string }[];
   /** Docker itself was unreachable. */

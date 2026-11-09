@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
-import { DEFAULT_DAYTONA, type DaytonaSettings, publicDaytona } from "./daytona.js";
+import { DEFAULT_SANDBOX, type SandboxSettings, publicSandbox } from "./sandbox.js";
 import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "./git.js";
 import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
@@ -29,20 +29,24 @@ interface StoredSettings {
   giteaServers: GiteaServer[];
   /** Global agent instructions (markdown) pushed into every environment. */
   agentInstructions: string;
-  /** Daytona sandboxes for the agents. The API key never leaves the server. */
-  daytona: DaytonaSettings;
+  /** Cloud sandboxes (boat.dev) for the agents. The API key never leaves the server. */
+  sandbox: SandboxSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
 
 function load(): StoredSettings {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-  let stored: Partial<StoredSettings> = {};
+  let stored: Partial<StoredSettings> & { daytona?: unknown } = {};
   try {
     stored = JSON.parse(readFileSync(file(), "utf8")) as Partial<StoredSettings>;
   } catch {
     // first start
   }
+  // The Daytona integration was replaced by cloud sandboxes (boat.dev). Its
+  // key doesn't work there, so it isn't carried over; the next save drops it,
+  // and the next sync removes it from the environments.
+  if (stored.daytona) console.warn("Dropped the old Daytona settings: set up Settings → Cloud sandboxes with a boat.dev API key.");
   return {
     tsAuthKey: stored.tsAuthKey ?? config.seedTsAuthKey,
     hostnamePrefix: stored.hostnamePrefix ?? config.hostnamePrefix,
@@ -54,7 +58,7 @@ function load(): StoredSettings {
     gitAuthor: { ...DEFAULT_GIT_AUTHOR, ...stored.gitAuthor },
     giteaServers: stored.giteaServers ?? [],
     agentInstructions: stored.agentInstructions ?? "",
-    daytona: { ...DEFAULT_DAYTONA, ...stored.daytona },
+    sandbox: { ...DEFAULT_SANDBOX, ...stored.sandbox },
   };
 }
 
@@ -106,7 +110,7 @@ export const settings = {
         .map((g) => ({ url: g.url, isDefault: !!g.isDefault, updatedAt: g.updatedAt }))
         .sort((a, b) => a.url.localeCompare(b.url)),
       agentInstructions: current.agentInstructions,
-      daytona: publicDaytona(current.daytona),
+      sandbox: publicSandbox(current.sandbox),
     };
   },
 };
