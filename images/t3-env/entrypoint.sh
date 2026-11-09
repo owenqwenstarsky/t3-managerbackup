@@ -5,8 +5,9 @@
 # 2. Joins the tailnet with /etc/t3m/ts_authkey if present (deleted once joined),
 #    otherwise waits for an interactive login whose URL the dashboard shows.
 # 3. Publishes T3 over Tailscale Serve HTTPS once logged in.
-# 4. Points Claude Code and Codex at the model proxy and tells them which tools
-#    are installed (/usr/local/share/t3m/TOOLS.md).
+# 4. Points Claude Code and Codex at the model proxy, tells them which tools
+#    are installed (/usr/local/share/t3m/TOOLS.md) and registers the MCP
+#    servers enabled in the dashboard (Daytona sandboxes).
 # 5. Runs `t3 serve` as the dev user on loopback.
 set -euo pipefail
 
@@ -83,6 +84,10 @@ else
 fi
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
   /usr/local/lib/t3m/agent-guidance.sh || log "couldn't write the tools list for the agents"
+# MCP servers (Settings → Daytona). After configure-agents.sh, which rewrites
+# ~/.codex/config.toml.
+setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
+  /usr/local/lib/t3m/configure-mcp.sh || log "couldn't register the MCP servers for the agents"
 
 # --- Gitea CLI ---------------------------------------------------------------
 # The dashboard writes the Gitea servers and a login script (Settings > Gitea

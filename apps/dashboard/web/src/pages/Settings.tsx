@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Calculator, GitBranch, KeyRound, Network, Package, Plus, RotateCcw, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Bot, Boxes, Calculator, GitBranch, KeyRound, Network, Package, Plus, RotateCcw, SquareTerminal, Trash2, Wrench } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
+import { DAYTONA_LIMITS, type DaytonaTestResult } from "../../../server/daytona";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
 import { normalizeGiteaUrl } from "../../../server/gitea";
-import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, PriceRule, Settings } from "../../../server/shared/types";
+import type { AgentSyncResult, DaytonaSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, PriceRule, Settings } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
-import { Button, Card, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
+import { Button, Card, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
 
@@ -24,6 +25,7 @@ const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "git", label: "Git", icon: <GitBranch className="size-4" /> },
   { id: "gitea", label: "Gitea CLI", icon: <SquareTerminal className="size-4" /> },
   { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
+  { id: "daytona", label: "Daytona sandboxes", icon: <Boxes className="size-4" /> },
   { id: "pricing", label: "Pricing", icon: <Calculator className="size-4" /> },
 ];
 
@@ -124,6 +126,7 @@ export function SettingsPage() {
           <GitCard s={s} />
           <GiteaCard s={s} />
           <AgentInstructionsCard s={s} />
+          <DaytonaCard s={s} />
           <PricingCard s={s} onSave={onSave} saving={save.isPending} />
         </div>
       </div>
@@ -1169,6 +1172,239 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
       {lastSync && (
         <div className="mt-3">
           <AgentSyncNotice sync={lastSync} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+type DaytonaReply = { settings: Settings; sync: DaytonaSyncResult };
+
+/** Where saved Daytona settings went: applied now, on next start, or needing a newer image. */
+function DaytonaSyncNotice({ sync, enabled }: { sync: DaytonaSyncResult; enabled: boolean }) {
+  if (sync.error) return <Notice tone="warning">{sync.error}</Notice>;
+  return (
+    <div className="space-y-2">
+      <FailedEnvsNotice failed={sync.failed} />
+      {enabled && sync.outdated.length > 0 && (
+        <Notice tone="warning" title="Some environments run an image without the Daytona tools">
+          {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
+          these environments from the Environments page.
+        </Notice>
+      )}
+      <p className="text-xs text-ink-3">
+        {sync.applied.length > 0 && (
+          <>
+            {enabled ? "Registered" : "Removed"} in {sync.applied.join(", ")}. {enabled ? "Agent sessions started from now on get the tools; running ones after a restart. " : ""}
+          </>
+        )}
+        {sync.unchecked.length > 0 && <>Stopped, so they pick it up on their next start: {sync.unchecked.join(", ")}. </>}
+        {sync.synced === 0 && "No environments yet. New environments get it when they're created."}
+      </p>
+    </div>
+  );
+}
+
+function DaytonaCard({ s }: { s: SettingsResponse }) {
+  const d = s.daytona;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [enabled, setEnabled] = useState(d.enabled);
+  const [key, setKey] = useState("");
+  const [apiUrl, setApiUrl] = useState(d.apiUrl);
+  const [target, setTarget] = useState(d.target);
+  const [maxSandboxes, setMaxSandboxes] = useState(String(d.maxSandboxes));
+  const [autoStop, setAutoStop] = useState(String(d.autoStopMinutes));
+  const [cmdTimeout, setCmdTimeout] = useState(String(Math.round(d.maxCommandTimeoutSec / 60)));
+  const [snapshot, setSnapshot] = useState(d.defaultSnapshot);
+  const [lastSync, setLastSync] = useState<DaytonaSyncResult | null>(null);
+  const [test, setTest] = useState<DaytonaTestResult | null>(null);
+  useEffect(() => {
+    setEnabled(d.enabled);
+    setApiUrl(d.apiUrl);
+    setTarget(d.target);
+    setMaxSandboxes(String(d.maxSandboxes));
+    setAutoStop(String(d.autoStopMinutes));
+    setCmdTimeout(String(Math.round(d.maxCommandTimeoutSec / 60)));
+    setSnapshot(d.defaultSnapshot);
+  }, [d.enabled, d.apiUrl, d.target, d.maxSandboxes, d.autoStopMinutes, d.maxCommandTimeoutSec, d.defaultSnapshot]);
+
+  const num = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
+  const inRange = (v: number, k: keyof typeof DAYTONA_LIMITS, scale = 1) => Number.isInteger(v) && v * scale >= DAYTONA_LIMITS[k].min && v * scale <= DAYTONA_LIMITS[k].max;
+  const values = {
+    enabled,
+    apiUrl: apiUrl.trim().replace(/\/+$/, ""),
+    target,
+    maxSandboxes: num(maxSandboxes),
+    autoStopMinutes: num(autoStop),
+    maxCommandTimeoutSec: num(cmdTimeout) * 60,
+    defaultSnapshot: snapshot.trim(),
+  };
+  const valid =
+    inRange(values.maxSandboxes, "maxSandboxes") && inRange(values.autoStopMinutes, "autoStopMinutes") && inRange(num(cmdTimeout), "maxCommandTimeoutSec", 60);
+  const dirty =
+    !!key.trim() ||
+    values.enabled !== d.enabled ||
+    values.apiUrl !== d.apiUrl ||
+    values.target !== d.target ||
+    values.maxSandboxes !== d.maxSandboxes ||
+    values.autoStopMinutes !== d.autoStopMinutes ||
+    values.maxCommandTimeoutSec !== d.maxCommandTimeoutSec ||
+    values.defaultSnapshot !== d.defaultSnapshot;
+  const needsKey = enabled && !d.keySet && !key.trim();
+  useUnsavedChangesGuard(dirty, "Your Daytona settings aren't saved yet. Leave without saving?");
+
+  const done = (r: DaytonaReply) => {
+    qc.setQueryData<SettingsResponse>(["settings"], (old) => (old ? { ...old, ...r.settings } : old));
+    setLastSync(r.sync);
+  };
+  const save = useMutation({
+    mutationFn: () => api<DaytonaReply>("/daytona", { method: "PUT", body: { ...values, ...(key.trim() ? { apiKey: key.trim() } : {}) } }),
+    onSuccess: (r) => {
+      done(r);
+      setKey("");
+      toast.success("Daytona settings saved");
+    },
+  });
+  const clearKey = useMutation({
+    mutationFn: () => api<DaytonaReply>("/daytona/key", { method: "DELETE" }),
+    onSuccess: (r) => {
+      done(r);
+      setTest(null);
+      toast.success("Daytona API key removed");
+    },
+  });
+  const sync = useMutation({ mutationFn: () => api<DaytonaReply>("/daytona/sync", { method: "POST" }), onSuccess: done });
+  const runTest = useMutation({
+    mutationFn: () => api<DaytonaTestResult>("/daytona/test", { method: "POST", body: key.trim() ? { apiKey: key.trim(), apiUrl: values.apiUrl } : {} }),
+    onSuccess: setTest,
+  });
+  const error = save.error || clearKey.error || sync.error || runTest.error;
+
+  return (
+    <Card className="p-5" id="section-daytona">
+      <SectionTitle
+        title="Daytona sandboxes"
+        subtitle={
+          <>
+            Gives Claude Code and Codex in every environment tools to create a{" "}
+            <a className="underline" href="https://www.daytona.io" target="_blank" rel="noreferrer">
+              Daytona
+            </a>{" "}
+            cloud sandbox, upload the committed git branch, run builds and tests there (Docker included), and delete it. Sandboxes are labelled with
+            their environment, stop after the idle timeout and are then deleted, and are deleted when the agent session ends.
+          </>
+        }
+        action={
+          <Button size="sm" variant="ghost" loading={sync.isPending} disabled={dirty} title={dirty ? "Save your changes first" : undefined} onClick={() => sync.mutate()}>
+            Apply to environments
+          </Button>
+        }
+      />
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h3 className="text-sm font-semibold">Enable for all environments</h3>
+          <p className="text-xs text-ink-3 mt-0.5">Registers the <span className="font-mono">daytona</span> MCP server and adds a short usage note to the agents' instructions.</p>
+        </div>
+        <Toggle checked={enabled} onChange={setEnabled} label="Enable Daytona sandboxes" />
+      </div>
+      <div className="grid md:grid-cols-2 gap-5">
+        <Field
+          label="API key"
+          hint={
+            <>
+              {d.keySet ? <>Saved: <span className="font-mono">{d.keyHint}</span>. </> : "Not set. "}
+              Create one in the Daytona dashboard (Keys) with sandbox write and delete permissions. Everyone with an environment can read it, so a
+              separate Daytona organisation with a spending limit is a good idea.
+            </>
+          }
+        >
+          <div className="flex gap-2">
+            <input
+              className={inputClass}
+              type="password"
+              autoComplete="off"
+              placeholder={d.keySet ? "Paste a new key to replace it" : "dtn_…"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            {d.keySet && (
+              <Button
+                variant="ghost"
+                loading={clearKey.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Remove the Daytona API key?",
+                    body: "This also turns Daytona off. The tools are removed from every environment; existing sandboxes stop and delete themselves after their idle timeout.",
+                    confirmLabel: "Remove key",
+                    danger: true,
+                  });
+                  if (ok) clearKey.mutate();
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Region">
+            <Select
+              label="Region"
+              className="w-full"
+              value={target}
+              onChange={setTarget}
+              options={[
+                { value: "", label: "Organisation default" },
+                { value: "us", label: "US" },
+                { value: "eu", label: "EU" },
+              ]}
+            />
+          </Field>
+          <Field label="API URL" hint="Leave empty for Daytona's cloud.">
+            <input className={cx(inputClass, "font-mono text-xs")} placeholder="https://app.daytona.io/api" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} />
+          </Field>
+        </div>
+        <div className="grid grid-cols-3 gap-3 md:col-span-2">
+          <Field label="Sandboxes per environment" hint={`At most this many at once (${DAYTONA_LIMITS.maxSandboxes.min}–${DAYTONA_LIMITS.maxSandboxes.max}).`}>
+            <input className={inputClass} inputMode="numeric" value={maxSandboxes} onChange={(e) => setMaxSandboxes(e.target.value)} />
+          </Field>
+          <Field label="Idle timeout (minutes)" hint="Then the sandbox stops and is deleted. Commands that are running keep it alive.">
+            <input className={inputClass} inputMode="numeric" value={autoStop} onChange={(e) => setAutoStop(e.target.value)} />
+          </Field>
+          <Field label="Longest command (minutes)" hint="Upper limit for one sandbox_exec call.">
+            <input className={inputClass} inputMode="numeric" value={cmdTimeout} onChange={(e) => setCmdTimeout(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Default snapshot" hint="Optional. The Daytona snapshot new sandboxes start from; agents can still pick another or a Docker image.">
+          <input className={cx(inputClass, "font-mono text-xs")} placeholder="Daytona's default" value={snapshot} onChange={(e) => setSnapshot(e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="primary" icon={<Boxes className="size-4" />} disabled={!dirty || !valid || needsKey} loading={save.isPending} onClick={() => save.mutate()}>
+          Save
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!d.keySet && !key.trim()} loading={runTest.isPending} onClick={() => runTest.mutate()}>
+          Test connection
+        </Button>
+        <span className="text-xs text-ink-3">
+          {needsKey ? "Add an API key to enable it." : !valid ? "Check the numbers above." : dirty ? "Unsaved changes." : d.enabled ? "Enabled." : "Off."}
+        </span>
+      </div>
+      {test && (
+        <div className="mt-3">
+          <Notice tone={test.ok ? "info" : "critical"}>{test.message}</Notice>
+        </div>
+      )}
+      {error && (
+        <div className="mt-3">
+          <Notice tone="critical">{(error as Error).message}</Notice>
+        </div>
+      )}
+      {lastSync && (
+        <div className="mt-3">
+          <DaytonaSyncNotice sync={lastSync} enabled={d.enabled} />
         </div>
       )}
     </Card>
