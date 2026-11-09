@@ -7,6 +7,7 @@ import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
 import { checkPassword, clearSession, isAuthenticated, issueSession, requireAuth } from "./auth.js";
 import { config } from "./config.js";
+import { DAYTONA_LIMITS, DAYTONA_TARGETS, normalizeApiUrl, testDaytonaKey, validateDaytona, type DaytonaSettings } from "./daytona.js";
 import { docker, imageExists, imageInfo } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -16,7 +17,7 @@ import { DEFAULT_PRICING } from "./pricing.js";
 import { proxy, ProxyError } from "./proxy.js";
 import { settings } from "./settings.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
-import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, UsageDim } from "./shared/types.js";
+import type { AgentSyncResult, DaytonaSyncResult, GiteaSyncResult, GitSyncResult, UsageDim } from "./shared/types.js";
 
 const app = new Hono();
 
@@ -392,6 +393,71 @@ api.put("/agents/instructions", async (c) => {
 });
 api.post("/agents/sync", agentsReply);
 
+// --- Daytona sandboxes (MCP server registered in every environment) ---------
+async function syncDaytona(): Promise<DaytonaSyncResult> {
+  try {
+    return await envs.syncDaytona();
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    const why = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "Docker isn't reachable" : err.message;
+    return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
+  }
+}
+const daytonaReply = async (c: Context) => c.json({ settings: settings.public(), sync: await syncDaytona() });
+const limit = (k: keyof typeof DAYTONA_LIMITS) => z.number().int().min(DAYTONA_LIMITS[k].min).max(DAYTONA_LIMITS[k].max);
+api.put("/daytona", async (c) => {
+  const input = await body(
+    c,
+    z.object({
+      enabled: z.boolean().optional(),
+      /** Empty or missing: keep the saved key. */
+      apiKey: z.string().max(500).optional(),
+      apiUrl: z.string().max(300).optional(),
+      target: z.enum(DAYTONA_TARGETS).optional(),
+      maxSandboxes: limit("maxSandboxes").optional(),
+      autoStopMinutes: limit("autoStopMinutes").optional(),
+      maxCommandTimeoutSec: limit("maxCommandTimeoutSec").optional(),
+      defaultSnapshot: z.string().max(200).optional(),
+    }),
+  );
+  const cur = settings.raw.daytona;
+  const next: DaytonaSettings = {
+    enabled: input.enabled ?? cur.enabled,
+    apiKey: input.apiKey?.trim() || cur.apiKey,
+    apiUrl: input.apiUrl === undefined ? cur.apiUrl : normalizeApiUrl(input.apiUrl),
+    target: input.target ?? cur.target,
+    maxSandboxes: input.maxSandboxes ?? cur.maxSandboxes,
+    autoStopMinutes: input.autoStopMinutes ?? cur.autoStopMinutes,
+    maxCommandTimeoutSec: input.maxCommandTimeoutSec ?? cur.maxCommandTimeoutSec,
+    defaultSnapshot: input.defaultSnapshot === undefined ? cur.defaultSnapshot : input.defaultSnapshot.trim(),
+    updatedAt: Date.now(),
+  };
+  checkOrThrow(validateDaytona(next));
+  settings.update({ daytona: next });
+  return daytonaReply(c);
+});
+/** Removes the key, which also turns Daytona off. */
+api.delete("/daytona/key", async (c) => {
+  settings.update({ daytona: { ...settings.raw.daytona, apiKey: "", enabled: false, updatedAt: Date.now() } });
+  return daytonaReply(c);
+});
+api.post("/daytona/sync", daytonaReply);
+/**
+ * Checks a key against Daytona: a key typed in (not saved yet) at the URL
+ * typed in, or the saved key at the saved URL. The saved key is never sent
+ * to a URL that hasn't been saved with it.
+ */
+api.post("/daytona/test", async (c) => {
+  const input = await body(c, z.object({ apiKey: z.string().max(500).optional(), apiUrl: z.string().max(300).optional() }));
+  const cur = settings.raw.daytona;
+  const typed = input.apiKey?.trim();
+  const target = typed
+    ? { apiKey: typed, apiUrl: input.apiUrl === undefined ? cur.apiUrl : normalizeApiUrl(input.apiUrl) }
+    : { apiKey: cur.apiKey, apiUrl: cur.apiUrl };
+  checkOrThrow(validateDaytona({ ...cur, ...target, enabled: false }));
+  return c.json(await testDaytonaKey(target));
+});
+
 app.route("/api", api);
 
 // --- web UI ----------------------------------------------------------------
@@ -427,6 +493,14 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
     .then((r) => {
       if (r.failed.length) console.warn(`agent instructions not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
       if (r.outdated.length) console.warn(`agent instructions need a newer image in: ${r.outdated.join(", ")}`);
+    })
+    .catch(() => undefined);
+  // And the Daytona MCP server registration.
+  envs
+    .syncDaytona()
+    .then((r) => {
+      if (r.failed.length) console.warn(`Daytona settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+      if (settings.raw.daytona.enabled && r.outdated.length) console.warn(`Daytona needs a newer image in: ${r.outdated.join(", ")}`);
     })
     .catch(() => undefined);
 });

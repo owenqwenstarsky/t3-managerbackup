@@ -124,6 +124,13 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    every environment, with one of them as the default. Each save logs in
    again inside the running environments and shows any server gt couldn't log
    in to. Logins people add themselves with `gt auth login` are kept.
+   **Settings → Daytona sandboxes** (optional): paste a [Daytona](https://www.daytona.io)
+   API key (sandbox write and delete permissions), turn it on and save. Claude
+   Code and Codex in every environment then get `sandbox_*` tools to create a
+   cloud sandbox, upload the committed branch, run builds and tests there
+   (Docker included) and delete it. Sandboxes delete themselves when idle
+   and when the agent session ends. **Test connection** checks the key. See
+   [`docs/daytona.md`](docs/daytona.md).
 5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
@@ -204,6 +211,11 @@ Chromium. There is **no Docker** inside environments.
   permissions people should have.
 - Environments share the model accounts. Anyone with an environment can spend
   from them; the Usage page shows who did.
+- The Daytona API key (Settings → Daytona) is readable inside every
+  environment, because people have `sudo`. Sandbox labels keep agents in one
+  environment away from another's sandboxes, but they're cooperation, not a
+  security boundary. Use a separate Daytona organisation with a spending
+  limit.
 
 ## Troubleshooting
 
@@ -213,6 +225,7 @@ Chromium. There is **no Docker** inside environments.
 | Card says **Needs tailnet login** | Click **Log in to Tailscale**, or save an auth key in Settings for next time |
 | Claude Code / Codex say they can't reach the model | **Accounts** needs at least one active account for that provider. Check **Usage → Recent requests → Failed** |
 | Clone fails with `could not read Username … terminal prompts disabled` | Look for a `t3-manager:` line just above it in the error. It names the cause: no token saved for that server, token is HTTPS-only (turn on **Allow plain HTTP** for an `http://` server), or the token file isn't readable. **Settings → Git → Apply and check** rewrites the files in every environment and checks, as the `dev` user, that git gets each token. |
+| Agents don't have the `sandbox_*` tools | Daytona must be on with a key (**Settings → Daytona**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` in the environment. |
 | **Image t3-env:latest is not built** | `docker compose up -d --build` in `deploy/` |
 
 ## Repository layout
@@ -222,6 +235,7 @@ Chromium. There is **no Docker** inside environments.
 | `apps/dashboard` | Dashboard: Hono + dockerode server, React + Recharts UI |
 | `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, key labels, Codex device login) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
+| `images/t3-env/daytona-mcp` | Daytona sandbox MCP server baked into the image (its own npm package) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
 
@@ -237,6 +251,10 @@ pnpm --filter @t3m/dashboard test
 
 ```bash
 cd services/proxy && go test ./t3ext/ && go build ./cmd/server
+```
+
+```bash
+cd images/t3-env/daytona-mcp && npm ci && npm test && npm run build
 ```
 
 To run the dashboard against a local proxy, set `PROXY_URL=http://127.0.0.1:8317`,
