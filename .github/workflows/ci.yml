@@ -20,20 +20,20 @@ jobs:
       - run: pnpm --filter @t3m/dashboard test
       - run: pnpm --filter @t3m/dashboard build
 
-  # The Daytona MCP server baked into the environment image. The image build
+  # The cloud sandbox MCP server baked into the environment image. The image build
   # runs the same steps; this job reports failures faster.
-  daytona-mcp:
+  sandbox-mcp:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: images/t3-env/daytona-mcp
+        working-directory: images/t3-env/sandbox-mcp
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: images/t3-env/daytona-mcp/package-lock.json
+          cache-dependency-path: images/t3-env/sandbox-mcp/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
@@ -44,11 +44,13 @@ jobs:
           out=$(printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | T3M_DAYTONA_CONFIG=/nonexistent timeout 20 node dist/server.mjs)
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | T3M_SANDBOX_CONFIG=/nonexistent timeout 20 node dist/server.mjs)
           echo "$out"
           for t in sandbox_create sandbox_list sandbox_upload_repo sandbox_exec sandbox_download sandbox_delete; do
             grep -q "\"$t\"" <<<"$out" || { echo "missing tool $t"; exit 1; }
           done
+          # Agents only see neutral "sandbox" tools.
+          if grep -qiE 'boat|daytona' <<<"$out"; then echo "the tools name the provider"; exit 1; fi
 
   proxy:
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 /**
- * t3m Daytona MCP server (stdio). Claude Code and Codex start one per agent
+ * t3m sandbox MCP server (stdio). Claude Code and Codex start one per agent
  * session. When the session ends (stdin closes or a signal arrives), every
  * sandbox this process created is deleted.
  */
@@ -13,7 +13,7 @@ export const VERSION = "0.1.0";
 
 async function main(): Promise<void> {
   const manager = new Manager();
-  const server = new McpServer({ name: "t3m-daytona", version: VERSION });
+  const server = new McpServer({ name: "t3m-sandbox", version: VERSION });
   registerTools(server, manager);
   const transport = new StdioServerTransport();
   const shutdown = installShutdown({ stdin: process.stdin, proc: process, manager, closeServer: () => server.close() });
@@ -23,6 +23,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  process.stderr.write(`[t3m-daytona] fatal: ${e instanceof Error ? e.stack : String(e)}\n`);
+  process.stderr.write(`[t3m-sandbox] fatal: ${e instanceof Error ? e.stack : String(e)}\n`);
   process.exit(1);
 });

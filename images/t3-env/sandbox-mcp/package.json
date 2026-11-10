@@ -1,8 +1,8 @@
 {
-  "name": "@t3m/daytona-mcp",
+  "name": "@t3m/sandbox-mcp",
   "private": true,
   "version": "0.1.0",
-  "description": "stdio MCP server that lets agents in a T3 Manager environment use Daytona sandboxes",
+  "description": "stdio MCP server that lets agents in a T3 Manager environment use cloud sandboxes (boat.dev)",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -14,7 +14,7 @@
     "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
-    "@daytona/sdk": "0.231.1",
+    "@boatdev/sdk": "1.13.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"
   },

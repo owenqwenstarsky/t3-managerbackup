@@ -12,7 +12,7 @@ export interface ShutdownDeps {
 /** Wires up cleanup-on-exit. Returns the shutdown function (idempotent). */
 export function installShutdown(deps: ShutdownDeps): (reason: string) => Promise<void> {
   let done: Promise<void> | undefined;
-  const log = deps.log ?? ((m: string) => process.stderr.write(`[t3m-daytona] ${m}\n`));
+  const log = deps.log ?? ((m: string) => process.stderr.write(`[t3m-sandbox] ${m}\n`));
   const shutdown = (reason: string) => {
     done ??= (async () => {
       const deleted = await deps.manager.cleanup().catch(() => [] as string[]);

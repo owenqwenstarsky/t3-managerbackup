@@ -1,9 +1,9 @@
 /**
- * Contract test against the real Daytona API, through the same Manager the
- * MCP tools use. Run by .github/workflows/daytona-live.yml (weekly + manual)
- * to catch SDK/API drift before agents hit it.
+ * Contract test against the real sandbox provider (boat.dev), through the
+ * same Manager the MCP tools use. Run by .github/workflows/sandbox-live.yml
+ * (weekly + manual) to catch SDK/API drift before agents hit it.
  *
- *   DAYTONA_API_KEY=... [DAYTONA_API_URL=...] [DAYTONA_TARGET=...] npm run test:live
+ *   SANDBOX_API_KEY=boat_... [SANDBOX_API_URL=...] [SANDBOX_SNAPSHOT=...] npm run test:live
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,24 +11,25 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config.js";
-import { SdkClient } from "../../src/daytona.js";
+import { SdkClient, isLive } from "../../src/provider.js";
 import { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION, Manager } from "../../src/manager.js";
 
-const apiKey = process.env.DAYTONA_API_KEY ?? "";
+const apiKey = process.env.SANDBOX_API_KEY ?? "";
 const envName = `ci-${process.env.GITHUB_RUN_ID ?? process.pid}`;
 const cfg = parseConfig({
   enabled: true,
   apiKey: apiKey || "unset", // the suite is skipped without a key
-  apiUrl: process.env.DAYTONA_API_URL,
-  target: process.env.DAYTONA_TARGET,
+  apiUrl: process.env.SANDBOX_API_URL || undefined,
   envName,
   maxSandboxes: 1,
   autoStopMinutes: 10,
   maxCommandTimeoutSec: 300,
-  defaultSnapshot: process.env.DAYTONA_SNAPSHOT,
+  defaultSize: "small",
+  maxSize: "small",
+  defaultSnapshot: process.env.SANDBOX_SNAPSHOT || undefined,
 });
 
-describe.skipIf(!apiKey)("Daytona contract", () => {
+describe.skipIf(!apiKey)("sandbox provider contract", () => {
   const client = new SdkClient(cfg);
   const repo = mkdtempSync(path.join(tmpdir(), "t3m-live-"));
   const m = new Manager({ loadConfig: () => cfg, clientFor: () => client, cwd: () => repo });
@@ -43,7 +44,8 @@ describe.skipIf(!apiKey)("Daytona contract", () => {
     sandboxId = r.sandboxId;
     const s = await client.get(sandboxId);
     expect(s.labels).toMatchObject({ [LABEL_MANAGED]: "1", [LABEL_ENV]: envName, [LABEL_SESSION]: m.sessionId });
-    expect(s.state).toBe("started");
+    expect(["ready", "idle", "running"]).toContain(s.state);
+    expect(s.size).toBe("small");
     await expect(m.create({})).rejects.toThrow(/limit is 1/);
   });
 
@@ -67,14 +69,22 @@ describe.skipIf(!apiKey)("Daytona contract", () => {
     expect(t.timedOut).toBe(true);
   });
 
-  it("downloads a file", async () => {
+  it("downloads a file, also from outside the home directory", async () => {
     const d = await m.download({ sandboxId, remotePath: "repo/report.txt", localPath: path.join(repo, "out/report.txt") });
     expect(readFileSync(d.localPath, "utf8")).toBe("report\n");
+    const o = await m.download({ sandboxId, remotePath: "/etc/os-release", localPath: path.join(repo, "out/os-release") });
+    expect(readFileSync(o.localPath, "utf8")).toMatch(/ID=/);
+  });
+
+  it("lists the sandbox and keeps it alive", async () => {
+    const l = await m.list();
+    expect(l.sandboxes.map((s) => s.sandboxId)).toEqual([sandboxId]);
+    await client.extend(sandboxId, 600);
   });
 
   it("deletes the sandbox and leaves nothing labelled behind", async () => {
     await m.remove(sandboxId);
-    const left = (await client.list({ [LABEL_ENV]: envName })).filter((s) => s.state !== "destroyed");
-    expect(left.map((s) => `${s.id}:${s.state}`).filter((x) => !x.endsWith(":destroying"))).toEqual([]);
+    const left = (await client.list({ [LABEL_ENV]: envName })).filter(isLive);
+    expect(left.map((s) => `${s.id}:${s.state}`)).toEqual([]);
   });
 });

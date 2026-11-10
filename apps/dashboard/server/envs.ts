@@ -36,11 +36,11 @@ import {
   type GitVars,
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
-import { DAYTONA_APPLY_SCRIPT, DAYTONA_FIX_PERMISSIONS, daytonaTarFiles } from "./daytona.js";
+import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { proxy } from "./proxy.js";
 import { settings } from "./settings.js";
-import type { AgentSyncResult, DaytonaSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, PairLink, PairedSession } from "./shared/types.js";
+import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
 /**
  * Writes the managed git files into a container (running or stopped). The
@@ -80,11 +80,11 @@ async function writeAgentFiles(containerId: string): Promise<void> {
 }
 
 /**
- * Writes the Daytona MCP server's config for one environment (running or
+ * Writes the sandbox MCP server's config for one environment (running or
  * stopped): the key is readable by root and the dev group only.
  */
-async function writeDaytonaFiles(containerId: string, envName: string): Promise<void> {
-  await putFiles(containerId, "/", daytonaTarFiles(settings.raw.daytona, envName));
+async function writeSandboxFiles(containerId: string, envName: string): Promise<void> {
+  await putFiles(containerId, "/", sandboxTarFiles(settings.raw.sandbox, envName));
 }
 
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */
@@ -255,7 +255,7 @@ async function startEnvContainer(input: {
   await writeGiteaFiles(container.id);
   await writeAgentFiles(container.id);
   // The entrypoint registers the MCP server (configure-mcp.sh) at start.
-  await writeDaytonaFiles(container.id, input.name);
+  await writeSandboxFiles(container.id, input.name);
   if (input.start !== false) await container.start();
   return container;
 }
@@ -411,22 +411,22 @@ export const envs = {
   },
 
   /**
-   * Pushes the Daytona settings into every environment, and in running ones
+   * Pushes the cloud sandbox settings into every environment, and in running ones
    * registers or removes the MCP server and the agents' notes right away.
    * Agent sessions already running pick the server up when they next start.
    */
-  async syncDaytona(): Promise<DaytonaSyncResult> {
-    const result: DaytonaSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+  async syncSandbox(): Promise<SandboxSyncResult> {
+    const result: SandboxSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeDaytonaFiles(c.Id, env);
+      await writeSandboxFiles(c.Id, env);
       result.synced++;
       if (!inspect.State.Running) {
         result.unchecked.push(env);
         return;
       }
-      const fix = await exec(c.Id, ["sh", "-c", DAYTONA_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
+      const fix = await exec(c.Id, ["sh", "-c", SANDBOX_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
       if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
-      const res = await exec(c.Id, ["sh", "-c", DAYTONA_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      const res = await exec(c.Id, ["sh", "-c", SANDBOX_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
       if (res.stdout.includes("missing")) result.outdated.push(env);
       else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
       else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);

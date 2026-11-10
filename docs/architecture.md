@@ -142,49 +142,70 @@ person's and is kept. After a save, the dashboard also runs the script in each
 running environment, so the change applies without a restart. Environments on
 an image older than this feature are reported as needing a rebuild.
 
-## Daytona sandboxes (`apps/dashboard/server/daytona.ts`, `images/t3-env/daytona-mcp`)
+## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`)
 
 Environments have no Docker and share the host's CPU. Agents can run
-container builds and heavy test suites in a [Daytona](https://www.daytona.io)
-cloud sandbox through a **stdio MCP server** that ships in the image
-(`/opt/t3m/daytona-mcp/server.mjs`, bundled by esbuild into one file and
+container builds and heavy test suites in a cloud sandbox from
+[boat.dev](https://boat.dev) through a **stdio MCP server** that ships in the
+image (`/opt/t3m/sandbox-mcp/server.mjs`, bundled by esbuild into one file and
 run on the agents' own Node). Claude Code and Codex start one server process
-per agent session.
+per agent session. The server, its tools and the agents' notes are named
+`sandbox` and never name the provider; only `src/provider.ts` (the one file
+that imports `@boatdev/sdk`) and the admin side know it.
 
-- **Settings → Daytona** holds one organisation API key and the limits. On
-  save, on environment creation and on dashboard start, the dashboard writes
-  `/etc/t3m-daytona/config.json` (root:dev 0640) into every container through
-  the archive API. The file includes the environment's name. When Daytona is
-  off, the key isn't written at all.
+- **Settings → Cloud sandboxes** holds one API key and the limits. On save, on
+  environment creation and on dashboard start, the dashboard writes
+  `/etc/t3m-sandbox/config.json` (root:dev 0640) into every container through
+  the archive API. The file includes the environment's name. When sandboxes
+  are off, the key isn't written at all.
 - The server **reads that file on every tool call**, so a new key or new
   limits apply without restarting anything. The key never appears in agent
   config files.
 - `lib/configure-mcp.sh` runs as `dev` on every start and right after a save.
-  It merges `mcpServers.daytona` into `~/.claude.json` and writes a
-  `# >>> t3m-mcp daytona` block with `[mcp_servers.daytona]` at the end of
-  `~/.codex/config.toml`, or removes both when Daytona is off. The marker
+  It merges `mcpServers.sandbox` into `~/.claude.json` and writes a
+  `# >>> t3m-mcp sandbox` block with `[mcp_servers.sandbox]` at the end of
+  `~/.codex/config.toml`, or removes both when sandboxes are off. The marker
   deliberately doesn't start with `# >>> t3-manager`, so `configure-agents.sh`
-  keeps it. `agent-guidance.sh` adds a `t3-manager daytona` block from
-  `/usr/local/share/t3m/DAYTONA.md` to CLAUDE.md / AGENTS.md while it's on.
+  keeps it. `agent-guidance.sh` adds a `t3-manager sandbox` block from
+  `/usr/local/share/t3m/SANDBOX.md` to CLAUDE.md / AGENTS.md while it's on.
+- **Replacing Daytona.** This replaced a Daytona integration. Both scripts
+  always remove its `daytona` MCP entries and note blocks, the dashboard
+  deletes `/etc/t3m-daytona` on sync and drops the stored Daytona settings
+  (the key doesn't work with boat.dev).
 - Every sandbox gets the labels `t3m-managed=1`, `t3m-env=<env>` and
   `t3m-session=<uuid of the server process>`. The tools refuse sandboxes
   without this environment's labels, and the per-environment cap counts them.
+- Sandboxes are created with `noEnv: true` (none of the boat.dev account's
+  secrets, repos or logins) unless the admin names a boat.dev environment,
+  with `snapshots: false` (a stop erases the disk instead of keeping a
+  snapshot), a machine size capped by the admin, and an idempotency key so a
+  retried create can't start a second sandbox.
+- **Idle timeout.** boat.dev stops a sandbox at a fixed deadline
+  (`ttlSeconds`). The server makes that an idle timeout: it sets the deadline
+  to the idle timeout at create, and moves it forward (`PATCH ttlSeconds`, at
+  most once a minute) whenever a tool uses the sandbox and every minute while
+  `sandbox_exec` waits for a long command.
 - **Cleanup has three layers.** The agent is told to call `sandbox_delete`.
   When the session ends (stdin closes, SIGTERM/SIGINT/SIGHUP), the server
   deletes everything labelled with its session. If the process is killed
-  outright, Daytona's own timers finish the job: every sandbox is created with
-  `autoStopInterval` = the idle timeout and `autoDeleteInterval: 0` (delete as
-  soon as it stops).
-- Daytona's auto-stop ignores processes running inside the sandbox. While
-  `sandbox_exec` waits it polls the command's status every few seconds, and
-  those API calls count as activity, so a long build isn't stopped halfway.
-- **Uploads go from the environment.** Lower Daytona tiers restrict sandbox
-  egress to public registries and code hosts, so a sandbox usually can't reach
-  a private git server. `sandbox_upload_repo` runs `git bundle create` (or
-  `git archive`) locally, uploads the file and fetches it into the sandbox.
+  outright, the deadline stops the sandbox and erases its disk; the stopped
+  record no longer counts against the cap and is deleted the next time any
+  session in the environment creates or lists sandboxes.
+- **Commands** run detached (`POST /commands` with `detached: true`) inside a
+  wrapper that writes stdout and stderr to `/tmp/t3m-logs/` and runs in its
+  own process group; the server polls the status and, at the timeout, stops
+  the command through the API and kills the group by its marker.
+- **Files** move through signed upload and download URLs, which only reach
+  `/home/user` and `/tmp`. Uploads go to `/tmp`; a download from elsewhere is
+  copied to `/tmp` first.
+- **Uploads go from the environment.** `sandbox_upload_repo` runs
+  `git bundle create` (or `git archive`) locally, uploads the file and fetches
+  it into the sandbox, so private repositories work without giving the sandbox
+  any git credentials.
 - **Drift.** CI runs the server's unit tests (a fake client that runs the
-  "remote" shell scripts locally), and `.github/workflows/daytona-live.yml`
-  runs a contract test against the real API weekly and on SDK update PRs.
+  "remote" shell scripts locally, and the real SDK client against a local
+  mock of the API), and `.github/workflows/sandbox-live.yml` runs a contract
+  test against the real API weekly and on SDK update PRs.
 
 ## Environment image and toolchains (`images/t3-env`)
 
