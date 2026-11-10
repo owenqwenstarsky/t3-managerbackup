@@ -1,0 +1,14 @@
+# Commands that print other PRs (gt pr list, gt api, ...) must not make a `gt pr create` link the wrong PR.
+diff --git a/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts b/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
+index 9dffe4babb42402292908347ac692a1fd7d97017..a5e5335e8032f0e7689d1a1f6e72b87c011a8094 100644
+--- a/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
++++ b/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
+@@ -84,7 +84,7 @@ const QUOTED_OR_COMMENT = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|[\s;&|(])#[^\n]*
+ const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
+ // Commands that print other change requests' URLs, so output beside them proves nothing.
+ const LISTS_CHANGE_REQUESTS =
+-  /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
++  /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api)|gt\s+(?:pr\s+(?:list|ls|status)|search|status|api))\b/u;
+ const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
+ 
+ /** The script a shell input runs, unwrapped from Codex's `sh -lc`. */

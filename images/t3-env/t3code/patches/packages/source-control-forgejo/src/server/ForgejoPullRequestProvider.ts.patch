@@ -1,0 +1,17 @@
+# Install and sign-in hints name gt first.
+diff --git a/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts b/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
+index 9ff08b9d8a635825313775caefd4daaade0b66b2..b824cc0ce5afa749595c26da0e2ae72b3d1ec3d6 100644
+--- a/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
++++ b/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
+@@ -65,9 +65,9 @@ const ForgejoUserSearch = Schema.Struct({
+ 
+ const UNAVAILABLE_REQUIREMENT = {
+   missing:
+-    "Install Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli or Gitea CLI (`tea` 0.16 or later) from https://gitea.com/gitea/tea to browse Forgejo pull requests.",
++    "Install Gitea CLI (`gt` 1.0 or later) from https://gitea.com/gitea/cli, Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli, or legacy Gitea CLI (`tea` 0.16 or later) from https://gitea.com/gitea/tea to browse Forgejo pull requests.",
+   unauthenticated:
+-    "Authenticate your Forgejo or Gitea server with `fj --host <server-url> auth add-token` on the T3 Code server. If fj is missing or unconfigured for that server, use `tea login add`. A configured fj account must be repaired with fj.",
++    "Authenticate your Forgejo or Gitea server with `gt auth login --host <server-url>` or `fj --host <server-url> auth add-token` on the T3 Code server. If neither has that server, use `tea login add`. A configured gt or fj account must be repaired with that CLI.",
+ };
+ 
+ const repoPath = (input: ProviderRepositoryRef) =>

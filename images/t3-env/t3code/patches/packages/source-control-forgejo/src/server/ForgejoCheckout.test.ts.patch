@@ -1,0 +1,79 @@
+# Tests gt's fallback to fetching the PR head when it has no local remote for the repository.
+diff --git a/packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts b/packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts
+index d2479489c49cb35ef23d8179dd75e5b658a712aa..7e50966b956b837b4f606ffe9883ad8e4d90a574 100644
+--- a/packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts
++++ b/packages/source-control-forgejo/src/server/ForgejoCheckout.test.ts
+@@ -1,4 +1,4 @@
+-import { SourceControlProviderKind } from "@t3tools/contracts";
++import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
+ import { assert, it } from "@effect/vitest";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import * as Effect from "effect/Effect";
+@@ -15,9 +15,9 @@ import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts
+ 
+ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+ 
+-it.effect(
+-  "checks out fj pull refs and preserves existing branches and dirty files until forced",
+-  () =>
++it.effect.each(["fj", "gt"] as const)(
++  "checks out %s pull refs and preserves existing branches and dirty files until forced",
++  (command) =>
+     Effect.gen(function* () {
+       const fs = yield* FileSystem.FileSystem;
+       const git = (yield* SourceControlHost.SourceControlHost).process;
+@@ -64,6 +64,7 @@ it.effect(
+         args: ["rev-parse", "HEAD"],
+       })).stdout.trim();
+       const fetched: string[] = [];
++      const gtCheckouts: string[] = [];
+       const provider = yield* ForgejoSourceControlProvider.make.pipe(
+         Effect.provide(
+           Layer.merge(
+@@ -86,11 +87,29 @@ it.effect(
+             Layer.mock(ForgejoCli.ForgejoCli)({
+               resolveRepository: () =>
+                 Effect.succeed({
+-                  command: "fj",
++                  command,
+                   login: "work",
+                   repository: "reviewer/project",
+                   baseUrl: "https://forgejo.test",
+                 }),
++              // Without a local remote for the repository, gt checkout is a usage error.
++              execute: (input) => {
++                gtCheckouts.push(input.args.join(" "));
++                return Effect.fail(
++                  new ForgejoCli.ForgejoCliError({
++                    command: "gt",
++                    cwd: input.cwd,
++                    detail: "Forgejo CLI command failed.",
++                    cause: new VcsProcessExitError({
++                      operation: "ForgejoCli.execute",
++                      command: "gt",
++                      cwd: input.cwd,
++                      exitCode: 2,
++                      detail: "no Git remote matches the selected repository",
++                    }),
++                  }),
++                );
++              },
+               api: (input) => {
+                 assert.include(
+                   ["repos/reviewer/project", "repos/reviewer/project/pulls/42"],
+@@ -198,6 +217,15 @@ it.effect(
+         "pull request change\n",
+       );
+       assert.deepStrictEqual(fetched, [source, source, "git@forgejo.test:reviewer/project.git"]);
++      assert.deepStrictEqual(
++        gtCheckouts,
++        command === "gt"
++          ? Array.from(
++              { length: 3 },
++              () => "pr checkout 42 --host https://forgejo.test --repo reviewer/project",
++            )
++          : [],
++      );
+     }).pipe(
+       Effect.scoped,
+       Effect.provide(Layer.merge(TestSourceControlHost.layerWithRealGit(), NodeServices.layer)),

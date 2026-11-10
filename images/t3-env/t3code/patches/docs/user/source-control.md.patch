@@ -1,0 +1,43 @@
+# Documents gt for Forgejo and Gitea servers and the gt > fj > tea precedence.
+diff --git a/docs/user/source-control.md b/docs/user/source-control.md
+index 9eb2751f9315f4ed86ee9b262c0946e3b3185e46..76ceeaff0b1924ba5f4452d3af0219e5b23ff8af 100644
+--- a/docs/user/source-control.md
++++ b/docs/user/source-control.md
+@@ -46,22 +46,23 @@ custom server name as GitHub once it has a credential for that host.
+ 
+ ### Forgejo and Gitea
+ 
+-Install [Forgejo CLI (`fj`)](https://codeberg.org/forgejo-contrib/forgejo-cli) or
+-[Gitea CLI (`tea`)](https://gitea.com/gitea/tea) 0.16 or later on your T3 Code server.
+-Sign in with `fj --host https://your-server auth add-token` or `tea login add`.
+-Repeat for each server you use, including Codeberg.
+-
+-T3 Code prefers a matching `fj` login and falls back to `tea` when `fj` is unavailable
+-or has no login for that server. Once an account is selected, failed actions stay on that
+-account. Settings shows the detected CLI. Forgejo and Gitea share one integration entry.
+-Servers hosted under a URL subpath, such as `https://example.com/forgejo`, use `tea` because
+-fj 0.6 does not preserve the subpath when checking its account.
++Install [Gitea CLI (`gt`)](https://gitea.com/gitea/cli) 1.0 or later on your T3 Code server and
++sign in with `gt auth login --host https://your-server`. [Forgejo CLI
++(`fj`)](https://codeberg.org/forgejo-contrib/forgejo-cli) and the older [Gitea CLI
++(`tea`)](https://gitea.com/gitea/tea) 0.16 or later also work: sign in with
++`fj --host https://your-server auth add-token` or `tea login add`. Repeat for each server you
++use, including Codeberg.
++
++T3 Code prefers a matching `gt` login, then `fj`, then `tea`. Once an account is selected,
++failed actions stay on that account. Settings shows the detected CLI. Forgejo and Gitea share
++one integration entry. Servers hosted under a URL subpath, such as `https://example.com/forgejo`,
++need `gt` or `tea`, because fj 0.6 does not preserve the subpath when checking its account.
+ 
+ When cloning or publishing, use a full repository URL to select a specific server.
+-You can use `owner/repo` when only one fj server is configured, or with your default `tea`
+-login when fj is unavailable or unconfigured. With multiple fj servers, use the full URL.
+-If you have multiple `tea` accounts on one server, select one with
+-`tea login default <login-name>`. Git push and clone also need Git credentials or an SSH key
++You can use `owner/repo` with your default `gt` server (`gt config set default_host`), when only
++one fj server is configured, or with your default `tea` login. With multiple fj servers, use
++the full URL. If you have several accounts on one server, T3 Code uses the active one: switch
++with `gt auth switch` or `tea login default <login-name>`. Git push and clone also need Git credentials or an SSH key
+ for that server.
+ 
+ ### GitLab
