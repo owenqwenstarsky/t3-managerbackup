@@ -7,12 +7,17 @@
 # Build args:
 #   TOOLCHAINS=full|minimal  minimal = only the default version of each language
 #                            (CI uses it; the full image is ~10-13 GB)
-#   MISE_VERSION, AGENT_NODE, T3_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION
+#   MISE_VERSION, AGENT_NODE, CLAUDE_CODE_VERSION, CODEX_VERSION
+#   T3CODE_NODE  Node for building T3 Code; must equal upstream's engines.node
+#                (the build says so when a pin bump changes it)
+# T3 Code itself is built from source: the commit pinned in t3code/upstream.json
+# plus t3code/patches/ (see t3code/PATCHING.md).
 # Optional build secret github_token: used by mise and cargo-binstall to avoid
 # GitHub's anonymous API rate limit (CI passes its token).
 
 ARG BASE_IMAGE=buildpack-deps:trixie
 ARG AGENT_NODE=24
+ARG T3CODE_NODE=26.12.1
 
 FROM tailscale/tailscale:stable AS tailscale
 FROM node:${AGENT_NODE}-trixie-slim AS agentnode
@@ -25,6 +30,28 @@ COPY sandbox-mcp/package.json sandbox-mcp/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY sandbox-mcp/ ./
 RUN npm run typecheck && npm test && npm run build
+
+# T3 Code: clone the pinned upstream commit, apply t3code/patches/, and build
+# the same self-contained folder upstream releases (t3, client/, node_modules/,
+# resource-monitor/, lib/) into /src/dist. Upstream's checkout, pnpm store and
+# cargo registry live in cache mounts, so a patch change rebuilds incrementally.
+FROM node:${T3CODE_NODE}-trixie AS t3code
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends patchelf pkg-config libsecret-1-dev libatomic1 build-essential \
+ && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+WORKDIR /src
+COPY t3code/package.json t3code/upstream.json t3code/.gitattributes ./
+COPY t3code/scripts/ scripts/
+COPY t3code/test/ test/
+RUN npm test
+COPY t3code/patches/ patches/
+RUN --mount=type=cache,id=t3code-build,target=/src/.build,sharing=locked \
+    --mount=type=cache,id=t3code-pnpm,target=/root/.local/share/pnpm,sharing=locked \
+    --mount=type=cache,id=t3code-cargo,target=/opt/cargo/registry,sharing=locked \
+    npm run build -- --force
 
 FROM ${BASE_IMAGE}
 ARG TOOLCHAINS=full
@@ -98,11 +125,18 @@ COPY profile/bashrc.sh $B/
 RUN cat $B/bashrc.sh >> /etc/bash.bashrc
 
 # T3 and the agents change most often, so they come last.
-ARG T3_VERSION=latest
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 COPY install/agents.sh $B/
 RUN $B/agents.sh
+
+# The patched T3 Code build. It's a Node single-executable with its own
+# runtime, so it doesn't use /opt/t3m/node. dist/t3m-build.json records the
+# upstream commit and patch set it was built from.
+COPY --from=t3code /src/dist/ /opt/t3m/t3code/
+RUN printf '#!/bin/sh\nexec /opt/t3m/t3code/t3 "$@"\n' > /usr/local/bin/t3 \
+ && chmod 0755 /usr/local/bin/t3 \
+ && t3 --version
 
 COPY install/tools-md.sh $B/
 RUN $B/tools-md.sh

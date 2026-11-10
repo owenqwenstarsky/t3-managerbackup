@@ -87,7 +87,9 @@ every environment runs. The `t3-env-image` service only exists to build that
 image, so it exits right away.
 
 `t3-env` ships every common toolchain (see [Inside an environment](#inside-an-environment)),
-so it is big: about 10–13 GB, and 30–60 minutes for the first build. Docker
+so it is big: about 10–13 GB, and 30–60 minutes for the first build. It also
+builds T3 Code from source (the pinned upstream commit plus our patches, see
+[`PATCHING.md`](images/t3-env/t3code/PATCHING.md)), which adds roughly 10–20 minutes the first time. Docker
 stores it once on the host, not once per environment. Set `TOOLCHAINS=minimal`
 in `.env` for one version of each language instead. Once the stack is up, the dashboard is at
 `https://t3-manager.<your-tailnet>.ts.net` and `http://<host>:8080`.
@@ -149,7 +151,8 @@ include them.
 | Update everything | `git pull && docker compose up -d --build`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one) |
 | Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
 | Change the preinstalled tools | Edit the lists in `images/t3-env/toolchains/` and rebuild. See [`docs/toolchains.md`](docs/toolchains.md) |
-| Pin versions | `T3_VERSION`, `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env` |
+| Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
+| Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |
 | Update the proxy from upstream | see [`services/proxy/T3_PATCHES.md`](services/proxy/T3_PATCHES.md) |
 | Environment files | Docker volumes `t3env-<name>-home` (`/home/dev`) and `t3env-<name>-ts` (tailnet identity). **Delete → Also delete its files** removes them. |
 | Usage retention | `USAGE_EVENT_RETENTION_DAYS` (request log, default 45), `USAGE_HOURLY_RETENTION_DAYS` (charts, default 800) |
@@ -236,6 +239,7 @@ Chromium. There is **no Docker** inside environments.
 | `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, key labels, Codex device login) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
 | `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |
+| `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
 
@@ -255,6 +259,10 @@ cd services/proxy && go test ./t3ext/ && go build ./cmd/server
 
 ```bash
 cd images/t3-env/sandbox-mcp && npm ci && npm test && npm run build
+```
+
+```bash
+cd images/t3-env/t3code && npm test && npm run check   # npm run build needs patchelf, libsecret-1-dev and cargo
 ```
 
 To run the dashboard against a local proxy, set `PROXY_URL=http://127.0.0.1:8317`,

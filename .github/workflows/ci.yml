@@ -52,6 +52,22 @@ jobs:
           # Agents only see neutral "sandbox" tools.
           if grep -qiE 'boat|daytona' <<<"$out"; then echo "the tools name the provider"; exit 1; fi
 
+  # The T3 Code patch tree: the scripts' tests, then every patch must apply to
+  # the pinned upstream commit and be exactly what `npm run save` writes.
+  # The full build runs in the t3-env image job (its t3code stage).
+  t3code:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: images/t3-env/t3code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+      - run: npm run check
+
   proxy:
     runs-on: ubuntu-latest
     defaults:
