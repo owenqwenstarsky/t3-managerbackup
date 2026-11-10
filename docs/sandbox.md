@@ -42,16 +42,21 @@ Sizes bill per second while the sandbox runs, at boat.dev's rates.
 
 | Tool | What it does |
 | --- | --- |
-| `sandbox_create` | New sandbox: Ubuntu, `sudo`, Docker. Optional `size` (up to the admin's limit) and `fromSnapshot`. For a specific toolchain image, agents run it with Docker inside the sandbox. Refused at the cap |
+| `sandbox_create` | New sandbox: Ubuntu, `sudo`, Docker. Optional `size` (up to the admin's limit) and `fromSnapshot`. Agents are told to install the repo's toolchain directly on the sandbox and build natively, and to keep Docker for work that needs it (Dockerfiles, compose, tests that start containers). Refused at the cap |
 | `sandbox_list` | This environment's sandboxes: state, size, age, whether this session made them |
 | `sandbox_upload_repo` | `git bundle` of a committed ref (default `HEAD`, with history), or `git archive` with `history: false`. Unpacked to `~/repo`; uploading again moves it to the new commit and keeps build caches. Warns about uncommitted changes, which aren't included |
 | `sandbox_exec` | Runs a bash command (default cwd: the uploaded repo) and waits. Returns the exit code and the start and end of stdout and stderr (16 KB each); full logs stay in `/tmp/t3m-logs/` in the sandbox. At the timeout the whole process tree is killed |
 | `sandbox_download` | Copies one file (up to 1 GB) into the environment, e.g. a test report |
 | `sandbox_delete` | Deletes a sandbox |
 
-The agents also get a short usage note in `~/.claude/CLAUDE.md` and
-`~/.codex/AGENTS.md`: commit first, reuse one sandbox per task, delete it when
-done.
+The agents also get a usage guide in `~/.claude/CLAUDE.md` and
+`~/.codex/AGENTS.md` (from `images/t3-env/share/SANDBOX.md`): treat the
+sandbox as a build machine and install toolchains natively rather than
+wrapping builds in `docker run`, the setup → build → download → delete
+workflow, and pitfalls (each `sandbox_exec` is a fresh non-interactive shell,
+non-interactive installs, timeouts, idle erasure, no credentials). If most of
+your repos need the same heavy toolchain, a **Default saved snapshot** with it
+preinstalled saves every agent the setup step.
 
 ## Cleanup
 

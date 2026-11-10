@@ -47,10 +47,12 @@ export function registerTools(server: McpServer, manager: Manager): void {
     {
       title: "Create a cloud sandbox",
       description:
-        "Create a cloud Linux sandbox (Ubuntu, root via sudo, Docker installed) for builds and tests this environment can't run itself, e.g. Docker or heavy test suites. " +
-        "Next: sandbox_upload_repo, then sandbox_exec. Always sandbox_delete it when done. " +
-        "It stops after a few idle minutes and is then deleted automatically. Number per environment is limited; reuse one per task. " +
-        "For a specific toolchain image, run it with Docker inside the sandbox (docker run node:22 ...).",
+        "Create a cloud Linux VM (Ubuntu, passwordless sudo, Docker installed, internet access) for builds and tests this environment can't run itself, e.g. Docker or heavy test suites. " +
+        "Treat it as your own build machine: install the toolchain the repo needs directly on it (apt-get, rustup, uv, nvm, ...) and build and test natively. " +
+        "Don't wrap ordinary builds in `docker run`; use Docker only when the task needs it (Dockerfiles, docker compose, tests that start containers, service databases). " +
+        "Next: sandbox_upload_repo, then one sandbox_exec to install the toolchain and dependencies, then build and test. " +
+        "Installed software persists for the sandbox's life; reuse one sandbox per task (number per environment is limited). " +
+        "It stops after a few idle minutes and is then deleted automatically. Always sandbox_delete it when done.",
       inputSchema: {
         name: z.string().max(63).optional().describe("Optional name"),
         size: z
@@ -103,7 +105,8 @@ export function registerTools(server: McpServer, manager: Manager): void {
       description:
         "Run a shell command (bash) in the sandbox and wait for it. Default cwd is the uploaded repository. " +
         "Returns the exit code and the start and end of stdout/stderr; full logs stay in the sandbox. " +
-        "Each call is a fresh shell: chain steps with && or pass env. Raise timeoutSec for long builds.",
+        "Each call is a fresh non-interactive bash: cd, export and ~/.bashrc setup (nvm, cargo env) don't carry over, so chain steps with && or source a setup file you wrote. " +
+        "Files and installed software do persist between calls. Run installs non-interactively (apt-get install -y). Raise timeoutSec for long builds and installs.",
       inputSchema: {
         sandboxId,
         command: z.string().min(1).describe('Shell command, e.g. "npm ci && npm test"'),

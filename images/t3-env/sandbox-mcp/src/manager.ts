@@ -210,7 +210,9 @@ export class Manager {
       state: s.state,
       size: s.size ?? size,
       resources: `${s.cpu} vCPU, ${s.memory} GB RAM, ${s.disk} GB disk`,
-      docker: "Docker is available inside the sandbox (e.g. docker run node:22 ...).",
+      next:
+        "Upload the repo with sandbox_upload_repo, then install the toolchain the repo needs directly on the sandbox (apt-get install -y, rustup, uv, nvm, ...) and build and test natively. " +
+        "Docker is also installed: use it for Dockerfiles, docker compose and tests that start containers, not to wrap an ordinary build.",
       note: `Stops after ${cfg.autoStopMinutes} idle minutes and is then deleted. Delete it with sandbox_delete as soon as you're done. Sandboxes in use by this environment: ${live.length + 1}/${cfg.maxSandboxes}.`,
     };
   }
