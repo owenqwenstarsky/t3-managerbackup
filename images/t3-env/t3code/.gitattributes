@@ -1,0 +1,2 @@
+# Patches are byte-exact git diffs: no end-of-line conversion.
+patches/** -text

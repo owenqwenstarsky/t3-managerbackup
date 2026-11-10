@@ -27,6 +27,9 @@ json=/usr/local/share/t3m/toolchains.json
 
 echo "== T3 and agents"
 for c in t3 claude codex; do check "$c" "$c" --version; done
+expect "t3 is the patched build from t3code/" '"upstreamCommit"' cat /opt/t3m/t3code/t3m-build.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+check "t3 doesn't download a runtime" bash -c '! test -e "${T3CODE_HOME:-$HOME/.t3}/runtime"'
 
 echo "== Sandbox MCP server"
 mcp_server=/opt/t3m/sandbox-mcp/server.mjs

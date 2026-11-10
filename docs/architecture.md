@@ -228,3 +228,33 @@ rolls back if the new container fails to start.
 `services/proxy` is a squashed `git subtree` of upstream. Changes are new
 files plus one line in `cmd/server/main.go`, so `git subtree pull` stays
 clean. See `services/proxy/T3_PATCHES.md`.
+
+## T3 Code from source (`images/t3-env/t3code`)
+
+Environments run a patched T3 Code, not the npm `t3` release. The repository
+holds no T3 Code source, only:
+
+- `upstream.json`: the upstream repo and the pinned commit (plus the release
+  version stamped into the build).
+- `patches/<upstream path>.patch`: one cumulative `git diff` per changed file,
+  stored at that file's path. New files are `--- /dev/null` diffs, deletions
+  `+++ /dev/null`. `--full-index` keeps the preimage blob ids, which is what
+  lets `git apply --3way` merge them onto a newer upstream.
+
+`npm run sync` makes `.build/t3code` (a blobless partial clone at the pin with
+every patch applied). People and agents edit there, and `npm run save` turns
+the checkout's diff against the pin back into `patches/`. `npm run upgrade --
+<ref>` moves the pin and 3-way merges every patch, leaving conflict markers
+labelled `upstream <sha>` / `t3m patch`. The checkout remembers what it held
+after the last sync or save (`.git/t3m-state.json`), so `sync` and `upgrade`
+refuse to discard unsaved edits, and `save` refuses to delete patches that a
+failed sync or upgrade never applied.
+
+The image's `t3code` stage runs `npm run build`. That runs upstream's own
+release steps (version stamp, `pnpm install`, `vp run build:desktop`, the Rust
+resource monitor, `cli.ts build-exe`, `build-cli-archive.ts`) with upstream's
+exact Node and pnpm. It then unpacks the Linux archive into `dist/`, which the
+image copies to `/opt/t3m/t3code`, with `/usr/local/bin/t3` running it.
+`dist/t3m-build.json` records the commit and a digest of the patch set. The
+executable bundles its own Node, and T3's self-update only runs under its boot
+service or desktop app, so `t3 serve` can't replace itself with a stock release.
