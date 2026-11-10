@@ -121,8 +121,8 @@ Pass options after `--` (`npm run sync -- --force`). Otherwise npm keeps them fo
 exact Node from upstream's `engines.node` (it uses `mise` to get that version
 when needed) and the exact pnpm from `packageManager`:
 
-1. Stamp the version from `upstream.json` (`scripts/update-release-package-versions.ts`).
-2. Install dependencies (`pnpm install --frozen-lockfile`).
+1. Install dependencies (`pnpm install --frozen-lockfile`).
+2. Stamp the version from `upstream.json` (`scripts/update-release-package-versions.ts`).
 3. Build (`vp run build:desktop`).
 4. Build the Rust resource monitor (`cargo build`).
 5. Brand the web client.

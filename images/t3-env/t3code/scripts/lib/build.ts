@@ -143,11 +143,12 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-build-"));
   const releaseDir = path.join(ctx.root, ".build", "release");
   try {
-    step(1, "stamping the release version");
-    run("version stamp", "node", ["scripts/update-release-package-versions.ts", version], { cwd, env: tc.env });
-
-    step(2, "installing dependencies");
+    // Same order as upstream's release: install first, since the stamp script imports workspace packages.
+    step(1, "installing dependencies");
     run("pnpm install", "pnpm", ["install", "--frozen-lockfile"], { cwd, env: tc.env });
+
+    step(2, "stamping the release version");
+    run("version stamp", "node", ["scripts/update-release-package-versions.ts", version], { cwd, env: tc.env });
 
     step(3, "building the server, web client and bundles");
     const scripts = readJson(path.join(cwd, "package.json")).scripts ?? {};
