@@ -202,7 +202,7 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
     };
     fs.writeFileSync(path.join(dist, "t3m-build.json"), `${JSON.stringify(info, null, 2)}\n`);
     const mins = ((Date.now() - started) / 60000).toFixed(1);
-    console.log(`\n${c.green("✓")} dist/ holds T3 Code ${smoke.out} (${up.commit.slice(0, 12)} + ${digest.count} patches), built in ${mins} min`);
+    console.log(`\n${c.green("✓")} dist/ holds T3 Code ${smoke.out} (${up.commit.slice(0, 12)} + ${digest.count} patch${digest.count === 1 ? "" : "es"}), built in ${mins} min`);
     return true;
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
