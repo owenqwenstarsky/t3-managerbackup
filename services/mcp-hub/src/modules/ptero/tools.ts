@@ -253,6 +253,7 @@ export function registerPteroTools(mcp: McpServer, m: PteroManager): void {
       title: "Start, stop, restart or kill",
       description:
         "Change the server's power state. With wait (default on), returns once it's running (and the ready line printed) or offline, with the last console lines. " +
+        "A start while the server is still stopping waits for it to go offline first. \"already running/offline … no start was sent\" means nothing happened: check ptero_server_status. " +
         "Players on the server are disconnected: ask the user before stopping or restarting a server people may be playing on, unless they asked. " +
         "kill skips saving and needs confirm: true." +
         FULL_ONLY,

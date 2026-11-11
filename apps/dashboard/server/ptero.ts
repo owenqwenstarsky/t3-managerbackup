@@ -8,7 +8,8 @@
  * opted-in environment. Each environment gets only /etc/t3m-mcp/hub.json
  * (root:dev 0640): the hub's URL, its own token and the modules it may use.
  * The image's configure-mcp.sh registers the hub's HTTP endpoint from that;
- * agent-guidance.sh adds share/PTERO.md to CLAUDE.md / AGENTS.md.
+ * agent-guidance.sh adds share/PTERO.md to CLAUDE.md / AGENTS.md and installs
+ * the ptero-servers skill (share/skills/) for Claude Code and Codex.
  *
  * Opt-in is per environment (EnvRecord.features.ptero), on top of the global
  * switch, so not everyone gets access to the game servers.

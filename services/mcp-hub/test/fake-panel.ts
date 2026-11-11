@@ -31,6 +31,8 @@ export interface FakeServer {
   databases: FakeDb[];
   vars: { env: string; name: string; value: string; editable: boolean }[];
   sockets: Set<WebSocket>;
+  /** State changes with their time, for staleMs. */
+  stateLog?: { state: string; at: number }[];
 }
 
 export interface Recorded {
@@ -55,6 +57,8 @@ export class FakePanel {
   admin = false;
   /** Seconds between power state steps. */
   stepMs = 20;
+  /** How far /resources lags behind the node's real state (ms), like a panel serving a cached state. */
+  staleMs = 0;
   /** Send "token expiring" right after auth. */
   expireTokens = false;
   wsTokens = 0;
@@ -146,8 +150,16 @@ export class FakePanel {
   }
 
   private setState(s: FakeServer, state: string): void {
+    (s.stateLog ??= [{ state: s.state, at: 0 }]).push({ state, at: Date.now() });
     s.state = state;
     this.emit(s, "status", state);
+  }
+
+  /** The state /resources reports: the real one, or what it was staleMs ago. */
+  reportedState(s: FakeServer): string {
+    if (!this.staleMs || !s.stateLog) return s.state;
+    const cutoff = Date.now() - this.staleMs;
+    return [...s.stateLog].reverse().find((e) => e.at <= cutoff)?.state ?? s.state;
   }
 
   private steps(s: FakeServer, steps: (() => void)[]): void {
@@ -157,7 +169,8 @@ export class FakePanel {
   power(s: FakeServer, signal: string): void {
     const up = [() => this.setState(s, "starting"), () => this.line(s, "[INFO]: Loading plugins"), () => this.line(s, '[INFO]: Done (1.2s)! For help, type "help"'), () => this.setState(s, "running")];
     const down = [() => this.setState(s, "stopping"), () => this.line(s, "[INFO]: Stopping server"), () => this.setState(s, "offline")];
-    if (signal === "start") this.steps(s, up);
+    // Like Wings, a start on a server that isn't offline does nothing.
+    if (signal === "start" && s.state === "offline") this.steps(s, up);
     if (signal === "stop") this.steps(s, down);
     if (signal === "restart") this.steps(s, [...down, ...up]);
     if (signal === "kill") this.steps(s, [() => this.setState(s, "offline")]);
@@ -313,15 +326,17 @@ export class FakePanel {
     switch (`${req.method} ${sub}`) {
       case "GET ":
         return this.send(res, 200, { ...this.serverObj(s), meta: { is_server_owner: s.permissions.includes("*"), user_permissions: s.permissions } });
-      case "GET /resources":
+      case "GET /resources": {
+        const state = this.reportedState(s);
         return this.send(res, 200, {
           object: "stats",
           attributes: {
-            current_state: s.state,
+            current_state: state,
             is_suspended: false,
-            resources: { memory_bytes: 1024 ** 3, cpu_absolute: 42.5, disk_bytes: 2 * 1024 ** 3, network_rx_bytes: 1000, network_tx_bytes: 2000, uptime: s.state === "running" ? 3_600_000 : 0 },
+            resources: { memory_bytes: 1024 ** 3, cpu_absolute: 42.5, disk_bytes: 2 * 1024 ** 3, network_rx_bytes: 1000, network_tx_bytes: 2000, uptime: state === "running" ? 3_600_000 : 0 },
           },
         });
+      }
       case "POST /power": {
         const signal = String(json().signal);
         this.power(s, signal);

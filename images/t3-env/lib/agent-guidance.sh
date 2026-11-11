@@ -9,6 +9,8 @@
 #      integration it replaced is always removed.
 #   4. how to use the Pterodactyl tools, when this environment may use the MCP
 #      hub's "ptero" module (Settings → Pterodactyl; /etc/t3m-mcp/hub.json).
+# With ptero it also installs the "ptero-servers" skill (share/skills/) for
+# both agents, and removes it again when ptero is turned off.
 # Runs as dev on every start, and again when the dashboard saves new
 # instructions. Anything outside the markers is the user's and is kept.
 set -euo pipefail
@@ -87,3 +89,31 @@ for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
   } >"$file.tmp"
   mv "$file.tmp" "$file"
 done
+
+# Skills (~/.claude/skills and ~/.codex/skills, the user skill folders of
+# Claude Code and Codex): "ptero-servers", the deploy runbook for the ptero
+# tools, while this environment may use them. Folders this script installs
+# carry a .t3m-managed marker; a folder of the same name without it is the
+# user's own and is left alone.
+skills_src="${T3M_SKILLS_DIR:-/usr/local/share/t3m/skills}"
+sync_skill() { # name enabled
+  local name="$1" on="$2" root dest
+  for root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+    dest="$root/$name"
+    if [ -e "$dest" ] && [ ! -e "$dest/.t3m-managed" ]; then
+      echo "t3-env: $dest exists and isn't managed by T3 Manager; leaving it as it is"
+      continue
+    fi
+    if [ -n "$on" ] && [ -s "$skills_src/$name/SKILL.md" ]; then
+      mkdir -p "$root"
+      rm -rf "$dest.tmp"
+      cp -R "$skills_src/$name" "$dest.tmp"
+      echo "Installed by T3 Manager (Settings in the dashboard); rewritten on every start." >"$dest.tmp/.t3m-managed"
+      rm -rf "$dest"
+      mv "$dest.tmp" "$dest"
+    else
+      rm -rf "$dest"
+    fi
+  done
+}
+sync_skill ptero-servers "$ptero"
