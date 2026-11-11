@@ -105,7 +105,13 @@ affects itself. A Pterodactyl key can change production game servers, so:
   - It removes them when the module is off. The sandbox stdio server is
     handled as before.
 - `lib/agent-guidance.sh` adds `share/PTERO.md` to CLAUDE.md and AGENTS.md
-  while ptero is on.
+  while ptero is on. It also copies the `ptero-servers` skill
+  (`share/skills/ptero-servers/`) into `~/.claude/skills/` and
+  `~/.codex/skills/`. The skill holds the step-by-step plugin deploy runbook
+  (build → stop → back up and upload → start → verify → report), a tool
+  reference and troubleshooting notes. Each copy carries a `.t3m-managed`
+  marker; the script removes only marked copies when ptero is turned off,
+  and leaves a user's own folder of the same name alone.
 
 ## Setting up Pterodactyl
 
@@ -217,8 +223,8 @@ uuid), except `ptero_list_servers`.
 - `ptero_delete_database`: needs `confirm`.
 - `ptero_set_startup_variable`
 
-The MCP server's instructions, the tool descriptions and `PTERO.md` give the
-agent its purpose rules:
+The MCP server's instructions, the tool descriptions, `PTERO.md` and the
+`ptero-servers` skill give the agent its purpose rules:
 
 - only use the tools for requests about these servers;
 - databases are only for that server's plugins;

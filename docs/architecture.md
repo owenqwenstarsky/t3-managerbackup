@@ -228,7 +228,8 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
   0640) holds the hub's URL, the environment's token and its modules.
   `configure-mcp.sh` registers each module as an HTTP MCP server in
   `~/.claude.json` and `~/.codex/config.toml`, in its own marked block.
-  `agent-guidance.sh` adds `share/PTERO.md`.
+  `agent-guidance.sh` adds `share/PTERO.md` and installs the `ptero-servers`
+  skill (the plugin deploy runbook) in `~/.claude/skills` and `~/.codex/skills`.
 - **Opt-in is per environment** (`EnvRecord.features`), on top of the global
   switch. Opting out or deleting the environment drops its token from the hub.
 - **The Pterodactyl module uses the Client API only.** The hub enforces the

@@ -2,6 +2,8 @@
 
 The `ptero` MCP tools (`ptero_*`) manage BloxBlast's Minecraft servers on the Pterodactyl panel: status, console, logs, files, power, MySQL databases and startup variables. You only see the servers an admin listed for agents. Each one is **read-only** (inspect only) or **full** (you may change it); `ptero_list_servers` shows which. The tools can't create, delete, suspend or reinstall servers, and there are no backup tools.
 
+**Before deploying or updating a plugin, or changing a server, load the `ptero-servers` skill and follow its runbook** (build → stop → back up and upload → start → verify → report). It also has the full tool reference and troubleshooting steps.
+
 ### When to use them
 
 - **Only when the user's request is about these servers** (diagnosing a problem, setting one up, configuring a plugin, checking logs). Never use them as general compute, storage or a test bed.
@@ -27,8 +29,9 @@ Skip asking only if the user already asked for exactly that action. `confirm: tr
 
 ### Changing things (full access)
 
-- **Edit with `ptero_edit_file`**, like your own Edit tool: read the file first, copy `old_string` exactly (YAML indentation is spaces, never tabs), and keep it unique or use `replace_all`. Use `ptero_write_file` only for new files. Make a copy first (`ptero_copy`) before large changes.
+- **Edit with `ptero_edit_file`**, like your own Edit tool: read the file first, copy `old_string` exactly (YAML indentation is spaces, never tabs), and keep it unique or use `replace_all`. Use `ptero_write_file` only for new files. Back up a config with `ptero_copy` before large changes, but never copy a jar inside `/plugins`: the copy loads as a duplicate plugin. Move old jars out of `/plugins` instead (`ptero_rename` to `/t3m-backups/<timestamp>/`).
 - Config changes apply after the plugin's reload command (`ptero_send_command`) or a restart.
+- **Deploying a jar:** stop the server first (`ptero_power signal=stop`, check it says `state offline`), replace the jar, then start it and check the plugin enabled. A result saying "already running … no start was sent" means nothing was started: check `ptero_server_status` and never report it as done.
 - **Setting up a plugin when asked:** get the jar from its official source (`ptero_pull_url` with a GitHub/Modrinth/Hangar/SpigotMC download URL, or download it into your environment and `ptero_upload_file`, which gives you a one-time `curl` command). Start or restart with `ptero_power` (it waits until the server is up and returns the console), then check `ptero_console_logs` for errors. If the plugin needs MySQL, `ptero_create_database` and put the returned host, port, database, user and password (or `jdbcUrl`) in its config. Remove an old version's jar only after asking (it's a delete).
 - **Console commands** (`ptero_send_command`) run with operator rights. Don't op players, change the whitelist, ban, or run destructive commands unless asked. Use `ptero_power`, not `stop`.
 

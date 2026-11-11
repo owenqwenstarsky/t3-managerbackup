@@ -295,6 +295,43 @@ describe("ptero tools", () => {
     expect(panel.srv(LOBBY).state).toBe("running");
   });
 
+  it("stop then start works even when the panel's state lags the node's", async () => {
+    panel.staleMs = 300;
+    try {
+      const stop = await call("ptero_power", { server: "Lobby", signal: "stop", timeout_sec: 10 });
+      expect(stop.isError).toBe(false);
+      expect(stop.text).toMatch(/stop done .* state offline\./);
+      expect(stop.text).not.toMatch(/still reports/);
+      const start = await call("ptero_power", { server: "Lobby", signal: "start", timeout_sec: 10 });
+      expect(start.isError).toBe(false);
+      expect(start.text).toMatch(/start done .* state running and the console matched/);
+      expect(panel.srv(LOBBY).state).toBe("running");
+    } finally {
+      panel.staleMs = 0;
+    }
+  });
+
+  it("start while the server is still stopping waits for it to go offline, then starts", async () => {
+    panel.stepMs = 150;
+    try {
+      await call("ptero_power", { server: "Lobby", signal: "stop", wait: false });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(panel.srv(LOBBY).state).toBe("stopping");
+      const start = await call("ptero_power", { server: "Lobby", signal: "start", timeout_sec: 10 });
+      expect(start.isError).toBe(false);
+      expect(start.text).toMatch(/start done .* state running and the console matched/);
+      expect(panel.srv(LOBBY).state).toBe("running");
+    } finally {
+      panel.stepMs = 20;
+    }
+  });
+
+  it("start on a running server says no start was sent", async () => {
+    expect(panel.srv(LOBBY).state).toBe("running");
+    const r = await call("ptero_power", { server: "Lobby", signal: "start" });
+    expect(r.text).toMatch(/already running, up 60m, so no start was sent/);
+  });
+
   it("manages databases for the server", async () => {
     const c = await call("ptero_create_database", { server: "Lobby", name: "luckperms" });
     const created = JSON.parse(c.text).created;

@@ -148,6 +148,8 @@ COPY test/smoke.sh /usr/local/lib/t3m/smoke.sh
 COPY share/SANDBOX.md /usr/local/share/t3m/SANDBOX.md
 # Usage notes for the MCP hub's Pterodactyl tools (the server itself runs in the mcp-hub service).
 COPY share/PTERO.md /usr/local/share/t3m/PTERO.md
+# Skills for Claude Code and Codex, installed by lib/agent-guidance.sh when their integration is on.
+COPY share/skills/ /usr/local/share/t3m/skills/
 # Runs on the agents' own Node, like claude and codex (see lib/configure-mcp.sh).
 COPY --from=sandbox-mcp /src/dist/server.mjs /opt/t3m/sandbox-mcp/server.mjs
 RUN chmod +x /usr/local/bin/t3-env-entrypoint /usr/local/lib/t3m/*.sh

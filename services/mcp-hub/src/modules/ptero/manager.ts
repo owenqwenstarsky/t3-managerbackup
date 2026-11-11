@@ -483,44 +483,94 @@ export class PteroManager {
         "kill ends the server process immediately without saving worlds or plugin data. Ask the user first; if they agree (or already asked for it), call again with confirm: true. Prefer signal=stop.",
       );
     }
+    const stopping = o.signal === "stop" || o.signal === "kill";
     const before = await this.client.resources(s.id);
-    if (o.signal === "start" && (before.state === "running" || before.state === "starting")) {
-      return { content: [{ type: "text", text: `${s.name} is already ${before.state}.` }] };
-    }
-    if ((o.signal === "stop" || o.signal === "kill") && before.state === "offline") {
-      return { content: [{ type: "text", text: `${s.name} is already offline.` }] };
-    }
-    if (!o.wait) {
+    // The panel's state can lag behind the node's, e.g. right after a stop. Whenever it would make
+    // us do nothing ("already running/offline") or the server is still stopping, ask the node's
+    // console for the live state before deciding.
+    const noop = stopping ? before.state === "offline" : o.signal === "start" && (before.state === "running" || before.state === "starting");
+    const check = noop || (!stopping && before.state === "stopping");
+    if (!o.wait && !check) {
       await this.client.power(s.id, o.signal);
       return { content: [{ type: "text", text: `Sent ${o.signal} to ${s.name} (was ${before.state}). Use ptero_wait_for or ptero_server_status to follow it.` }] };
     }
-    const re = o.signal === "start" || o.signal === "restart" ? compile(o.untilRegex ?? s.readyPattern, "until_regex") : undefined;
-    const target = o.signal === "stop" || o.signal === "kill" ? "offline" : "running";
+    const started = this.now();
+    const elapsed = () => Math.round((this.now() - started) / 1000);
     const session = await this.openConsole(s);
     try {
-      session.state = session.state ?? before.state;
+      // Wings sends the live state right after auth; give it a moment to arrive.
+      if (check && !session.state) await session.waitUntil(() => session.state !== undefined, 2000);
+      let state = session.state ?? before.state;
+      if (o.signal === "start" && (state === "running" || state === "starting")) {
+        const uptime = before.uptimeMs > 0 ? `, up ${formatAge(before.uptimeMs)}` : "";
+        return {
+          content: [{ type: "text", text: `${s.name} is already ${state}${uptime}, so no start was sent. If you just stopped it, check ptero_server_status before assuming it's up.` }],
+        };
+      }
+      if (stopping && state === "offline") {
+        return { content: [{ type: "text", text: `${s.name} is already offline, so no ${o.signal} was sent.` }] };
+      }
+      let signal = o.signal;
+      if (!stopping && state === "stopping") {
+        // A start sent now would be refused; wait for the stop to finish first.
+        progress?.(`${s.name} is still stopping; waiting for it to go offline before ${o.signal}`);
+        const res = await session.waitUntil(() => session.state === "offline", o.timeoutSec * 1000, () => progress?.(`waiting for offline: state ${session.state ?? "?"}, ${elapsed()}s`));
+        if (!res.met) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: `${s.name} was still ${session.state ?? "stopping"} after ${elapsed()}s, so no ${o.signal} was sent. Check ptero_diagnose; ask the user before killing it.` }],
+          };
+        }
+        state = "offline";
+        if (signal === "restart") signal = "start";
+      }
+      if (!o.wait) {
+        await this.client.power(s.id, signal);
+        return { content: [{ type: "text", text: `Sent ${signal} to ${s.name} (was ${state}). Use ptero_wait_for or ptero_server_status to follow it.` }] };
+      }
+      const re = signal === "start" || signal === "restart" ? compile(o.untilRegex ?? s.readyPattern, "until_regex") : undefined;
+      const target = stopping ? "offline" : "running";
+      session.state = state;
       const from = session.cursor;
-      const started = this.now();
+      const remaining = () => Math.max(1000, o.timeoutSec * 1000 - (this.now() - started));
       // A restart only counts once the server has actually gone down and come back.
-      let sawDown = o.signal !== "restart" || before.state === "offline";
-      await this.client.power(s.id, o.signal);
+      let sawDown = signal !== "restart" || state === "offline";
+      await this.client.power(s.id, signal);
       const done = () => {
         if (!sawDown && session.state !== "running") sawDown = true;
         if (!sawDown || session.state !== target) return false;
         return !re || session.linesSince(from).some((l) => re.test(l));
       };
-      const res = await session.waitUntil(done, o.timeoutSec * 1000, () =>
-        progress?.(`${o.signal}: state ${session.state ?? "?"}, ${Math.round((this.now() - started) / 1000)}s`),
-      );
-      const secs = Math.round((this.now() - started) / 1000);
+      const res = await session.waitUntil(done, remaining(), () => progress?.(`${signal}: state ${session.state ?? "?"}, ${elapsed()}s`));
+      let note = "";
+      if (res.met && stopping) note = await this.panelAgrees(s.id, "offline");
       const lines = session.linesSince(from).slice(-30);
       const head = res.met
-        ? `${s.name}: ${o.signal} done in ${secs}s; state ${session.state}${re ? ` and the console matched /${re.source}/` : ""}.`
-        : `${s.name}: ${o.signal} sent, but ${res.timedOut ? `after ${o.timeoutSec}s` : "when the console closed"} the state is ${session.state ?? "unknown"}${re ? ` (waiting for /${re.source}/)` : ""}. Check the output below and ptero_diagnose.`;
+        ? `${s.name}: ${signal} done in ${elapsed()}s; state ${session.state}${re ? ` and the console matched /${re.source}/` : ""}.${note}`
+        : `${s.name}: ${signal} sent, but ${res.timedOut ? `after ${o.timeoutSec}s` : "when the console closed"} the state is ${session.state ?? "unknown"}${re ? ` (waiting for /${re.source}/)` : ""}. Check the output below and ptero_diagnose.`;
       return { isError: !res.met, content: [{ type: "text", text: `${head}\nLast console lines:\n${consoleText(lines)}` }] };
     } finally {
       session.close();
     }
+  }
+
+  /**
+   * Waits briefly until the panel's API reports `state` too, so the next call (e.g. a start right
+   * after a stop) doesn't act on a stale state. Returns a note for the result when it never does.
+   */
+  private async panelAgrees(id: string, state: string, maxMs = 15_000, stepMs = 500): Promise<string> {
+    const until = Date.now() + maxMs;
+    let seen = "unknown";
+    for (;;) {
+      try {
+        seen = (await this.client.resources(id)).state;
+      } catch {
+        // keep trying until the deadline
+      }
+      if (seen === state || Date.now() >= until) break;
+      await new Promise((r) => setTimeout(r, stepMs));
+    }
+    return seen === state ? "" : ` The panel still reports ${seen} (its state lags the node's); check ptero_server_status before the next power action.`;
   }
 
   async editFile(ref: string, rawPath: string, oldString: string, newString: string, replaceAll: boolean): Promise<string> {
