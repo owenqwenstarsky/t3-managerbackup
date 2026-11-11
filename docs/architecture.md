@@ -211,7 +211,8 @@ that imports `@boatdev/sdk`) and the admin side know it.
 
 Some agent tools need credentials that mustn't sit in environments, where
 people have `sudo`. These tools are served by the **MCP hub**: one internal
-service on `t3-net` (not on the tailnet, no published ports) that hosts every
+service on `t3-net` (no published ports; on the tailnet outbound only, to reach
+panels there) that hosts every
 such MCP endpoint, one module each. Its first module is `ptero`, for
 Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
 

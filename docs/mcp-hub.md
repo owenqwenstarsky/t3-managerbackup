@@ -39,8 +39,8 @@ affects itself. A Pterodactyl key can change production game servers, so:
 
 - It is a standalone npm package bundled into `dist/server.mjs`, with an image
   built from its `Dockerfile`.
-- The compose service `mcp-hub` runs it on `t3-net`, with no published ports
-  and not on the tailnet.
+- The compose service `mcp-hub` runs it on `t3-net`, with no published ports.
+  It also joins the tailnet, outbound only (see [Network](#network)).
 
 **Ports and endpoints**
 
@@ -138,11 +138,37 @@ affects itself. A Pterodactyl key can change production game servers, so:
 
 ### Network
 
-The hub reaches the panel and the Wings nodes over the Docker host's normal
-network, not the tailnet. Console, uploads and large downloads go to
-`https://<node fqdn>:<wings port>` and `wss://…` directly, so:
+The hub joins the tailnet as `t3-mcp-hub` (`MCP_HUB_HOSTNAME`), so the panel
+and the Wings nodes can be on the tailnet, on the internet, or both:
 
-- the Wings TLS certificates must be trusted by Node (public CAs);
+- `docker-entrypoint.sh` starts `tailscaled` in userspace mode (no TUN, no
+  `NET_ADMIN`) with a local HTTP proxy on `127.0.0.1:1055`, and runs Node
+  with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY`/`HTTP_PROXY` pointing at it.
+  Node's `fetch` and `WebSocket` (console, transfers) then go through
+  Tailscale: tailnet IPs and MagicDNS names (`panel.<tailnet>.ts.net`) over
+  the tailnet, anything else over the Docker host's normal network.
+  `localhost`, `mcp-hub`, `dashboard`, `proxy` and `MCP_HUB_NO_PROXY` bypass
+  it.
+- It joins with `TS_AUTHKEY` (or `MCP_HUB_TS_AUTHKEY` for a different key).
+  Without one, its log shows a login URL; log in, then restart the hub. Its
+  node state lives in the `mcp-hub-tailscale` volume.
+- It runs with `--shields-up`, so nothing on the tailnet can connect to it.
+  Environments still reach it only on `t3-net`.
+- The auth key's tag (`tag:t3` in the README's setup) needs an ACL grant to
+  the panel and Wings ports, for example
+  `{ "src": ["tag:t3"], "dst": ["tag:ptero"], "ip": ["tcp:443", "tcp:8080"] }`.
+  Since the hub isn't on the tailnet's inbound side, it needs no grant for
+  itself. A separate key with its own tag (`MCP_HUB_TS_AUTHKEY`) keeps the
+  grant narrower than giving every environment's tag the panel.
+- If Tailscale doesn't come up within 45 s, the hub starts without it and
+  logs that outbound traffic uses the host's network only.
+- `MCP_HUB_TAILSCALE=false` turns all of this off.
+
+Console, uploads and large downloads go to `https://<node fqdn>:<wings port>`
+and `wss://…` directly, so:
+
+- the Wings TLS certificates must be trusted by Node (public CAs, which
+  includes Tailscale HTTPS certificates for `*.ts.net` names);
 - Wings checks the websocket `Origin`, and the hub sends the panel URL, which
   is Wings' allowed origin by default;
 - Cloudflare in front of Wings can cap uploads at 100 MB.

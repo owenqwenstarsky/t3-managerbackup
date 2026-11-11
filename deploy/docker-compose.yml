@@ -22,8 +22,10 @@ services:
   # Internal MCP hub: serves the agents' MCP tools that need credentials
   # (Settings → Pterodactyl), so keys never enter environments. Environments
   # reach it at http://mcp-hub:8318 with their own token; the dashboard
-  # manages it on 8319 with MCP_HUB_MANAGEMENT_PASSWORD. Not on the tailnet;
-  # it reaches the Pterodactyl panel and Wings nodes over the host's network.
+  # manages it on 8319 with MCP_HUB_MANAGEMENT_PASSWORD. It joins the tailnet
+  # outbound only (userspace, shields up) as MCP_HUB_HOSTNAME, so it can reach
+  # panels and Wings nodes on the tailnet; everything else goes over the
+  # host's network. Nothing on the tailnet can connect to it.
   mcp-hub:
     build:
       context: ../services/mcp-hub
@@ -31,8 +33,13 @@ services:
     restart: unless-stopped
     environment:
       MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
+      TS_AUTHKEY: ${MCP_HUB_TS_AUTHKEY:-${TS_AUTHKEY:-}}
+      MCP_HUB_TAILSCALE: ${MCP_HUB_TAILSCALE:-true}
+      MCP_HUB_HOSTNAME: ${MCP_HUB_HOSTNAME:-t3-mcp-hub}
+      MCP_HUB_NO_PROXY: ${MCP_HUB_NO_PROXY:-}
     volumes:
       - mcp-hub-data:/data
+      - mcp-hub-tailscale:/var/lib/tailscale
     networks: [t3-net]
     # No published ports.
 
@@ -89,3 +96,4 @@ volumes:
   dashboard-data:
   dashboard-tailscale:
   mcp-hub-data:
+  mcp-hub-tailscale:
