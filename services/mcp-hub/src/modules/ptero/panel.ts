@@ -204,36 +204,46 @@ export function redact(s: string): string {
   return s.replace(KEY_PATTERN, (k) => `${k.slice(0, 5)}…`);
 }
 
-/** Agent-facing text for any error the ptero tools can raise. */
-export function describeError(e: unknown): string {
+/**
+ * Who reads an error: "agent" (an MCP tool result, with advice on what to do
+ * next) or "admin" (the T3 Manager dashboard, plain status only).
+ */
+export type ErrorAudience = "agent" | "admin";
+
+/** Text for any error the ptero tools or the dashboard's checks can raise. */
+export function describeError(e: unknown, audience: ErrorAudience = "agent"): string {
+  const agent = audience === "agent";
+  const hint = (s: string) => (agent ? ` ${s}` : "");
   if (e instanceof ToolError) return redact(e.message);
   if (e instanceof PanelError) {
-    const detail = e.message ? `: ${redact(e.message)}` : "";
+    const detail = e.message ? `: ${redact(e.message).replace(/[.\s]+$/, "")}` : "";
     const what = e.opts.what ? ` (${e.opts.what})` : "";
     switch (true) {
       case e.status === 0:
-        return `Couldn't reach Pterodactyl${what}${detail}. The panel or the node may be down, or the MCP hub can't reach it; tell the user rather than retrying in a loop.`;
+        return `Couldn't reach Pterodactyl${what}${detail}. The panel or the node may be down, or the MCP hub can't reach it.${hint("Tell the user rather than retrying in a loop.")}`;
       case e.status === 401:
-        return "The panel rejected the MCP hub's API key. An admin should check it in the T3 Manager dashboard (Settings → Pterodactyl).";
+        return agent
+          ? "The panel rejected the MCP hub's API key. An admin should check it in the T3 Manager dashboard (Settings → Pterodactyl)."
+          : "The panel rejected the API key. Check it under Settings → Pterodactyl.";
       case e.status === 403:
         return (
-          `The panel doesn't allow this${what}${e.opts.permission ? `: the API user needs the "${e.opts.permission}" subuser permission on that server` : ""}. ` +
-          "Ask the user to do it in the panel, or an admin to grant the permission there."
+          `The panel doesn't allow this${what}${e.opts.permission ? `: the API user needs the "${e.opts.permission}" subuser permission on that server` : ""}.` +
+          hint("Ask the user to do it in the panel, or an admin to grant the permission there.")
         );
       case e.status === 404:
-        return `Not found on the panel${what}${detail}. Check the path or name (ptero_list_files lists a directory).`;
+        return `Not found on the panel${what}${detail}.${hint("Check the path or name (ptero_list_files lists a directory).")}`;
       case e.status === 409:
-        return `The server is busy (installing, transferring, restoring or suspended)${detail}. Try again later.`;
+        return `The server is busy (installing, transferring, restoring or suspended)${detail}.${hint("Try again later.")}`;
       case e.status === 413:
         return `Too large for the panel${what}${detail}.`;
       case e.status === 429:
-        return "The panel's rate limit was hit; it's shared by every environment. Wait a minute, and avoid calling tools in tight loops.";
+        return `The panel's rate limit was hit; it's shared by every environment.${hint("Wait a minute, and avoid calling tools in tight loops.")}`;
       case e.status === 400 || e.status === 422:
         return `The panel refused the request${what}${detail}.`;
       case e.status === 502 || e.status === 504:
         return `The node running the server (Wings) didn't respond or refused${what}${detail}. The server may be offline or the node down.`;
       default:
-        return `The panel answered ${e.status}${what}${detail}. Try again later; tell the user if it persists.`;
+        return `The panel answered ${e.status}${what}${detail}.${hint("Try again later; tell the user if it persists.")}`;
     }
   }
   if (e instanceof Error) return redact(e.message);
@@ -369,12 +379,44 @@ function errorDetail(body: string): { detail: string; code?: string } {
   }
 }
 
+// Wrapper messages undici puts around the real failure.
+const GENERIC_FETCH_MESSAGES = new Set(["fetch failed", "Request was cancelled.", "The operation was aborted."]);
+
+/**
+ * The innermost useful error in a fetch failure. undici nests them, e.g.
+ * TypeError("fetch failed") → DOMException("Request was cancelled.") →
+ * RequestAbortedError("Proxy response (502) !== 200 when HTTP Tunneling").
+ */
+function rootCause(e: unknown): { message: string; code?: string } {
+  let message = e instanceof Error ? e.message : String(e);
+  let code: string | undefined;
+  let cur: unknown = e;
+  for (let depth = 0; depth < 8 && cur && typeof cur === "object"; depth++) {
+    const c = cur as { message?: unknown; code?: unknown; cause?: unknown };
+    if (typeof c.code === "string" && c.code) code = c.code;
+    if (typeof c.message === "string" && c.message && !GENERIC_FETCH_MESSAGES.has(c.message)) message = c.message;
+    cur = c.cause;
+  }
+  return { message, code };
+}
+
+const PROXY_TUNNEL = /^Proxy response \((\d+)\) !== 200 when HTTP Tunneling$/;
+
 function networkError(e: unknown, what?: string): PanelError {
-  const err = e as Error & { cause?: { code?: string; message?: string } };
+  const err = e as Error;
   if (err.name === "TimeoutError" || err.name === "AbortError") return new PanelError(0, "timed out", { what });
-  const code = err.cause?.code;
-  const refused = code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "EAI_AGAIN";
-  return new PanelError(0, err.cause?.message ?? err.message, { refused, what });
+  const root = rootCause(e);
+  const tunnel = PROXY_TUNNEL.exec(root.message);
+  if (tunnel) {
+    // tailscaled's outbound proxy (see docker-entrypoint.sh) couldn't open the
+    // connection; nothing reached the panel, so a retry is safe.
+    return new PanelError(0, `the MCP hub's Tailscale proxy couldn't connect (HTTP ${tunnel[1]}); check that the hub is on the tailnet and the ACLs let it reach this host`, {
+      refused: true,
+      what,
+    });
+  }
+  const refused = root.code === "ECONNREFUSED" || root.code === "ENOTFOUND" || root.code === "EAI_AGAIN";
+  return new PanelError(0, root.message, { refused, what });
 }
 
 export class HttpPanelClient implements PanelClient {
