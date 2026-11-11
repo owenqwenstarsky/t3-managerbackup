@@ -13,13 +13,14 @@ import {
   QrCode,
   RotateCw,
   Search,
+  Server,
   Smartphone,
   Square,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EnvPhase, EnvSummary, PairLink, PairedSession } from "../../../server/shared/types";
+import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, Settings } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import {
   Button,
@@ -91,6 +92,9 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
   const confirm = useConfirm();
   const envs = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs"), refetchInterval: 3000 });
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000 });
+  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings") });
+  const ptero = settingsQ.data?.ptero;
+  const pteroEnabled = !!ptero?.enabled;
   const usage = useQuery({
     queryKey: ["windows", "key"],
     queryFn: () => api<{ rows: WindowRow[] }>("/usage/windows?dim=key"),
@@ -116,6 +120,31 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
     onError: (e, { name, act }) => toast.error(`Could not ${act} ${name}`, errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ["envs"] }),
   });
+
+  const pteroFeature = useMutation({
+    mutationFn: ({ name, on }: { name: string; on: boolean }) =>
+      api<{ env: EnvSummary; sync: McpHubSyncResult }>(`/envs/${name}/features`, { method: "PUT", body: { ptero: on } }),
+    onSuccess: (r, { name, on }) => {
+      const problem = r.sync.hubError ?? r.sync.failed[0]?.error ?? (r.sync.outdated.length ? "its image is too old: rebuild the image and update the environment" : undefined);
+      if (problem) toast.error(`Pterodactyl tools ${on ? "enabled" : "disabled"} for ${name}, with a problem`, problem);
+      else toast.success(`Pterodactyl tools ${on ? "turned on" : "turned off"} for ${name}`, on ? "New agent sessions there get the ptero tools." : undefined);
+    },
+    onError: (e, { name }) => toast.error(`Could not change ${name}`, errorMessage(e)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["envs"] }),
+  });
+  const togglePtero = async (env: EnvSummary) => {
+    const on = !env.features.ptero;
+    const servers = ptero?.servers.map((x) => `${x.name} (${x.mode})`).join(", ") || "none yet";
+    const ok = await confirm({
+      title: on ? `Give ${env.name} the Pterodactyl tools?` : `Remove the Pterodactyl tools from ${env.name}?`,
+      body: on
+        ? `Agents in ${env.name} will be able to inspect, and where allowed change, these game servers: ${servers}.`
+        : `Agents in ${env.name} lose access to the game servers. Its hub token is revoked.`,
+      confirmLabel: on ? "Turn on" : "Turn off",
+      danger: !on,
+    });
+    if (ok) pteroFeature.mutate({ name: env.name, on });
+  };
 
   const update = useMutation({
     mutationFn: async (names: string[]) => {
@@ -346,12 +375,13 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
               onUpdate={() => runUpdate([env])}
               updating={updating(env.name)}
               onDelete={() => setDeleting(env)}
+              onTogglePtero={pteroEnabled ? () => void togglePtero(env) : undefined}
             />
           ))}
         </div>
       )}
 
-      {creating && <CreateModal onClose={() => setCreating(false)} status={st} />}
+      {creating && <CreateModal onClose={() => setCreating(false)} status={st} pteroEnabled={pteroEnabled} />}
       {pairing && <PairModal env={pairing} onClose={() => setPairing(null)} />}
       {devices && <DevicesModal env={devices} onClose={() => setDevices(null)} />}
       {logsFor && <LogsModal env={logsFor} onClose={() => setLogsFor(null)} />}
@@ -372,6 +402,7 @@ function EnvCard({
   onUpdate,
   updating,
   onDelete,
+  onTogglePtero,
 }: {
   env: EnvSummary;
   usage?: Record<string, { total: number; requests: number }>;
@@ -384,6 +415,8 @@ function EnvCard({
   onUpdate: () => void;
   updating: boolean;
   onDelete: () => void;
+  /** Set when the Pterodactyl tools are enabled globally. */
+  onTogglePtero?: () => void;
 }) {
   const phase = PHASE[env.phase];
   const running = env.dockerState === "running";
@@ -395,6 +428,7 @@ function EnvCard({
             <h3 className="font-semibold truncate">{env.name}</h3>
             <StatusBadge tone={phase.tone} label={phase.label} />
             {env.imageOutdated && <StatusBadge tone="info" label="Update available" icon={<ArrowUpCircle className="size-3.5" style={{ color: "var(--accent)" }} />} />}
+            {env.features.ptero && <StatusBadge tone="info" label="Pterodactyl" icon={<Server className="size-3.5" style={{ color: "var(--accent)" }} />} />}
           </div>
           <div className="text-xs text-ink-3 mt-1 truncate">
             {env.owner ? `${env.owner} · ` : ""}
@@ -418,6 +452,9 @@ function EnvCard({
               : { label: "Start", icon: <Play className="size-4" />, onClick: () => onAction("start") },
             running ? { label: "Stop…", icon: <Square className="size-4" />, onClick: () => onAction("stop") } : null,
             env.imageOutdated ? { label: "Update to the new image…", icon: <ArrowUpCircle className="size-4" />, onClick: onUpdate } : null,
+            onTogglePtero
+              ? { label: env.features.ptero ? "Turn off Pterodactyl tools…" : "Turn on Pterodactyl tools…", icon: <Server className="size-4" />, onClick: onTogglePtero }
+              : null,
             { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true },
           ]}
         />
@@ -474,15 +511,17 @@ function EnvCard({
   );
 }
 
-function CreateModal({ onClose, status }: { onClose: () => void; status?: SystemStatus }) {
+function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; status?: SystemStatus; pteroEnabled: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
   const [authKey, setAuthKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [ptero, setPtero] = useState(false);
   const create = useMutation({
-    mutationFn: () => api<EnvSummary>("/envs", { body: { name, owner: owner || undefined, tsAuthKey: authKey || undefined } }),
+    mutationFn: () =>
+      api<EnvSummary>("/envs", { body: { name, owner: owner || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
     onSuccess: (env) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
       toast.success(`${env?.name ?? slug} is being created`, "It appears on its card as it starts and joins your tailnet.");
@@ -518,6 +557,15 @@ function CreateModal({ onClose, status }: { onClose: () => void; status?: System
         <Field label="Who is it for?" hint="Optional, shown on the card.">
           <input className={inputClass} value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="Alice Example" />
         </Field>
+        {pteroEnabled && (
+          <label className="flex items-start gap-2 text-[13px]">
+            <input type="checkbox" className="mt-0.5" checked={ptero} onChange={(e) => setPtero(e.target.checked)} />
+            <span>
+              Give agents access to the Pterodactyl game servers
+              <span className="block text-xs text-ink-3 mt-0.5">The servers listed in Settings → Pterodactyl, with the access set there. You can change this later.</span>
+            </span>
+          </label>
+        )}
         {!status?.tsAuthKeySet && (
           <Notice tone="info">No Tailscale auth key is saved, so the card will show a login link once the container starts.</Notice>
         )}

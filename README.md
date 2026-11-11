@@ -133,6 +133,14 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    there (Docker included) and delete it. Sandboxes erase themselves when idle
    and are deleted when the agent session ends. **Test connection** checks the
    key. See [`docs/sandbox.md`](docs/sandbox.md).
+   **Settings → Pterodactyl** (optional, needs `MCP_HUB_MANAGEMENT_PASSWORD`):
+   give agents tools to diagnose and manage your Pterodactyl game servers:
+   status, console, logs, files with exact-string edits, uploads, power, MySQL
+   databases. Paste a Client API key (`ptlc_`) of a dedicated subuser, pick the
+   servers agents may see (read-only or full), and turn it on for the
+   environments that need it. The key stays in the internal MCP hub; agents
+   can't create, delete, suspend or reinstall servers. See
+   [`docs/mcp-hub.md`](docs/mcp-hub.md).
 5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
@@ -219,6 +227,12 @@ Chromium. There is **no Docker** inside environments.
   environment away from another's sandboxes, but they're cooperation, not a
   security boundary. Use a `ci`-preset key in a separate boat.dev account or
   organization with a spending limit.
+- The Pterodactyl key (Settings → Pterodactyl) never enters an environment: the
+  dashboard pushes it to the internal MCP hub, which enforces the server
+  allowlist, read-only servers and confirmations. Environments only get a
+  per-environment hub token, revoked when the environment is opted out or
+  deleted. The hub's admin API requires `MCP_HUB_MANAGEMENT_PASSWORD`. Still
+  use a dedicated subuser with only the permissions agents need.
 
 ## Troubleshooting
 
@@ -229,6 +243,7 @@ Chromium. There is **no Docker** inside environments.
 | Claude Code / Codex say they can't reach the model | **Accounts** needs at least one active account for that provider. Check **Usage → Recent requests → Failed** |
 | Clone fails with `could not read Username … terminal prompts disabled` | Look for a `t3-manager:` line just above it in the error. It names the cause: no token saved for that server, token is HTTPS-only (turn on **Allow plain HTTP** for an `http://` server), or the token file isn't readable. **Settings → Git → Apply and check** rewrites the files in every environment and checks, as the `dev` user, that git gets each token. |
 | Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` in the environment. |
+| Agents don't have the `ptero_*` tools | Settings → Pterodactyl must be on, and the environment turned on (its card shows a **Pterodactyl** badge). **Test connection** shows whether the hub reaches the panel and each Wings node. Agent sessions started before the change need a restart; an outdated image needs a rebuild and **Update**. |
 | **Image t3-env:latest is not built** | `docker compose up -d --build` in `deploy/` |
 
 ## Repository layout
@@ -237,6 +252,7 @@ Chromium. There is **no Docker** inside environments.
 | --- | --- |
 | `apps/dashboard` | Dashboard: Hono + dockerode server, React + Recharts UI |
 | `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, key labels, Codex device login) |
+| `services/mcp-hub` | Internal MCP hub: serves credentialed MCP tools (Pterodactyl) to environments ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
 | `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |
 | `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
@@ -259,6 +275,10 @@ cd services/proxy && go test ./t3ext/ && go build ./cmd/server
 
 ```bash
 cd images/t3-env/sandbox-mcp && npm ci && npm test && npm run build
+```
+
+```bash
+cd services/mcp-hub && npm ci && npm test && npm run build && bash scripts/handshake.sh
 ```
 
 ```bash

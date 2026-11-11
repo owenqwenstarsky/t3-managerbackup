@@ -52,6 +52,29 @@ jobs:
           # Agents only see neutral "sandbox" tools.
           if grep -qiE 'boat|daytona' <<<"$out"; then echo "the tools name the provider"; exit 1; fi
 
+  # The MCP hub (services/mcp-hub): one internal service serving every T3
+  # Manager MCP endpoint that needs credentials (first: Pterodactyl).
+  mcp-hub:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/mcp-hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/mcp-hub/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      # The bundle must start with no state, require tokens, accept the
+      # dashboard's state push and list every ptero_ tool over Streamable HTTP.
+      - name: HTTP handshake
+        run: bash scripts/handshake.sh
+
   # The T3 Code patch tree: the scripts' tests, then every patch must apply to
   # the pinned upstream commit and be exactly what `npm run save` writes.
   # The full build runs in the t3-env image job (its t3code stage).
@@ -95,6 +118,9 @@ jobs:
           - name: dashboard
             context: .
             file: apps/dashboard/Dockerfile
+          - name: mcp-hub
+            context: services/mcp-hub
+            file: services/mcp-hub/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -135,5 +161,5 @@ jobs:
       - run: |
           shellcheck -x images/t3-env/entrypoint.sh images/t3-env/lib/*.sh images/t3-env/install/*.sh \
             images/t3-env/test/smoke.sh images/t3-env/profile/bashrc.sh \
-            apps/dashboard/docker-entrypoint.sh services/proxy/t3ext/docker-entrypoint.sh
+            apps/dashboard/docker-entrypoint.sh services/proxy/t3ext/docker-entrypoint.sh services/mcp-hub/scripts/*.sh
       - run: bash images/t3-env/test/php-select.sh

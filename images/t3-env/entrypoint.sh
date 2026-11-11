@@ -84,7 +84,8 @@ else
 fi
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
   /usr/local/lib/t3m/agent-guidance.sh || log "couldn't write the tools list for the agents"
-# MCP servers (Settings → Cloud sandboxes). After configure-agents.sh, which rewrites
+# MCP servers (Settings → Cloud sandboxes, and the MCP hub's modules such as
+# Settings → Pterodactyl). After configure-agents.sh, which rewrites
 # ~/.codex/config.toml.
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
   /usr/local/lib/t3m/configure-mcp.sh || log "couldn't register the MCP servers for the agents"

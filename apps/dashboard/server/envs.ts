@@ -37,10 +37,12 @@ import {
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
 import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
+import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
+import { HUB_APPLY_SCRIPT, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { proxy } from "./proxy.js";
 import { settings } from "./settings.js";
-import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
+import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
 /**
  * Writes the managed git files into a container (running or stopped). The
@@ -87,6 +89,32 @@ async function writeSandboxFiles(containerId: string, envName: string): Promise<
   await putFiles(containerId, "/", sandboxTarFiles(settings.raw.sandbox, envName));
 }
 
+/** The MCP hub modules an environment may use right now. */
+function hubModules(envName: string): string[] {
+  return modulesFor(settings.env(envName), settings.raw.ptero);
+}
+
+/**
+ * Writes /etc/t3m-mcp/hub.json for one environment (running or stopped): the
+ * hub's URL, the environment's token and its modules. No modules: no token.
+ */
+async function writeHubFiles(containerId: string, envName: string): Promise<void> {
+  const modules = hubModules(envName);
+  await putFiles(containerId, "/", hubTarFiles(config.mcpHubUrlForEnvs, settings.env(envName)?.mcpToken, modules));
+}
+
+/** Gives every opted-in environment a token, then sends the hub its whole state. */
+async function pushHubState(): Promise<void> {
+  for (const [name, rec] of Object.entries(settings.raw.envs)) {
+    if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
+  }
+  if (!mcpHub.configured) {
+    if (settings.raw.ptero.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+    return;
+  }
+  await mcpHub.pushState(buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, publicUrl: config.mcpHubUrlForEnvs }));
+}
+
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */
 async function writeGiteaFiles(containerId: string): Promise<void> {
   await putFiles(containerId, "/", giteaTarFiles(settings.raw));
@@ -123,12 +151,14 @@ async function loginGitea(containerId: string): Promise<GiteaSyncOutput> {
  */
 async function forEachEnvContainer(
   fn: (c: Awaited<ReturnType<typeof listEnvContainers>>[number], env: string, inspect: Awaited<ReturnType<ReturnType<typeof docker.getContainer>["inspect"]>>) => Promise<void>,
+  only?: string,
 ): Promise<{ env: string; error: string }[]> {
   const failed: { env: string; error: string }[] = [];
   const list = await listEnvContainers();
   await Promise.all(
     list.map(async (c) => {
       const env = c.Labels[LABEL_NAME] ?? c.Names[0]?.replace(/^\//, "") ?? c.Id;
+      if (only !== undefined && env !== only) return;
       try {
         await fn(c, env, await docker.getContainer(c.Id).inspect());
       } catch (e) {
@@ -223,6 +253,7 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     agentsConfigured: !!record?.proxyKey,
     image: c.Image,
     imageOutdated: !!currentImageId && inspect.Image !== currentImageId,
+    features: { ptero: !!record?.features?.ptero },
   };
 }
 
@@ -256,6 +287,8 @@ async function startEnvContainer(input: {
   await writeAgentFiles(container.id);
   // The entrypoint registers the MCP server (configure-mcp.sh) at start.
   await writeSandboxFiles(container.id, input.name);
+  // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
+  await writeHubFiles(container.id, input.name);
   if (input.start !== false) await container.start();
   return container;
 }
@@ -273,7 +306,7 @@ export const envs = {
     return summarize(c, await imageId(settings.raw.image));
   },
 
-  async create(input: { name: string; owner?: string; tsAuthKey?: string; image?: string }): Promise<EnvSummary> {
+  async create(input: { name: string; owner?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean } }): Promise<EnvSummary> {
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
@@ -292,12 +325,17 @@ export const envs = {
       await proxy.addKey(proxyKey, name);
     }
 
+    // The record comes first: the container's first start reads its opt-ins.
+    const features = input.features?.ptero ? { ptero: true } : undefined;
+    settings.setEnv(name, { proxyKey, owner: input.owner?.trim() || undefined, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
     try {
+      if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
       await startEnvContainer({ name, image, hostname, owner: input.owner?.trim() || undefined, proxyKey, tsAuthKey });
-      settings.setEnv(name, { proxyKey, owner: input.owner?.trim() || undefined, createdAt: Date.now() });
     } catch (e) {
       if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
       await removeEnvContainer(name, false).catch(() => undefined);
+      settings.deleteEnv(name);
+      if (features) await pushHubState().catch(() => undefined);
       throw e;
     }
     return this.get(name);
@@ -435,6 +473,52 @@ export const envs = {
     return result;
   },
 
+  /**
+   * Sends the MCP hub its state (credentials, token hashes, modules per
+   * environment), then writes hub.json into every environment (or just
+   * `only`) and, in running ones, registers or removes the hub's MCP servers
+   * and the agents' notes right away. A hub that can't be reached is
+   * reported, and the environments are still updated.
+   */
+  async syncHub(only?: string): Promise<McpHubSyncResult> {
+    const result: McpHubSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+    try {
+      await pushHubState();
+    } catch (e) {
+      result.hubError = (e as Error).message;
+    }
+    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+      await writeHubFiles(c.Id, env);
+      result.synced++;
+      if (!inspect.State.Running) {
+        result.unchecked.push(env);
+        return;
+      }
+      const fix = await exec(c.Id, ["sh", "-c", HUB_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
+      if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
+      const res = await exec(c.Id, ["sh", "-c", HUB_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      if (res.stdout.includes("missing")) result.outdated.push(env);
+      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    }, only);
+    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+    return result;
+  },
+
+  /** Sends the MCP hub its state only (no environment changes). */
+  pushHubState,
+
+  /** Turns per-environment features (the Pterodactyl tools) on or off, and applies it now. */
+  async setFeatures(name: string, features: { ptero?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
+    const c = await findEnvContainer(name);
+    if (!c) throw new HttpError(404, `No environment named ${name}`);
+    const rec = settings.env(name);
+    const next = { ...rec?.features, ...features };
+    settings.patchEnv(name, { features: next, ...(next.ptero && !rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+    const sync = await this.syncHub(name);
+    return { env: await this.get(name), sync };
+  },
+
   async action(name: string, action: "start" | "stop" | "restart"): Promise<void> {
     const c = await findEnvContainer(name);
     if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -450,6 +534,8 @@ export const envs = {
     await removeEnvContainer(name, purge);
     if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
     settings.deleteEnv(name);
+    // Revokes its MCP hub token.
+    if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
   },
 
   async logs(name: string, tail: number): Promise<string> {

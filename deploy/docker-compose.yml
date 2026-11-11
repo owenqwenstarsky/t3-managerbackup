@@ -19,17 +19,37 @@ services:
     networks: [t3-net]
     # No published ports: only the dashboard and environments reach it.
 
+  # Internal MCP hub: serves the agents' MCP tools that need credentials
+  # (Settings → Pterodactyl), so keys never enter environments. Environments
+  # reach it at http://mcp-hub:8318 with their own token; the dashboard
+  # manages it on 8319 with MCP_HUB_MANAGEMENT_PASSWORD. Not on the tailnet;
+  # it reaches the Pterodactyl panel and Wings nodes over the host's network.
+  mcp-hub:
+    build:
+      context: ../services/mcp-hub
+    image: t3m-mcp-hub:latest
+    restart: unless-stopped
+    environment:
+      MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
+    volumes:
+      - mcp-hub-data:/data
+    networks: [t3-net]
+    # No published ports.
+
   dashboard:
     build:
       context: ..
       dockerfile: apps/dashboard/Dockerfile
     image: t3m-dashboard:latest
     restart: unless-stopped
-    depends_on: [proxy]
+    depends_on: [proxy, mcp-hub]
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       PROXY_URL: http://proxy:8317
       PROXY_MANAGEMENT_PASSWORD: ${PROXY_MANAGEMENT_PASSWORD}
+      MCP_HUB_URL: http://mcp-hub:8319
+      MCP_HUB_URL_FOR_ENVS: http://mcp-hub:8318
+      MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       DASHBOARD_TAILSCALE: ${DASHBOARD_TAILSCALE:-true}
       DASHBOARD_HOSTNAME: ${DASHBOARD_HOSTNAME:-t3-manager}
@@ -68,3 +88,4 @@ volumes:
   proxy-data:
   dashboard-data:
   dashboard-tailscale:
+  mcp-hub-data:

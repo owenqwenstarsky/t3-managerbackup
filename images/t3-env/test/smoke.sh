@@ -60,6 +60,21 @@ expect "codex mcp list has it enabled" 'enabled' bash -c 'HOME=$PWD/mcphome time
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "claude mcp list connects to it" 'sandbox: ' bash -c 'cd mcphome && HOME=$PWD timeout 60 claude mcp list 2>&1 | grep Connected'
 
+echo "== MCP hub modules (ptero)"
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "configure-mcp registers ptero with Claude Code" 'http://mcp-hub:8318/mcp/ptero' bash -c \
+  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -r .mcpServers.ptero.url mcphome/.claude.json'
+expect "sandbox stays registered next to ptero" '"sandbox"' jq -c '.mcpServers | keys' mcphome/.claude.json
+expect "configure-mcp registers ptero with Codex" '[mcp_servers.ptero]' cat mcphome/.codex/config.toml
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "codex mcp list has ptero enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^ptero "'
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "ptero is removed when the environment is opted out" '["sandbox"]' bash -c \
+  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c ".mcpServers | keys" mcphome/.claude.json'
+check "PTERO.md is installed" test -s /usr/local/share/t3m/PTERO.md
+
 echo "== CLIs"
 for c in git git-lfs gh glab gt lazygit delta jq yq rg fd fzf bat eza tree http tmux direnv \
   watchexec entr hyperfine just task protoc buf shellcheck shfmt hadolint actionlint taplo \

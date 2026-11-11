@@ -19,6 +19,11 @@ export const config = {
   /** URL environments use to reach the proxy (same network by default). */
   proxyUrlForEnvs: env("PROXY_URL_FOR_ENVS", env("PROXY_URL", "http://proxy:8317")),
   proxyManagementKey: env("PROXY_MANAGEMENT_PASSWORD"),
+  /** The MCP hub's management API (admin port; dashboard only). */
+  mcpHubUrl: env("MCP_HUB_URL", "http://mcp-hub:8319"),
+  /** The MCP hub's agent port, as environments reach it. */
+  mcpHubUrlForEnvs: env("MCP_HUB_URL_FOR_ENVS", "http://mcp-hub:8318"),
+  mcpHubManagementKey: env("MCP_HUB_MANAGEMENT_PASSWORD"),
   defaultImage: env("T3_IMAGE", "t3-env:latest"),
   seedTsAuthKey: env("TS_AUTHKEY"),
   hostnamePrefix: env("ENV_HOSTNAME_PREFIX", "t3-"),
