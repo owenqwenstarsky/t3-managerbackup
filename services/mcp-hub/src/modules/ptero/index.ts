@@ -97,7 +97,7 @@ export function createPteroModule(deps: PteroModuleDeps = {}) {
       const msg =
         e instanceof PanelError && e.status === 401
           ? "The panel rejected this key. Use a Client API key (Account → API Credentials, starts with ptlc_)."
-          : describeError(e);
+          : describeError(e, "admin");
       return { ok: false, message: msg, warnings };
     }
     if (account.admin) {
@@ -123,7 +123,7 @@ export function createPteroModule(deps: PteroModuleDeps = {}) {
         const missing = needs.filter((p) => !has(d.permissions, p));
         if (missing.length) warnings.push(`On ${entry.name} the key's user lacks: ${missing.join(", ")}. Those tools will fail there.`);
       } catch (e) {
-        warnings.push(`${entry.name} (${entry.id}): ${e instanceof PanelError && e.status === 404 ? "this key's user can't see it" : describeError(e)}.`);
+        warnings.push(`${entry.name} (${entry.id}): ${e instanceof PanelError && e.status === 404 ? "this key's user can't see it" : describeError(e, "admin").replace(/\.$/, "")}.`);
       }
     }
     if (!cfg.servers.length) for (const s of first.items.slice(0, 5)) if (!probeTargets.has(s.node)) probeTargets.set(s.node, s.id);
@@ -135,7 +135,7 @@ export function createPteroModule(deps: PteroModuleDeps = {}) {
         nodes.push({ node, ...p });
         if (!p.reachable) warnings.push(`The MCP hub can't reach node ${node} (${p.detail}). Console, uploads and big downloads on its servers will fail.`);
       } catch (e) {
-        nodes.push({ node, reachable: false, detail: describeError(e) });
+        nodes.push({ node, reachable: false, detail: describeError(e, "admin") });
       }
     }
     return {

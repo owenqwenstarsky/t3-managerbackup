@@ -79,8 +79,8 @@ export function createHub(opts: HubOptions): Hub {
     log,
   });
   const modules = new Map(opts.modules.map((m) => [m.id, m]));
-  const describe = (m: HubModule<unknown>, e: unknown) =>
-    m.describeError ? m.describeError(e) : e instanceof Error ? e.message : String(e);
+  const describeForAdmin = (m: HubModule<unknown>, e: unknown) =>
+    m.describeError ? m.describeError(e, "admin") : e instanceof Error ? e.message : String(e);
 
   function configFor(m: HubModule<unknown>, state: HubState): unknown {
     const raw = state.modules[m.id];
@@ -215,7 +215,7 @@ export function createHub(opts: HubOptions): Hub {
           return sendJson(res, 200, await route(parsed.data, body, actx));
         } catch (e) {
           if (e instanceof HttpError) throw e;
-          throw new HttpError(e instanceof ToolError ? 400 : 502, describe(m, e));
+          throw new HttpError(e instanceof ToolError ? 400 : 502, describeForAdmin(m, e));
         }
       }
       return sendJson(res, 404, { error: "not found" });

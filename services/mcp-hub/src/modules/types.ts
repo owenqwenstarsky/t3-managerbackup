@@ -31,8 +31,12 @@ export interface HubModule<C = unknown> {
   test?(config: C, ctx: AdminContext): Promise<unknown>;
   /** Extra management routes: POST /admin/modules/<id>/<name> with {config?, ...args}. */
   adminRoutes?: Record<string, (config: C, args: Record<string, unknown>, ctx: AdminContext) => Promise<unknown>>;
-  /** Turns any error from this module into text for the agent or admin. */
-  describeError?(e: unknown): string;
+  /**
+   * Turns any error from this module into text. "agent" text is an MCP tool
+   * result and may tell the model what to do; "admin" text is shown in the
+   * dashboard and must not.
+   */
+  describeError?(e: unknown, audience: "agent" | "admin"): string;
   /** Called on hub shutdown (close websockets etc.). */
   shutdown?(): Promise<void>;
 }

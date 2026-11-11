@@ -19,7 +19,7 @@ import {
   syntaxWarning,
   worldNames,
 } from "../src/modules/ptero/files.js";
-import { describeError, PanelError, redact, withRetry } from "../src/modules/ptero/panel.js";
+import { describeError, HttpPanelClient, PanelError, redact, withRetry } from "../src/modules/ptero/panel.js";
 import { resolve } from "../src/modules/ptero/scope.js";
 import { stripAnsi, truncateMiddle } from "../src/output.js";
 import { StateStore } from "../src/state.js";
@@ -186,6 +186,37 @@ describe("errors and retry", () => {
     expect(describeError(new PanelError(0, "ECONNREFUSED"))).toMatch(/Couldn't reach/);
     expect(describeError(new Error("bad ptlc_abcdefghijklmnop key"))).not.toMatch(/abcdefghij/);
     expect(redact("ptla_1234567890")).toBe("ptla_…");
+  });
+
+  it("keeps agent advice out of the dashboard's text", () => {
+    const down = new PanelError(0, "Request was cancelled.", { what: "account" });
+    expect(describeError(down)).toMatch(/tell the user rather than retrying/i);
+    expect(describeError(down, "admin")).not.toMatch(/tell the user|retrying/i);
+    expect(describeError(down, "admin")).not.toMatch(/\.\./);
+    for (const status of [401, 403, 404, 409, 429, 418]) {
+      expect(describeError(new PanelError(status, "x", { permission: "file.read" }), "admin")).not.toMatch(/tell the user|ask the user|ptero_|tools in tight loops/i);
+    }
+  });
+
+  it("surfaces the real cause behind undici's wrapper errors", async () => {
+    const proxyFail = () => {
+      const inner = Object.assign(new Error("Proxy response (502) !== 200 when HTTP Tunneling"), { code: "UND_ERR_ABORTED" });
+      const cancelled = Object.assign(new Error("Request was cancelled."), { cause: inner });
+      return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: cancelled }));
+    };
+    const client = new HttpPanelClient("https://panel.example", "ptlc_test", { fetch: proxyFail as typeof fetch, sleep: async () => {} });
+    const err = await client.account().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PanelError);
+    expect((err as PanelError).message).toMatch(/Tailscale proxy couldn't connect \(HTTP 502\)/);
+
+    const refused = () => {
+      const inner = Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:443"), { code: "ECONNREFUSED" });
+      return Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Request was cancelled."), { cause: inner }) }));
+    };
+    const c2 = new HttpPanelClient("https://panel.example", "ptlc_test", { fetch: refused as typeof fetch, sleep: async () => {} });
+    const e2 = (await c2.account().catch((e: unknown) => e)) as PanelError;
+    expect(e2.message).toBe("connect ECONNREFUSED 10.0.0.5:443");
+    expect(e2.opts.refused).toBe(true);
   });
 
   it("retries idempotent calls on 5xx and anything on 429, never POSTs on 5xx", async () => {
