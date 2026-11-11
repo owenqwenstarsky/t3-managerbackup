@@ -1,5 +1,6 @@
 // Types shared by the dashboard server and web UI.
 
+import type { PublicPtero } from "../ptero.js";
 import type { PublicSandbox } from "../sandbox.js";
 
 export type EnvPhase =
@@ -37,6 +38,8 @@ export interface EnvSummary {
   image: string;
   /** The container runs an older build than the current environment image. */
   imageOutdated: boolean;
+  /** Per-environment opt-ins (e.g. the Pterodactyl tools). */
+  features: { ptero: boolean };
 }
 
 /** What an environment image contains (written at build time to /usr/local/share/t3m/toolchains.json). */
@@ -245,6 +248,37 @@ export interface Settings {
   agentInstructions: string;
   /** Cloud sandboxes for the agents. The API key is never sent to the browser. */
   sandbox: PublicSandbox;
+  /** Pterodactyl tools via the MCP hub. The API key is never sent to the browser. */
+  ptero: PublicPtero;
+  /** MCP_HUB_MANAGEMENT_PASSWORD is set, so the dashboard can manage the hub. */
+  mcpHubConfigured: boolean;
+}
+
+/** A server the Pterodactyl key can see (Settings → Pterodactyl → Load servers). */
+export interface PanelServer {
+  id: string;
+  uuid: string;
+  name: string;
+  description: string;
+  node: string;
+  isOwner: boolean;
+  suspended: boolean;
+}
+
+/** Result of Settings → Pterodactyl → Test, run by the MCP hub from its own network. */
+export interface PteroTestResult {
+  ok: boolean;
+  message: string;
+  account?: { username: string; admin: boolean };
+  serverCount?: number;
+  nodes?: { node: string; reachable: boolean; detail: string }[];
+  warnings: string[];
+}
+
+/** Result of pushing MCP hub settings (state to the hub, hub.json to environments). */
+export interface McpHubSyncResult extends SandboxSyncResult {
+  /** The hub couldn't be updated (unreachable or not set up). */
+  hubError?: string;
 }
 
 /** Result of pushing the cloud sandbox settings into environment containers. */

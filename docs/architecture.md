@@ -207,6 +207,36 @@ that imports `@boatdev/sdk`) and the admin side know it.
   mock of the API), and `.github/workflows/sandbox-live.yml` runs a contract
   test against the real API weekly and on SDK update PRs.
 
+## MCP hub and Pterodactyl (`services/mcp-hub`, `apps/dashboard/server/ptero.ts`, `mcphub.ts`)
+
+Some agent tools need credentials that mustn't sit in environments, where
+people have `sudo`. These tools are served by the **MCP hub**: one internal
+service on `t3-net` (not on the tailnet, no published ports) that hosts every
+such MCP endpoint, one module each. Its first module is `ptero`, for
+Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
+
+- **Two ports.** The agent port (8318) serves `POST /mcp/<module>` over
+  stateless Streamable HTTP, plus one-time transfer links. The admin port
+  (8319) serves the dashboard's management API. Every admin call needs
+  `MCP_HUB_MANAGEMENT_PASSWORD`, because environments can reach both ports.
+- **The dashboard is the source of truth.** On every change and on startup it
+  pushes the whole state: module configs (with keys) and, per opted-in
+  environment, a sha256 of its token and its modules. The hub keeps it in
+  `/data/state.json` so it works across restarts.
+- **Environments get a token, not keys.** `/etc/t3m-mcp/hub.json` (root:dev
+  0640) holds the hub's URL, the environment's token and its modules.
+  `configure-mcp.sh` registers each module as an HTTP MCP server in
+  `~/.claude.json` and `~/.codex/config.toml`, in its own marked block.
+  `agent-guidance.sh` adds `share/PTERO.md`.
+- **Opt-in is per environment** (`EnvRecord.features`), on top of the global
+  switch. Opting out or deleting the environment drops its token from the hub.
+- **The Pterodactyl module uses the Client API only.** The hub enforces the
+  allowlist, read-only servers, `confirm` for deletes and kill, and a guard on
+  world data. A dedicated subuser's panel permissions are a second line.
+- **Files.** File edits are exact replacements applied in the hub, so the agent
+  never sends whole files. Uploads and downloads go through single-use links
+  that the agent's `curl` streams through the hub to Wings' signed URLs.
+
 ## Environment image and toolchains (`images/t3-env`)
 
 The image is `buildpack-deps:trixie` plus every supported version of Node,

@@ -13,11 +13,13 @@ import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
 import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.js";
 import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
+import { HubError, HUB_NOT_SET_UP, mcpHub } from "./mcphub.js";
 import { proxy, ProxyError } from "./proxy.js";
+import { MAX_PTERO_SERVERS, normalizePanelUrl, PTERO_MODES, pteroHubConfig, pteroKeyWarning, validatePtero, type PteroSettings } from "./ptero.js";
 import { normalizeApiUrl, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type SandboxSettings } from "./sandbox.js";
 import { settings } from "./settings.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
-import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, SandboxSyncResult, UsageDim } from "./shared/types.js";
+import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PanelServer, PteroTestResult, SandboxSyncResult, UsageDim } from "./shared/types.js";
 
 const app = new Hono();
 
@@ -28,7 +30,7 @@ app.onError((err, c) => {
       return c.json({ error: `Docker is not reachable at ${config.dockerSocket} (${code})` }, 503);
     }
   }
-  const status = err instanceof HttpError || err instanceof ProxyError ? err.status : 500;
+  const status = err instanceof HttpError || err instanceof ProxyError || err instanceof HubError ? err.status : 500;
   if (status >= 500) console.error(err);
   return c.json({ error: err.message }, status as 400);
 });
@@ -87,9 +89,19 @@ api.get("/envs", async (c) => c.json(await envs.list()));
 api.post("/envs", async (c) => {
   const input = await body(
     c,
-    z.object({ name: z.string(), owner: z.string().max(80).optional(), tsAuthKey: z.string().optional() }),
+    z.object({
+      name: z.string(),
+      owner: z.string().max(80).optional(),
+      tsAuthKey: z.string().optional(),
+      features: z.object({ ptero: z.boolean().optional() }).optional(),
+    }),
   );
   return c.json(await envs.create(input), 201);
+});
+/** Per-environment opt-ins, e.g. { ptero: true } for the Pterodactyl tools. */
+api.put("/envs/:name/features", async (c) => {
+  const input = await body(c, z.object({ ptero: z.boolean().optional() }));
+  return c.json(await envs.setFeatures(c.req.param("name"), input));
 });
 api.get("/envs/:name", async (c) => c.json(await envs.get(c.req.param("name"))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
@@ -462,6 +474,90 @@ api.post("/sandbox/test", async (c) => {
   return c.json(await testSandboxKey(target));
 });
 
+// --- Pterodactyl (MCP hub module, opted in per environment) ---------------
+async function syncHub(): Promise<McpHubSyncResult> {
+  try {
+    return await envs.syncHub();
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    const why = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "Docker isn't reachable" : err.message;
+    return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
+  }
+}
+const pteroReply = async (c: Context) => c.json({ settings: settings.public(), sync: await syncHub() });
+const pteroServer = z.object({
+  id: z.string().regex(/^[0-9a-f]{8}$/, "Server ids are 8 hex characters"),
+  uuid: z.string().max(64).optional(),
+  name: z.string().min(1).max(200),
+  mode: z.enum(PTERO_MODES),
+  readyPattern: z.string().max(200).optional(),
+});
+api.put("/ptero", async (c) => {
+  const input = await body(
+    c,
+    z.object({
+      enabled: z.boolean().optional(),
+      /** Empty or missing: keep the saved key. */
+      apiKey: z.string().max(500).optional(),
+      panelUrl: z.string().max(300).optional(),
+      servers: z.array(pteroServer).max(MAX_PTERO_SERVERS).optional(),
+    }),
+  );
+  const cur = settings.raw.ptero;
+  const panelUrl = input.panelUrl === undefined ? cur.panelUrl : normalizePanelUrl(input.panelUrl);
+  const typedKey = input.apiKey?.trim();
+  // A key only works with the panel it came from: changing the URL needs the key again.
+  if (!typedKey && cur.apiKey && panelUrl !== cur.panelUrl) throw new HttpError(400, "Enter the API key again when changing the panel URL");
+  const next: PteroSettings = {
+    enabled: input.enabled ?? cur.enabled,
+    apiKey: typedKey || cur.apiKey,
+    panelUrl,
+    servers: (input.servers ?? cur.servers).map((s) => ({ ...s, name: s.name.trim(), readyPattern: s.readyPattern?.trim() || undefined })),
+    updatedAt: Date.now(),
+  };
+  checkOrThrow(validatePtero(next));
+  if (next.enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
+  settings.update({ ptero: next });
+  return pteroReply(c);
+});
+/** Removes the key, which also turns the Pterodactyl tools off. */
+api.delete("/ptero/key", async (c) => {
+  settings.update({ ptero: { ...settings.raw.ptero, apiKey: "", enabled: false, updatedAt: Date.now() } });
+  return pteroReply(c);
+});
+api.post("/ptero/sync", pteroReply);
+/** Settings to check: a typed key with the typed URL, or the saved key with the saved URL (never the saved key elsewhere). */
+function pteroTarget(input: { apiKey?: string; panelUrl?: string }): PteroSettings {
+  const cur = settings.raw.ptero;
+  const typed = input.apiKey?.trim();
+  const target: PteroSettings = typed
+    ? { ...cur, apiKey: typed, panelUrl: input.panelUrl === undefined ? cur.panelUrl : normalizePanelUrl(input.panelUrl) }
+    : { ...cur };
+  if (!target.apiKey) throw new HttpError(400, "No API key saved");
+  if (!target.panelUrl) throw new HttpError(400, "No panel URL saved");
+  checkOrThrow(validatePtero({ ...target, enabled: false }));
+  return target;
+}
+/** Checks the key, the allowlist's permissions and Wings reachability, from the hub's network. */
+api.post("/ptero/test", async (c) => {
+  const target = pteroTarget(await body(c, z.object({ apiKey: z.string().max(500).optional(), panelUrl: z.string().max(300).optional() })));
+  if (!mcpHub.configured) return c.json({ ok: false, message: HUB_NOT_SET_UP, warnings: [] } satisfies PteroTestResult);
+  try {
+    const r = await mcpHub.test<PteroTestResult>("ptero", pteroHubConfig({ ...target, enabled: true }));
+    const warn = pteroKeyWarning(target.apiKey);
+    return c.json(warn ? { ...r, warnings: [warn, ...r.warnings] } : r);
+  } catch (e) {
+    return c.json({ ok: false, message: (e as Error).message, warnings: [] } satisfies PteroTestResult);
+  }
+});
+/** Servers the saved (or typed) key can see, to build the allowlist. ?all=1: every server on the panel (admin keys). */
+api.post("/ptero/servers", async (c) => {
+  const input = await body(c, z.object({ apiKey: z.string().max(500).optional(), panelUrl: z.string().max(300).optional(), all: z.boolean().optional() }));
+  const target = pteroTarget(input);
+  const r = await mcpHub.route<{ servers: PanelServer[] }>("ptero", "servers", { all: input.all === true }, pteroHubConfig({ ...target, enabled: true }));
+  return c.json(r);
+});
+
 app.route("/api", api);
 
 // --- web UI ----------------------------------------------------------------
@@ -476,6 +572,7 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
   console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);
   if (!config.adminPassword) console.warn("ADMIN_PASSWORD is not set: the dashboard is open to anyone who can reach it.");
   if (!config.proxyManagementKey) console.warn("PROXY_MANAGEMENT_PASSWORD is not set: model proxy features are disabled.");
+  if (!config.mcpHubManagementKey) console.warn("MCP_HUB_MANAGEMENT_PASSWORD is not set: the Pterodactyl tools (MCP hub) are disabled.");
   // Bring every environment's git setup in line with the saved settings.
   envs
     .syncGit()
@@ -497,6 +594,28 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
     .then((r) => {
       if (r.failed.length) console.warn(`agent instructions not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
       if (r.outdated.length) console.warn(`agent instructions need a newer image in: ${r.outdated.join(", ")}`);
+    })
+    .catch(() => undefined);
+  // And the MCP hub: its state, and each environment's hub.json and registration.
+  envs
+    .syncHub()
+    .then((r) => {
+      if (r.hubError && settings.raw.ptero.enabled) {
+        // The hub may still be starting: try again for a minute.
+        void (async () => {
+          for (let i = 0; i < 6; i++) {
+            await new Promise((ok) => setTimeout(ok, 10_000));
+            try {
+              await envs.pushHubState();
+              return;
+            } catch {
+              // keep trying
+            }
+          }
+          console.warn(`MCP hub not updated: ${r.hubError}`);
+        })();
+      }
+      if (r.failed.length) console.warn(`MCP hub settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
     })
     .catch(() => undefined);
   // And the sandbox MCP server registration (also removes the old Daytona one).

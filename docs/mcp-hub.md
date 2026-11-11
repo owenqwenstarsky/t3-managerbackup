@@ -1,0 +1,228 @@
+# MCP hub and the Pterodactyl tools
+
+The MCP hub (`services/mcp-hub`) is one internal service that serves the
+agents' MCP tools that need credentials. Its first module is **ptero**: tools
+for diagnosing and managing game servers on a Pterodactyl panel. Other modules
+(for example the cloud sandboxes, which run as a stdio server in the image
+today) can move into it later.
+
+```
+env container ──HTTP, Bearer <env token>──▶ mcp-hub:8318 /mcp/<module>  ──▶ panel /api/client
+                                            mcp-hub:8318 /transfer/<id>  ──▶ Wings (wss, uploads, downloads)
+dashboard ─────HTTP, Bearer <management>──▶ mcp-hub:8319 /admin/*
+```
+
+## Why a hub
+
+Agents run as `dev` with `sudo`, so anything written into an environment can
+be read there. The cloud sandbox key accepts that risk because a sandbox only
+affects itself. A Pterodactyl key can change production game servers, so:
+
+- **The key stays out of environments.** Only the dashboard and the hub hold it.
+  An environment gets `/etc/t3m-mcp/hub.json` (root:dev 0640) with the hub's
+  URL, its own random token and the modules it may use.
+- **The hub enforces the rules.** These checks run in the hub, so an agent
+  can't get around them:
+  - only allowlisted servers are visible;
+  - read-only servers refuse every change;
+  - deleting files or databases, and the `kill` signal, need `confirm: true`;
+  - world folders and the server root can't be deleted or moved.
+- **Only the Client API is used** (`/api/client`, `ptlc_` keys). It can't
+  create, delete, suspend or reinstall servers. `panel.ts` has one method per
+  allowed endpoint and no generic request. A test fails if it ever names
+  reinstall, backups, subusers, schedules, allocations, settings or the
+  Application API. The dashboard refuses `ptla_` (Application API) keys.
+
+## Pieces
+
+**Hub (`services/mcp-hub`)**
+
+- It is a standalone npm package bundled into `dist/server.mjs`, with an image
+  built from its `Dockerfile`.
+- The compose service `mcp-hub` runs it on `t3-net`, with no published ports
+  and not on the tailnet.
+
+**Ports and endpoints**
+
+- **Agent port 8318:**
+  - `POST /mcp/<module>`: Streamable HTTP, stateless. A new MCP server is
+    built per request for the environment the token belongs to. Responses are
+    SSE, so progress notifications reach the client during long waits.
+  - `/transfer/<id>`: one-time transfer links.
+  - `/healthz`.
+- **Admin port 8319:** every call needs `MCP_HUB_MANAGEMENT_PASSWORD`.
+  Environments are on the same network, so the secret is what protects it,
+  not the port.
+  - `PUT /admin/state`
+  - `GET /admin/health`
+  - `POST /admin/modules/<id>/test`
+  - `POST /admin/modules/<id>/<route>`, for example `ptero/servers`.
+
+**State**
+
+- The dashboard pushes the whole state on every change and on startup. It
+  retries for a minute while the hub starts.
+- The state holds the module configs (with keys) and, per environment, a
+  **sha256 of its token** and its modules.
+- The hub keeps it in `/data/state.json` (0600) so it keeps working across
+  restarts.
+- An unknown token gets 401. A module that isn't turned on for the
+  environment gets 403, with a message saying where to enable it.
+
+**Transfer links** (`src/transfers.ts`)
+
+- The hub can't read or write files inside an environment, so
+  `ptero_upload_file` and `ptero_download_file` return a single-use link
+  (5 minutes) and an exact `curl` command.
+- The link already knows which environment, server, path and size cap it is
+  for, so the request itself can't choose anything.
+- The hub streams the body to or from Wings' signed URLs, then checks the
+  uploaded size.
+
+**Dashboard**
+
+- `server/ptero.ts` holds the settings, validation and `hub.json`.
+- `server/mcphub.ts` holds the management client, the state builder and the
+  tokens.
+- `envs.syncHub()` pushes state, then writes `hub.json` into every container
+  and runs `configure-mcp.sh` and `agent-guidance.sh` in running ones.
+
+**Per-environment opt-in**
+
+- On top of the global switch, each environment must be turned on. This is
+  stored as `EnvRecord.features.ptero` and set from Settings → Pterodactyl,
+  an environment card's menu, or the New environment dialog.
+- Turning it off, or deleting the environment, removes the environment's
+  token from the hub.
+
+**Image**
+
+- `lib/configure-mcp.sh` registers each hub module the environment may use as
+  an HTTP MCP server:
+  - Claude Code: `mcpServers.ptero = {type: "http", url, headers}`.
+  - Codex: a marked block with `[mcp_servers.ptero]`, `url` and
+    `http_headers`, and `tool_timeout_sec = 360`.
+  - It removes them when the module is off. The sandbox stdio server is
+    handled as before.
+- `lib/agent-guidance.sh` adds `share/PTERO.md` to CLAUDE.md and AGENTS.md
+  while ptero is on.
+
+## Setting up Pterodactyl
+
+1. Set `MCP_HUB_MANAGEMENT_PASSWORD` in `deploy/.env` (`openssl rand -hex 32`),
+   then run `docker compose up -d --build`.
+2. On the panel, create a dedicated user, for example `t3-agent`. Don't use an
+   admin. Add it as a **subuser** on just the servers agents should reach,
+   with permissions that match the mode you'll give each server:
+   - **Read-only:** `websocket.connect`, `file.read`, `file.read-content`,
+     `database.read`, `startup.read`, plus `activity.read` if your panel has it.
+   - **Full:** the read-only set plus `control.console`, `control.start`,
+     `control.stop`, `control.restart`, `file.create`, `file.update`,
+     `file.delete`, `file.archive`, `database.create`, `database.delete`,
+     `database.view_password` and `startup.update`.
+   - **Never needed:** backups, subusers (`user.*`), schedules, allocations,
+     `settings.*` or `startup.docker-image`.
+3. Log in as that user and create a **Client API key** (Account → API
+   Credentials). If you restrict its allowed IPs, include the Docker host's
+   public address.
+4. In **Settings → Pterodactyl**:
+   1. Enter the panel URL and the key.
+   2. Click **Test connection**. The hub checks the key, the account, the
+      allowlisted servers' permissions and that each Wings node is reachable
+      **from the hub's network**.
+   3. Click **Load servers from panel** and set each server to Hidden,
+      Read-only or Full. Optionally add a ready line, such as `Done \(` for
+      Paper or `Listening on` for BungeeCord/Velocity, so `ptero_power` waits
+      until the server is really up.
+   4. Turn it on and save, then turn on the environments that should have it.
+
+### Network
+
+The hub reaches the panel and the Wings nodes over the Docker host's normal
+network, not the tailnet. Console, uploads and large downloads go to
+`https://<node fqdn>:<wings port>` and `wss://…` directly, so:
+
+- the Wings TLS certificates must be trusted by Node (public CAs);
+- Wings checks the websocket `Origin`, and the hub sends the panel URL, which
+  is Wings' allowed origin by default;
+- Cloudflare in front of Wings can cap uploads at 100 MB.
+
+## Tools
+
+All tools are prefixed `ptero_`. Every tool takes `server` (name, short id or
+uuid), except `ptero_list_servers`.
+
+**Read-only and full servers**
+- `ptero_list_servers`
+- `ptero_server_status`
+- `ptero_diagnose`: state and resource pressure, console, crash reports, JVM
+  crash logs, and errors from the end of `logs/latest.log`, with what to read
+  next.
+- `ptero_console_logs`
+- `ptero_wait_for`
+- `ptero_list_files`
+- `ptero_read_file`: `cat -n` style, with `offset`/`limit`, `tail` and
+  `grep`/`context`. Big files stream from Wings, `.gz` files are decompressed,
+  and output is capped at 100 KB.
+- `ptero_download_file`
+- `ptero_list_databases`: credentials and `mysql://`/`jdbc:mysql://` URLs
+  only on full servers.
+- `ptero_get_startup`
+- `ptero_activity`
+
+**Full servers only**
+- `ptero_send_command`: refuses `stop`/`restart`.
+- `ptero_power`: start, stop, restart, or kill (with `confirm`). It subscribes
+  to the console first and then waits for the state and the ready line.
+- `ptero_edit_file`: exact replacement like the Edit tool. The hub reads,
+  edits and writes the file. It keeps BOM and CRLF, refuses ambiguous matches,
+  gives a whitespace hint on a miss, and aborts if the file changed meanwhile.
+- `ptero_write_file`: new files only, unless `overwrite` is set.
+- `ptero_upload_file`
+- `ptero_pull_url`
+- `ptero_mkdir`
+- `ptero_rename`
+- `ptero_copy`
+- `ptero_compress`
+- `ptero_decompress`
+- `ptero_delete`: needs `confirm`, at most 50 paths, and the world guard
+  applies.
+- `ptero_create_database`
+- `ptero_delete_database`: needs `confirm`.
+- `ptero_set_startup_variable`
+
+The MCP server's instructions, the tool descriptions and `PTERO.md` give the
+agent its purpose rules:
+
+- only use the tools for requests about these servers;
+- databases are only for that server's plugins;
+- don't upload or test plugins unless asked;
+- ask before deleting, killing, or restarting a server with players on it.
+
+## Adding a module
+
+1. Implement `HubModule` (`src/modules/types.ts`):
+   - an `id`, a `title` and a zod `configSchema`;
+   - `instructions`;
+   - `registerTools(server, ctx)`, where `ctx` holds the environment's name,
+     the config, `transfers` and `log`;
+   - optionally `test`, `adminRoutes`, `describeError` and `shutdown`.
+2. Add it to `src/modules/index.ts`.
+3. In the dashboard:
+   - push its config under `state.modules.<id>` from `buildHubState`;
+   - add it to `modulesFor()`;
+   - add it to `hub_modules`/`hub_titles` in `configure-mcp.sh`.
+
+## Development
+
+```sh
+cd services/mcp-hub
+npm ci && npm run typecheck && npm test && npm run build
+bash scripts/handshake.sh        # the built bundle over HTTP, as in CI
+PTERO_PANEL_URL=… PTERO_API_KEY=ptlc_… PTERO_SERVER=1a2b3c4d npm run test:live   # a dedicated test server only
+```
+
+Tests use a local fake panel and Wings (`test/fake-panel.ts`: HTTP routes,
+signed URLs, and a websocket console with origin check, auth, history,
+commands, power state changes and token refresh). `test/hub.test.ts` drives
+the real hub with the SDK's Streamable HTTP client.

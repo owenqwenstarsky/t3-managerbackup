@@ -6,6 +6,7 @@ import { DEFAULT_SANDBOX, type SandboxSettings, publicSandbox } from "./sandbox.
 import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "./git.js";
 import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
+import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import type { PriceRule, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -13,6 +14,10 @@ export interface EnvRecord {
   proxyKey?: string;
   owner?: string;
   createdAt: number;
+  /** This environment's MCP hub token (only its hash goes to the hub). */
+  mcpToken?: string;
+  /** Per-environment opt-ins on top of the global switches. */
+  features?: { ptero?: boolean };
 }
 
 interface StoredSettings {
@@ -31,6 +36,8 @@ interface StoredSettings {
   agentInstructions: string;
   /** Cloud sandboxes (boat.dev) for the agents. The API key never leaves the server. */
   sandbox: SandboxSettings;
+  /** Pterodactyl tools (via the MCP hub). The API key never leaves the server and the hub. */
+  ptero: PteroSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -59,6 +66,7 @@ function load(): StoredSettings {
     giteaServers: stored.giteaServers ?? [],
     agentInstructions: stored.agentInstructions ?? "",
     sandbox: { ...DEFAULT_SANDBOX, ...stored.sandbox },
+    ptero: { ...DEFAULT_PTERO, ...stored.ptero },
   };
 }
 
@@ -86,6 +94,13 @@ export const settings = {
     current = { ...current, envs: { ...current.envs, [name]: rec } };
     save();
   },
+  /** Changes an environment's record, creating it if the container predates records. */
+  patchEnv(name: string, patch: Partial<EnvRecord>): EnvRecord {
+    const rec: EnvRecord = { ...(current.envs[name] ?? { createdAt: Date.now() }), ...patch };
+    current = { ...current, envs: { ...current.envs, [name]: rec } };
+    save();
+    return rec;
+  },
   deleteEnv(name: string): void {
     const envs = { ...current.envs };
     delete envs[name];
@@ -111,6 +126,8 @@ export const settings = {
         .sort((a, b) => a.url.localeCompare(b.url)),
       agentInstructions: current.agentInstructions,
       sandbox: publicSandbox(current.sandbox),
+      ptero: publicPtero(current.ptero),
+      mcpHubConfigured: config.mcpHubManagementKey !== "",
     };
   },
 };
