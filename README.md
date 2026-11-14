@@ -45,8 +45,19 @@ In the [Tailscale admin console](https://login.tailscale.com/admin):
    "tagOwners": { "tag:t3": ["autogroup:admin"] },
    "grants": [
      { "src": ["autogroup:member"], "dst": ["tag:t3"], "ip": ["tcp:443"] }
+   ],
+   // Optional: for T3's "Open in VS Code" (see "Open in VS Code" below)
+   "ssh": [
+     { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:t3"], "users": ["dev"] }
    ]
    ```
+
+   Every environment turns on Tailscale SSH, but nobody can use it until an
+   `ssh` rule allows them. An SSH login is a shell as `dev` **without T3
+   pairing**, so narrow `src` to the people who should have it (specific users
+   or groups), or use `"action": "check"` to make them re-authenticate. Without
+   an `ssh` rule, nothing changes except that T3's Open menu shows "No SSH
+   route".
 
 3. **Keys:** generate an auth key that is **reusable**, **pre-approved** and
    **tagged** `tag:t3`, and **not ephemeral** (an ephemeral node disappears when its
@@ -151,6 +162,23 @@ API-equivalent value. OpenAI prices use the short-context (≤272K input) tier,
 so very long prompts are underestimated. Models with no published price (e.g.
 gpt-oss) stay unpriced rather than getting an invented number; add a rule to
 include them.
+
+### Open in VS Code
+
+A thread's **Open → VS Code** button opens its folder in VS Code on your own
+computer, over SSH to the environment. To use it:
+
+- Add the `ssh` rule from [tailnet setup](#1-one-time-tailnet-setup) for the people who should have it.
+- On their computer: Tailscale with MagicDNS, and VS Code with the
+  **Remote - SSH** extension.
+
+The link connects as `dev@t3-<name>.<tailnet>.ts.net` through Tailscale SSH,
+which every environment turns on at start. There's no sshd and no key to set
+up. VS Code Server installs into `~/.vscode-server` in the home volume, so it
+survives updates. Existing environments pick this up the next time they start
+on an image with this change (**Update** on the Environments page). T3 checks
+for the SSH route about once a minute, so the button can take that long to
+appear after a start.
 
 ## Operations
 

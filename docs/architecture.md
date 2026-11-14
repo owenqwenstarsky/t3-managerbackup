@@ -24,6 +24,14 @@ connects to HTTPS backends, and the mobile app expects HTTPS too. Serve gives ea
 node a certificate for `<node>.<tailnet>.ts.net` and proxies to T3 on loopback,
 so T3 never listens on a network interface.
 
+**Tailscale SSH for Open in VS Code.** When the client isn't on the server's
+machine, T3 Code opens a thread in an editor with a
+`vscode://vscode-remote/ssh-remote+dev@<node>.<tailnet>.ts.net/<path>` link. It
+only advertises that route when the machine has an SSH server, so the
+entrypoint runs `tailscale set --ssh` and tailscaled's own SSH server (it works
+in userspace mode) provides one. There's no sshd; the tailnet policy's `ssh`
+rules decide who may log in.
+
 **One shared model proxy.** CLIProxyAPI turns subscription OAuth accounts into
 Anthropic- and OpenAI-compatible endpoints and spreads load across accounts.
 T3 Code treats a non-Anthropic `ANTHROPIC_BASE_URL` as an authenticated custom
