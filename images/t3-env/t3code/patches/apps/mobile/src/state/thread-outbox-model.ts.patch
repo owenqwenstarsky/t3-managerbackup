@@ -1,0 +1,38 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/state/thread-outbox-model.ts b/apps/mobile/src/state/thread-outbox-model.ts
+index 32f4a52237726a7793caf044f6958e0283bd2cb1..4796ec19f27ec84d2860e30f35ec9d3b312a223f 100644
+--- a/apps/mobile/src/state/thread-outbox-model.ts
++++ b/apps/mobile/src/state/thread-outbox-model.ts
+@@ -7,7 +7,6 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
+ import type { ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+ import {
+   CommandId,
+-  DEFAULT_PROVIDER_INTERACTION_MODE,
+   EnvironmentId,
+   IsoDateTime,
+   MessageId,
+@@ -29,6 +28,7 @@ import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
+ import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+ import type { DraftComposerAttachment } from "../lib/composerImages";
+ import { scopedThreadKey } from "../lib/scopedEntities";
++import { resolveProviderInteractionMode } from "./legacy-plan-mode";
+ 
+ // Keep current writes until a compatible native baseline includes the v4 reader.
+ const THREAD_OUTBOX_SCHEMA_VERSION = 3;
+@@ -105,16 +105,6 @@ export interface ThreadSettingsSnapshot {
+   readonly interactionMode: ProviderInteractionModeType;
+ }
+ 
+-// Providers without a Build/Plan toggle always run in build mode.
+-function resolveProviderInteractionMode(
+-  provider: Pick<ServerProvider, "showInteractionModeToggle"> | undefined,
+-  interactionMode: ProviderInteractionModeType,
+-): ProviderInteractionModeType {
+-  return provider?.showInteractionModeToggle === false
+-    ? DEFAULT_PROVIDER_INTERACTION_MODE
+-    : interactionMode;
+-}
+-
+ export function resolveQueuedThreadSettings(
+   message: QueuedThreadMessage,
+   thread: ThreadSettingsSnapshot,

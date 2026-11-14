@@ -1,0 +1,94 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
+index 61a72f1af65dc6f9c0f6276e540acddf5e661cb5..ba32a8c26c518c1ef86c1da78bc553510e375d73 100644
+--- a/apps/mobile/src/state/use-thread-composer-state.ts
++++ b/apps/mobile/src/state/use-thread-composer-state.ts
+@@ -20,12 +20,12 @@ import { useEffect, useRef, useState } from "react";
+ 
+ import {
+   CommandId,
+-  DEFAULT_PROVIDER_INTERACTION_MODE,
+   MessageId,
+   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+   orchestrationV2WorktreePending,
+   type EnvironmentId,
+   type ModelSelection,
++  type ProviderInteractionMode,
+   type RuntimeMode,
+   type ScopedThreadRef,
+   type ThreadId,
+@@ -47,6 +47,7 @@ import {
+   describeUnavailableModelSelection,
+   isModelSelectionUnavailable,
+ } from "../lib/modelOptions";
++import { resolveProviderInteractionMode } from "./legacy-plan-mode";
+ 
+ import type { DraftComposerImageAttachment } from "../lib/composerImages";
+ import { scopedThreadKey } from "../lib/scopedEntities";
+@@ -80,6 +81,7 @@ import {
+   setComposerDraftText,
+   setFreshSessionPending,
+   useComposerDraft,
++  updateComposerDraftSettings,
+   useComposerDraftSettings,
+ } from "./use-composer-drafts";
+ import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+@@ -309,8 +311,15 @@ export function useThreadComposerState(input: {
+     serverConfig?.providers ?? [],
+   );
+   const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
+-  // Plan mode is not offered to users; every send runs in build mode.
+-  const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
++  const selectedProvider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
++    (provider) => provider.instanceId === modelSelection?.instanceId,
++  );
++  const interactionMode = selectedThread
++    ? resolveProviderInteractionMode(
++        selectedProvider,
++        selectedDraft.interactionMode ?? selectedThread.interactionMode,
++      )
++    : null;
+   const canSwitchThreadProvider = threadAllowsProviderSwitch({
+     thread: selectedThreadShell,
+     projection: selectedThreadProjection?.projection,
+@@ -755,7 +764,10 @@ export function useThreadComposerState(input: {
+       context: draft.context,
+       modelSelection,
+       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
++      interactionMode: resolveProviderInteractionMode(
++        provider,
++        draft.interactionMode ?? thread.interactionMode,
++      ),
+       ...(compactBeforeSend
+         ? { compactBeforeSend, dispatchMode: "queue" as const }
+         : followUpDispatchMode === null
+@@ -836,6 +848,20 @@ export function useThreadComposerState(input: {
+     removeComposerDraftAttachment(threadKey, imageId);
+   };
+ 
++  const onUpdateInteractionMode = (value: ProviderInteractionMode) => {
++    if (!selectedThreadKey) {
++      return;
++    }
++    const modelSelection =
++      getComposerDraftSnapshot(selectedThreadKey).modelSelection ?? selectedThread?.modelSelection;
++    const provider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
++      (candidate) => candidate.instanceId === modelSelection?.instanceId,
++    );
++    updateComposerDraftSettings(selectedThreadKey, {
++      interactionMode: resolveProviderInteractionMode(provider, value),
++    });
++  };
++
+   return {
+     feedbackSubmissions,
+     dismissFeedback,
+@@ -874,6 +900,7 @@ export function useThreadComposerState(input: {
+     onNativePasteText,
+     onRemoveDraftImage,
+     onSendMessage,
++    onUpdateInteractionMode,
+     sideChatUnavailableReason,
+   };
+ }

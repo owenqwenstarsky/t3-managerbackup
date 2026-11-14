@@ -1,0 +1,86 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/useComposerSelection.ts b/apps/web/src/components/chat/useComposerSelection.ts
+index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232e6f6758d 100644
+--- a/apps/web/src/components/chat/useComposerSelection.ts
++++ b/apps/web/src/components/chat/useComposerSelection.ts
+@@ -10,6 +10,7 @@ import {
+   ProviderInstanceId,
+   type ServerProvider,
+   type ThreadId,
++  ProviderInteractionMode,
+   RuntimeMode,
+ } from "@t3tools/contracts";
+ import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
+@@ -40,6 +41,8 @@ interface ComposerSelectionInput {
+   readonly supportsProviderSwitchingViaHandoff: boolean;
+   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+   readonly runtimeMode: RuntimeMode;
++  readonly interactionMode: ProviderInteractionMode;
++  readonly interactionModeEnabled: boolean;
+   readonly isLocalDraftThread: boolean;
+   readonly canOverrideServerThreadEnvMode: boolean;
+   readonly setPendingServerThreadEnvModeEntry: Dispatch<
+@@ -52,7 +55,7 @@ interface ComposerSelectionInput {
+ }
+ 
+ /**
+- * The composer's choices for the next turn: provider and model, runtime mode,
++ * The composer's choices for the next turn: provider and model, runtime and interaction mode,
+  * and where a new thread runs (local or a new worktree, from the remote's tip or not).
+  */
+ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -69,6 +72,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+     supportsProviderSwitchingViaHandoff,
+     multipleModelSelections,
+     runtimeMode,
++    interactionMode,
++    interactionModeEnabled,
+     isLocalDraftThread,
+     canOverrideServerThreadEnvMode,
+     setPendingServerThreadEnvModeEntry,
+@@ -81,6 +86,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+   );
+   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
+   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
++  const setComposerDraftInteractionMode = useComposerDraftStore(
++    (store) => store.setInteractionMode,
++  );
+   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
+   const applyThreadModelPick = useApplyThreadModelPick();
+ 
+@@ -94,6 +102,21 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+   };
+   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
+ 
++  const handleInteractionModeChange = (mode: ProviderInteractionMode) => {
++    if (mode === "plan" && !interactionModeEnabled) return;
++    if (mode === interactionMode) return;
++    setComposerDraftInteractionMode(composerDraftTarget, mode);
++    if (isLocalDraftThread) {
++      setDraftThreadContext(composerDraftTarget, { interactionMode: mode });
++    }
++    scheduleComposerFocus();
++  };
++  const handleInteractionModeChangeStable = useStableCallback(handleInteractionModeChange);
++  const toggleInteractionMode = () => {
++    if (!interactionModeEnabled) return;
++    handleInteractionModeChange(interactionMode === "plan" ? "default" : "plan");
++  };
++  const toggleInteractionModeStable = useStableCallback(toggleInteractionMode);
+   const openProviderSetup = (instanceId: ProviderInstanceId) => {
+     void navigate({
+       to: "/settings/providers",
+@@ -235,10 +258,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+   };
+   return {
+     getModelDisabledReason,
++    handleInteractionModeChange,
++    handleInteractionModeChangeStable,
+     handleRuntimeModeChangeStable,
+     onEnvModeChangeStable,
+     onProviderModelSelectStable,
+     onStartFromOriginChange,
+     openProviderSetupStable,
++    toggleInteractionModeStable,
+   };
+ }

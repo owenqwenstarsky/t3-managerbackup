@@ -1,0 +1,21 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/settings/ProjectDefaultsSettings.tsx b/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
+index b091d0d58f3fa063de629168f82f2e008ae88ea5..d81b7ad1120ad1ae694e8bce925f69ca39cbfa0d 100644
+--- a/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
++++ b/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
+@@ -186,6 +186,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
+                 model={selection.model}
+                 modelOptions={selection.options ?? []}
+                 allowPromptInjectedEffort={false}
++                planModeEnabled={settings.planModeEnabled}
+                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                 onModelOptionsChange={(options) =>
+                   setModel(createModelSelection(selection.instanceId, selection.model, options))
+@@ -302,6 +303,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
+                 model={fallbackSelection.model}
+                 modelOptions={fallbackSelection.options ?? []}
+                 allowPromptInjectedEffort={false}
++                planModeEnabled={settings.planModeEnabled}
+                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                 onModelOptionsChange={(options) =>
+                   updateSettings({

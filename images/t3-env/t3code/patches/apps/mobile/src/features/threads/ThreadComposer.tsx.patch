@@ -1,0 +1,32 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
+index e36900736e8e23ef3b877618aa52f0460e130b23..b6e83a09eee9c65741d89e9a0ab816557f186631 100644
+--- a/apps/mobile/src/features/threads/ThreadComposer.tsx
++++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
+@@ -21,6 +21,7 @@ import {
+   type EnvironmentId,
+   type MessageId,
+   type ModelSelection,
++  type ProviderInteractionMode,
+   type ServerConfig as T3ServerConfig,
+   type UsageLimitsReport,
+ } from "@t3tools/contracts";
+@@ -252,6 +253,7 @@ export interface ThreadComposerProps {
+   ) => Promise<MessageId | null>;
+   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
+   readonly canSwitchProvider: boolean;
++  readonly onUpdateInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+   readonly onHeightChange?: (height: number) => void;
+   readonly onEditorFocusChange?: (focused: boolean) => void;
+ }
+@@ -563,6 +565,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+     hasThread: !props.isDraft,
+     hasCompactableConversation: props.hasCompactableConversation,
+     onChangeDraftMessage: props.onChangeDraftMessage,
++    onUpdateInteractionMode:
++      selectedProviderStatus?.showInteractionModeToggle === false
++        ? undefined
++        : props.onUpdateInteractionMode,
+     offersUsageLimits: usageLimitsOffered,
+     onUsageLimits:
+       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,

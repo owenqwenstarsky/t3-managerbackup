@@ -1,0 +1,15 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/docs/user/providers-antigravity.md b/docs/user/providers-antigravity.md
+index c3177c29a12c18a78e73f50dc0fa9507f221cf25..1d3c72936f0fa412637137464a59ae261a5780bf 100644
+--- a/docs/user/providers-antigravity.md
++++ b/docs/user/providers-antigravity.md
+@@ -78,7 +78,8 @@ Antigravity creates empty `.gemini/skills` and `.agents/skills` folders in the
+ workspace when a session starts. Git does not track empty folders, so they never
+ appear in commits.
+ 
+-Use Antigravity's native `/plan` command for planning. Tool approvals follow [Permission modes](./permission-modes.md).
++Use Antigravity's native `/plan` command for planning. T3 Code's separate Plan mode
++is unavailable. Tool approvals follow [Permission modes](./permission-modes.md).
+ Questions with fixed choices still need one of the offered answers, even in
+ **Full access**.
+ 

@@ -1,0 +1,34 @@
+# Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index 3dc9566e8981da17a35ef5c929872c7cd9361430..ba2f18fb0d0073036132672832c0d77aaa63f316 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -540,6 +540,9 @@ export function useSettingsRestore(onRestored?: () => void) {
+     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
+       ? ["Tool calls in chat"]
+       : []),
++    ...(settings.contextWindowMeterEnabled !== DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled
++      ? ["Context window indicator"]
++      : []),
+     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
+       ? ["Screen reader announcements"]
+       : []),
+@@ -658,6 +661,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
++      contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
+       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
+       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
+       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
+@@ -1926,7 +1930,9 @@ export function ThreadsSettingsPanel() {
+                     model={textGenModel}
+                     modelOptions={textGenModelOptions}
+                     allowPromptInjectedEffort={false}
+-                    includePlanAgent={selectsPlanAgent(textGenModelOptions)}
++                    planModeEnabled={
++                      settings.planModeEnabled || selectsPlanAgent(textGenModelOptions)
++                    }
+                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                     onModelOptionsChange={(nextOptions) => {
+                       updateSettings({

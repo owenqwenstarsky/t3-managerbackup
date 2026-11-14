@@ -1,0 +1,54 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/composerControlsOwnership.test.ts b/apps/web/src/components/chat/composerControlsOwnership.test.ts
+index 86d63963486c6085bc2da64f529acb8ec192f32a..8582956827b3cc61e6c45ad5dbba33246a6e0887 100644
+--- a/apps/web/src/components/chat/composerControlsOwnership.test.ts
++++ b/apps/web/src/components/chat/composerControlsOwnership.test.ts
+@@ -4,6 +4,7 @@ import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+ 
+ const base = {
+   matchesDefault: true,
++  planModeUiEnabled: false,
+   collapsed: false,
+   measuredHiddenBlockCount: 0,
+ };
+@@ -28,7 +29,7 @@ describe("resolveComposerControlsOwnership", () => {
+     });
+   });
+ 
+-  it("gives an overflowed chip's Permissions to the overflow menu", () => {
++  it("gives an overflowed chip's Permissions to the overflow menu when it has no Plan toggle", () => {
+     const result = resolveComposerControlsOwnership({
+       ...base,
+       matchesDefault: false,
+@@ -39,6 +40,31 @@ describe("resolveComposerControlsOwnership", () => {
+     expect(result.pickerOwnsModeShortcut).toBe(false);
+   });
+ 
++  it("keeps the Plan toggle block at the default and leaves Permissions with the picker", () => {
++    const result = resolveComposerControlsOwnership({
++      ...base,
++      planModeUiEnabled: true,
++      measuredHiddenBlockCount: 1,
++    });
++    expect(result.showModeBlock).toBe(true);
++    expect(result.hiddenBlockIds).toEqual(["mode"]);
++    expect(result.overflowShowsPermissions).toBe(false);
++    expect(result.pickerOwnsModeShortcut).toBe(true);
++  });
++
++  it("overflows only the chip when the Plan toggle gives the overflow menu content", () => {
++    const result = resolveComposerControlsOwnership({
++      ...base,
++      matchesDefault: false,
++      planModeUiEnabled: true,
++      measuredHiddenBlockCount: 1,
++    });
++    expect(result.hiddenBlockIds).toEqual(["mode"]);
++    // Permissions stay in the model picker, which now answers composer.mode.
++    expect(result.overflowShowsPermissions).toBe(false);
++    expect(result.pickerOwnsModeShortcut).toBe(true);
++  });
++
+   it("shows the non-default chip as an icon in the compacted row", () => {
+     const result = resolveComposerControlsOwnership({
+       ...base,

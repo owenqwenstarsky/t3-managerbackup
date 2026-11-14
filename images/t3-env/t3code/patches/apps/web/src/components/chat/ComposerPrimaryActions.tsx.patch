@@ -1,0 +1,131 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/ComposerPrimaryActions.tsx b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
+index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcca98f693a 100644
+--- a/apps/web/src/components/chat/ComposerPrimaryActions.tsx
++++ b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
+@@ -1,6 +1,7 @@
+ import { memo, type MouseEventHandler, type PointerEventHandler, type ReactNode } from "react";
+ import {
+   CheckIcon,
++  ChevronDownIcon,
+   ChevronLeftIcon,
+   Minimize2Icon,
+   PlayIcon,
+@@ -13,8 +14,10 @@ import { cn, isMacPlatform } from "~/lib/utils";
+ import { useShortcutModifierState } from "../../shortcutModifierState";
+ import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
+ import { Button } from "../ui/button";
++import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+ import { Spinner } from "../ui/spinner";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { composerFloatingLayerProps } from "./composerEventScope";
+ import {
+   alternateComposerDispatchAction,
+   resolveComposerDispatchMode,
+@@ -39,6 +42,8 @@ interface ComposerPrimaryActionsProps {
+   followUpBehavior?: "queue" | "steer";
+   canSteer?: boolean;
+   alternateShortcutLabel?: string | null;
++  showPlanFollowUpPrompt: boolean;
++  promptHasText: boolean;
+   /** Dictation is running; Send finishes it and submits once the transcript lands. */
+   voiceInputActive?: boolean;
+   isSendBusy: boolean;
+@@ -53,6 +58,7 @@ interface ComposerPrimaryActionsProps {
+   onResume?: () => void;
+   onPreviousPendingQuestion: () => void;
+   onInterrupt: () => void;
++  onImplementPlanInNewThread: () => void;
+   compactBeforeSendTokens?: number | null;
+   keepFullHistory?: boolean;
+   onToggleKeepFullHistory?: () => void;
+@@ -93,6 +99,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+   followUpBehavior = "steer",
+   canSteer = true,
+   alternateShortcutLabel = null,
++  showPlanFollowUpPrompt,
++  promptHasText,
+   voiceInputActive = false,
+   isSendBusy,
+   sendDisabledReason,
+@@ -106,6 +114,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+   onResume,
+   onPreviousPendingQuestion,
+   onInterrupt,
++  onImplementPlanInNewThread,
+   compactBeforeSendTokens = null,
+   keepFullHistory = false,
+   onToggleKeepFullHistory,
+@@ -209,6 +218,72 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+     );
+   }
+ 
++  if (showPlanFollowUpPrompt && (promptHasText || !canResume)) {
++    if (promptHasText) {
++      return (
++        <>
++          {children}
++          <button
++            type="submit"
++            className={cn(messageActionPillClassName, "h-9 sm:h-8", compact ? "px-3" : "px-4")}
++            {...pointerFocusProps}
++            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
++          >
++            {isSendBusy ? "Sending..." : "Refine"}
++          </button>
++        </>
++      );
++    }
++
++    return (
++      <>
++        {children}
++        <div data-chat-composer-implement-actions="true" className="flex items-center justify-end">
++          <button
++            type="submit"
++            className={cn(messageActionPillClassName, "h-9 rounded-r-none px-4 sm:h-8")}
++            {...pointerFocusProps}
++            disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
++          >
++            {isSendBusy ? "Sending..." : "Implement"}
++          </button>
++          <Menu>
++            <MenuTrigger
++              render={
++                <button
++                  type="button"
++                  className={cn(
++                    messageActionPillClassName,
++                    "h-9 rounded-l-none border-l border-message-action-foreground/20 px-2 sm:h-8",
++                  )}
++                  aria-label="Implementation actions"
++                  onMouseDown={
++                    preserveComposerFocusOnPointerDown
++                      ? (event) => event.preventDefault()
++                      : undefined
++                  }
++                  disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
++                />
++              }
++            >
++              <ChevronDownIcon className="size-3.5" />
++            </MenuTrigger>
++            <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
++              <MenuItem
++                disabled={isSendBusy || isSendDisabled || isEnvironmentUnavailable}
++                onClick={() => {
++                  if (canOperateThread) onImplementPlanInNewThread();
++                }}
++              >
++                Implement in a new thread
++              </MenuItem>
++            </MenuPopup>
++          </Menu>
++        </div>
++      </>
++    );
++  }
++
+   if (canInterrupt && !hasSendableContent && !isEditingQueuedMessage) {
+     return (
+       <>

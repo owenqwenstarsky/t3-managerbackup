@@ -1,0 +1,14 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/composer-list-continuation.test.ts b/apps/web/src/composer-list-continuation.test.ts
+index 79c90ef168e8443f09760c57516b8771beb4360f..92ff8b344348debc8ae77b22bcdc43a946bb23d4 100644
+--- a/apps/web/src/composer-list-continuation.test.ts
++++ b/apps/web/src/composer-list-continuation.test.ts
+@@ -108,7 +108,7 @@ describe("composer list indentation", () => {
+     expect(applyEdit(value, edit)).toBe(expected);
+   });
+ 
+-  it("leaves a top-level item alone", () => {
++  it("leaves a top-level item alone so Shift+Tab can still switch Build/Plan", () => {
+     expect(listOutdentForTab("- item", 6, 6)).toBeNull();
+   });
+ });

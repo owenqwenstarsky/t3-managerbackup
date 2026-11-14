@@ -1,0 +1,31 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
+index ed2d0b063c7678df171b430b6d0372e96ad070a5..972e530e6707ae1377ba122bb04f3ae9aad79242 100644
+--- a/apps/mobile/src/persistence/mobile-preferences.ts
++++ b/apps/mobile/src/persistence/mobile-preferences.ts
+@@ -116,6 +116,7 @@ export interface Preferences {
+   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
+   readonly projectGroupingEnabled?: boolean;
+   readonly projectGroupingMode?: SidebarProjectGroupingMode;
++  readonly planModeEnabled?: boolean;
+   readonly toolCallVisibility?: ToolCallVisibility;
+   readonly workingShelfEnabled?: boolean;
+   readonly useLastProjectForNewThreads?: boolean;
+@@ -200,6 +201,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+     microphones?: ReadonlyArray<MicrophoneEntry>;
+     projectGroupingEnabled?: boolean;
+     projectGroupingMode?: SidebarProjectGroupingMode;
++    planModeEnabled?: boolean;
+     toolCallVisibility?: ToolCallVisibility;
+     workingShelfEnabled?: boolean;
+     useLastProjectForNewThreads?: boolean;
+@@ -324,6 +326,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+   ) {
+     preferences.projectGroupingMode = parsed.projectGroupingMode;
+   }
++  if (typeof parsed.planModeEnabled === "boolean") {
++    preferences.planModeEnabled = parsed.planModeEnabled;
++  }
+   if (isToolCallVisibility(parsed.toolCallVisibility)) {
+     preferences.toolCallVisibility = parsed.toolCallVisibility;
+   }

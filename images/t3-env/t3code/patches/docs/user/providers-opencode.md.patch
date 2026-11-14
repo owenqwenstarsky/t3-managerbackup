@@ -1,0 +1,14 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/docs/user/providers-opencode.md b/docs/user/providers-opencode.md
+index ccf522d93fcbef55249449db44415565a97a9c37..9166469791d9f130bb5838ecd02174bf94bd24ce 100644
+--- a/docs/user/providers-opencode.md
++++ b/docs/user/providers-opencode.md
+@@ -20,6 +20,8 @@ OpenCode 2 converts the shared OpenCode database to its own format the first tim
+ runs. Don't run OpenCode 1.x and 2.x side by side on the same machine. Threads you
+ started on 1.x continue on 2.x.
+ 
++Plan mode uses OpenCode's `plan` agent.
++
+ ## Compaction
+ 
+ OpenCode compacts long conversations itself, and T3 Code has no setting for it. On

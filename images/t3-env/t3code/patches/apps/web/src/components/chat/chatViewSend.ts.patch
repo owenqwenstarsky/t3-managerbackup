@@ -1,0 +1,61 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
+index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd494fd57496 100644
+--- a/apps/web/src/components/chat/chatViewSend.ts
++++ b/apps/web/src/components/chat/chatViewSend.ts
+@@ -2,6 +2,7 @@ import {
+   CommandId,
+   type EnvironmentId,
+   type ModelSelection,
++  type ProviderInteractionMode,
+   type ScopedThreadRef,
+   type ThreadId,
+   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+@@ -35,6 +36,7 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
+ import {
+   formatOutgoingPrompt,
+   getAntigravitySendBlockReason,
++  resolveComposerInteractionMode,
+   cloneComposerImageForRetry,
+   type ComposerSendSnapshot,
+   readFileAsDataUrl,
+@@ -274,6 +276,7 @@ export function restoreComposerDraft(
+ export interface MultipleModelTarget {
+   readonly selection: ModelSelection;
+   readonly text: string;
++  readonly interactionMode: ProviderInteractionMode;
+ }
+ 
+ /**
+@@ -284,8 +287,10 @@ export function resolveMultipleModelTargets(input: {
+   readonly selections: ReadonlyArray<ModelSelection>;
+   readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+   readonly messageText: string;
++  readonly planModeEnabled: boolean;
++  readonly interactionMode: ProviderInteractionMode;
+ }): Array<MultipleModelTarget | { readonly error: string }> {
+-  const { messageText } = input;
++  const { messageText, planModeEnabled } = input;
+   return input.selections.map((selection) => {
+     const provider = input.providerInstanceEntries.find(
+       (entry) => entry.instanceId === selection.instanceId,
+@@ -301,6 +306,7 @@ export function resolveMultipleModelTargets(input: {
+       models: provider.models,
+       modelOptions: selection.options,
+       promptInjectionState: getComposerPromptInjectionState(messageText),
++      planModeEnabled,
+     });
+     return {
+       selection: createModelSelection(
+@@ -315,6 +321,11 @@ export function resolveMultipleModelTargets(input: {
+         effort: providerState.promptEffort,
+         text: messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+       }),
++      interactionMode: resolveComposerInteractionMode({
++        planModeEnabled,
++        provider: provider.snapshot,
++        interactionMode: input.interactionMode,
++      }).interactionMode,
+     };
+   });
+ }

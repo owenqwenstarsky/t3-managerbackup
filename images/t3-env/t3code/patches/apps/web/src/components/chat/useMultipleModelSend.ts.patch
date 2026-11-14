@@ -1,0 +1,30 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
+index 8ff3bf7fb1392985489f280b72f58ef782fa15c0..8a2a1dd40964326b2f361a1551187cbdb39fec90 100644
+--- a/apps/web/src/components/chat/useMultipleModelSend.ts
++++ b/apps/web/src/components/chat/useMultipleModelSend.ts
+@@ -24,7 +24,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
+ import { threadEnvironment } from "../../state/threads";
+ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+ import { buildThreadRouteParams } from "../../threadRoutes";
+-import { DEFAULT_INTERACTION_MODE } from "../../types";
+ import { stackedThreadToast, toastManager } from "../ui/toast";
+ import {
+   boundAttachmentIds,
+@@ -175,14 +174,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+                   modelSelection: target.selection,
+                   titleSeed: title,
+                   runtimeMode,
+-                  interactionMode: DEFAULT_INTERACTION_MODE,
++                  interactionMode: target.interactionMode,
+                   bootstrap: {
+                     createThread: {
+                       projectId: project.id,
+                       title,
+                       modelSelection: target.selection,
+                       runtimeMode,
+-                      interactionMode: DEFAULT_INTERACTION_MODE,
++                      interactionMode: target.interactionMode,
+                       branch,
+                       worktreePath: null,
+                       createdAt: createdAt,

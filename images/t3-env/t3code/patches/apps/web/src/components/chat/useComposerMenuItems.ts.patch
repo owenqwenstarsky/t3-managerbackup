@@ -1,0 +1,46 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
+index 7620bf86110200b4a835296a62b549da92fe43ca..13d4a1b2fb4ea0d6d1bd51583b433fc1653c9e76 100644
+--- a/apps/web/src/components/chat/useComposerMenuItems.ts
++++ b/apps/web/src/components/chat/useComposerMenuItems.ts
+@@ -67,6 +67,7 @@ export function useComposerMenuItems({
+   pullRequestProjectId,
+   pullRequestRepository,
+   threadPullRequests,
++  planModeUiEnabled,
+   sideChatAvailable,
+   sideChatDisabledReason,
+   freshSessionAvailable,
+@@ -87,6 +88,7 @@ export function useComposerMenuItems({
+   readonly pullRequestProjectId: ProjectId | null;
+   readonly pullRequestRepository: string | null;
+   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
++  readonly planModeUiEnabled: boolean;
+   readonly sideChatAvailable: boolean;
+   readonly sideChatDisabledReason: string | null;
+   readonly freshSessionAvailable: boolean;
+@@ -238,6 +240,24 @@ export function useComposerMenuItems({
+           label: "/model",
+           description: "Switch response model for this thread",
+         },
++        ...(planModeUiEnabled
++          ? ([
++              {
++                id: "slash:plan",
++                type: "slash-command",
++                command: "plan",
++                label: "/plan",
++                description: "Switch this thread into plan mode",
++              },
++              {
++                id: "slash:default",
++                type: "slash-command",
++                command: "default",
++                label: "/default",
++                description: "Switch this thread back to normal build mode",
++              },
++            ] as const)
++          : []),
+         ...(sideChatAvailable
+           ? ([
+               {

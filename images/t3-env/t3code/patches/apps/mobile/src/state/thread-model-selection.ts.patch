@@ -1,0 +1,44 @@
+# Picking a model on a provider without the Build/Plan toggle resets the draft to build mode, for restored plan mode (removed upstream in pingdotgg/t3code#33131).
+diff --git a/apps/mobile/src/state/thread-model-selection.ts b/apps/mobile/src/state/thread-model-selection.ts
+index 1a31364413c7424b5d9081c0201e9bb43edd2231..19a00f4c48bc78d0191e1eb07243897387d9a23e 100644
+--- a/apps/mobile/src/state/thread-model-selection.ts
++++ b/apps/mobile/src/state/thread-model-selection.ts
+@@ -1,8 +1,10 @@
+ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+ import {
+   AuthOrchestrationOperateScope,
++  DEFAULT_PROVIDER_INTERACTION_MODE,
+   type EnvironmentId,
+   type ModelSelection,
++  type ServerProvider,
+   type ThreadId,
+ } from "@t3tools/contracts";
+ 
+@@ -16,15 +18,25 @@ import {
+   updateComposerDraftSettings,
+ } from "./use-composer-drafts";
+ 
+-/** Sets an existing thread's pick on the thread, so any next turn runs on it. */
++/**
++ * Sets an existing thread's pick on the thread, so any next turn runs on it. A provider
++ * without the interaction-mode toggle runs in the default mode.
++ */
+ export function selectThreadModel(
+   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+   value: ModelSelection,
++  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "showInteractionModeToggle">> = [],
+ ): void {
+   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+   // Its own object, so an older reply for an equal pick cannot release this one.
+   const modelSelection = { ...value };
+-  updateComposerDraftSettings(threadKey, { modelSelection });
++  const provider = providers.find((candidate) => candidate.instanceId === value.instanceId);
++  updateComposerDraftSettings(threadKey, {
++    modelSelection,
++    ...(provider?.showInteractionModeToggle === false
++      ? { interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE }
++      : {}),
++  });
+   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+   // Another instance replaces the live session, which may hold an open question; that pick
+   // still waits for a sent message.
