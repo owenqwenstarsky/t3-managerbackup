@@ -4,7 +4,9 @@
 # 1. Starts tailscaled in userspace mode (no /dev/net/tun or NET_ADMIN needed).
 # 2. Joins the tailnet with /etc/t3m/ts_authkey if present (deleted once joined),
 #    otherwise waits for an interactive login whose URL the dashboard shows.
-# 3. Publishes T3 over Tailscale Serve HTTPS once logged in.
+# 3. Publishes T3 over Tailscale Serve HTTPS once logged in, and turns on
+#    Tailscale SSH so T3's "Open in VS Code" has an SSH route (the tailnet
+#    policy's ssh rules decide who may use it).
 # 4. Points Claude Code and Codex at the model proxy, tells them which tools
 #    are installed (/usr/local/share/t3m/TOOLS.md) and registers the MCP
 #    servers enabled in the dashboard (cloud sandboxes).
@@ -66,6 +68,14 @@ fi
         log "serving https://$(tailscale --socket="$TS_SOCKET" status --json 2>/dev/null | jq -r '.Self.DNSName' | sed 's/\.$//' || true)/"
       else
         log "tailscale serve failed (is HTTPS enabled for the tailnet?): $(tail -n 3 /var/log/tailscale-serve.log)"
+      fi
+      # Tailscale SSH: T3 Code only offers "Open in VS Code" (a vscode-remote
+      # ssh link to this node's MagicDNS name) when RunSSH is on. `set`, not
+      # `up --ssh`: existing nodes skip `up` because their state persists.
+      if tailscale --socket="$TS_SOCKET" set --ssh >/var/log/tailscale-ssh.log 2>&1; then
+        log "Tailscale SSH on (Open in VS Code connects as dev over the tailnet)"
+      else
+        log "couldn't turn on Tailscale SSH: $(tail -n 3 /var/log/tailscale-ssh.log)"
       fi
       exit 0
     fi
