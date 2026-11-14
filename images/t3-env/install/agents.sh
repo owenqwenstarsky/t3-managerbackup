@@ -9,6 +9,9 @@ npm install -g --prefix "$node_dir" --no-fund --no-audit \
   "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION:-latest}" \
   "@openai/codex@${CODEX_VERSION:-latest}"
 rm -rf /tmp/npm-cache
+# dev owns it so T3's in-app "update provider" (npm i -g --prefix /opt/t3m/node,
+# run as dev) can replace the packages; root-owned it fails with EACCES (243).
+give_to_dev "$node_dir"
 
 # /usr/local/bin wrappers that run each CLI with the pinned Node.
 for name in claude codex; do
