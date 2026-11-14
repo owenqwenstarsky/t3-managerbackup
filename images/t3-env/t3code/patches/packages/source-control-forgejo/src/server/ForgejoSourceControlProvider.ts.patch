@@ -1,6 +1,6 @@
 # gt in discovery (Settings status), unknown-remote recognition and PR checkout, preferred over fj and tea.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
-index 155d9734bb915f08dcc763783c985baf8f02f8ef..c3a2fe6bfe2b4c89904ad7d385813fee0c0b820d 100644
+index 77a5a198b0f5a5a9bc097ae0c5f5abb8e692cbf7..4f6e610b35832c7b80afdb6eb3c09891928ad501 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
 @@ -1,4 +1,4 @@
