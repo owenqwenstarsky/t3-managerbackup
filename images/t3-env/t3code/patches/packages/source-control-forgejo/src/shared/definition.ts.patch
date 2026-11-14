@@ -1,9 +1,9 @@
 # Recognises gt commands: `gt pr checkout` pasted as a PR link, `gt pr merge/close` to sync, `gt pr create` to link the new PR.
 diff --git a/packages/source-control-forgejo/src/shared/definition.ts b/packages/source-control-forgejo/src/shared/definition.ts
-index c75b071c2ab8012a3b133486fa22cc03675e61c9..cae1be10aecced44b093e41a05944b5b775bbd79 100644
+index 65360496f28d1596b52d9f96842806afbde00894..ce1c9faa3f6776245491770ece15b2615e14c843 100644
 --- a/packages/source-control-forgejo/src/shared/definition.ts
 +++ b/packages/source-control-forgejo/src/shared/definition.ts
-@@ -15,7 +15,7 @@ import {
+@@ -16,7 +16,7 @@ import {
  } from "@t3tools/source-control-core/shared/definition";
  import { icon } from "./icon.ts";
  
@@ -12,7 +12,7 @@ index c75b071c2ab8012a3b133486fa22cc03675e61c9..cae1be10aecced44b093e41a05944b5b
  const CHANGE_REQUEST_REFERENCE =
    /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
  
-@@ -59,7 +59,7 @@ export const definition = defineSourceControl({
+@@ -61,7 +61,7 @@ export const definition = defineSourceControl({
    label: "Forgejo",
    pickerLabel: "Forgejo / Gitea",
    icon,
@@ -21,9 +21,9 @@ index c75b071c2ab8012a3b133486fa22cc03675e61c9..cae1be10aecced44b093e41a05944b5b
    changeRequest: {
      shortLabel: "PR",
      shortLabelWithArticle: "a PR",
-@@ -88,12 +88,13 @@ export const definition = defineSourceControl({
-   commitUrl: (input) => buildCommitUrl(input, "commit"),
-   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
+@@ -97,13 +97,15 @@ export const definition = defineSourceControl({
+     return repositoryUrl === null || known ? repositoryUrl : url.href;
+   },
    changeRequestActions: new Set(["merge", "close", "reopen", "update-branch"] as const),
 -  // Neither `fj` nor `tea` checks out by number.
 +  // Plain git works whichever of `gt`, `fj` or `tea` is installed.
@@ -31,8 +31,10 @@ index c75b071c2ab8012a3b133486fa22cc03675e61c9..cae1be10aecced44b093e41a05944b5b
      repositoryUrl
        ? `git fetch '${repositoryUrl.replaceAll("'", "'\\''")}' ${changeRequestHeadRef(number)} && git checkout -B pulls/${number} FETCH_HEAD`
        : null,
--  changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls)|fj\s+pr)\s+(?:merge|close)\b/u,
-+  changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls)|fj\s+pr|gt\s+pr)\s+(?:merge|close)\b/u,
+   // tea also takes `pull` for `pulls` and `m` for `merge`.
+-  changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|fj\s+pr)\s+(?:merge|m|close)\b/u,
++  changeRequestCloseCommand:
++    /\b(?:(?:tea\s+(?:pr|pulls?)|fj\s+pr)\s+(?:merge|m|close)|gt\s+pr\s+(?:merge|close))\b/u,
 +  changeRequestCreateCommand: /\bgt\s+pr\s+create\b/u,
    authorProfileUrl: () => null,
    hardLineBreaks: true,

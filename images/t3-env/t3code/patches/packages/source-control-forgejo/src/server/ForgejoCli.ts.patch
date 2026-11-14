@@ -1,9 +1,9 @@
 # Adds Gitea's official CLI (gt) as the preferred Forgejo/Gitea CLI, ahead of fj and tea: logins, repository resolution and API calls. t3-env ships only gt.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoCli.ts b/packages/source-control-forgejo/src/server/ForgejoCli.ts
-index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac13595b9df7a 100644
+index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e6b34ec16 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoCli.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoCli.ts
-@@ -18,8 +18,10 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
+@@ -20,8 +20,10 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
  
  const encodeApiBody = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
  
@@ -15,7 +15,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
    cwd: Schema.String,
    detail: Schema.String,
    reason: Schema.optional(
-@@ -50,6 +52,59 @@ export function parseForgejoLogins(raw: string) {
+@@ -52,6 +54,59 @@ export function parseForgejoLogins(raw: string) {
    return Result.isSuccess(decoded) ? decoded.success : [];
  }
  
@@ -75,7 +75,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
  export const ForgejoKeysSchema = Schema.Struct({
    hosts: Schema.Record(
      Schema.String,
-@@ -109,7 +164,7 @@ export interface ForgejoRepositoryInput {
+@@ -111,7 +166,7 @@ export interface ForgejoRepositoryInput {
  }
  
  export interface ForgejoRepository {
@@ -84,7 +84,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
    readonly login: string;
    readonly repository: string;
    readonly baseUrl: string;
-@@ -125,16 +180,17 @@ export class ForgejoCli extends Context.Service<
+@@ -127,16 +182,17 @@ export class ForgejoCli extends Context.Service<
    ForgejoCli,
    {
      readonly execute: (input: {
@@ -104,9 +104,9 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
        readonly remoteUrl?: string;
      }) => Effect.Effect<ReturnType<typeof parseForgejoLogins>, ForgejoCliError>;
      readonly getAccount?: (input: {
-@@ -209,6 +265,47 @@ export function matchForgejoLogin(
-       : undefined;
- }
+@@ -216,6 +272,47 @@ const ForgejoKeysConfig = Config.all({
+   appData: Config.String("APPDATA").pipe(Config.option),
+ });
  
 +const responseStatus = (stderr: string) => Number(/^HTTP\/\S+ (\d{3})/m.exec(stderr)?.[1]);
 +
@@ -150,9 +150,9 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
 +}
 +
  export const make = Effect.gen(function* () {
-   const { process } = yield* SourceControlHost.SourceControlHost;
-   const fileSystem = yield* FileSystem.FileSystem;
-@@ -221,6 +318,14 @@ export const make = Effect.gen(function* () {
+   // Optional strings cannot fail to decode.
+   const { dataHome, appData } = yield* Effect.suspend(() => ForgejoKeysConfig).pipe(Effect.orDie);
+@@ -230,6 +327,14 @@ export const make = Effect.gen(function* () {
          ...input,
          operation: "ForgejoCli.execute",
          command: input.command ?? "tea",
@@ -167,7 +167,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
          timeoutMs: input.timeoutMs ?? 30_000,
        })
        .pipe(
-@@ -237,9 +342,11 @@ export const make = Effect.gen(function* () {
+@@ -246,9 +351,11 @@ export const make = Effect.gen(function* () {
                    : {}),
                detail:
                  cause._tag === "VcsProcessSpawnError"
@@ -181,7 +181,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
                      : "Forgejo CLI command failed.",
              }),
          ),
-@@ -313,9 +420,49 @@ export const make = Effect.gen(function* () {
+@@ -320,9 +427,49 @@ export const make = Effect.gen(function* () {
      });
    };
  
@@ -231,7 +231,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
      if (input.command === "fj") {
        const keys = yield* readKeys(input.cwd).pipe(Effect.result);
        if (Result.isFailure(keys)) {
-@@ -554,12 +701,6 @@ export const make = Effect.gen(function* () {
+@@ -561,12 +708,6 @@ export const make = Effect.gen(function* () {
          ssh: false,
          path: remote?.path ?? "",
        };
@@ -244,7 +244,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
      const requestedHost = input.host ?? input.context?.requestedHost;
      const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
      const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
-@@ -567,47 +708,79 @@ export const make = Effect.gen(function* () {
+@@ -574,47 +715,79 @@ export const make = Effect.gen(function* () {
          ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
          : (logins.find((item) => item.default === "true") ??
            (new Set(logins.map((item) => item.name)).size === 1 ? logins[0] : undefined));
@@ -357,7 +357,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
      if (hostOnly)
        return { command, login: login.name, repository: "", baseUrl: login.url.replace(/\/+$/, "") };
      const path =
-@@ -625,6 +798,15 @@ export const make = Effect.gen(function* () {
+@@ -632,6 +805,15 @@ export const make = Effect.gen(function* () {
      if (command === "fj" && !repositoryPath.includes("/")) {
        login = { ...login, user: yield* getAccount({ cwd: input.cwd, baseUrl: login.url }) };
      }
@@ -373,7 +373,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
      const repository = repositoryPath.includes("/")
        ? repositoryPath
        : `${login.user}/${repositoryPath}`;
-@@ -682,6 +864,34 @@ export const make = Effect.gen(function* () {
+@@ -689,6 +871,34 @@ export const make = Effect.gen(function* () {
          ...(stdin === undefined ? {} : { body: stdin }),
        });
      }
@@ -408,7 +408,7 @@ index a2cd718b9d497b8b74cd11efddffff4d2d34e4aa..31e3e5e3d47d98e768526a99194ac135
      const result = yield* execute({
        cwd: input.cwd,
        args: [
-@@ -698,30 +908,9 @@ export const make = Effect.gen(function* () {
+@@ -705,30 +915,9 @@ export const make = Effect.gen(function* () {
        ...(stdin === undefined ? {} : { stdin }),
      });
      // tea reports HTTP failures with exit code zero; use its response status.

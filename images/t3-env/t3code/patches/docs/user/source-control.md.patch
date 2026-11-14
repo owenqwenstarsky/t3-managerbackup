@@ -1,6 +1,6 @@
 # Documents gt for Forgejo and Gitea servers and the gt > fj > tea precedence.
 diff --git a/docs/user/source-control.md b/docs/user/source-control.md
-index 9eb2751f9315f4ed86ee9b262c0946e3b3185e46..76ceeaff0b1924ba5f4452d3af0219e5b23ff8af 100644
+index 8bbeb7e988cbef454dab17e19be14d56712d8133..4a532f47dedcaa65fc3d7f53f53b500828032724 100644
 --- a/docs/user/source-control.md
 +++ b/docs/user/source-control.md
 @@ -46,22 +46,23 @@ custom server name as GitHub once it has a credential for that host.
