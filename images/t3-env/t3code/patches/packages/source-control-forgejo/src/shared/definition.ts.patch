@@ -1,6 +1,6 @@
 # Recognises gt commands: `gt pr checkout` pasted as a PR link, `gt pr merge/close` to sync, `gt pr create` to link the new PR.
 diff --git a/packages/source-control-forgejo/src/shared/definition.ts b/packages/source-control-forgejo/src/shared/definition.ts
-index 65360496f28d1596b52d9f96842806afbde00894..4bca7faafbfd96a6b011ea3382e7edbe36dafdb3 100644
+index 65360496f28d1596b52d9f96842806afbde00894..ce1c9faa3f6776245491770ece15b2615e14c843 100644
 --- a/packages/source-control-forgejo/src/shared/definition.ts
 +++ b/packages/source-control-forgejo/src/shared/definition.ts
 @@ -16,7 +16,7 @@ import {
@@ -21,7 +21,7 @@ index 65360496f28d1596b52d9f96842806afbde00894..4bca7faafbfd96a6b011ea3382e7edbe
    changeRequest: {
      shortLabel: "PR",
      shortLabelWithArticle: "a PR",
-@@ -97,13 +97,14 @@ export const definition = defineSourceControl({
+@@ -97,13 +97,15 @@ export const definition = defineSourceControl({
      return repositoryUrl === null || known ? repositoryUrl : url.href;
    },
    changeRequestActions: new Set(["merge", "close", "reopen", "update-branch"] as const),
@@ -33,7 +33,8 @@ index 65360496f28d1596b52d9f96842806afbde00894..4bca7faafbfd96a6b011ea3382e7edbe
        : null,
    // tea also takes `pull` for `pulls` and `m` for `merge`.
 -  changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|fj\s+pr)\s+(?:merge|m|close)\b/u,
-+  changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|fj\s+pr|gt\s+pr)\s+(?:merge|m|close)\b/u,
++  changeRequestCloseCommand:
++    /\b(?:(?:tea\s+(?:pr|pulls?)|fj\s+pr)\s+(?:merge|m|close)|gt\s+pr\s+(?:merge|close))\b/u,
 +  changeRequestCreateCommand: /\bgt\s+pr\s+create\b/u,
    authorProfileUrl: () => null,
    hardLineBreaks: true,
