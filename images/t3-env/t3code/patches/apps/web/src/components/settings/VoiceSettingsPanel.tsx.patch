@@ -1,0 +1,13 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+index e2137cf24e13fe7d3039a839f2e104bc155fd7af..7faa5f8ff4ed32f763fd634e817f5dab17859d3a 100644
+--- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
+@@ -557,6 +557,7 @@ function CleanupModelRow() {
+                   model={selection.model}
+                   modelOptions={selection.options ?? []}
+                   allowPromptInjectedEffort={false}
++                  planModeEnabled={settings.planModeEnabled}
+                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                   onModelOptionsChange={(options) =>
+                     setModel(createModelSelection(selection.instanceId, selection.model, options))

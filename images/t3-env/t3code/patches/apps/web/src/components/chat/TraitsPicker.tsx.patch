@@ -1,0 +1,87 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
+index 5154072a8d12d938fdfacbb2386ac62587823af0..6e17a3b069acbf8c37a9adb7b26b84534c6a26a1 100644
+--- a/apps/web/src/components/chat/TraitsPicker.tsx
++++ b/apps/web/src/components/chat/TraitsPicker.tsx
+@@ -118,15 +118,15 @@ function getSelectedTraits(
+   promptUltrathink: PromptUltrathink,
+   modelOptions: ProviderOptions | null | undefined,
+   allowPromptInjectedEffort: boolean,
+-  includePlanAgent: boolean | undefined,
++  planModeEnabled: boolean,
+ ) {
+-  const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
++  const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
+   const modelIsUnavailable =
+     provider === "opencode" &&
+     !models.some((candidate) => candidate.slug === normalizeModelSlug(model, provider));
+   const descriptors = modelIsUnavailable
+     ? buildUnavailableModelOptionDescriptors(
+-        includePlanAgent
++        planModeEnabled
+           ? modelOptions
+           : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
+       )
+@@ -196,7 +196,7 @@ export function getTraitsSectionVisibility(input: {
+   promptUltrathink?: PromptUltrathink | undefined;
+   modelOptions?: ProviderOptions | null | undefined;
+   allowPromptInjectedEffort?: boolean;
+-  includePlanAgent?: boolean | undefined;
++  planModeEnabled: boolean;
+ }) {
+   const selected = getSelectedTraits(
+     input.provider,
+@@ -205,7 +205,7 @@ export function getTraitsSectionVisibility(input: {
+     input.promptUltrathink ?? "none",
+     input.modelOptions,
+     input.allowPromptInjectedEffort ?? true,
+-    input.includePlanAgent,
++    input.planModeEnabled,
+   );
+ 
+   const showEffort = selected.primarySelectDescriptor !== null;
+@@ -244,7 +244,7 @@ export function getReasoningTraitStep(input: {
+   modelOptions: ProviderOptions | undefined;
+   reportedModelSelection: ModelSelection | null | undefined;
+   prompt: string;
+-  includePlanAgent?: boolean | undefined;
++  planModeEnabled: boolean;
+   direction: 1 | -1;
+ }) {
+   const selected = getSelectedTraits(
+@@ -254,7 +254,7 @@ export function getReasoningTraitStep(input: {
+     readPromptUltrathink(input.prompt),
+     input.modelOptions,
+     true,
+-    input.includePlanAgent,
++    input.planModeEnabled,
+   );
+   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
+   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
+@@ -293,7 +293,7 @@ export interface TraitsMenuContentProps {
+   modelOptions?: ProviderOptions | null | undefined;
+   reportedModelSelection?: ModelSelection | null | undefined;
+   allowPromptInjectedEffort?: boolean;
+-  includePlanAgent?: boolean | undefined;
++  planModeEnabled: boolean;
+   triggerClassName?: string;
+ }
+ 
+@@ -310,7 +310,7 @@ export function useTraitsSelection({
+   modelOptions,
+   reportedModelSelection,
+   allowPromptInjectedEffort = true,
+-  includePlanAgent,
++  planModeEnabled,
+   triggerClassName: _triggerClassName,
+   ...persistence
+ }: TraitsSelectionInput) {
+@@ -340,7 +340,7 @@ export function useTraitsSelection({
+     promptUltrathink,
+     modelOptions,
+     allowPromptInjectedEffort,
+-    includePlanAgent,
++    planModeEnabled,
+   });
+   return {
+     ...selected,

@@ -1,0 +1,21 @@
+# Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/desktop/src/settings/DesktopClientSettings.test.ts b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+index 1ab9b3159e1f9912095de396516cbc2f83ea7213..506f90395c8153469ec1651567422348ba380460 100644
+--- a/apps/desktop/src/settings/DesktopClientSettings.test.ts
++++ b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+@@ -34,6 +34,7 @@ const clientSettings: ClientSettings = {
+   confirmThreadArchive: true,
+   confirmThreadDelete: false,
+   confirmThreadUnpin: false,
++  contextWindowMeterEnabled: false,
+   diffFilesCollapsed: true,
+   diffIgnoreWhitespace: true,
+   diffLayout: "stacked",
+@@ -51,6 +52,7 @@ const clientSettings: ClientSettings = {
+   glassOpacity: 80,
+   onboardingCompletedAt: null,
+   panelAnimationDurationMs: 0,
++  planModeEnabled: false,
+   proactivePanelsEnabled: true,
+   showSkillsInSlashMenu: false,
+   persistComposerContextStrip: true,

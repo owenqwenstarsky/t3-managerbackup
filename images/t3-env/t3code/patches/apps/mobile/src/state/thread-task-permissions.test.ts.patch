@@ -1,0 +1,17 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/state/thread-task-permissions.test.ts b/apps/mobile/src/state/thread-task-permissions.test.ts
+index 5a31c1955b9280c00caf30021d4b85794a271496..1bebfb373e32798362ff39909d317f2a4d650dcb 100644
+--- a/apps/mobile/src/state/thread-task-permissions.test.ts
++++ b/apps/mobile/src/state/thread-task-permissions.test.ts
+@@ -271,7 +271,11 @@ describe("mobile task permissions", () => {
+     expect(state.enqueue).not.toHaveBeenCalled();
+     expect(state.clearDraft).not.toHaveBeenCalled();
+     composer.onChangeDraftMessage("Edited locally");
++    composer.onUpdateInteractionMode("plan");
+     expect(state.draft.text).toBe("Edited locally");
++    expect(state.updateSettings).toHaveBeenCalledWith("secondary:thread", {
++      interactionMode: "plan",
++    });
+   });
+ 
+   it("keeps an armed fresh session for the message after an approval redirect", async () => {

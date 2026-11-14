@@ -1,0 +1,30 @@
+# Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+diff --git a/docs/user/composer.md b/docs/user/composer.md
+index df880e49c6ca5a65395046bf7eb594d2a8afe1ba..2985babc1373153cfe63464b1d9a83224cfdbd70 100644
+--- a/docs/user/composer.md
++++ b/docs/user/composer.md
+@@ -284,7 +284,7 @@ session** in the command palette on web and desktop. The conversation continues,
+ and your next message starts the agent again with the new setup.
+ 
+ Provider commands must start the message to run. T3 Code commands such as
+-`/model` and skill mentions work on any line.
++`/model` and `/plan`, and skill mentions, work on any line.
+ 
+ Send `/compact` in an existing conversation to reduce context usage when the
+ provider supports it.
+@@ -299,6 +299,15 @@ On web and desktop, turn on **Context window** in **Settings → Appearance →
+ Thread details** to see context usage in the thread details card. It appears
+ once the provider reports usage.
+ 
++To see context usage in the composer instead, turn on **Settings → Labs → Legacy →
++Context window indicator (legacy)**. The meter is off by default and appears once
++the provider reports usage. Open it for usage details and **Compact context** when
++the provider supports compaction.
++
++Plan mode is off by default. Turn on **Settings → Labs → Legacy → Plan mode (legacy)**
++to bring back the Build/Plan toggle, `/plan`, `/default`, and **Shift+Tab** to switch
++modes. With it off, every message runs in build mode.
++
+ Claude instances can also compact idle threads for you. See
+ [compact long conversations](./providers-claude.md#compact-long-conversations).
+ 

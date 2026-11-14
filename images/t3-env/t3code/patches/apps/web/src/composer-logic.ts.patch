@@ -1,0 +1,33 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/composer-logic.ts b/apps/web/src/composer-logic.ts
+index 37fef411897fcb339148421be0e3504166aae1da..30f4e8dfb8b120398209d96d683be9ba037864ef 100644
+--- a/apps/web/src/composer-logic.ts
++++ b/apps/web/src/composer-logic.ts
+@@ -18,7 +18,7 @@ import {
+ import { resolveShortcutCommand, type ShortcutEventLike } from "./keybindings";
+ 
+ export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
++export type ComposerSlashCommand = "model" | "plan" | "default" | "side" | "btw" | "clear";
+ export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
+ 
+ export interface ComposerTrigger {
+@@ -318,6 +318,18 @@ export function composerStateAtPromptEnd(
+   };
+ }
+ 
++export function parseStandaloneComposerSlashCommand(
++  text: string,
++): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "clear"> | null {
++  const match = /^\/(plan|default)\s*$/i.exec(text.trim());
++  if (!match) {
++    return null;
++  }
++  const command = match[1]?.toLowerCase();
++  if (command === "plan") return "plan";
++  return "default";
++}
++
+ /**
+  * A replacement ending in a space swallows one space already after the range, so inserting
+  * `@file ` before existing text does not leave a double space.

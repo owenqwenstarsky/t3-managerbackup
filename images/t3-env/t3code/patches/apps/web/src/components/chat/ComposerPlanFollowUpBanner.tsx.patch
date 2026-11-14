@@ -1,0 +1,27 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/ComposerPlanFollowUpBanner.tsx b/apps/web/src/components/chat/ComposerPlanFollowUpBanner.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..aeffd9638065c65470e23facebbf0d3e0c8c0aab
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerPlanFollowUpBanner.tsx
+@@ -0,0 +1,20 @@
++import { memo } from "react";
++import { ComposerBanner } from "./ComposerBanner";
++
++export const ComposerPlanFollowUpBanner = memo(function ComposerPlanFollowUpBanner({
++  planTitle,
++}: {
++  planTitle: string | null;
++}) {
++  return (
++    <ComposerBanner.Row>
++      <ComposerBanner.Icon />
++      <ComposerBanner.Content>
++        <span className="shrink-0 font-medium text-muted-foreground">Plan ready</span>
++        {planTitle ? (
++          <span className="min-w-0 flex-1 truncate text-foreground/85">{planTitle}</span>
++        ) : null}
++      </ComposerBanner.Content>
++    </ComposerBanner.Row>
++  );
++});

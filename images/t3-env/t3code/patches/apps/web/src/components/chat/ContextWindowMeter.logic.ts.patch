@@ -1,0 +1,59 @@
+# Restores the composer context window indicator (Settings → Labs → Legacy), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/ContextWindowMeter.logic.ts b/apps/web/src/components/chat/ContextWindowMeter.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7e7ecce9eeae49301c09505b094cd7b04e47f0c
+--- /dev/null
++++ b/apps/web/src/components/chat/ContextWindowMeter.logic.ts
+@@ -0,0 +1,52 @@
++import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
++import { formatContextWindowCompactionMessage } from "./compaction.logic";
++import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
++
++export { providerSupportsManualCompaction } from "./compaction.logic";
++
++export function resolveContextWindowModelDisplayName(
++  selection: ModelSelection | null | undefined,
++  modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>,
++): string | null {
++  if (!selection) {
++    return null;
++  }
++
++  const selectedModel = modelOptionsByInstance
++    .get(selection.instanceId)
++    ?.find((model) => model.slug === selection.model);
++
++  return selectedModel ? getDisplayModelName(selectedModel) : selection.model;
++}
++
++export function formatContextWindowMeterCompactionMessage(
++  modelDisplayName: string | null | undefined,
++  autoCompactThreshold?: number | null,
++): string {
++  if ((typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) || !modelDisplayName) {
++    return formatContextWindowCompactionMessage(autoCompactThreshold);
++  }
++  return `Context for ${modelDisplayName} compacts automatically when needed.`;
++}
++
++export function shouldReserveContextWindowMeter(input: {
++  readonly meterEnabled: boolean;
++  readonly detailLoading: boolean;
++  readonly threadStarted: boolean;
++  readonly providerReportsContextWindow: boolean | null;
++}): boolean {
++  return (
++    input.meterEnabled &&
++    input.detailLoading &&
++    input.threadStarted &&
++    input.providerReportsContextWindow !== false
++  );
++}
++
++export function formatContextWindowCost(cost: {
++  readonly amount: number;
++  readonly currency: string;
++}): string {
++  const fractionDigits = Math.abs(cost.amount) > 0 && Math.abs(cost.amount) < 0.01 ? 4 : 2;
++  return `${cost.currency} ${cost.amount.toFixed(fractionDigits)}`;
++}

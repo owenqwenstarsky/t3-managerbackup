@@ -1,0 +1,30 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
+index 2bc26707324e22f2a199cadecc982ebdefe9de38..58548504493ae9db1a7a3e82368097bf301df0ed 100644
+--- a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
++++ b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
+@@ -33,7 +33,6 @@ import { KeyboardController } from "react-native-keyboard-controller";
+ 
+ import {
+   AuthOrchestrationOperateScope,
+-  DEFAULT_PROVIDER_INTERACTION_MODE,
+   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+   resolveEnvironmentMachineKind,
+ } from "@t3tools/contracts";
+@@ -953,7 +952,7 @@ export function NewTaskDraftScreen(props: {
+     threadId: ThreadId.make(creationMetadata.threadId),
+     modelSelection: flow.selectedModel,
+     runtimeMode: flow.runtimeMode,
+-    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
++    interactionMode: flow.interactionMode,
+     branch: flow.selectedBranchName,
+     worktreePath: flow.selectedWorktreePath,
+     createdAt: creationMetadata.createdAt,
+@@ -1023,6 +1022,7 @@ export function NewTaskDraftScreen(props: {
+         offersSideChat={false}
+         onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
+         canSwitchThreadProvider
++        onUpdateThreadInteractionMode={flow.planModeEnabled ? flow.setInteractionMode : undefined}
+         onRespondToApproval={async () => {}}
+         onSelectUserInputOption={() => {}}
+         onChangeUserInputCustomAnswer={() => {}}

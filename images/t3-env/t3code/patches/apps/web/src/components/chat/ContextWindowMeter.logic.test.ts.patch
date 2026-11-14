@@ -1,0 +1,86 @@
+# Restores the composer context window indicator (Settings → Labs → Legacy), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/ContextWindowMeter.logic.test.ts b/apps/web/src/components/chat/ContextWindowMeter.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..86349e6b84688a1620b054350cf325b64a032276
+--- /dev/null
++++ b/apps/web/src/components/chat/ContextWindowMeter.logic.test.ts
+@@ -0,0 +1,79 @@
++import { ProviderInstanceId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++import {
++  formatContextWindowMeterCompactionMessage,
++  resolveContextWindowModelDisplayName,
++  shouldReserveContextWindowMeter,
++} from "./ContextWindowMeter.logic";
++
++describe("resolveContextWindowModelDisplayName", () => {
++  it("uses the selected model from the exact provider instance", () => {
++    const primaryInstanceId = ProviderInstanceId.make("codex");
++    const selectedInstanceId = ProviderInstanceId.make("codex-work");
++    const modelOptionsByInstance = new Map([
++      [
++        primaryInstanceId,
++        [{ slug: "gpt-5.6-sol", name: "Primary profile model", shortName: "Primary" }],
++      ],
++      [selectedInstanceId, [{ slug: "gpt-5.6-sol", name: "GPT-5.6 Sol", shortName: "5.6 Sol" }]],
++    ]);
++
++    expect(
++      resolveContextWindowModelDisplayName(
++        {
++          instanceId: selectedInstanceId,
++          model: "gpt-5.6-sol",
++        },
++        modelOptionsByInstance,
++      ),
++    ).toBe("GPT-5.6 Sol");
++  });
++});
++
++describe("formatContextWindowMeterCompactionMessage", () => {
++  it("prefers the known threshold over the model name", () => {
++    expect(formatContextWindowMeterCompactionMessage("Claude Sonnet 4.6", 150_000)).toBe(
++      "Compacts automatically at about 150,000 tokens.",
++    );
++  });
++
++  it("names the model when no threshold is known", () => {
++    expect(formatContextWindowMeterCompactionMessage("Claude Sonnet 4.6", null)).toBe(
++      "Context for Claude Sonnet 4.6 compacts automatically when needed.",
++    );
++  });
++
++  it("falls back to the generic message without a model name", () => {
++    expect(formatContextWindowMeterCompactionMessage(null, null)).toBe(
++      "Context compacts automatically when needed.",
++    );
++  });
++});
++
++describe("shouldReserveContextWindowMeter", () => {
++  const loadingStartedThread = {
++    meterEnabled: true,
++    detailLoading: true,
++    threadStarted: true,
++    providerReportsContextWindow: true,
++  };
++
++  it("holds the meter's slot while a started thread's detail loads", () => {
++    expect(shouldReserveContextWindowMeter(loadingStartedThread)).toBe(true);
++  });
++
++  it("reserves while the thread's provider is not in the catalog yet", () => {
++    expect(
++      shouldReserveContextWindowMeter({
++        ...loadingStartedThread,
++        providerReportsContextWindow: null,
++      }),
++    ).toBe(true);
++  });
++
++  it("does not reserve when the meter is off", () => {
++    expect(shouldReserveContextWindowMeter({ ...loadingStartedThread, meterEnabled: false })).toBe(
++      false,
++    );
++  });
++});

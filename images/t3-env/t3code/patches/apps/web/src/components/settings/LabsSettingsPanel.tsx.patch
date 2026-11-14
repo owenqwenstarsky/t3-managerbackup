@@ -1,0 +1,62 @@
+# Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..112ea13432d7c1c7f4b20497af2c5b73f55e4039 100644
+--- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
++++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+@@ -13,7 +13,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
+ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+ 
+-/** Features still settling in. */
++/** Features still settling in, and legacy behavior kept for people who rely on it. */
+ export function LabsSettingsPanel() {
+   return (
+     <SettingsPageContainer>
+@@ -26,10 +26,47 @@ export function LabsSettingsPanel() {
+         <SimlockHostsRow />
+         <FastWorktreeCheckoutRow />
+       </SettingsSection>
++      <LegacyFeaturesSection />
+     </SettingsPageContainer>
+   );
+ }
+ 
++function LegacyFeaturesSection() {
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++
++  return (
++    <SettingsSection id="legacy-features" title="Legacy">
++      <SettingsRow
++        {...searchableSetting("legacy-plan-mode")}
++        description="Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode."
++        control={
++          <Switch
++            checked={settings.planModeEnabled}
++            onCheckedChange={(checked) => {
++              updateSettings({ planModeEnabled: Boolean(checked) });
++            }}
++            aria-label="Plan mode (legacy)"
++          />
++        }
++      />
++      <SettingsRow
++        {...searchableSetting("legacy-context-window-indicator")}
++        description="Shows context window usage as a circular indicator in the composer."
++        control={
++          <Switch
++            checked={settings.contextWindowMeterEnabled}
++            onCheckedChange={(checked) =>
++              updateSettings({ contextWindowMeterEnabled: Boolean(checked) })
++            }
++            aria-label="Context window indicator (legacy)"
++          />
++        }
++      />
++    </SettingsSection>
++  );
++}
++
+ function BoringSidebarRow() {
+   const settings = useScopedSettings();
+   const updateSettings = useUpdateScopedSettings();
