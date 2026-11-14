@@ -37,7 +37,7 @@ GITHUB_TOKEN=ghp_... docker build --secret id=github_token,env=GITHUB_TOKEN -t t
 | `/etc/mise/config.toml`, `/etc/mise/conf.d/` | System defaults (one file per language, written at build time) | root |
 | `/opt/rust/rustup`, `/opt/rust/cargo/bin` | rustup toolchains and the cargo/rustc proxies plus prebuilt cargo tools | dev |
 | `/opt/t3m/bin` | Go and Python CLIs (`go install`, `uv tool install`) | root |
-| `/opt/t3m/node` | The Node that T3, Claude Code and Codex run on (wrappers in `/usr/local/bin`) | root |
+| `/opt/t3m/node` | The Node that T3, Claude Code and Codex run on (wrappers in `/usr/local/bin`); dev owns it so T3's in-app provider update works | dev |
 | `/opt/ms-playwright` | Chromium for Playwright; `/usr/local/bin/chromium` points at it | dev |
 | `/usr/local/share/t3m/TOOLS.md`, `toolchains.json` | What's installed, generated at the end of the build | root |
 
