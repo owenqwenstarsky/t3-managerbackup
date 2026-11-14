@@ -1,0 +1,14 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): own T3 home (~/.t3manager) so the bundled backend's database, lock, logs and tokens are separate and both apps can run at once.
+diff --git a/apps/desktop/src/app/DesktopStatePaths.ts b/apps/desktop/src/app/DesktopStatePaths.ts
+index 006dd97092d42b04b2d3481817e483179b156555..fbc03c253685f2777c4bea892491196c81bac94b 100644
+--- a/apps/desktop/src/app/DesktopStatePaths.ts
++++ b/apps/desktop/src/app/DesktopStatePaths.ts
+@@ -16,7 +16,7 @@ export function resolveDesktopBaseDir(input: {
+   readonly t3Home: Option.Option<string>;
+ }): string {
+   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
+-    input.joinPath(input.homeDirectory, ".t3"),
++    input.joinPath(input.homeDirectory, ".t3manager"),
+   );
+ }
+ 

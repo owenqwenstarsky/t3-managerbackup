@@ -1,0 +1,44 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
+diff --git a/apps/desktop/src/app/DesktopAppIdentity.test.ts b/apps/desktop/src/app/DesktopAppIdentity.test.ts
+index 74d134c0b1001988c168f07fb729bdc16b03c09a..814626efc23623985b40760b850e0e2c16bf51e6 100644
+--- a/apps/desktop/src/app/DesktopAppIdentity.test.ts
++++ b/apps/desktop/src/app/DesktopAppIdentity.test.ts
+@@ -133,7 +133,7 @@ const withIdentity = <A, E, R>(
+               input.legacyPathProbeError
+                 ? Effect.fail(input.legacyPathProbeError)
+                 : Effect.succeed(
+-                    input.legacyPathExists === true && /T3 Code \((Alpha|Dev)\)/.test(path),
++                    input.legacyPathExists === true && /T3 Manager \((Alpha|Dev)\)/.test(path),
+                   ),
+             readFileString: () =>
+               Effect.succeed(input.packageJson ?? '{"t3codeCommitHash":"abcdef1234567890"}'),
+@@ -154,7 +154,7 @@ describe("DesktopAppIdentity", () => {
+         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+         const userDataPath = yield* identity.resolveUserDataPath;
+ 
+-        assert.equal(userDataPath, "/Users/alice/Library/Application Support/t3code-v2");
++        assert.equal(userDataPath, "/Users/alice/Library/Application Support/t3manager");
+       }),
+       { legacyPathExists: true },
+     ),
+@@ -166,7 +166,7 @@ describe("DesktopAppIdentity", () => {
+         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+         assert.equal(
+           yield* identity.resolveUserDataPath,
+-          "/Users/alice/Library/Application Support/T3 Code (Dev)",
++          "/Users/alice/Library/Application Support/T3 Manager (Dev)",
+         );
+       }),
+       {
+@@ -200,9 +200,9 @@ describe("DesktopAppIdentity", () => {
+ 
+         const runtimeName = calls.setName[0];
+         assert.isDefined(runtimeName);
+-        assert.equal(runtimeName, `T3 Code ${stage}`);
++        assert.equal(runtimeName, `T3 Manager ${stage}`);
+         assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
+-        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
++        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Manager (${stage})`);
+       }),
+       { calls, environment },
+     );

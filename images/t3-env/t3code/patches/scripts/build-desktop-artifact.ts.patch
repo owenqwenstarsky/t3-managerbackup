@@ -1,0 +1,75 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): app id com.bloxblast.t3manager, artifact/executable names, deb package name and metainfo. The t3code:// scheme is kept on purpose: servers only accept the t3code://app origin.
+diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
+index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a2619a3be 100644
+--- a/scripts/build-desktop-artifact.ts
++++ b/scripts/build-desktop-artifact.ts
+@@ -62,7 +62,7 @@ import { Command, Flag } from "effect/cli";
+ import { ChildProcess, ChildProcessSpawner } from "effect/process";
+ 
+ const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
+-const DESKTOP_APP_ID = "com.t3tools.t3code";
++const DESKTOP_APP_ID = "com.bloxblast.t3manager";
+ const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
+ 
+ const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
+@@ -2783,7 +2783,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
+     appId: DESKTOP_APP_ID,
+     productName: resolveDesktopProductName(version),
+-    artifactName: "T3-Code-${version}-${arch}.${ext}",
++    artifactName: "T3-Manager-${version}-${arch}.${ext}",
+     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
+     files: [
+       ...DESKTOP_FILE_EXCLUSIONS,
+@@ -2862,7 +2862,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+       },
+       protocols: [
+         {
+-          name: "T3 Code",
++          name: "T3 Manager",
+           schemes: ["t3code", "t3code-dev"],
+         },
+         {
+@@ -2908,28 +2908,28 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
+     buildConfig.linux = {
+       target: target === "AppImage" ? [target, "deb"] : [target],
+-      executableName: "t3code",
++      executableName: "t3manager",
+       icon: "icons",
+       category: "Development",
+       synopsis: "Desktop GUI for coding agents",
+       maintainer: "T3 Tools <hello@t3.codes>",
+       protocols: [
+         {
+-          name: "T3 Code",
++          name: "T3 Manager",
+           schemes: ["t3code", "t3code-dev"],
+         },
+       ],
+       desktop: {
+         entry: {
+-          StartupWMClass: "t3code",
++          StartupWMClass: "t3manager",
+         },
+       },
+     };
+     buildConfig.deb = {
+       // FPM runs outside the staged app directory, so source paths must be absolute.
+       fpm: [
+-        `${path.join(repoRoot, "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")}=/usr/share/metainfo/com.t3tools.t3code.metainfo.xml`,
+-        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/t3code/copyright`,
++        `${path.join(repoRoot, "apps/desktop/resources/linux/com.bloxblast.t3manager.metainfo.xml")}=/usr/share/metainfo/com.bloxblast.t3manager.metainfo.xml`,
++        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/t3manager/copyright`,
+       ],
+       // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
+       depends: [
+@@ -3869,7 +3869,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
+       : undefined;
+   const stagePackageJson: StagePackageJson = {
+-    name: "t3code",
++    name: "t3manager",
+     version: appVersion,
+     buildVersion: appVersion,
+     t3codeCommitHash: commitHash,

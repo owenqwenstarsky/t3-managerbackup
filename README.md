@@ -161,6 +161,7 @@ include them.
 | Change the preinstalled tools | Edit the lists in `images/t3-env/toolchains/` and rebuild. See [`docs/toolchains.md`](docs/toolchains.md) |
 | Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
 | Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |
+| Build the desktop app with our patches | `cd images/t3-env/t3code && npm run build:desktop` (Linux AppImage + .deb), `-- --platform win` (Windows installer, cross-built on Linux), or on a Mac for a dmg. Installers land in `dist-desktop/`. The app is "T3 Manager", installs next to official T3 Code and never auto-updates; see [Desktop builds](images/t3-env/t3code/PATCHING.md#desktop-builds) |
 | Update the proxy from upstream | see [`services/proxy/T3_PATCHES.md`](services/proxy/T3_PATCHES.md) |
 | Environment files | Docker volumes `t3env-<name>-home` (`/home/dev`) and `t3env-<name>-ts` (tailnet identity). **Delete → Also delete its files** removes them. |
 | Usage retention | `USAGE_EVENT_RETENTION_DAYS` (request log, default 45), `USAGE_HOURLY_RETENTION_DAYS` (charts, default 800) |
@@ -255,7 +256,7 @@ Chromium. There is **no Docker** inside environments.
 | `services/mcp-hub` | Internal MCP hub: serves credentialed MCP tools (Pterodactyl) to environments ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
 | `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |
-| `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
+| `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image and the T3 Manager desktop app ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
 
@@ -283,6 +284,7 @@ cd services/mcp-hub && npm ci && npm test && npm run build && bash scripts/hands
 
 ```bash
 cd images/t3-env/t3code && npm test && npm run check   # npm run build needs patchelf, libsecret-1-dev and cargo
+npm run build:desktop                                  # desktop installers; also needs imagemagick (and cargo-xwin + the msvc Rust target for --platform win)
 ```
 
 To run the dashboard against a local proxy, set `PROXY_URL=http://127.0.0.1:8317`,

@@ -1,0 +1,39 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): AppStream metadata for our deb, so it doesn't clash with the official package's /usr/share/metainfo file.
+diff --git a/apps/desktop/resources/linux/com.bloxblast.t3manager.metainfo.xml b/apps/desktop/resources/linux/com.bloxblast.t3manager.metainfo.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d01c6919842e74c89a744e3656a8065da633a4ca
+--- /dev/null
++++ b/apps/desktop/resources/linux/com.bloxblast.t3manager.metainfo.xml
+@@ -0,0 +1,32 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<component type="desktop-application">
++  <id>com.bloxblast.t3manager</id>
++  <metadata_license>CC0-1.0</metadata_license>
++  <project_license>MIT</project_license>
++  <name>T3 Manager</name>
++  <summary>T3 Code with BloxBlast's T3 Manager patches</summary>
++  <developer id="com.t3tools">
++    <name>T3 Tools Inc.</name>
++  </developer>
++  <description>
++    <p>
++      T3 Code is an open-source desktop app for coding agents. Work with your
++      existing agent subscriptions, review code changes, and run commands in
++      your projects.
++    </p>
++    <p>
++      Connect from desktop, web, or mobile to continue working remotely.
++    </p>
++  </description>
++  <launchable type="desktop-id">t3manager.desktop</launchable>
++  <icon type="stock">t3manager</icon>
++  <provides>
++    <binary>t3manager</binary>
++  </provides>
++  <categories>
++    <category>Development</category>
++  </categories>
++  <url type="homepage">https://t3.codes</url>
++  <url type="bugtracker">https://github.com/pingdotgg/t3code/issues</url>
++  <url type="vcs-browser">https://github.com/pingdotgg/t3code</url>
++</component>

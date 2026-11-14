@@ -1,0 +1,47 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
+diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+index 22bfc969c4088c0d27254f499f0531447c6d9cea..63bfd860a599f61ec792e06aec21436c9ef477bd 100644
+--- a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
++++ b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
+@@ -130,13 +130,13 @@ describe("DesktopPreReadyPlatform", () => {
+     let desktopEntry = previousEntry;
+     let iconInstalled = false;
+     copyFileSyncMock.mockImplementation((_source: string, destination: string) => {
+-      iconInstalled = destination === "/xdg/icons/com.t3tools.T3Code.desktop.png";
++      iconInstalled = destination === "/xdg/icons/com.bloxblast.T3Manager.desktop.png";
+     });
+     setDesktopNameMock.mockImplementation((name: string) => {
+       desktopName = name;
+     });
+     writeFileSyncMock.mockImplementation((path: string, contents: string) => {
+-      if (path === "/xdg/applications/com.t3tools.T3Code.desktop") desktopEntry = contents;
++      if (path === "/xdg/applications/com.bloxblast.T3Manager.desktop") desktopEntry = contents;
+     });
+ 
+     return Effect.scoped(
+@@ -158,13 +158,13 @@ describe("DesktopPreReadyPlatform", () => {
+           ),
+         );
+         const identity = yield* Effect.promise(() => portalIdentity);
+-        assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
++        assert.equal(identity.desktopName, "com.bloxblast.T3Manager.desktop");
+         assert.include(identity.desktopEntry ?? "", "Exec=/Applications/current.AppImage %U");
+-        assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
++        assert.include(identity.desktopEntry ?? "", "Name=T3 Manager");
+         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+         assert.include(
+           identity.desktopEntry ?? "",
+-          "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",
++          "Icon=/xdg/icons/com.bloxblast.T3Manager.desktop.png",
+         );
+         assert.isTrue(identity.iconInstalled);
+       }),
+@@ -190,7 +190,7 @@ describe("DesktopPreReadyPlatform", () => {
+           ),
+         );
+         const entry = writeFileSyncMock.mock.calls.find(
+-          ([path]) => path === "/xdg/applications/com.t3tools.T3Code.desktop",
++          ([path]) => path === "/xdg/applications/com.bloxblast.T3Manager.desktop",
+         )?.[1];
+         assert.include(entry, 'Exec="/opt/T3 Code/t3code" %U');
+       }),

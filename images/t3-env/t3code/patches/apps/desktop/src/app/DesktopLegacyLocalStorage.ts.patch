@@ -1,0 +1,15 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): never import localStorage from the official app's old v1 profiles.
+diff --git a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
+index 90043d9398a2c6df91fd23d4ecc10f81c0ce1bee..561a4ade46e1b2d4edbdc92bd0d814cc238149c4 100644
+--- a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
++++ b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
+@@ -21,7 +21,8 @@ export class DesktopLegacyLocalStorage extends Context.Service<
+ >()("@t3tools/desktop/app/DesktopLegacyLocalStorage") {}
+ 
+ const MARKER_FILE_NAME = "v1-local-storage-imported";
+-const V1_PROFILE_NAMES = ["T3 Code (Alpha)", "t3code"];
++// T3 Manager never had a v1 profile; importing the official app's would mix their data.
++const V1_PROFILE_NAMES: readonly string[] = [];
+ 
+ const make = Effect.gen(function* () {
+   const environment = yield* DesktopEnvironment.DesktopEnvironment;

@@ -17,15 +17,15 @@ export interface BuildOptions {
   force?: boolean;
 }
 
-interface Toolchain {
+export interface Toolchain {
   env: NodeJS.ProcessEnv;
   node: string;
   pnpm: string;
 }
 
-const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+export const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
 
-function which(cmd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+export function which(cmd: string, env: NodeJS.ProcessEnv = process.env): string | null {
   for (const dir of (env.PATH ?? "").split(path.delimiter)) {
     const p = path.join(dir, cmd);
     try {
@@ -38,13 +38,13 @@ function which(cmd: string, env: NodeJS.ProcessEnv = process.env): string | null
   return null;
 }
 
-function capture(cmd: string, args: string[], env?: NodeJS.ProcessEnv): { ok: boolean; out: string } {
+export function capture(cmd: string, args: string[], env?: NodeJS.ProcessEnv): { ok: boolean; out: string } {
   const r = spawnSync(cmd, args, { env: env ?? process.env, encoding: "utf8" });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
 /** Runs one build command with live output; a failure names the step and the command. */
-function run(step: string, cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): void {
+export function run(step: string, cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): void {
   console.log(c.dim(`$ ${[cmd, ...args].join(" ")}`));
   const r = spawnSync(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: "inherit" });
   if (r.error) throw new UserError(`${step}: couldn't run ${cmd}: ${r.error.message}`);
@@ -76,31 +76,47 @@ function nodeBinDir(version: string): string {
   ]);
 }
 
-function toolchain(ctx: Ctx): Toolchain {
+/** Tools the Linux CLI archive build needs: [command, what provides it]. */
+export const CLI_TOOLS: [string, string][] = [
+  ["git", "git"],
+  ["cargo", "rustup (https://rustup.rs) or the cargo package"],
+  ["patchelf", "patchelf"],
+  ["pkg-config", "pkg-config"],
+  ["ldd", "libc-bin"],
+  ["tar", "tar"],
+  ["cc", "build-essential"],
+];
+
+/** Missing entries of `need`, plus libsecret when pkg-config is among them. */
+export function missingTools(need: [string, string][]): string[] {
+  const missing: string[] = [];
+  for (const [cmd, pkgName] of need) if (!which(cmd)) missing.push(`${cmd} (${pkgName})`);
+  if (need.some(([cmd]) => cmd === "pkg-config") && which("pkg-config") && !capture("pkg-config", ["--exists", "libsecret-1"]).ok) {
+    missing.push("libsecret-1 headers (libsecret-1-dev)");
+  }
+  return missing;
+}
+
+export interface ToolchainOptions {
+  /** Host platforms this build runs on. */
+  hosts: NodeJS.Platform[];
+  /** Everything that's missing on this host, checked before any download or build. */
+  missing: () => string[];
+  hint: string[];
+}
+
+export function toolchain(ctx: Ctx, opts: ToolchainOptions): Toolchain {
   const pkg = readJson(path.join(ctx.checkout, "package.json"));
   const node: string | undefined = pkg.engines?.node;
   const pnpm: string | undefined = /^pnpm@([^+]+)/.exec(pkg.packageManager ?? "")?.[1];
   if (!node || !/^\d+\.\d+\.\d+$/.test(node)) throw new UserError(`upstream package.json engines.node isn't an exact version (${node}); update build.ts`);
   if (!pnpm) throw new UserError(`upstream package.json packageManager isn't pnpm (${pkg.packageManager}); update build.ts`);
-  if (process.platform !== "linux") throw new UserError(`the T3 Manager build targets Linux only (this is ${process.platform})`);
+  if (!opts.hosts.includes(process.platform)) throw new UserError(`this build runs on ${opts.hosts.join(" or ")} only (this is ${process.platform})`);
   if (process.arch !== "x64" && process.arch !== "arm64") throw new UserError(`unsupported architecture ${process.arch}`);
 
-  const missing: string[] = [];
-  const need: [string, string][] = [
-    ["git", "git"],
-    ["cargo", "rustup (https://rustup.rs) or the cargo package"],
-    ["patchelf", "patchelf"],
-    ["pkg-config", "pkg-config"],
-    ["ldd", "libc-bin"],
-    ["tar", "tar"],
-    ["cc", "build-essential"],
-  ];
-  for (const [cmd, pkgName] of need) if (!which(cmd)) missing.push(`${cmd} (${pkgName})`);
-  if (which("pkg-config") && !capture("pkg-config", ["--exists", "libsecret-1"]).ok) missing.push("libsecret-1 headers (libsecret-1-dev)");
+  const missing = opts.missing();
   if (missing.length) {
-    throw new UserError(`the build needs tools that aren't installed:\n${missing.map((m) => `  ${m}`).join("\n")}`, [
-      "the t3-env Dockerfile's t3code stage installs all of them; build there, or in a cloud sandbox",
-    ]);
+    throw new UserError(`the build needs tools that aren't installed:\n${missing.map((m) => `  ${m}`).join("\n")}`, opts.hint);
   }
   const nodeBin = nodeBinDir(node);
   const tools = path.join(ctx.root, ".build", "tools");
@@ -122,10 +138,69 @@ function toolchain(ctx: Ctx): Toolchain {
   return { env, node, pnpm };
 }
 
-function patchesDigest(ctx: Ctx): { sha: string; count: number } {
+export function patchesDigest(ctx: Ctx): { sha: string; count: number } {
   const { patches } = readPatches(ctx.patchesDir);
   const h = patches.map((p) => `${p.rel}\0${sha256(fs.readFileSync(p.file))}\n`).join("");
   return { sha: sha256(h), count: patches.length };
+}
+
+/** Steps 1-3 of every build: dependencies, the release version stamp, and the JS bundles. */
+export function buildJs(ctx: Ctx, tc: Toolchain, version: string, step: (title: string) => void): void {
+  const cwd = ctx.checkout;
+  // Same order as upstream's release: install first, since the stamp script imports workspace packages.
+  step("installing dependencies");
+  run("pnpm install", "pnpm", ["install", "--frozen-lockfile"], { cwd, env: tc.env });
+
+  step("stamping the release version");
+  run("version stamp", "node", ["scripts/update-release-package-versions.ts", version], { cwd, env: tc.env });
+
+  step("building the server, web client and bundles");
+  const scripts = readJson(path.join(cwd, "package.json")).scripts ?? {};
+  const bundleScript = scripts["build:desktop:bundle"] ? "build:desktop:bundle" : "build:desktop";
+  run("JS build", "vp", ["run", bundleScript], { cwd, env: tc.env });
+}
+
+/** Steps 4-7: the Linux self-contained CLI archive, after buildJs. Returns the .tar.gz path. */
+export function buildCliArchive(ctx: Ctx, tc: Toolchain, version: string, scratch: string, step: (title: string) => void): string {
+  const cwd = ctx.checkout;
+  const key = `linux-${process.arch}`;
+  const releaseDir = path.join(ctx.root, ".build", "release");
+
+  step("building the resource monitor");
+  run("resource monitor", "cargo", ["build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml"], { cwd, env: tc.env });
+  const monitorDir = path.join(scratch, "resource-monitor", key);
+  fs.mkdirSync(monitorDir, { recursive: true });
+  fs.copyFileSync(path.join(cwd, "native/resource-monitor/target/release/t3-resource-monitor"), path.join(monitorDir, "t3-resource-monitor"));
+  fs.chmodSync(path.join(monitorDir, "t3-resource-monitor"), 0o755);
+
+  step("branding the web client");
+  if (fs.existsSync(path.join(cwd, "scripts/apply-web-brand-assets.ts"))) {
+    run("web branding", "node", ["scripts/apply-web-brand-assets.ts", "production", "apps/server/dist/client"], { cwd, env: tc.env });
+  }
+
+  step("building the single executable");
+  run("build-exe", "node", ["apps/server/scripts/cli.ts", "build-exe", "--verbose"], { cwd, env: tc.env });
+
+  step("packaging the CLI archive");
+  fs.rmSync(releaseDir, { recursive: true, force: true });
+  run("CLI archive", "node", [
+    "scripts/build-cli-archive.ts",
+    "--platform", "linux",
+    "--arch", process.arch,
+    "--version", version,
+    "--resource-monitor-dir", path.join(scratch, "resource-monitor"),
+    "--output-dir", releaseDir,
+  ], { cwd, env: tc.env });
+
+  const archive = fs.readdirSync(releaseDir).find((f) => f.endsWith(".tar.gz"));
+  if (!archive) throw new UserError(`build-cli-archive.ts finished but ${releaseDir} has no .tar.gz`);
+  return path.join(releaseDir, archive);
+}
+
+/** Numbered step headers: `[n/total] title`. */
+export function stepper(total: number): (title: string) => void {
+  let n = 0;
+  return (title) => console.log(c.cyan(c.bold(`\n[${++n}/${total}] ${title}`)));
 }
 
 /** sync, then upstream's build, then dist/. Returns false when sync reported a failure. */
@@ -133,60 +208,23 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
   const started = Date.now();
   if (!sync(ctx, { force: opts.force })) return false;
   const up = readUpstream(ctx);
-  const cwd = ctx.checkout;
-  const tc = toolchain(ctx);
-  const version = typeof up.version === "string" && up.version ? up.version : readJson(path.join(cwd, "apps/server/package.json")).version;
-  const arch = process.arch;
-  const key = `linux-${arch}`;
+  const tc = toolchain(ctx, {
+    hosts: ["linux"],
+    missing: () => missingTools(CLI_TOOLS),
+    hint: ["the t3-env Dockerfile's t3code stage installs all of them; build there, or in a cloud sandbox"],
+  });
+  const version = typeof up.version === "string" && up.version ? up.version : readJson(path.join(ctx.checkout, "apps/server/package.json")).version;
+  const key = `linux-${process.arch}`;
   console.log(c.bold(`\nbuilding T3 Code ${version} (${up.commit.slice(0, 12)}) for ${key} with Node ${tc.node}, pnpm ${tc.pnpm}`));
-  const step = (n: number, title: string) => console.log(c.cyan(c.bold(`\n[${n}/7] ${title}`)));
+  const step = stepper(7);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-build-"));
-  const releaseDir = path.join(ctx.root, ".build", "release");
   try {
-    // Same order as upstream's release: install first, since the stamp script imports workspace packages.
-    step(1, "installing dependencies");
-    run("pnpm install", "pnpm", ["install", "--frozen-lockfile"], { cwd, env: tc.env });
-
-    step(2, "stamping the release version");
-    run("version stamp", "node", ["scripts/update-release-package-versions.ts", version], { cwd, env: tc.env });
-
-    step(3, "building the server, web client and bundles");
-    const scripts = readJson(path.join(cwd, "package.json")).scripts ?? {};
-    const bundleScript = scripts["build:desktop:bundle"] ? "build:desktop:bundle" : "build:desktop";
-    run("JS build", "vp", ["run", bundleScript], { cwd, env: tc.env });
-
-    step(4, "building the resource monitor");
-    run("resource monitor", "cargo", ["build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml"], { cwd, env: tc.env });
-    const monitorDir = path.join(scratch, "resource-monitor", key);
-    fs.mkdirSync(monitorDir, { recursive: true });
-    fs.copyFileSync(path.join(cwd, "native/resource-monitor/target/release/t3-resource-monitor"), path.join(monitorDir, "t3-resource-monitor"));
-    fs.chmodSync(path.join(monitorDir, "t3-resource-monitor"), 0o755);
-
-    step(5, "branding the web client");
-    if (fs.existsSync(path.join(cwd, "scripts/apply-web-brand-assets.ts"))) {
-      run("web branding", "node", ["scripts/apply-web-brand-assets.ts", "production", "apps/server/dist/client"], { cwd, env: tc.env });
-    }
-
-    step(6, "building the single executable");
-    run("build-exe", "node", ["apps/server/scripts/cli.ts", "build-exe", "--verbose"], { cwd, env: tc.env });
-
-    step(7, "packaging the CLI archive");
-    fs.rmSync(releaseDir, { recursive: true, force: true });
-    run("CLI archive", "node", [
-      "scripts/build-cli-archive.ts",
-      "--platform", "linux",
-      "--arch", arch,
-      "--version", version,
-      "--resource-monitor-dir", path.join(scratch, "resource-monitor"),
-      "--output-dir", releaseDir,
-    ], { cwd, env: tc.env });
-
-    const archive = fs.readdirSync(releaseDir).find((f) => f.endsWith(".tar.gz"));
-    if (!archive) throw new UserError(`build-cli-archive.ts finished but ${releaseDir} has no .tar.gz`);
+    buildJs(ctx, tc, version, step);
+    const archive = buildCliArchive(ctx, tc, version, scratch, step);
     const dist = path.join(ctx.root, "dist");
     fs.rmSync(dist, { recursive: true, force: true });
     fs.mkdirSync(dist);
-    run("extract", "tar", ["-xzf", path.join(releaseDir, archive), "-C", dist, "--strip-components=1"], { cwd: ctx.root, env: tc.env });
+    run("extract", "tar", ["-xzf", archive, "-C", dist, "--strip-components=1"], { cwd: ctx.root, env: tc.env });
     const smoke = capture(path.join(dist, "t3"), ["--version"]);
     if (!smoke.ok) throw new UserError(`dist/t3 --version failed:\n${smoke.out}`);
     const digest = patchesDigest(ctx);
