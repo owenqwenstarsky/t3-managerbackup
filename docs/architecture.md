@@ -358,3 +358,24 @@ image copies to `/opt/t3m/t3code`, with `/usr/local/bin/t3` running it.
 `dist/t3m-build.json` records the commit and a digest of the patch set. The
 executable bundles its own Node, and T3's self-update only runs under its boot
 service or desktop app, so `t3 serve` can't replace itself with a stock release.
+
+`npm run build:desktop` builds the same patched checkout into desktop installers
+("T3 Manager": AppImage and .deb, and a Windows NSIS installer cross-built on
+Linux; dmg on a Mac) in `dist-desktop/`. It runs upstream's
+`build-desktop-artifact.ts` after the same JS build. Two things keep a patched
+desktop app from turning into stock T3 Code or fighting it:
+
+- **No update feed.** Upstream writes `app-update.yml` only when the build sees
+  `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The build clears
+  them, then fails if any feed file was produced. Without a feed the app shows
+  "Updates unavailable" instead of updating to upstream's release.
+- **Its own identity.** A handful of patches change the app id
+  (`com.bloxblast.t3manager`), product name, Electron profile and T3 home
+  (`~/.t3manager`), Linux desktop entry and deb package name. Sharing `~/.t3`
+  would put both apps' local backends on one database and lock. The
+  `t3code://` scheme stays: it is the renderer's origin, and every T3 server
+  (including ours) only accepts requests from `t3code://app`.
+
+The build also bakes in upstream's public T3 Connect config (Clerk key, relay
+URL) from its `.env.example`, like upstream's release does, so sign-in and the
+relay work as in the official app.

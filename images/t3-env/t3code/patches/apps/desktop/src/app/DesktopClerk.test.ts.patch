@@ -1,0 +1,44 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
+diff --git a/apps/desktop/src/app/DesktopClerk.test.ts b/apps/desktop/src/app/DesktopClerk.test.ts
+index 8a823cde8db79d87eb7600827754f40b2a5c6efa..1a122f6d4cbe21c56f4362a2400f5b1d2069dcb9 100644
+--- a/apps/desktop/src/app/DesktopClerk.test.ts
++++ b/apps/desktop/src/app/DesktopClerk.test.ts
+@@ -122,25 +122,25 @@ describe("DesktopClerk", () => {
+       name: "packaged macOS",
+       isDevelopment: false,
+       platform: "darwin" as const,
+-      userData: "/tmp/app-data/t3code-v2",
++      userData: "/tmp/app-data/t3manager",
+     },
+     {
+       name: "packaged Linux",
+       isDevelopment: false,
+       platform: "linux" as const,
+-      userData: "/tmp/app-data/t3code-v2",
++      userData: "/tmp/app-data/t3manager",
+     },
+     {
+       name: "packaged Windows",
+       isDevelopment: false,
+       platform: "win32" as const,
+-      userData: "/tmp/app-data/t3code-v2",
++      userData: "/tmp/app-data/t3manager",
+     },
+     {
+       name: "development",
+       isDevelopment: true,
+       platform: "win32" as const,
+-      userData: "/tmp/app-data/t3code-dev",
++      userData: "/tmp/app-data/t3manager-dev",
+     },
+   ])(
+     "creates the bridge before startup can yield to the event loop ($name)",
+@@ -284,7 +284,7 @@ describe("DesktopClerk", () => {
+ 
+         assert.isTrue(Exit.hasInterrupts(exit));
+         assert.deepEqual(events, [
+-          "setPath:userData:/tmp/app-data/t3code-v2",
++          "setPath:userData:/tmp/app-data/t3manager",
+           "requestSingleInstanceLock",
+           "quit",
+         ]);
