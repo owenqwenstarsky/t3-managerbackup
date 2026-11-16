@@ -1,0 +1,46 @@
+# Multi-repo projects: branch listing and checkout run in the selected repository.
+diff --git a/apps/web/src/components/BranchToolbarBranchSelector.tsx b/apps/web/src/components/BranchToolbarBranchSelector.tsx
+index 9782f258afe19e17a772ce638805b44967295ebb..7e9c0b742fc045057d7b7afc381a663e6293b3fc 100644
+--- a/apps/web/src/components/BranchToolbarBranchSelector.tsx
++++ b/apps/web/src/components/BranchToolbarBranchSelector.tsx
+@@ -3,7 +3,11 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
+ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+ import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+ import { useRightPanelStore } from "../rightPanelStore";
+-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
++import {
++  scopeProjectRef,
++  scopeThreadRef,
++  scopedThreadKey,
++} from "@t3tools/client-runtime/environment";
+ import {
+   isAtomCommandInterrupted,
+   squashAtomCommandFailure,
+@@ -62,6 +66,7 @@ import {
+   useLinkedThreadPullRequest,
+ } from "./ThreadStatusIndicators";
+ 
++import { useAggregateRepository } from "./AggregateRepositorySelector";
+ import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
+ import { ComposerControl } from "./chat/ComposerControl";
+ import { MiddleTruncate } from "./ui/middle-truncate";
+@@ -154,8 +159,17 @@ export function BranchToolbarBranchSelector({
+   const activeWorktreePath = forceNewWorktree
+     ? null
+     : (serverThread?.worktreePath ?? draftThread?.worktreePath ?? null);
+-  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+-  const branchCwd = activeWorktreePath ?? activeProjectCwd;
++  const aggregateRepository = useAggregateRepository(
++    scopedThreadKey(threadRef),
++    activeProject,
++    activeWorktreePath ?? activeProject?.workspaceRoot ?? null,
++  );
++  const activeProjectCwd = aggregateRepository
++    ? (aggregateRepository.selected?.path ?? null)
++    : (activeProject?.workspaceRoot ?? null);
++  const branchCwd = aggregateRepository
++    ? aggregateRepository.cwd
++    : (activeWorktreePath ?? activeProjectCwd);
+   const hasServerThread = serverThread !== null;
+   const canUpdateThreadBranch = !hasServerThread || canOperateThread;
+   const canChangeThreadBranch = canWriteSourceControl && canUpdateThreadBranch;

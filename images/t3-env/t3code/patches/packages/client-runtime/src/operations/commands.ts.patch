@@ -1,0 +1,37 @@
+# Multi-repo projects: createProject passes repositories.
+diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
+index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..885395498557d71b2398fa3be9976da87a83b107 100644
+--- a/packages/client-runtime/src/operations/commands.ts
++++ b/packages/client-runtime/src/operations/commands.ts
+@@ -16,6 +16,7 @@ import {
+   type PlanId,
+   type ProjectId,
+   type ProjectIconOverride,
++  type ProjectRepositoryInput,
+   type ProjectScript,
+   type ProviderApprovalDecision,
+   type ProviderInteractionMode,
+@@ -48,6 +49,7 @@ export interface CreateProjectInput extends CommandMetadata {
+   readonly createWorkspaceRootIfMissing?: boolean;
+   readonly defaultModelSelection?: ModelSelection | null;
+   readonly scripts?: ReadonlyArray<ProjectScript>;
++  readonly repositories?: ReadonlyArray<ProjectRepositoryInput>;
+ }
+ 
+ export interface UpdateProjectInput extends CommandMetadata {
+@@ -321,6 +323,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+         readonly createWorkspaceRootIfMissing?: boolean;
+         readonly defaultModelSelection?: ModelSelection | null;
+         readonly scripts?: ReadonlyArray<ProjectScript>;
++        readonly repositories?: ReadonlyArray<ProjectRepositoryInput>;
+       }
+     | {
+         readonly type: "project.update";
+@@ -357,6 +360,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
+       ? {}
+       : { defaultModelSelection: input.defaultModelSelection }),
+     ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
++    ...(input.repositories === undefined ? {} : { repositories: input.repositories }),
+   });
+ });
+ 

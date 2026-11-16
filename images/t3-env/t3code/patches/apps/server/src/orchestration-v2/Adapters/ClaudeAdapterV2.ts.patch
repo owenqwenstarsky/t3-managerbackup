@@ -1,0 +1,32 @@
+# Multi-repo projects: external repositories linked into the project folder become Claude additional directories.
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+index 4a252d6092edb55774f1c566e58a1ba8b6614cf9..aadba7745381af97f45a2a2225aa91724e9cea65 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
+@@ -1762,6 +1762,8 @@ export function makeClaudeQueryOptions(input: {
+   readonly resumeSessionAt?: string;
+   readonly cwd: string | null;
+   readonly attachmentsDir?: string;
++  /** Multi-repository projects (T3 Manager): repositories linked into `cwd`. */
++  readonly repositoryDirectories?: ReadonlyArray<string>;
+   readonly settings?: ClaudeSettings;
+   readonly promptSuggestions?: boolean;
+   readonly sdkSettings?: string | ClaudeSdkSettings;
+@@ -1909,6 +1911,7 @@ export function makeClaudeQueryOptions(input: {
+   const additionalDirectories = [
+     ...(input.cwd === null ? [] : [input.cwd]),
+     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
++    ...(input.repositoryDirectories ?? []),
+     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
+   ];
+   const withDirectories =
+@@ -11045,6 +11048,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
+             cwd: turnInput.runtimePolicy.cwd,
+             attachmentsDir,
++            ...(turnInput.runtimePolicy.additionalDirectories === undefined
++              ? {}
++              : { repositoryDirectories: turnInput.runtimePolicy.additionalDirectories }),
+             settings: adapterOptions.settings,
+             // Delegated threads have no one typing, so they never ask for suggestions.
+             promptSuggestions:

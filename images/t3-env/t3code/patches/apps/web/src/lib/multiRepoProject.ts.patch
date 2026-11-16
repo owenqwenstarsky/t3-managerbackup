@@ -1,0 +1,93 @@
+# Multi-repo projects: dialog and repository-selection helpers.
+diff --git a/apps/web/src/lib/multiRepoProject.ts b/apps/web/src/lib/multiRepoProject.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..25db09ad8ebf0f9286479d7d2330c0d709a21887
+--- /dev/null
++++ b/apps/web/src/lib/multiRepoProject.ts
+@@ -0,0 +1,86 @@
++import {
++  getAddProjectInitialQuery,
++  getCloneDestinationPath,
++} from "@t3tools/client-runtime/operations/projects";
++import { PROJECT_REPOSITORY_SLUG_PATTERN, type ProjectRepositoryInput } from "@t3tools/contracts";
++import { newProjectFolderName } from "@t3tools/shared/path";
++
++export function defaultMultiRepoProjectFolder(
++  baseDirectory: string | null | undefined,
++  name: string,
++): string {
++  return getCloneDestinationPath(
++    getAddProjectInitialQuery(baseDirectory),
++    newProjectFolderName(name),
++  );
++}
++
++function pathLeaf(path: string): string {
++  return (
++    path
++      .trim()
++      .split(/[\\/]+/)
++      .findLast((segment) => segment.length > 0) ?? ""
++  );
++}
++
++/** Mirrors the server's default slug for a repository folder. */
++export function repositorySlugFromPath(path: string): string {
++  const slug = pathLeaf(path)
++    .toLowerCase()
++    .replace(/[^a-z0-9._-]+/g, "-")
++    .replace(/^[._-]+/, "")
++    .slice(0, 64);
++  return PROJECT_REPOSITORY_SLUG_PATTERN.test(slug) ? slug : "repo";
++}
++
++export function repositorySlugProblem(slug: string): string | null {
++  const trimmed = slug.trim();
++  if (trimmed.length === 0 || PROJECT_REPOSITORY_SLUG_PATTERN.test(trimmed)) return null;
++  return "Use lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.";
++}
++
++/** The folder of one repository inside an aggregate project's folder (or thread worktree). */
++export function aggregateRepositoryCwd(folder: string, slug: string): string {
++  const trimmed = folder.replace(/[\\/]+$/, "");
++  const separator = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
++  return `${trimmed}${separator}${slug}`;
++}
++
++export function selectAggregateRepository<Repository extends { readonly slug: string }>(
++  repositories: ReadonlyArray<Repository>,
++  selectedSlug: string | null | undefined,
++): Repository | null {
++  return (
++    repositories.find((repository) => repository.slug === selectedSlug) ?? repositories[0] ?? null
++  );
++}
++
++/** One row of the new multi-repository project form. Clone-from-URL rows join this union later. */
++export type MultiRepoProjectRow = {
++  readonly key: string;
++  readonly kind: "local";
++  readonly path: string;
++  readonly slug: string;
++};
++
++export function multiRepoProjectRepositories(
++  rows: ReadonlyArray<MultiRepoProjectRow>,
++):
++  | { readonly ok: true; readonly repositories: ReadonlyArray<ProjectRepositoryInput> }
++  | { readonly ok: false; readonly error: string } {
++  const repositories: Array<ProjectRepositoryInput> = [];
++  for (const row of rows) {
++    const path = row.path.trim();
++    const slug = row.slug.trim();
++    if (path.length === 0) {
++      if (slug.length > 0) return { ok: false, error: `Enter a folder for '${slug}'.` };
++      continue;
++    }
++    const slugProblem = repositorySlugProblem(slug);
++    if (slugProblem !== null) return { ok: false, error: `'${slug}': ${slugProblem}` };
++    repositories.push(slug.length === 0 ? { path } : { path, slug });
++  }
++  if (repositories.length === 0) return { ok: false, error: "Add at least one repository." };
++  return { ok: true, repositories };
++}

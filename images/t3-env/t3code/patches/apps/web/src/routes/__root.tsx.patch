@@ -1,0 +1,21 @@
+# Multi-repo projects: mount the multi-repo project dialog host.
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index c2e15c4abab376551d6133dd6e0272265d2cc0d5..710d1011a6548bbf583fa1857d90ea2deab9d424 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -19,6 +19,7 @@ import { CommandPalette } from "../components/CommandPalette";
+ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
+ import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
++import { MultiRepoProjectDialogHost } from "../components/MultiRepoProjectDialog";
+ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+ import { DevReplayHost } from "../components/DevReplayHost";
+@@ -193,6 +194,7 @@ function RootRouteBranch() {
+       <ProjectCloneToastCoordinator />
+       <AddProjectToMachineDialogHost />
+       <UseInAnotherAppDialogHost />
++      <MultiRepoProjectDialogHost />
+       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
+     </>
+   );

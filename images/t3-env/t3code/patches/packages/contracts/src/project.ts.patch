@@ -1,13 +1,13 @@
-# Multi-repo projects: projects carry the optional repository list.
+# Multi-repo projects: projects carry the optional repository list; create takes repository inputs.
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index b987d073cdfdcc510996baf4c42af92d354e9b0a..29799d7b9e9fa3ef9633fa19832849087c7e3803 100644
+index b987d073cdfdcc510996baf4c42af92d354e9b0a..5207732f5e8b90b7b17b13844fd683d4fa9879b8 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
 @@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
  import * as SchemaTransformation from "effect/SchemaTransformation";
  import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
  import { ModelSelection } from "./modelSelection.ts";
-+import { ProjectRepositories } from "./projectRepository.ts";
++import { ProjectRepositories, ProjectRepositoryInput } from "./projectRepository.ts";
  import {
    CommandId,
    ForwardCompatibleUnion,
@@ -20,3 +20,15 @@ index b987d073cdfdcc510996baf4c42af92d354e9b0a..29799d7b9e9fa3ef9633fa1983284908
    faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
    projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
    defaultModelSelection: Schema.NullOr(ModelSelection),
+@@ -182,6 +185,11 @@ export const ProjectCreatePayload = Schema.Struct({
+   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
+   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+   scripts: Schema.optional(Schema.Array(ProjectScript)),
++  /**
++   * Multi-repository projects (T3 Manager): makes `workspaceRoot` a plain folder holding these
++   * repositories, created if missing. It must not be inside a Git repository.
++   */
++  repositories: Schema.optional(Schema.Array(ProjectRepositoryInput)),
+ });
+ export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
+ 

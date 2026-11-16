@@ -1,0 +1,21 @@
+# Multi-repo projects: worktree launches are refused until multi-repo worktrees land.
+diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
+index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..66a5e0f0058d7d7a46d4e2aca8ada539244c951f 100644
+--- a/apps/server/src/orchestration-v2/ThreadLaunchService.ts
++++ b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
+@@ -855,6 +855,15 @@ const make = Effect.gen(function* () {
+           }),
+         ),
+       );
++      // Multi-repository projects (T3 Manager): worktree threads are not supported yet.
++      if (project.repositories !== undefined && input.workspaceStrategy.type !== "root") {
++        return yield* mapError(
++          input,
++          "resolve-project",
++        )(
++          "Multi-repository projects can't start threads in a worktree yet. Start the thread in the project folder.",
++        );
++      }
+       if (input.reuseExistingThread === true && input.threadId === undefined) {
+         return yield* mapError(
+           input,

@@ -1,0 +1,70 @@
+# Multi-repo projects: the runtime policy lists external repository paths for providers.
+diff --git a/apps/server/src/orchestration-v2/RuntimePolicy.ts b/apps/server/src/orchestration-v2/RuntimePolicy.ts
+index f0d0ae38577d1578ab022000b72781bc367120e3..e895add8057f914f4c69cdaa022e8d45a5e1b61c 100644
+--- a/apps/server/src/orchestration-v2/RuntimePolicy.ts
++++ b/apps/server/src/orchestration-v2/RuntimePolicy.ts
+@@ -159,36 +159,43 @@ export const layerFromProjectStore: Layer.Layer<
+           instance === undefined
+             ? undefined
+             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+-        const cwd =
+-          input.thread.worktreePath ??
+-          (yield* projects.get(input.thread.projectId).pipe(
+-            Effect.mapError(
+-              (cause) =>
+-                new RuntimePolicyResolveError({
+-                  projectId: input.thread.projectId,
+-                  providerInstanceId: input.modelSelection.instanceId,
+-                  cause,
+-                }),
+-            ),
+-            Effect.flatMap(
+-              Option.match({
+-                onNone: () =>
+-                  Effect.fail(
++        const project =
++          input.thread.worktreePath !== null
++            ? undefined
++            : yield* projects.get(input.thread.projectId).pipe(
++                Effect.mapError(
++                  (cause) =>
+                     new RuntimePolicyResolveError({
+                       projectId: input.thread.projectId,
+                       providerInstanceId: input.modelSelection.instanceId,
+-                      cause: "Project not found.",
++                      cause,
+                     }),
+-                  ),
+-                onSome: (project) => Effect.succeed(project.workspaceRoot),
+-              }),
+-            ),
+-          ));
++                ),
++                Effect.flatMap(
++                  Option.match({
++                    onNone: () =>
++                      Effect.fail(
++                        new RuntimePolicyResolveError({
++                          projectId: input.thread.projectId,
++                          providerInstanceId: input.modelSelection.instanceId,
++                          cause: "Project not found.",
++                        }),
++                      ),
++                    onSome: Effect.succeed,
++                  }),
++                ),
++              );
++        const cwd = input.thread.worktreePath ?? project!.workspaceRoot;
++        // Multi-repository projects (T3 Manager): repositories symlinked into the project folder.
++        const additionalDirectories = (project?.repositories ?? [])
++          .filter((repository) => repository.ownership === "external")
++          .map((repository) => repository.path);
+         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+           interactionMode: input.thread.interactionMode,
+           cwd,
+           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
++          ...(additionalDirectories.length === 0 ? {} : { additionalDirectories }),
+         });
+       }),
+     });

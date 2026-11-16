@@ -1,6 +1,6 @@
-# Multi-repo projects: provide AggregateRoots to the services that guard aggregate roots.
+# Multi-repo projects: provide AggregateRoots to the services that guard or fan out over aggregate folders.
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 47190f60dcf516c86ab246ef8e1951ae6aae17f9..7f2324d70fe75b5fe585777b9ce06ddebc40221c 100644
+index 47190f60dcf516c86ab246ef8e1951ae6aae17f9..12753f908e917c08d67a5f8ffd85beca4333711f 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -200,6 +200,7 @@ import * as UsageService from "./usage/UsageService.ts";
@@ -33,3 +33,33 @@ index 47190f60dcf516c86ab246ef8e1951ae6aae17f9..7f2324d70fe75b5fe585777b9ce06dde
    Layer.provideMerge(layerGitWorkflow),
    Layer.provideMerge(layerReview),
    Layer.provideMerge(layerSourceControlRepositoryService),
+@@ -485,7 +492,10 @@ const layerVcs = Layer.empty.pipe(
+   ),
+ );
+ 
+-const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
++const layerCheckpointStore = CheckpointStore.layer.pipe(
++  Layer.provide(layerVcsDriverRegistry),
++  Layer.provide(ProjectRepositories.layer),
++);
+ 
+ const layerPortScanner = PortScanner.layer.pipe(Layer.provide(ProcessRunner.layer));
+ 
+@@ -506,12 +516,16 @@ const layerDevice = DeviceService.layer.pipe(
+   Layer.provide(NetService.layer),
+ );
+ 
+-const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
++const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
++  Layer.provide(WorkspacePaths.layer),
++  Layer.provide(ProjectRepositories.layer),
++);
+ 
+ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
+   Layer.provide(WorkspacePaths.layer),
+   Layer.provide(layerWorkspaceEntries),
+   Layer.provide(layerKnownWorkspaces),
++  Layer.provide(ProjectRepositories.layer),
+ );
+ 
+ const layerWorkspace = Layer.mergeAll(

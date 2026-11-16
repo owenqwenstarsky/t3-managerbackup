@@ -1,0 +1,276 @@
+# Multi-repo projects: checkpoint operations on an aggregate folder fan out to its repositories; diff paths gain the repository slug.
+diff --git a/apps/server/src/checkpointing/AggregateCheckpointStore.ts b/apps/server/src/checkpointing/AggregateCheckpointStore.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..eb8435b73dfb4e760ad2d942f35222625b976192
+--- /dev/null
++++ b/apps/server/src/checkpointing/AggregateCheckpointStore.ts
+@@ -0,0 +1,269 @@
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++
++import { type AggregateMember, AggregateRoots } from "../project/ProjectRepositories.ts";
++import type { CheckpointStore } from "./CheckpointStore.ts";
++
++/**
++ * Multi-repository projects (T3 Manager): an aggregate workspace is a plain folder holding one
++ * repository per slug. Each checkpoint operation runs in every member repository with the same
++ * ref, and diff paths gain the member's slug (`core/src/a.ts`), so callers see one workspace.
++ * A member without the ref (added after the checkpoint) is left out of diffs and restores.
++ */
++
++type Store = CheckpointStore["Service"];
++
++function prefixQuotable(value: string, prefix: string): string {
++  return value.startsWith('"') ? `"${prefix}${value.slice(1)}` : `${prefix}${value}`;
++}
++
++/** Inserts `<slug>/` after the `a/` or `b/` that starts a (possibly quoted) patch path. */
++function prefixSidePath(value: string, side: "a/" | "b/", slug: string): string {
++  if (value.startsWith(side)) return `${side}${slug}/${value.slice(side.length)}`;
++  if (value.startsWith(`"${side}`)) return `"${side}${slug}/${value.slice(side.length + 1)}`;
++  return value;
++}
++
++function prefixDiffGitPaths(rest: string, slug: string): string {
++  // Unquoted paths may contain spaces; equal halves are the common, unambiguous case.
++  const half = (rest.length - 1) / 2;
++  let split =
++    Number.isInteger(half) && rest.slice(0, half).slice(2) === rest.slice(half + 3)
++      ? half
++      : rest.startsWith('"')
++        ? rest.indexOf('" ', 1) + 1
++        : Math.max(rest.lastIndexOf(" b/"), rest.lastIndexOf(' "b/'));
++  if (split <= 0) split = rest.indexOf(" ");
++  const from = rest.slice(0, split);
++  const to = rest.slice(split + 1);
++  return `${prefixSidePath(from, "a/", slug)} ${prefixSidePath(to, "b/", slug)}`;
++}
++
++export function prefixPatchPaths(patch: string, slug: string): string {
++  if (patch === "") return patch;
++  let inHeader = false;
++  return patch
++    .split("\n")
++    .map((line) => {
++      if (line.startsWith("diff --git ")) {
++        inHeader = true;
++        return `diff --git ${prefixDiffGitPaths(line.slice("diff --git ".length), slug)}`;
++      }
++      if (!inHeader) return line;
++      if (line.startsWith("@@")) {
++        inHeader = false;
++        return line;
++      }
++      if (line.startsWith("--- ")) return `--- ${prefixSidePath(line.slice(4), "a/", slug)}`;
++      if (line.startsWith("+++ ")) return `+++ ${prefixSidePath(line.slice(4), "b/", slug)}`;
++      for (const header of ["rename from ", "rename to ", "copy from ", "copy to "]) {
++        if (line.startsWith(header)) {
++          return header + prefixQuotable(line.slice(header.length), `${slug}/`);
++        }
++      }
++      if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
++        const body = line.slice("Binary files ".length, -" differ".length);
++        const and = Math.max(body.lastIndexOf(" and b/"), body.lastIndexOf(' and "b/'));
++        if (and < 0) return line;
++        const from = body.slice(0, and);
++        const to = body.slice(and + " and ".length);
++        return `Binary files ${prefixSidePath(from, "a/", slug)} and ${prefixSidePath(to, "b/", slug)} differ`;
++      }
++      return line;
++    })
++    .join("\n");
++}
++
++/** Prefixes the paths of `git diff --numstat -z` output, including both paths of a rename. */
++export function prefixNumstatPaths(numstat: string, slug: string): string {
++  const records = numstat.split("\0");
++  const out: Array<string> = [];
++  for (let index = 0; index < records.length; index += 1) {
++    const record = records[index]!;
++    const counts = /^(\d+|-)\t(\d+|-)\t/.exec(record);
++    if (!counts) {
++      out.push(record);
++      continue;
++    }
++    const rest = record.slice(counts[0].length);
++    if (rest.length > 0) {
++      out.push(`${counts[0]}${slug}/${rest}`);
++      continue;
++    }
++    out.push(record, `${slug}/${records[index + 1] ?? ""}`, `${slug}/${records[index + 2] ?? ""}`);
++    index += 2;
++  }
++  return out.join("\0");
++}
++
++/** Splits `slug/path` file filters by member; paths outside every member are dropped. */
++function routeFilePaths(
++  members: ReadonlyArray<AggregateMember>,
++  filePaths: ReadonlyArray<string> | undefined,
++): Map<string, ReadonlyArray<string> | undefined> {
++  const routed = new Map<string, Array<string> | undefined>();
++  for (const member of members) routed.set(member.slug, filePaths === undefined ? undefined : []);
++  if (filePaths === undefined) return routed;
++  for (const filePath of filePaths) {
++    const slash = filePath.indexOf("/");
++    if (slash <= 0) continue;
++    routed.get(filePath.slice(0, slash))?.push(filePath.slice(slash + 1));
++  }
++  return routed;
++}
++
++export const withAggregateRepositories = Effect.fn("AggregateCheckpointStore.wrap")(function* (
++  base: Store,
++) {
++  const service = yield* Effect.serviceOption(AggregateRoots);
++  if (Option.isNone(service)) return base;
++  const roots = service.value;
++
++  const fanOut = <A, E>(
++    cwd: string,
++    single: Effect.Effect<A, E>,
++    each: (members: ReadonlyArray<AggregateMember>) => Effect.Effect<A, E>,
++  ) =>
++    roots
++      .members(cwd)
++      .pipe(Effect.flatMap((members) => (members === null ? single : each(members))));
++
++  const membersWithRefs = (
++    members: ReadonlyArray<AggregateMember>,
++    refs: ReadonlyArray<Parameters<Store["hasCheckpointRef"]>[0]["checkpointRef"]>,
++  ) =>
++    Effect.filter(
++      members,
++      (member) =>
++        Effect.forEach(refs, (checkpointRef) =>
++          base.hasCheckpointRef({ cwd: member.path, checkpointRef }),
++        ).pipe(Effect.map((present) => present.every(Boolean))),
++      { concurrency: 4 },
++    );
++
++  const store: Store = {
++    isGitRepository: (cwd) =>
++      fanOut(cwd, base.isGitRepository(cwd), (members) =>
++        Effect.forEach(members, (member) => base.isGitRepository(member.path), {
++          concurrency: 4,
++        }).pipe(Effect.map((repos) => repos.length > 0 && repos.every(Boolean))),
++      ),
++
++    captureCheckpoint: (input) =>
++      fanOut(input.cwd, base.captureCheckpoint(input), (members) =>
++        Effect.forEach(
++          members,
++          (member) => base.captureCheckpoint({ ...input, cwd: member.path }),
++          { concurrency: 4, discard: true },
++        ),
++      ),
++
++    hasCheckpointRef: (input) =>
++      fanOut(input.cwd, base.hasCheckpointRef(input), (members) =>
++        membersWithRefs(members, [input.checkpointRef]).pipe(
++          Effect.map((withRef) => withRef.length > 0),
++        ),
++      ),
++
++    restoreCheckpoint: (input) =>
++      fanOut(input.cwd, base.restoreCheckpoint(input), (members) =>
++        Effect.gen(function* () {
++          // Check every member before changing any, so a missing ref can't half-restore.
++          const targets =
++            input.fallbackToHead === true
++              ? members
++              : yield* membersWithRefs(members, [input.checkpointRef]);
++          if (targets.length === 0) return false;
++          const restored = yield* Effect.forEach(targets, (member) =>
++            base.restoreCheckpoint({ ...input, cwd: member.path }),
++          );
++          return restored.every(Boolean);
++        }),
++      ),
++
++    diffCheckpoints: (input) =>
++      fanOut(input.cwd, base.diffCheckpoints(input), (members) =>
++        Effect.gen(function* () {
++          if (input.filePaths?.length === 0) return "";
++          const refs =
++            input.fallbackFromToHead === true
++              ? [input.toCheckpointRef]
++              : [input.fromCheckpointRef, input.toCheckpointRef];
++          const targets = yield* membersWithRefs(members, refs);
++          const routed = routeFilePaths(targets, input.filePaths);
++          const maxOutputBytes = input.maxOutputBytes;
++          let output = "";
++          for (const member of targets) {
++            const filePaths = routed.get(member.slug);
++            if (filePaths?.length === 0) continue;
++            const used = Buffer.byteLength(output);
++            if (maxOutputBytes !== undefined && used >= maxOutputBytes) break;
++            const diff = yield* base.diffCheckpoints({
++              ...input,
++              cwd: member.path,
++              ...(filePaths === undefined ? {} : { filePaths }),
++              ...(maxOutputBytes === undefined ? {} : { maxOutputBytes: maxOutputBytes - used }),
++            });
++            output +=
++              input.format === "numstat"
++                ? prefixNumstatPaths(diff, member.slug)
++                : prefixPatchPaths(diff, member.slug);
++          }
++          return output;
++        }),
++      ),
++
++    listAuthoredPaths: (input) =>
++      fanOut(input.cwd, base.listAuthoredPaths(input), (members) =>
++        Effect.gen(function* () {
++          const targets = yield* membersWithRefs(members, [
++            input.fromCheckpointRef,
++            input.toCheckpointRef,
++          ]);
++          const perMember = yield* Effect.forEach(targets, (member) =>
++            base
++              .listAuthoredPaths({ ...input, cwd: member.path })
++              .pipe(Effect.map((paths) => ({ member, paths }))),
++          );
++          // Null means "every changed path is the turn's"; keep that per member.
++          if (perMember.every(({ paths }) => paths === null)) return null;
++          const authored = new Set<string>();
++          for (const { member, paths } of perMember) {
++            if (paths !== null) {
++              for (const authoredPath of paths) authored.add(`${member.slug}/${authoredPath}`);
++              continue;
++            }
++            const numstat = yield* base.diffCheckpoints({
++              cwd: member.path,
++              fromCheckpointRef: input.fromCheckpointRef,
++              toCheckpointRef: input.toCheckpointRef,
++              ignoreWhitespace: false,
++              format: "numstat",
++            });
++            const records = numstat.split("\0");
++            for (let index = 0; index < records.length; index += 1) {
++              const counts = /^(\d+|-)\t(\d+|-)\t/.exec(records[index]!);
++              if (!counts) continue;
++              const rest = records[index]!.slice(counts[0].length);
++              const changed = rest.length > 0 ? [rest] : [records[index + 1], records[index + 2]];
++              if (rest.length === 0) index += 2;
++              for (const changedPath of changed) {
++                if (changedPath) authored.add(`${member.slug}/${changedPath}`);
++              }
++            }
++          }
++          return authored;
++        }),
++      ),
++
++    deleteCheckpointRefs: (input) =>
++      fanOut(input.cwd, base.deleteCheckpointRefs(input), (members) =>
++        Effect.forEach(
++          members,
++          (member) => base.deleteCheckpointRefs({ ...input, cwd: member.path }),
++          { concurrency: 4, discard: true },
++        ),
++      ),
++  };
++  return store;
++});

@@ -1,0 +1,17 @@
+# Multi-repo projects: runtime policy carries additional repository directories.
+diff --git a/packages/provider-core/src/server/ProviderAdapter.ts b/packages/provider-core/src/server/ProviderAdapter.ts
+index e925f10c8f154cb4cfff229040181739fc454535..0fd25e2977673175a916fdca55f0de82c59fe4b5 100644
+--- a/packages/provider-core/src/server/ProviderAdapter.ts
++++ b/packages/provider-core/src/server/ProviderAdapter.ts
+@@ -56,6 +56,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
+    * it; adapters use it to refuse native mode choices a user makes beside T3 Code's own.
+    */
+   maxRuntimeMode: Schema.optional(RuntimeMode),
++  /**
++   * Multi-repository projects (T3 Manager): real paths of repositories linked into `cwd`, which
++   * sandboxed providers must be able to read and write through the links.
++   */
++  additionalDirectories: Schema.optional(Schema.Array(Schema.String)),
+ });
+ export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
+ 

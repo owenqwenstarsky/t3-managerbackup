@@ -1,0 +1,166 @@
+# Multi-repo projects: validates repositories and links them into a plain project folder outside any Git repository.
+diff --git a/apps/server/src/project/AggregateWorkspaces.ts b/apps/server/src/project/AggregateWorkspaces.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c03f872d3d
+--- /dev/null
++++ b/apps/server/src/project/AggregateWorkspaces.ts
+@@ -0,0 +1,159 @@
++import {
++  PROJECT_REPOSITORY_SLUG_PATTERN,
++  type ProjectRepository,
++  type ProjectRepositoryInput,
++} from "@t3tools/contracts";
++import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Context from "effect/Context";
++import * as SecureRandom from "effect/crypto/SecureRandom";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Path from "effect/Path";
++import * as Schema from "effect/Schema";
++
++import * as VcsProcess from "../vcs/VcsProcess.ts";
++
++/**
++ * Multi-repository projects (T3 Manager): lays out an aggregate project's folder. The folder is
++ * plain and must not be inside any Git repository, so Git commands run in it fail rather than
++ * reaching an enclosing repository. Each repository appears as `<root>/<slug>`: the repository
++ * itself when it already lives there, otherwise a symlink to it.
++ */
++
++export class AggregateWorkspaceError extends Schema.TaggedError<AggregateWorkspaceError>()(
++  "AggregateWorkspaceError",
++  { detail: Schema.String },
++) {
++  override get message(): string {
++    return this.detail;
++  }
++}
++
++export class AggregateWorkspaces extends Context.Service<
++  AggregateWorkspaces,
++  {
++    /** Validates the repositories and links them into `workspaceRoot`, which must exist. */
++    readonly prepare: (input: {
++      readonly workspaceRoot: string;
++      readonly repositories: ReadonlyArray<ProjectRepositoryInput>;
++    }) => Effect.Effect<ReadonlyArray<ProjectRepository>, AggregateWorkspaceError>;
++  }
++>()("t3/project/AggregateWorkspaces") {}
++
++export function slugFromFolderName(name: string): string {
++  const slug = name
++    .toLowerCase()
++    .replace(/[^a-z0-9._-]+/g, "-")
++    .replace(/^[._-]+/, "")
++    .slice(0, 64);
++  return PROJECT_REPOSITORY_SLUG_PATTERN.test(slug) ? slug : "repo";
++}
++
++/** @public */
++export const make = Effect.gen(function* () {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const vcsProcess = yield* VcsProcess.VcsProcess;
++  const random = yield* SecureRandom.SecureRandom;
++
++  const fail = (detail: string) => Effect.fail(new AggregateWorkspaceError({ detail }));
++  const realPath = (value: string) =>
++    fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
++  const git = (cwd: string, args: ReadonlyArray<string>) =>
++    vcsProcess
++      .run({
++        operation: "AggregateWorkspaces.git",
++        command: "git",
++        cwd,
++        args,
++        allowNonZeroExit: true,
++        timeoutMs: 15_000,
++      })
++      .pipe(Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "", stderr: "" })));
++
++  const prepare: AggregateWorkspaces["Service"]["prepare"] = Effect.fn(
++    "AggregateWorkspaces.prepare",
++  )(function* (input) {
++    const root = yield* realPath(input.workspaceRoot);
++    if (input.repositories.length === 0) {
++      return yield* fail("A multi-repository project needs at least one repository.");
++    }
++    const enclosing = yield* git(root, ["rev-parse", "--absolute-git-dir"]);
++    if (enclosing.exitCode === 0) {
++      return yield* fail(
++        `${root} is inside a Git repository (${enclosing.stdout.trim()}). A multi-repository project folder must not be, so choose a folder outside any repository.`,
++      );
++    }
++
++    const home = yield* HostProcess.HomeDirectory;
++    const slugs = new Set<string>();
++    const sources = new Set<string>();
++    const planned: Array<{ readonly slug: string; readonly source: string }> = [];
++    for (const repository of input.repositories) {
++      const expanded = path.resolve(expandHomePath(repository.path, home));
++      if (!(yield* fileSystem.exists(expanded).pipe(Effect.orElseSucceed(() => false)))) {
++        return yield* fail(`${repository.path} does not exist.`);
++      }
++      const source = yield* realPath(expanded);
++      const top = yield* git(source, ["rev-parse", "--show-toplevel"]);
++      if (top.exitCode !== 0 || (yield* realPath(top.stdout.trim())) !== source) {
++        return yield* fail(
++          `${repository.path} is not the top folder of a Git repository. Add the repository's own folder.`,
++        );
++      }
++      if (sources.has(source)) return yield* fail(`${repository.path} is added twice.`);
++      sources.add(source);
++
++      let slug = repository.slug ?? slugFromFolderName(path.basename(source));
++      if (slugs.has(slug)) {
++        if (repository.slug !== undefined) return yield* fail(`The name '${slug}' is used twice.`);
++        let suffix = 2;
++        while (slugs.has(`${slug}-${suffix}`)) suffix += 1;
++        slug = `${slug}-${suffix}`;
++      }
++      slugs.add(slug);
++      planned.push({ slug, source });
++    }
++
++    // Check every entry before creating any link.
++    for (const { slug, source } of planned) {
++      const entry = path.join(root, slug);
++      const exists = yield* fileSystem.exists(entry).pipe(Effect.orElseSucceed(() => false));
++      const linked = yield* fileSystem.readLink(entry).pipe(Effect.orElseSucceed(() => null));
++      if ((exists || linked !== null) && (yield* realPath(entry)) !== source) {
++        return yield* fail(`${entry} already exists and is not ${source}.`);
++      }
++    }
++
++    const repositories: Array<ProjectRepository> = [];
++    for (const { slug, source } of planned) {
++      const entry = path.join(root, slug);
++      const insideRoot = entry === source;
++      if (
++        !insideRoot &&
++        !(yield* fileSystem.exists(entry).pipe(Effect.orElseSucceed(() => false)))
++      ) {
++        yield* fileSystem
++          .symlink(source, entry)
++          .pipe(
++            Effect.catch((cause) =>
++              fail(`Could not link ${source} into the project folder: ${cause.message}`),
++            ),
++          );
++      }
++      repositories.push({
++        id: `repo-${yield* random.uuidV4()}`,
++        slug,
++        path: source,
++        ownership: insideRoot ? "managed" : "external",
++      });
++    }
++    return repositories;
++  });
++
++  return AggregateWorkspaces.of({ prepare });
++});
++
++export const layer = Layer.effect(AggregateWorkspaces, make);

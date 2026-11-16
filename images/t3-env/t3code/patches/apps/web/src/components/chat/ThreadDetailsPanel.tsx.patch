@@ -1,0 +1,52 @@
+# Multi-repo projects: Git section uses the selected repository (vcsCwd).
+diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+index 5c648016ff5029562475b1d8fabc6fd7796d43c8..6bb5e61f6fcbaffd563021289d4c0249d200fa50 100644
+--- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -61,6 +61,8 @@ interface ThreadDetailsPanelProps extends Pick<
+   showOpenInPicker: boolean;
+   openInShortcutEnabled: boolean;
+   gitCwd: string | null;
++  /** Where Git runs when it differs from `gitCwd`, as in multi-repository projects. */
++  vcsCwd?: string | null;
+   isGitRepo: boolean;
+   envLocked: boolean;
+   availableEnvironments: readonly EnvironmentOption[];
+@@ -94,6 +96,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+   );
+   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
++  const vcsCwd = props.vcsCwd === undefined ? props.gitCwd : props.vcsCwd;
+   const branchToolbarProps = {
+     showGitControls: props.isGitRepo,
+     environmentId: props.environmentId,
+@@ -153,9 +156,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+           environment: density === "full" && visible.environment,
+           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
+           scripts: visible.scripts && props.activeProjectScripts !== undefined,
+-          branch: props.gitCwd !== null && props.isGitRepo && visible.branch,
++          branch: vcsCwd !== null && props.isGitRepo && visible.branch,
+           git:
+-            props.gitCwd !== null &&
++            vcsCwd !== null &&
+             props.activeProjectName !== undefined &&
+             (visible.gitActions || (visible.changes && props.isGitRepo)),
+         };
+@@ -212,7 +215,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                 </ThreadDetailsSection>
+               ) : null}
+ 
+-              {props.gitCwd && (show.branch || show.git) ? (
++              {vcsCwd && (show.branch || show.git) ? (
+                 <ThreadDetailsSection
+                   headingId="thread-details-version-control-heading"
+                   title="Version Control"
+@@ -228,7 +231,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                         compact={density !== "full"}
+                         showActions={visible.gitActions}
+                         showChanges={visible.changes}
+-                        gitCwd={props.gitCwd}
++                        gitCwd={vcsCwd}
+                         activeThreadRef={activeThreadRef}
+                         {...(props.draftId ? { draftId: props.draftId } : {})}
+                         {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
