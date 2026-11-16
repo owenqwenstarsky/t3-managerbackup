@@ -1,6 +1,7 @@
 #!/bin/bash
 # Points Claude Code and Codex at the T3 Manager model proxy.
-# Runs as the dev user. Inputs: PROXY_URL, PROXY_KEY.
+# Runs as the dev user. Inputs: PROXY_URL, PROXY_KEY; optional T3M_DASHBOARD_URL
+# and T3CODE_HOME (T3 Code then reads the pool's limits from the dashboard).
 # Only the keys this script owns are touched; other user settings are kept.
 set -euo pipefail
 
@@ -57,5 +58,21 @@ chmod 600 "$envfile" "$settings"
 if ! grep -q '.config/t3m/env' "$HOME/.bashrc" 2>/dev/null; then
   # shellcheck disable=SC2016 # $HOME must stay literal in .bashrc
   printf '\n[ -f "$HOME/.config/t3m/env" ] && . "$HOME/.config/t3m/env"\n' >> "$HOME/.bashrc"
+fi
+# T3 Code: Usage -> Limits reads the proxy pool's accounts from the dashboard,
+# which answers as a CLIProxyAPI hub (apps/dashboard/server/envlimits.ts).
+# T3 Code moves the key into its secret store when it loads settings.json, so
+# it is written again on every start; a policy lock can't carry a credential.
+if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
+  t3settings="$T3CODE_HOME/userdata/settings.json"
+  mkdir -p "$(dirname "$t3settings")"
+  [ -s "$t3settings" ] || echo '{}' > "$t3settings"
+  tmp="$(mktemp)"
+  jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" --arg key "$PROXY_KEY" '
+    .usageLimitSources = ((.usageLimitSources // {}) + {
+      t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: $key, enabled: true }
+    })
+  ' "$t3settings" > "$tmp" && mv "$tmp" "$t3settings"
+  chmod 600 "$t3settings"
 fi
 echo "t3-env: agents configured for ${PROXY_URL}"

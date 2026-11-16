@@ -1,0 +1,37 @@
+# Covers the usageLimits.ts patch: a failed native probe gives way to a source covering its driver.
+diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
+index e9d5f6e604f3164a7265faae1a457e490155cd2c..d8a793c084d29cc63c80db1c89091ee7cefd57b5 100644
+--- a/packages/shared/src/usageLimits.test.ts
++++ b/packages/shared/src/usageLimits.test.ts
+@@ -1378,7 +1378,7 @@ describe("/usage-limits", () => {
+     ).toEqual(["workspace-a-fresh", "codex", "workspace-b"]);
+   });
+ 
+-  it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
++  it("supports a source-only provider and lets the source replace a failed native probe", () => {
+     expect(
+       collectProviderUsageLimits(selected.instanceId, [provider({})], sources, now)?.accounts.map(
+         (account) => account.id,
+@@ -1389,7 +1389,21 @@ describe("/usage-limits", () => {
+       collectProviderUsageLimits(selected.instanceId, [failed], sources, now)?.accounts.map(
+         (account) => account.id,
+       ),
+-    ).toEqual(["codex", "hub:duplicate", "hub:oss"]);
++    ).toEqual(["hub:duplicate", "hub:oss"]);
++    const presentation = (usageLimitSources: typeof sources) =>
++      new Map([
++        [
++          EnvironmentId.make("a"),
++          {
++            entry: { target: { label: "A" } },
++            serverConfig: { providers: [failed], usageLimitSources },
++          },
++        ],
++      ]);
++    expect(collectLimitNotices(presentation(sources))).toEqual([]);
++    expect(collectLimitNotices(presentation([]))).toEqual([
++      `${failed.instanceId}: Could not read limits.`,
++    ]);
+     expect(collectProviderUsageLimits(selected.instanceId, [provider({})], [], now)).toBeNull();
+     expect(
+       collectProviderUsageLimits(

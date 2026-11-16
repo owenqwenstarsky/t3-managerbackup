@@ -274,7 +274,7 @@ async function startEnvContainer(input: {
     owner: input.owner,
     env: {
       TS_HOSTNAME: input.hostname,
-      ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs } : {}),
+      ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs, T3M_DASHBOARD_URL: config.dashboardUrlForEnvs } : {}),
     },
   });
   const files = [];
