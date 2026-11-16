@@ -1,10 +1,10 @@
 # Multi-repo projects: one git worktree per repository in a plain thread folder, all on one branch, with rollback.
 diff --git a/apps/server/src/project/AggregateWorktrees.ts b/apps/server/src/project/AggregateWorktrees.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076ea63ccf1f
+index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3faf1268ff
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorktrees.ts
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,440 @@
 +import {
 +  GitCommandError,
 +  MULTI_REPOSITORY_DEFAULT_BASE_REF,
@@ -60,6 +60,8 @@ index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076e
 +    readonly remove: (input: {
 +      readonly container: string;
 +      readonly force?: boolean;
++      /** Also deletes this branch, only in the repositories this folder holds. */
++      readonly deleteBranch?: string;
 +    }) => Effect.Effect<void, GitCommandError>;
 +    /** Recreates the repositories missing from a recorded worktree folder on `branch`. */
 +    readonly recreateMissing: (input: {
@@ -170,6 +172,24 @@ index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076e
 +        "The worktree location must be an absolute folder on this machine. Change it in Settings → Worktrees.",
 +      );
 +    }
++    // The folder holds no repository of its own, so Git run there would reach an enclosing one.
++    let existing = parent;
++    while (
++      !(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false))) &&
++      path.dirname(existing) !== existing
++    ) {
++      existing = path.dirname(existing);
++    }
++    const enclosing = yield* run(existing, ["rev-parse", "--absolute-git-dir"]).pipe(
++      Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "" })),
++    );
++    if (enclosing.exitCode === 0) {
++      return yield* failure(
++        "provision",
++        parent,
++        `The worktree location ${parent} is inside a Git repository (${enclosing.stdout.trim()}), so multi-repository worktrees can't be created there. Choose a folder outside any repository in Settings → Worktrees.`,
++      );
++    }
 +    let prefix = "";
 +    for (const character of input.branch.replace(/\//g, "-")) {
 +      if (Buffer.byteLength(prefix + character) > 23) break;
@@ -204,7 +224,11 @@ index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076e
 +    yield* roots.recordWorktree({
 +      container,
 +      projectId: input.projectId,
-+      repositoryIds: plans.map((member) => member.repository.id),
++      members: plans.map(({ repository }) => ({
++        repositoryId: repository.id,
++        slug: repository.slug,
++        sourcePath: repository.path,
++      })),
 +    });
 +    const created: Array<MemberPlan> = [];
 +    const createAll = Effect.gen(function* () {
@@ -328,10 +352,36 @@ index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076e
 +  const remove: AggregateWorktrees["Service"]["remove"] = Effect.fn("AggregateWorktrees.remove")(
 +    function* (input) {
 +      const workspace = yield* workspaceOf("remove", input.container);
-+      for (const member of workspace.expected) {
-+        if (!(yield* fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => false)))) {
-+          continue;
++      const present = yield* Effect.filter(workspace.expected, (member) =>
++        fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => false)),
++      );
++      if (input.force !== true) {
++        // Checked up front, so a refused removal leaves every repository in place.
++        const slugs = new Set(workspace.expected.map((member) => member.slug));
++        const leftover = (yield* fileSystem
++          .readDirectory(input.container)
++          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).filter(
++          (entry) => !slugs.has(entry),
++        );
++        if (leftover.length > 0) {
++          return yield* failure(
++            "remove",
++            input.container,
++            `The worktree folder still holds files outside its repositories: ${leftover.join(", ")}.`,
++          );
 +        }
++        for (const member of present) {
++          const status = yield* run(member.path, ["status", "--porcelain"]);
++          if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
++            return yield* failure(
++              "remove",
++              member.path,
++              `${member.slug} has uncommitted changes, so the worktree was kept.`,
++            );
++          }
++        }
++      }
++      for (const member of present) {
 +        yield* git.removeWorktree({
 +          cwd: member.sourcePath,
 +          path: member.path,
@@ -340,16 +390,9 @@ index 0000000000000000000000000000000000000000..380015527471ca5a143bc9dcadf0076e
 +      }
 +      for (const member of workspace.expected) {
 +        yield* git.pruneWorktrees({ cwd: member.sourcePath }).pipe(Effect.ignore);
-+      }
-+      const leftover = yield* fileSystem
-+        .readDirectory(input.container)
-+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-+      if (leftover.length > 0 && input.force !== true) {
-+        return yield* failure(
-+          "remove",
-+          input.container,
-+          `The worktree folder still holds files outside its repositories: ${leftover.join(", ")}.`,
-+        );
++        if (input.deleteBranch !== undefined) {
++          yield* deleteBranchIfPresent(member.sourcePath, input.deleteBranch);
++        }
 +      }
 +      yield* fileSystem.remove(input.container, { recursive: true }).pipe(Effect.ignore);
 +      yield* roots.forgetWorktree(input.container);

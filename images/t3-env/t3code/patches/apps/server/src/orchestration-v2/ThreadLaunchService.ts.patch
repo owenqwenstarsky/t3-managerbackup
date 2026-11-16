@@ -1,6 +1,6 @@
 # Multi-repo projects: worktree launches provision one worktree per selected repository via AggregateWorktrees.
 diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
-index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..5195546ceb42565a87802ee7c171bc1bbcf05092 100644
+index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86e268f88f 100644
 --- a/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 @@ -53,6 +53,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -246,7 +246,93 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..5195546ceb42565a87802ee7c171bc1b
        }
  
        // Do not rewrite reused worktrees; that could undo the original branch rename.
-@@ -855,6 +931,19 @@ const make = Effect.gen(function* () {
+@@ -695,41 +771,52 @@ const make = Effect.gen(function* () {
+             if (branchRename !== null) yield* Fiber.interrupt(branchRename);
+             const removedPath = createdWorktreePath;
+             const removedBranch = createdBranch;
++            // Multi-repository projects (T3 Manager): the branch goes only from the repositories
++            // this launch checked out, never from every repository in the project.
++            const removeCreated =
++              project.repositories !== undefined && Option.isSome(aggregateWorktrees)
++                ? aggregateWorktrees.value.remove({
++                    container: removedPath,
++                    force: true,
++                    ...(removedBranch === null ? {} : { deleteBranch: removedBranch }),
++                  })
++                : git
++                    .removeWorktree({ cwd: project.workspaceRoot, path: removedPath, force: true })
++                    .pipe(
++                      Effect.andThen(
++                        removedBranch === null
++                          ? Effect.void
++                          : git
++                              .deleteLocalBranch({
++                                cwd: project.workspaceRoot,
++                                refName: removedBranch,
++                                force: true,
++                              })
++                              .pipe(Effect.ignoreCause({ log: true })),
++                      ),
++                    );
+             // Forget worktrees only after removal succeeds; failed removals must not reuse partially written checkouts.
+-            yield* git
+-              .removeWorktree({ cwd: project.workspaceRoot, path: removedPath, force: true })
+-              .pipe(
+-                Effect.andThen(
+-                  removedBranch === null
+-                    ? Effect.void
+-                    : git
+-                        .deleteLocalBranch({
+-                          cwd: project.workspaceRoot,
+-                          refName: removedBranch,
+-                          force: true,
+-                        })
+-                        .pipe(Effect.ignoreCause({ log: true })),
+-                ),
+-                Effect.andThen(
+-                  threads
+-                    .dispatch({
+-                      type: "thread.metadata.update",
+-                      commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
+-                      threadId,
+-                      worktreePath: null,
+-                      branch: null,
+-                    })
+-                    .pipe(Effect.ignore),
+-                ),
+-                Effect.catchCause((removeCause) =>
+-                  Effect.logWarning("Failed to remove an abandoned thread worktree", {
+-                    commandId: input.commandId,
++            yield* removeCreated.pipe(
++              Effect.andThen(
++                threads
++                  .dispatch({
++                    type: "thread.metadata.update",
++                    commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
+                     threadId,
+-                    path: removedPath,
+-                    cause: removeCause,
+-                  }),
+-                ),
+-              );
++                    worktreePath: null,
++                    branch: null,
++                  })
++                  .pipe(Effect.ignore),
++              ),
++              Effect.catchCause((removeCause) =>
++                Effect.logWarning("Failed to remove an abandoned thread worktree", {
++                  commandId: input.commandId,
++                  threadId,
++                  path: removedPath,
++                  cause: removeCause,
++                }),
++              ),
++            );
+           }
+         }),
+       ),
+@@ -855,6 +942,25 @@ const make = Effect.gen(function* () {
            }),
          ),
        );
@@ -255,8 +341,14 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..5195546ceb42565a87802ee7c171bc1b
 +        project.repositories !== undefined &&
 +        input.workspaceStrategy.type === "existing_worktree" &&
 +        (Option.isNone(aggregateRoots) ||
-+          (yield* aggregateRoots.value.workspace(input.workspaceStrategy.worktreePath))
-+            ?.worktreeContainer == null)
++          !(yield* aggregateRoots.value
++            .workspace(input.workspaceStrategy.worktreePath)
++            .pipe(
++              Effect.map(
++                (workspace) =>
++                  workspace?.worktreeContainer != null && workspace.projectId === project.id,
++              ),
++            )))
 +      ) {
 +        return yield* mapError(
 +          input,

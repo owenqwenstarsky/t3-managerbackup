@@ -1,10 +1,10 @@
 # Multi-repo projects: create, rename, recreate, remove and subset worktrees against real repositories.
 diff --git a/apps/server/src/project/AggregateWorktrees.test.ts b/apps/server/src/project/AggregateWorktrees.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7deee3b2d5ccee3124e9d694a52a4a75db234e4
+index 0000000000000000000000000000000000000000..bf57f4b213780c83d31867f3df2c7c20012f5b4a
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorktrees.test.ts
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,272 @@
 +// @effect-diagnostics nodeBuiltinImport:off
 +import * as NodePath from "node:path";
 +
@@ -197,13 +197,13 @@ index 0000000000000000000000000000000000000000..f7deee3b2d5ccee3124e9d694a52a4a7
 +        yield* workflow.createWorktree({ cwd: root, refName: "t3/party-fix", path: container });
 +        assert.equal(yield* branchOf(NodePath.join(container, "lobby")), "t3/party-fix");
 +
-+        // Removal goes through the ordinary workflow too: worktrees, folder, record, branches.
++        // Removal goes through the ordinary workflow too: worktrees, folder and record. The branch
++        // stays, since it may hold work.
 +        yield* workflow.removeWorktree({ cwd: root, path: container, force: true });
 +        assert.isFalse(yield* fileSystem.exists(container));
 +        assert.isNull(yield* roots.workspace(container));
-+        yield* workflow.deleteLocalBranch({ cwd: root, refName: "t3/party-fix", force: true });
-+        assert.isFalse(yield* hasBranch(core, "t3/party-fix"));
-+        assert.isFalse(yield* hasBranch(lobby, "t3/party-fix"));
++        assert.isTrue(yield* hasBranch(core, "t3/party-fix"));
++        assert.isTrue(yield* hasBranch(lobby, "t3/party-fix"));
 +
 +        // A launch may pick a subset of repositories.
 +        const subset = yield* worktrees.provision({
@@ -213,6 +213,66 @@ index 0000000000000000000000000000000000000000..f7deee3b2d5ccee3124e9d694a52a4a7
 +        });
 +        assert.isTrue(yield* fileSystem.exists(NodePath.join(subset.path, "core")));
 +        assert.isFalse(yield* fileSystem.exists(NodePath.join(subset.path, "lobby")));
++        yield* worktrees.remove({
++          container: subset.path,
++          force: true,
++          deleteBranch: "t3/core-only",
++        });
++        assert.isFalse(yield* hasBranch(core, "t3/core-only"));
++
++        // Cleanup deletes the branch only where this folder checked it out: lobby's own
++        // same-named branch is unrelated work and stays, also when asked from the project root.
++        yield* git(lobby, ["branch", "t3/shared-name"]);
++        const coreOnly = yield* worktrees.provision({
++          ...provisionInput,
++          repositories: [repositories[0]!],
++          branch: "t3/shared-name",
++        });
++        yield* workflow
++          .deleteLocalBranch({ cwd: root, refName: "t3/shared-name", force: true })
++          .pipe(Effect.ignore);
++        assert.isTrue(yield* hasBranch(lobby, "t3/shared-name"));
++        yield* worktrees.remove({
++          container: coreOnly.path,
++          force: true,
++          deleteBranch: "t3/shared-name",
++        });
++        assert.isFalse(yield* hasBranch(core, "t3/shared-name"));
++        assert.isTrue(yield* hasBranch(lobby, "t3/shared-name"));
++
++        // A refused removal leaves every repository in place.
++        const both = yield* worktrees.provision({ ...provisionInput, branch: "t3/dirty" });
++        yield* fileSystem.writeFileString(NodePath.join(both.path, "lobby", "wip.txt"), "wip\n");
++        const refused = yield* worktrees.remove({ container: both.path }).pipe(Effect.flip);
++        assert.include(refused.detail, "lobby has uncommitted changes");
++        assert.isTrue(yield* fileSystem.exists(NodePath.join(both.path, "core")));
++        assert.isTrue(yield* fileSystem.exists(NodePath.join(both.path, "lobby", "wip.txt")));
++
++        // A repository removed from the project still belongs to the folders made with it.
++        yield* projects.apply({
++          sequence: 2,
++          eventId: EventId.make("event-worktrees-2"),
++          aggregateKind: "project",
++          aggregateId: projectId,
++          occurredAt: "2026-11-16T00:00:00.000Z",
++          commandId: null,
++          causationEventId: null,
++          correlationId: null,
++          metadata: {},
++          type: "project.meta-updated",
++          payload: {
++            projectId,
++            repositories: [repositories[0]!],
++            updatedAt: "2026-11-16T00:00:00.000Z",
++          },
++        });
++        assert.deepEqual(
++          ((yield* roots.workspace(both.path))?.expected ?? []).map((member) => member.slug),
++          ["core", "lobby"],
++        );
++        yield* worktrees.remove({ container: both.path, force: true });
++        assert.isFalse(yield* fileSystem.exists(both.path));
++        assert.notInclude(yield* git(lobby, ["worktree", "list"]), both.path);
 +      }),
 +    ),
 +  );

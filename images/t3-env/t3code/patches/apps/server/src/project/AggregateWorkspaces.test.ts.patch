@@ -1,10 +1,10 @@
 # Multi-repo projects: folder layout, slugs and refusals for new aggregate projects.
 diff --git a/apps/server/src/project/AggregateWorkspaces.test.ts b/apps/server/src/project/AggregateWorkspaces.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..56fee93eae096eec7cffeeb36c9070e0b57b4af8
+index 0000000000000000000000000000000000000000..c20e347cae0572ea207e85073f0bea443a084c42
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorkspaces.test.ts
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,263 @@
 +// @effect-diagnostics nodeBuiltinImport:off
 +import * as NodePath from "node:path";
 +
@@ -62,7 +62,7 @@ index 0000000000000000000000000000000000000000..56fee93eae096eec7cffeeb36c9070e0
 +          yield* initRepo(NodePath.join(base, "code", "SMP Plugin"));
 +          yield* initRepo(NodePath.join(base, "other", "smp-plugin"));
 +
-+          const repositories = yield* workspaces.prepare({
++          const { repositories } = yield* workspaces.prepare({
 +            workspaceRoot: root,
 +            repositories: [
 +              { path: NodePath.join(root, "core") },
@@ -87,6 +87,25 @@ index 0000000000000000000000000000000000000000..56fee93eae096eec7cffeeb36c9070e0
 +            workspaceRoot: root,
 +            repositories: [{ path: NodePath.join(base, "code", "SMP Plugin") }],
 +          });
++
++          // A linked worktree is the same repository as its main checkout, so it's refused.
++          yield* git(NodePath.join(base, "code", "SMP Plugin"), [
++            "worktree",
++            "add",
++            "-b",
++            "feat",
++            NodePath.join(base, "code", "smp-feat"),
++          ]);
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ path: NodePath.join(base, "code", "smp-feat") }],
++                existing: repositories,
++              }),
++            ),
++            "checkouts of the same repository",
++          );
 +        }),
 +      ),
 +  );
@@ -180,7 +199,9 @@ index 0000000000000000000000000000000000000000..56fee93eae096eec7cffeeb36c9070e0
 +          const local = NodePath.join(base, "code", "core");
 +          yield* initRepo(local);
 +
-+          const [cloned] = yield* workspaces.prepare({
++          const {
++            repositories: [cloned],
++          } = yield* workspaces.prepare({
 +            workspaceRoot: root,
 +            repositories: [{ remoteUrl: NodePath.join(base, "lobby.git") }],
 +            existing: [
@@ -208,7 +229,29 @@ index 0000000000000000000000000000000000000000..56fee93eae096eec7cffeeb36c9070e0
 +          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "core-2")));
 +          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "missing")));
 +
-+          const [linked] = yield* workspaces.prepare({
++          // Clone errors never repeat credentials from the URL.
++          assert.notInclude(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ remoteUrl: "https://user:hunter2@example.invalid/x.git" }],
++              }),
++            ),
++            "hunter2",
++          );
++
++          // Rolling back a prepared change removes only what it created.
++          const first = yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [{ path: local }],
++          });
++          yield* first.rollback;
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "core")));
++          assert.isTrue(yield* fileSystem.exists(NodePath.join(root, "lobby")));
++
++          const {
++            repositories: [linked],
++          } = yield* workspaces.prepare({
 +            workspaceRoot: root,
 +            repositories: [{ path: local }],
 +          });

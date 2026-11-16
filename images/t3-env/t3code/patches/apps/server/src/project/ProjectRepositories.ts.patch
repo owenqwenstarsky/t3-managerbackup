@@ -1,10 +1,10 @@
 # Multi-repo projects: side tables (repository lists, multi-repo worktree folders) and the AggregateRoots lookup; aggregate folders never become Git repositories.
 diff --git a/apps/server/src/project/ProjectRepositories.ts b/apps/server/src/project/ProjectRepositories.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0ec1044ff
+index 0000000000000000000000000000000000000000..19e7bf5b71948fdf2fb16694c5d0052116b35fec
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.ts
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,296 @@
 +import { ProjectRepositories } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -68,7 +68,7 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +    readonly recordWorktree: (input: {
 +      readonly container: string;
 +      readonly projectId: string;
-+      readonly repositoryIds: ReadonlyArray<string>;
++      readonly members: ReadonlyArray<Omit<AggregateMember, "path">>;
 +    }) => Effect.Effect<void>;
 +    readonly forgetWorktree: (container: string) => Effect.Effect<void>;
 +  }
@@ -78,7 +78,22 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +  "This is a multi-repository project folder. It holds the project's repositories and never becomes a Git repository itself; run this in one of its repositories instead.";
 +
 +const decodeRepositories = Schema.decodeUnknownEffect(Schema.fromJsonString(ProjectRepositories));
-+const decodeIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
++// Rows hold each member's slug and source, so a repository later removed from the project is still
++// renamed, recreated and removed with its worktree folder. Early rows hold only repository ids.
++const decodeRecordedMembers = Schema.decodeUnknownEffect(
++  Schema.fromJsonString(
++    Schema.Union([
++      Schema.Array(Schema.String),
++      Schema.Array(
++        Schema.Struct({
++          repositoryId: Schema.String,
++          slug: Schema.String,
++          sourcePath: Schema.String,
++        }),
++      ),
++    ]),
++  ),
++);
 +
 +const ensureAggregateWorktreesTable = (sql: SqlClient.SqlClient) => sql`
 +  CREATE TABLE IF NOT EXISTS t3m_aggregate_worktrees (
@@ -150,21 +165,25 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +      if (worktree === undefined) return null;
 +      const project = (yield* projectRows).find((row) => row.projectId === worktree.projectId);
 +      if (project === undefined) return null;
++      const recorded = yield* decodeRecordedMembers(worktree.repositoryIds).pipe(Effect.orDie);
 +      const repositories = yield* decodeRepositories(project.repositories).pipe(Effect.orDie);
-+      const ids = new Set(yield* decodeIds(worktree.repositoryIds).pipe(Effect.orDie));
++      const members = recorded.map((member) =>
++        typeof member !== "string"
++          ? member
++          : (() => {
++              const repository = repositories.find((candidate) => candidate.id === member);
++              return repository === undefined
++                ? null
++                : { repositoryId: member, slug: repository.slug, sourcePath: repository.path };
++            })(),
++      );
 +      return {
 +        projectId: project.projectId,
 +        projectRoot: project.workspaceRoot,
 +        worktreeContainer: container,
-+        // A repository later removed from the project keeps its worktree here until cleanup.
-+        expected: repositories
-+          .filter((repository) => ids.has(repository.id))
-+          .map((repository) => ({
-+            repositoryId: repository.id,
-+            slug: repository.slug,
-+            path: path.join(container, repository.slug),
-+            sourcePath: repository.path,
-+          })),
++        expected: members
++          .filter((member) => member !== null)
++          .map((member) => ({ ...member, path: path.join(container, member.slug) })),
 +      };
 +    },
 +  );
@@ -182,7 +201,7 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +  const recordWorktree: AggregateRoots["Service"]["recordWorktree"] = (input) =>
 +    sql`
 +      INSERT INTO t3m_aggregate_worktrees (container_path, project_id, repository_ids_json)
-+      VALUES (${path.resolve(input.container)}, ${input.projectId}, ${JSON.stringify(input.repositoryIds)})
++      VALUES (${path.resolve(input.container)}, ${input.projectId}, ${JSON.stringify(input.members)})
 +      ON CONFLICT (container_path) DO UPDATE SET
 +        project_id = excluded.project_id,
 +        repository_ids_json = excluded.repository_ids_json
@@ -207,7 +226,7 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +
 +/**
 + * Captured while building a layer, so services whose tests don't provide it keep working. The
-+ * guard returned fails with `refuse()` when `cwd` is an aggregate root.
++ * guard returned fails with `refuse()` when `cwd` is an aggregate root or worktree folder.
 + */
 +export const makeAggregateRootGuard = Effect.gen(function* () {
 +  const service = yield* Effect.serviceOption(AggregateRoots);
@@ -215,9 +234,27 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +    Option.isNone(service)
 +      ? Effect.void
 +      : service.value
-+          .isAggregateRoot(cwd)
-+          .pipe(Effect.flatMap((aggregate) => (aggregate ? Effect.fail(refuse()) : Effect.void)));
++          .workspace(cwd)
++          .pipe(
++            Effect.flatMap((workspace) =>
++              workspace !== null ? Effect.fail(refuse()) : Effect.void,
++            ),
++          );
 +});
++
++/**
++ * A member's real path, only while `<workspace>/<slug>` still resolves to the recorded repository
++ * or worktree, so re-pointing a link can't widen file access.
++ */
++const verifiedRealPath = Effect.fn("AggregateRoots.verifiedRealPath")(
++  function* (fileSystem: FileSystem.FileSystem, member: AggregateMember) {
++    const actual = yield* fileSystem.realPath(member.path);
++    const linked = yield* fileSystem.readLink(member.path).pipe(Effect.orElseSucceed(() => null));
++    if (linked === null) return actual;
++    return actual === (yield* fileSystem.realPath(member.sourcePath)) ? actual : null;
++  },
++  Effect.orElseSucceed(() => null),
++);
 +
 +/**
 + * Real paths of the repositories linked into an aggregate workspace, which file access through
@@ -229,15 +266,12 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +  return (cwd: string): Effect.Effect<ReadonlyArray<string>> =>
 +    Option.isNone(service)
 +      ? Effect.succeed([])
-+      : service.value
-+          .members(cwd)
-+          .pipe(
-+            Effect.flatMap((members) =>
-+              Effect.forEach(members ?? [], (member) =>
-+                fileSystem.realPath(member.path).pipe(Effect.orElseSucceed(() => member.path)),
-+              ),
-+            ),
-+          );
++      : service.value.members(cwd).pipe(
++          Effect.flatMap((members) =>
++            Effect.forEach(members ?? [], (member) => verifiedRealPath(fileSystem, member)),
++          ),
++          Effect.map((paths) => paths.filter((value) => value !== null)),
++        );
 +});
 +
 +/**
@@ -256,8 +290,10 @@ index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0
 +          Effect.flatMap((members) =>
 +            Effect.forEach(members ?? [], (member) =>
 +              fileSystem.readLink(member.path).pipe(
-+                Effect.flatMap(() => fileSystem.realPath(member.path)),
-+                Effect.map((realPath) => [{ slug: member.slug, realPath }]),
++                Effect.flatMap(() => verifiedRealPath(fileSystem, member)),
++                Effect.map((realPath) =>
++                  realPath === null ? [] : [{ slug: member.slug, realPath }],
++                ),
 +                Effect.orElseSucceed(() => []),
 +              ),
 +            ),
