@@ -1,10 +1,10 @@
 # Multi-repo projects: the side table and the AggregateRoots lookup that keeps aggregate project folders from becoming Git repositories.
 diff --git a/apps/server/src/project/ProjectRepositories.ts b/apps/server/src/project/ProjectRepositories.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6596038b1dd99da4736ef06395e9ac67684e2394
+index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f76244558bc84
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.ts
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,163 @@
 +import { ProjectRepositories } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -141,4 +141,30 @@ index 0000000000000000000000000000000000000000..6596038b1dd99da4736ef06395e9ac67
 +              ),
 +            ),
 +          );
++});
++
++/**
++ * Repositories symlinked into an aggregate workspace, with their real paths. File indexes don't
++ * follow links, so searches cover these separately. Empty for any other folder.
++ */
++export const makeLinkedAggregateMembers = Effect.gen(function* () {
++  const service = yield* Effect.serviceOption(AggregateRoots);
++  const fileSystem = yield* FileSystem.FileSystem;
++  return (
++    cwd: string,
++  ): Effect.Effect<ReadonlyArray<{ readonly slug: string; readonly realPath: string }>> =>
++    Option.isNone(service)
++      ? Effect.succeed([])
++      : service.value.members(cwd).pipe(
++          Effect.flatMap((members) =>
++            Effect.forEach(members ?? [], (member) =>
++              fileSystem.readLink(member.path).pipe(
++                Effect.flatMap(() => fileSystem.realPath(member.path)),
++                Effect.map((realPath) => [{ slug: member.slug, realPath }]),
++                Effect.orElseSucceed(() => []),
++              ),
++            ),
++          ),
++          Effect.map((linked) => linked.flat()),
++        );
 +});

@@ -1,0 +1,16 @@
+# Multi-repo projects: invalid-project details (e.g. "not the top folder of a Git repository") reach the client.
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 5564b801d6b8a99c9ef12229e6e61774d02c24f6..466f14d7b204bae8601d178ea0c7a5a29841cdb3 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -3034,8 +3034,9 @@ export const layerWsRpc = (
+               (cause) =>
+                 new ProjectMutationError({
+                   commandId: mutation.commandId,
++                  // Multi-repository projects (T3 Manager): invalid-project details are user-facing.
+                   message:
+-                    cause._tag === "ProjectNotEmptyError"
++                    cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
+                       ? cause.message
+                       : "Failed to mutate project.",
+                   cause,

@@ -1,0 +1,44 @@
+# Multi-repo projects: read-only Repositories section in project settings.
+diff --git a/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b5198b92144aa7742d01bf55f9dfb9edac69c95
+--- /dev/null
++++ b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
+@@ -0,0 +1,37 @@
++import type { ProjectRepository } from "@t3tools/contracts";
++
++import { Badge } from "../ui/badge";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { SettingsRow, SettingsSection } from "./settingsLayout";
++
++/** Read-only for now; adding and removing repositories comes later. */
++export function ProjectRepositoriesSettings({
++  repositories,
++}: {
++  readonly repositories: ReadonlyArray<ProjectRepository> | undefined;
++}) {
++  if (repositories === undefined) return null;
++  return (
++    <SettingsSection title="Repositories">
++      {repositories.map((repository) => (
++        <SettingsRow
++          key={repository.id}
++          title={repository.slug}
++          description={
++            <Tooltip>
++              <TooltipTrigger render={<span className="block truncate" />}>
++                {repository.path}
++              </TooltipTrigger>
++              <TooltipPopup>{repository.path}</TooltipPopup>
++            </Tooltip>
++          }
++          control={
++            <Badge variant="outline">
++              {repository.ownership === "external" ? "linked" : "in folder"}
++            </Badge>
++          }
++        />
++      ))}
++    </SettingsSection>
++  );
++}

@@ -1,0 +1,130 @@
+# Multi-repo projects: repository picker in the branch toolbar; worktree mode locked for multi-repo projects.
+diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
+index 93249bcf0c9f282cf4a6771519c816608f26d734..5f3a6bbb6bd423c9c4025defb0664fd5d49acdf9 100644
+--- a/apps/web/src/components/BranchToolbar.tsx
++++ b/apps/web/src/components/BranchToolbar.tsx
+@@ -3,8 +3,17 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
+ import { readLocalApi } from "../localApi";
+ import { stackedThreadToast, toastManager } from "./ui/toast";
+ import { ComposerContextLabel } from "./ComposerContextLabel";
+-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
++import {
++  scopeProjectRef,
++  scopeThreadRef,
++  scopedThreadKey,
++} from "@t3tools/client-runtime/environment";
++import {
++  type EnvironmentId,
++  type ProjectId,
++  type ThreadId,
++  isAggregateProject,
++} from "@t3tools/contracts";
+ import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+ import {
+   type Ref,
+@@ -40,6 +49,7 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
+ import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
+ import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
+ import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
++import { AggregateRepositorySelector, useAggregateRepository } from "./AggregateRepositorySelector";
+ import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
+ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+ import {
+@@ -160,6 +170,7 @@ interface RunContextSelectorProps {
+   onUsePreviousWorktree: () => void;
+   addTargets: readonly AddProjectTarget[];
+   onAddToMachine: (environmentId: EnvironmentId) => void;
++  envModeLockedReason?: string | undefined;
+ }
+ 
+ const RunContextSelector = memo(function RunContextSelector({
+@@ -183,6 +194,7 @@ const RunContextSelector = memo(function RunContextSelector({
+   onUsePreviousWorktree,
+   addTargets,
+   onAddToMachine,
++  envModeLockedReason,
+ }: RunContextSelectorProps) {
+   const composerFloatingLayerProps = useComposerMenuProps();
+   const activeEnvironment =
+@@ -217,11 +229,12 @@ const RunContextSelector = memo(function RunContextSelector({
+         <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
+       </TooltipTrigger>
+       <TooltipPopup>
+-        {isPanel
+-          ? forceNewWorktree
+-            ? "Each model starts in its own worktree."
+-            : (workspacePath ?? workspaceLabel)
+-          : workspaceLabel}
++        {envModeLockedReason ??
++          (isPanel
++            ? forceNewWorktree
++              ? "Each model starts in its own worktree."
++              : (workspacePath ?? workspaceLabel)
++            : workspaceLabel)}
+       </TooltipPopup>
+     </Tooltip>
+   );
+@@ -626,8 +639,26 @@ export const BranchToolbar = memo(function BranchToolbar({
+   const activeProjectRef = scopeProjectRef(environmentId, projectId);
+   const activeProject = useProject(activeProjectRef);
+   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
+-  const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+-  const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
++  const isAggregate = activeProject !== null && isAggregateProject(activeProject);
++  const effectiveEnvMode = forceNewWorktree ? "worktree" : isAggregate ? "local" : envMode;
++  const envModeLocked = envLocked || isAggregate || (isServerThread && activeWorktreePath !== null);
++  const envModeLockedReason = isAggregate
++    ? "Worktrees for multi-repo projects are coming"
++    : undefined;
++  const aggregateRepository = useAggregateRepository(
++    scopedThreadKey(threadRef),
++    activeProject,
++    worktreePath ?? activeProject?.workspaceRoot ?? null,
++  );
++  const aggregateRepositorySelector = (displayMode: "toolbar" | "panel") =>
++    aggregateRepository ? (
++      <AggregateRepositorySelector
++        threadKey={scopedThreadKey(threadRef)}
++        repositories={aggregateRepository.repositories}
++        selected={aggregateRepository.selected}
++        displayMode={displayMode}
++      />
++    ) : null;
+ 
+   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
+@@ -713,8 +744,10 @@ export const BranchToolbar = memo(function BranchToolbar({
+             onUsePreviousWorktree={onUsePreviousWorktree}
+             addTargets={addTargets}
+             onAddToMachine={onAddToMachine}
++            envModeLockedReason={envModeLockedReason}
+           />
+         ) : null}
++        {panelSection !== "workspace" ? aggregateRepositorySelector("panel") : null}
+         {panelSection !== "workspace" ? (
+           <BranchToolbarBranchSelector
+             displayMode="panel"
+@@ -763,6 +796,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+             onUsePreviousWorktree={onUsePreviousWorktree}
+             addTargets={addTargets}
+             onAddToMachine={onAddToMachine}
++            envModeLockedReason={envModeLockedReason}
+           />
+         </div>
+       ) : null}
+@@ -804,11 +838,14 @@ export const BranchToolbar = memo(function BranchToolbar({
+               previousWorktreeLabel={previousWorktreeLabel}
+               previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+               onUsePreviousWorktree={onUsePreviousWorktree}
++              lockedReason={envModeLockedReason}
+             />
+           ) : null}
+         </div>
+       ) : null}
+ 
++      {showGitControls ? aggregateRepositorySelector("toolbar") : null}
++
+       {showGitControls ? (
+         <BranchToolbarBranchSelector
+           forceNewWorktree={forceNewWorktree}

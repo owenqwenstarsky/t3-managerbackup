@@ -1,0 +1,67 @@
+# Multi-repo projects: dialog and repository-selection helpers.
+diff --git a/apps/web/src/lib/multiRepoProject.test.ts b/apps/web/src/lib/multiRepoProject.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a58cf3d0202c2ce8b11acd2d8f87abe95a841b6
+--- /dev/null
++++ b/apps/web/src/lib/multiRepoProject.test.ts
+@@ -0,0 +1,60 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  aggregateRepositoryCwd,
++  defaultMultiRepoProjectFolder,
++  multiRepoProjectRepositories,
++  repositorySlugFromPath,
++  selectAggregateRepository,
++} from "./multiRepoProject";
++
++const row = (path: string, slug = "") => ({ key: path, kind: "local" as const, path, slug });
++
++describe("defaultMultiRepoProjectFolder", () => {
++  it("puts the name as a folder under the add-project base directory", () => {
++    expect(defaultMultiRepoProjectFolder("/home/me/code", "My Stack")).toBe(
++      "/home/me/code/my-stack",
++    );
++    expect(defaultMultiRepoProjectFolder(null, "Stack")).toBe("~/stack");
++    expect(defaultMultiRepoProjectFolder("C:\\code\\", "Stack")).toBe("C:\\code\\stack");
++  });
++});
++
++describe("repositorySlugFromPath", () => {
++  it("matches the server's default slug", () => {
++    expect(repositorySlugFromPath("/src/My Repo/")).toBe("my-repo");
++    expect(repositorySlugFromPath("C:\\src\\.dotfiles")).toBe("dotfiles");
++    expect(repositorySlugFromPath("/src/___")).toBe("repo");
++  });
++});
++
++describe("multiRepoProjectRepositories", () => {
++  it("skips empty rows and only sends explicit names", () => {
++    expect(multiRepoProjectRepositories([row(" /a "), row(""), row("/b", "core")])).toEqual({
++      ok: true,
++      repositories: [{ path: "/a" }, { path: "/b", slug: "core" }],
++    });
++  });
++
++  it("needs a repository, a folder for each name, and valid names", () => {
++    expect(multiRepoProjectRepositories([row("")]).ok).toBe(false);
++    expect(multiRepoProjectRepositories([row("", "core")]).ok).toBe(false);
++    expect(multiRepoProjectRepositories([row("/a", "Core")]).ok).toBe(false);
++  });
++});
++
++describe("aggregate repository selection", () => {
++  const repositories = [{ slug: "web" }, { slug: "api" }];
++
++  it("falls back to the first repository", () => {
++    expect(selectAggregateRepository(repositories, "api")).toBe(repositories[1]);
++    expect(selectAggregateRepository(repositories, "gone")).toBe(repositories[0]);
++    expect(selectAggregateRepository(repositories, undefined)).toBe(repositories[0]);
++    expect(selectAggregateRepository([], "api")).toBeNull();
++  });
++
++  it("runs Git in the repository's folder inside the thread folder", () => {
++    expect(aggregateRepositoryCwd("/work/stack/", "api")).toBe("/work/stack/api");
++    expect(aggregateRepositoryCwd("C:\\work\\stack", "api")).toBe("C:\\work\\stack\\api");
++  });
++});

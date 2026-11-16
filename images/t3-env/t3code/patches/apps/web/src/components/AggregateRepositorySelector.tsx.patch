@@ -1,0 +1,132 @@
+# Multi-repo projects: per-thread repository picker that points Git controls at <folder>/<slug>.
+diff --git a/apps/web/src/components/AggregateRepositorySelector.tsx b/apps/web/src/components/AggregateRepositorySelector.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d20b88a2eb20ba167fda7b5ada45226a69b53690
+--- /dev/null
++++ b/apps/web/src/components/AggregateRepositorySelector.tsx
+@@ -0,0 +1,125 @@
++import { Select as SelectPrimitive } from "@base-ui/react/select";
++import type { ProjectRepository } from "@t3tools/contracts";
++import { FolderGitIcon } from "lucide-react";
++import { create } from "zustand";
++
++import { aggregateRepositoryCwd, selectAggregateRepository } from "~/lib/multiRepoProject";
++import { cn } from "~/lib/utils";
++import { ComposerContextLabel } from "./ComposerContextLabel";
++import { ComposerSelectControl } from "./chat/ComposerControl";
++import { useComposerMenuProps } from "./chat/composerEventScope";
++import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
++import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
++import {
++  Select,
++  SelectGroup,
++  SelectGroupLabel,
++  SelectItem,
++  SelectPopup,
++  SelectValue,
++} from "./ui/select";
++
++const useSelectedSlugs = create<{ readonly byThread: Readonly<Record<string, string>> }>(() => ({
++  byThread: {},
++}));
++
++function selectRepository(threadKey: string, slug: string) {
++  useSelectedSlugs.setState((state) => ({ byThread: { ...state.byThread, [threadKey]: slug } }));
++}
++
++interface AggregateRepositoryState {
++  readonly repositories: ReadonlyArray<ProjectRepository>;
++  readonly selected: ProjectRepository | null;
++  /** Where Git runs for this thread: the selected repository inside the thread's folder. */
++  readonly cwd: string | null;
++}
++
++/**
++ * Null for single-repository projects. An aggregate project's folder is never a Git repository,
++ * so Git controls act on one repository at a time, chosen per thread.
++ */
++export function useAggregateRepository(
++  threadKey: string | null,
++  project:
++    | { readonly repositories?: ReadonlyArray<ProjectRepository> | undefined }
++    | null
++    | undefined,
++  folder: string | null,
++): AggregateRepositoryState | null {
++  const selectedSlug = useSelectedSlugs((state) =>
++    threadKey === null ? undefined : state.byThread[threadKey],
++  );
++  const repositories = project?.repositories;
++  if (repositories === undefined) return null;
++  const selected = selectAggregateRepository(repositories, selectedSlug);
++  return {
++    repositories,
++    selected,
++    cwd:
++      selected !== null && folder !== null ? aggregateRepositoryCwd(folder, selected.slug) : null,
++  };
++}
++
++export function AggregateRepositorySelector({
++  threadKey,
++  repositories,
++  selected,
++  displayMode = "toolbar",
++}: {
++  readonly threadKey: string;
++  readonly repositories: ReadonlyArray<ProjectRepository>;
++  readonly selected: ProjectRepository | null;
++  readonly displayMode?: "toolbar" | "panel";
++}) {
++  const composerFloatingLayerProps = useComposerMenuProps();
++  if (repositories.length === 0) return null;
++  const isPanel = displayMode === "panel";
++  const content = (
++    <>
++      <FolderGitIcon
++        className={cn("size-3 shrink-0", isPanel && THREAD_DETAILS_PANEL_ICON_CLASS)}
++      />
++      <ComposerContextLabel displayMode={displayMode}>
++        <SelectValue />
++      </ComposerContextLabel>
++    </>
++  );
++  return (
++    <Select
++      modal={false}
++      value={selected?.slug ?? null}
++      onValueChange={(slug) => {
++        if (slug) selectRepository(threadKey, slug);
++      }}
++      items={repositories.map((repository) => ({ value: repository.slug, label: repository.slug }))}
++    >
++      {isPanel ? (
++        <SelectPrimitive.Trigger
++          render={<ThreadDetailsControl part="select" />}
++          aria-label="Repository"
++        >
++          {content}
++        </SelectPrimitive.Trigger>
++      ) : (
++        <ComposerSelectControl
++          size="xs"
++          className="min-w-0 shrink"
++          aria-label="Repository"
++          data-composer-context-control
++        >
++          {content}
++        </ComposerSelectControl>
++      )}
++      <SelectPopup alignItemWithTrigger={false} {...(isPanel ? {} : composerFloatingLayerProps)}>
++        <SelectGroup>
++          <SelectGroupLabel>Repository</SelectGroupLabel>
++          {repositories.map((repository) => (
++            <SelectItem key={repository.id} value={repository.slug}>
++              {repository.slug}
++            </SelectItem>
++          ))}
++        </SelectGroup>
++      </SelectPopup>
++    </Select>
++  );
++}
