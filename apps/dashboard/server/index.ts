@@ -5,8 +5,10 @@ import path from "node:path";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
+import { apiKeys } from "./apikeys.js";
 import { checkPassword, clearSession, isAuthenticated, issueSession, requireAuth } from "./auth.js";
 import { config } from "./config.js";
+import { createDevApi } from "./devapi.js";
 import { docker, imageExists, imageInfo } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -18,6 +20,8 @@ import { proxy, ProxyError } from "./proxy.js";
 import { MAX_PTERO_SERVERS, normalizePanelUrl, PTERO_MODES, pteroHubConfig, pteroKeyWarning, validatePtero, type PteroSettings } from "./ptero.js";
 import { normalizeApiUrl, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type SandboxSettings } from "./sandbox.js";
 import { settings } from "./settings.js";
+import { threads } from "./threads.js";
+import { StreamRegistry } from "./threadstream.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
 import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PanelServer, PteroTestResult, SandboxSyncResult, UsageDim } from "./shared/types.js";
 
@@ -62,6 +66,19 @@ app.post("/api/logout", (c) => {
   clearSession(c);
   return c.json({ ok: true });
 });
+
+// --- developer API (API keys, not the session cookie) -------------------------
+// Mounted before the dashboard's /api so its requests never reach requireAuth.
+app.route(
+  "/api/v1",
+  createDevApi({
+    authenticate: (key) => apiKeys.authenticate(key),
+    keyActive: (id) => apiKeys.active(id),
+    listEnvs: () => envs.list(),
+    threads,
+    streams: new StreamRegistry(),
+  }),
+);
 
 const api = new Hono();
 api.use("*", requireAuth);
@@ -556,6 +573,19 @@ api.post("/ptero/servers", async (c) => {
   const target = pteroTarget(input);
   const r = await mcpHub.route<{ servers: PanelServer[] }>("ptero", "servers", { all: input.all === true }, pteroHubConfig({ ...target, enabled: true }));
   return c.json(r);
+});
+
+// --- developer API keys (admin) ------------------------------------------------
+api.get("/api-keys", (c) => c.json(apiKeys.list()));
+api.post("/api-keys", async (c) => {
+  const input = await body(c, z.object({ name: z.string(), envs: z.union([z.literal("*"), z.array(z.string()).max(200)]) }));
+  const created = apiKeys.create(input);
+  if (typeof created === "string") throw new HttpError(400, created);
+  return c.json(created, 201);
+});
+api.delete("/api-keys/:id", (c) => {
+  if (!apiKeys.revoke(c.req.param("id"))) throw new HttpError(404, "No such key");
+  return c.json({ ok: true });
 });
 
 app.route("/api", api);

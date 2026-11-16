@@ -7,6 +7,7 @@ import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "
 import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
+import type { ApiKeyRecord } from "./apikeys.js";
 import type { PriceRule, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -18,6 +19,15 @@ export interface EnvRecord {
   mcpToken?: string;
   /** Per-environment opt-ins on top of the global switches. */
   features?: { ptero?: boolean };
+  /** The developer API's MCP client session in this environment's T3 Code. */
+  apiSession?: ApiSessionRecord;
+}
+
+export interface ApiSessionRecord {
+  token: string;
+  /** ms since epoch */
+  expiresAt: number;
+  issuedAt: number;
 }
 
 interface StoredSettings {
@@ -38,6 +48,8 @@ interface StoredSettings {
   sandbox: SandboxSettings;
   /** Pterodactyl tools (via the MCP hub). The API key never leaves the server and the hub. */
   ptero: PteroSettings;
+  /** Developer API keys. Only their sha256 is stored. */
+  apiKeys: ApiKeyRecord[];
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -67,6 +79,7 @@ function load(): StoredSettings {
     agentInstructions: stored.agentInstructions ?? "",
     sandbox: { ...DEFAULT_SANDBOX, ...stored.sandbox },
     ptero: { ...DEFAULT_PTERO, ...stored.ptero },
+    apiKeys: stored.apiKeys ?? [],
   };
 }
 
