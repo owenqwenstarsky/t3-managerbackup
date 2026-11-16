@@ -1,10 +1,10 @@
 # Multi-repo projects: repository schema, slug rules and list validation.
 diff --git a/packages/contracts/src/projectRepository.ts b/packages/contracts/src/projectRepository.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..40eef05355e7464a01f8d43acb96608560f6c168
+index 0000000000000000000000000000000000000000..e5f1de313feee82a551669c38226470f17116ead
 --- /dev/null
 +++ b/packages/contracts/src/projectRepository.ts
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,66 @@
 +import * as Schema from "effect/Schema";
 +
 +import { TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -38,6 +38,13 @@ index 0000000000000000000000000000000000000000..40eef05355e7464a01f8d43acb966085
 +export type ProjectRepository = typeof ProjectRepository.Type;
 +
 +export const ProjectRepositories = Schema.Array(ProjectRepository);
++
++/** A repository to add: an existing local work tree. The slug defaults to its folder name. */
++export const ProjectRepositoryInput = Schema.Struct({
++  path: TrimmedNonEmptyString,
++  slug: Schema.optional(ProjectRepositorySlug),
++});
++export type ProjectRepositoryInput = typeof ProjectRepositoryInput.Type;
 +export type ProjectRepositories = typeof ProjectRepositories.Type;
 +
 +export function isAggregateProject(project: {

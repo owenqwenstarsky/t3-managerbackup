@@ -1,0 +1,58 @@
+# Multi-repo projects: browsing follows repository links in an aggregate folder.
+diff --git a/apps/server/src/workspace/WorkspaceEntries.ts b/apps/server/src/workspace/WorkspaceEntries.ts
+index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..abfdec2cee66257116506b13aaff93a6238bcfd8 100644
+--- a/apps/server/src/workspace/WorkspaceEntries.ts
++++ b/apps/server/src/workspace/WorkspaceEntries.ts
+@@ -29,6 +29,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+ import * as VcsProcess from "../vcs/VcsProcess.ts";
+ import * as WorkspacePaths from "./WorkspacePaths.ts";
+ import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
++import { makeAggregateMemberRealPaths } from "../project/ProjectRepositories.ts";
+ 
+ export class WorkspaceEntriesWindowsPathUnsupportedError extends Schema.TaggedError<WorkspaceEntriesWindowsPathUnsupportedError>()(
+   "WorkspaceEntriesWindowsPathUnsupportedError",
+@@ -156,6 +157,7 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
+ export const make = Effect.gen(function* () {
+   const path = yield* Path.Path;
+   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
++  const memberRealPaths = yield* makeAggregateMemberRealPaths;
+   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
+   const vcsProcess = yield* VcsProcess.VcsProcess;
+ 
+@@ -310,11 +312,19 @@ export const make = Effect.gen(function* () {
+                   relativePath: directoryPath,
+                 })
+                 .pipe(Effect.mapError(toError));
++        // Multi-repository projects (T3 Manager): repositories linked into an aggregate folder.
++        const memberRoots = yield* memberRealPaths(normalizedCwd);
+         const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
+           try: async () => {
+             const root = await NodeFSP.realpath(normalizedCwd);
+             const directory = await NodeFSP.realpath(target.absolutePath);
+-            const relative = path.relative(root, directory);
++            const relative = path.relative(
++              memberRoots.find((member) => {
++                const inMember = path.relative(member, directory);
++                return !inMember.startsWith("..") && !path.isAbsolute(inMember);
++              }) ?? root,
++              directory,
++            );
+             if (
+               relative === ".." ||
+               relative.startsWith(`..${path.sep}`) ||
+@@ -351,10 +361,13 @@ export const make = Effect.gen(function* () {
+               const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
+                 () => undefined,
+               );
++              const allowedRoot = [root, ...memberRoots].find(
++                (candidate) => resolved !== undefined && isSameOrInside(candidate, resolved),
++              );
+               if (
+                 resolved === undefined ||
+-                !isSameOrInside(root, resolved) ||
+-                path.relative(root, resolved).split(path.sep).includes(".git")
++                allowedRoot === undefined ||
++                path.relative(allowedRoot, resolved).split(path.sep).includes(".git")
+               ) {
+                 return undefined;
+               }

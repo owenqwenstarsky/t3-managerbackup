@@ -1,0 +1,48 @@
+# Multi-repo projects: reads and writes may reach repositories linked into an aggregate folder.
+diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
+index 489fedc2dce09fac2efa7a856b63a26b8252e439..794b374e7a6bcdaaeebbd5b60ed800a6bff9765a 100644
+--- a/apps/server/src/workspace/WorkspaceFileSystem.ts
++++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
+@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
+ 
+ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
++import { makeAggregateMemberRealPaths } from "../project/ProjectRepositories.ts";
+ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+ import * as WorkspacePaths from "./WorkspacePaths.ts";
+ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
+@@ -139,6 +140,8 @@ export const make = Effect.gen(function* () {
+   const path = yield* Path.Path;
+   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
++  // Multi-repository projects (T3 Manager): repositories linked into an aggregate folder.
++  const memberRealPaths = yield* makeAggregateMemberRealPaths;
+   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+   const isServerInternalPath = yield* makeIsServerInternalPath;
+ 
+@@ -322,7 +325,12 @@ export const make = Effect.gen(function* () {
+           cause,
+         }),
+     });
+-    if (!isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath)) {
++    if (
++      !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath) &&
++      !(yield* memberRealPaths(input.cwd)).some((root) =>
++        isInsideRealRoot(root, resolved.realTargetPath),
++      )
++    ) {
+       return yield* new WorkspaceFilePathEscapeError({
+         workspaceRoot: input.cwd,
+         relativePath: input.relativePath,
+@@ -526,7 +534,10 @@ export const make = Effect.gen(function* () {
+       }),
+     );
+     if (
+-      !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
++      (!isInsideRealRoot(realWorkspaceRoot, realTargetPath) &&
++        !(yield* memberRealPaths(input.cwd)).some((root) =>
++          isInsideRealRoot(root, realTargetPath),
++        )) ||
+       (yield* inGitFolder(realTargetPath)) ||
+       (yield* inGitFolder(namedTargetPath))
+     ) {

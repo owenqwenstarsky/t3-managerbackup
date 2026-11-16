@@ -1,0 +1,26 @@
+# Multi-repo projects: external repositories linked into the project folder become Codex workspace-write roots.
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+index 6953636a8dcf57bbcac3d9c3aa8c8d87008703e0..3e0cd9198412e2578d798670d72359a5175c591d 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+@@ -778,10 +778,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
+       input.runtimePolicy.approvalPolicy === undefined
+         ? runtimeModeDefaults.approvalPolicy
+         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
+-    const sandboxPolicy =
++    const resolvedSandboxPolicy =
+       input.runtimePolicy.sandboxPolicy === undefined
+         ? runtimeModeDefaults.sandboxPolicy
+         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
++    // Multi-repository projects (T3 Manager): writes through the project's repository links.
++    const repositoryRoots = input.runtimePolicy.additionalDirectories ?? [];
++    const sandboxPolicy =
++      resolvedSandboxPolicy?.type === "workspaceWrite" && repositoryRoots.length > 0
++        ? {
++            ...resolvedSandboxPolicy,
++            writableRoots: [...(resolvedSandboxPolicy.writableRoots ?? []), ...repositoryRoots],
++          }
++        : resolvedSandboxPolicy;
+     const selectedEffort =
+       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
+       codexDefaultReasoningEffortOverride(input.modelSelection.model);

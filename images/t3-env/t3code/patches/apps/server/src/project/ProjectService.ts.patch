@@ -1,9 +1,25 @@
-# Multi-repo projects: project reads include the repository list.
+# Multi-repo projects: project reads include the repository list; create lays out aggregate folders; their folder cannot move.
 diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
-index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..e7421866673e92992d47708002f2a15a61d0f2b7 100644
+index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a91800cd96b87596493472c66fd952ddf938225e 100644
 --- a/apps/server/src/project/ProjectService.ts
 +++ b/apps/server/src/project/ProjectService.ts
-@@ -193,6 +193,7 @@ export const make = Effect.gen(function* () {
+@@ -34,6 +34,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
+ import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+ import * as ServerSettings from "../serverSettings.ts";
+ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
++import * as AggregateWorkspaces from "./AggregateWorkspaces.ts";
+ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+ 
+@@ -184,6 +185,7 @@ export const make = Effect.gen(function* () {
+   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+   const projectLocks = yield* KeyedLock.make<ProjectId>();
+   const workspaceLocks = yield* KeyedLock.make<string>();
++  const aggregateWorkspaces = yield* Effect.serviceOption(AggregateWorkspaces.AggregateWorkspaces);
+ 
+   const toProject = (
+     row: ProjectStore.ProjectRow,
+@@ -193,6 +195,7 @@ export const make = Effect.gen(function* () {
      title: row.title,
      workspaceRoot: row.workspaceRoot,
      repositoryIdentity: enrichment?.repositoryIdentity ?? null,
@@ -11,3 +27,51 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..e7421866673e92992d47708002f2a15a
      faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
      defaultModelSelection: row.defaultModelSelection,
      defaultThreadEnvMode: row.defaultThreadEnvMode,
+@@ -381,8 +384,24 @@ export const make = Effect.gen(function* () {
+       const workspaceRoot = yield* normalizeWorkspaceRoot({
+         projectId: input.projectId,
+         workspaceRoot: input.workspaceRoot,
+-        createIfMissing: input.createWorkspaceRootIfMissing ?? false,
++        createIfMissing: input.createWorkspaceRootIfMissing ?? input.repositories !== undefined,
+       });
++      const repositories =
++        input.repositories === undefined
++          ? undefined
++          : Option.isNone(aggregateWorkspaces)
++            ? yield* new ProjectInvalidError({
++                projectId: input.projectId,
++                detail: "This server cannot create multi-repository projects.",
++              })
++            : yield* aggregateWorkspaces.value
++                .prepare({ workspaceRoot, repositories: input.repositories })
++                .pipe(
++                  Effect.mapError(
++                    (error) =>
++                      new ProjectInvalidError({ projectId: input.projectId, detail: error.detail }),
++                  ),
++                );
+       yield* commit({
+         type: "project.create",
+         commandId: input.commandId,
+@@ -390,6 +409,7 @@ export const make = Effect.gen(function* () {
+         title: input.title,
+         workspaceRoot,
+         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
++        ...(repositories === undefined ? {} : { repositories }),
+       });
+       yield* projectEnrichment.invalidate([workspaceRoot]);
+       return yield* readCommitted(input.projectId);
+@@ -403,6 +423,13 @@ export const make = Effect.gen(function* () {
+         return yield* new ProjectNotFoundError({ projectId: input.projectId });
+       }
+       const previousRoot = existing.value.workspaceRoot;
++      if (existing.value.repositories != null && input.workspaceRoot !== undefined) {
++        // Its repository links and worktrees are recorded under the current folder.
++        return yield* new ProjectInvalidError({
++          projectId: input.projectId,
++          detail: "A multi-repository project's folder cannot be moved.",
++        });
++      }
+       const workspaceRoot =
+         input.workspaceRoot === undefined
+           ? previousRoot

@@ -1,0 +1,28 @@
+# Multi-repo projects: startup auto-pull pulls each repository, never the plain folder.
+diff --git a/apps/server/src/serverRuntimeStartup.ts b/apps/server/src/serverRuntimeStartup.ts
+index 26f91f59affc95d1304ec150f4b8746f4538d58d..3d1478c740c56d19f33dda01b01054d4a3d7a15e 100644
+--- a/apps/server/src/serverRuntimeStartup.ts
++++ b/apps/server/src/serverRuntimeStartup.ts
+@@ -190,7 +190,7 @@ interface AutoBootstrapWelcomeTargets {
+ }
+ 
+ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
+-  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
++  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "repositories">>,
+   settings = DEFAULT_SERVER_SETTINGS,
+ ) {
+   const git = yield* GitVcsDriver.GitVcsDriver;
+@@ -198,7 +198,12 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
+     ...new Set(
+       projects
+         .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
+-        .map((project) => project.workspaceRoot),
++        // Multi-repository projects (T3 Manager): pull each repository, never the plain folder.
++        .flatMap((project) =>
++          project.repositories === undefined
++            ? [project.workspaceRoot]
++            : project.repositories.map((repository) => repository.path),
++        ),
+     ),
+   ];
+ 
