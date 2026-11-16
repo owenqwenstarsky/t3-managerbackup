@@ -1,9 +1,18 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+# Multi-repo projects: multi-model worktree sends carry the repository selection.
 diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
-index 8ff3bf7fb1392985489f280b72f58ef782fa15c0..8a2a1dd40964326b2f361a1551187cbdb39fec90 100644
+index 8ff3bf7fb1392985489f280b72f58ef782fa15c0..58543bc286be56ed5d9e5d70738c04f865d98f6f 100644
 --- a/apps/web/src/components/chat/useMultipleModelSend.ts
 +++ b/apps/web/src/components/chat/useMultipleModelSend.ts
-@@ -24,7 +24,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
+@@ -1,6 +1,7 @@
+ import {
+   type EnvironmentId,
+   type ModelSelection,
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
+   type RuntimeMode,
+   type ThreadId,
+ } from "@t3tools/contracts";
+@@ -24,7 +25,6 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
  import { threadEnvironment } from "../../state/threads";
  import { useOrchestrationCommand } from "../../state/use-orchestration-command";
  import { buildThreadRouteParams } from "../../threadRoutes";
@@ -11,7 +20,23 @@ index 8ff3bf7fb1392985489f280b72f58ef782fa15c0..8a2a1dd40964326b2f361a1551187cbd
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import {
    boundAttachmentIds,
-@@ -175,14 +174,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+@@ -88,6 +88,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+     threadId,
+     project,
+     branch,
++    repositories,
+     selections,
+     targets,
+     sendSnapshot,
+@@ -101,6 +102,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+     readonly threadId: ThreadId;
+     readonly project: EnvironmentProject;
+     readonly branch: string;
++    readonly repositories: ReadonlyArray<string> | undefined;
+     readonly selections: ReadonlyArray<ModelSelection>;
+     readonly targets: ReadonlyArray<MultipleModelTarget>;
+     readonly sendSnapshot: ComposerSendSnapshot;
+@@ -175,15 +177,16 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                    modelSelection: target.selection,
                    titleSeed: title,
                    runtimeMode,
@@ -24,7 +49,18 @@ index 8ff3bf7fb1392985489f280b72f58ef782fa15c0..8a2a1dd40964326b2f361a1551187cbd
                        modelSelection: target.selection,
                        runtimeMode,
 -                      interactionMode: DEFAULT_INTERACTION_MODE,
+-                      branch,
 +                      interactionMode: target.interactionMode,
-                       branch,
++                      // The server names the shared branch of a multi-repository worktree.
++                      branch: branch === MULTI_REPOSITORY_DEFAULT_BASE_REF ? null : branch,
                        worktreePath: null,
                        createdAt: createdAt,
+                     },
+@@ -192,6 +195,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+                       baseBranch: branch,
+                       requireWorktree: true,
+                       ...(startFromOrigin ? { startFromOrigin: true } : {}),
++                      ...(repositories === undefined ? {} : { repositories }),
+                     },
+                     runSetupScript: true,
+                   },

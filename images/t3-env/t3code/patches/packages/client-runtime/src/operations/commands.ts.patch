@@ -1,6 +1,6 @@
 # Multi-repo projects: createProject passes repositories.
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
-index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..885395498557d71b2398fa3be9976da87a83b107 100644
+index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6affa510a5a0 100644
 --- a/packages/client-runtime/src/operations/commands.ts
 +++ b/packages/client-runtime/src/operations/commands.ts
 @@ -16,6 +16,7 @@ import {
@@ -19,7 +19,16 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..885395498557d71b2398fa3be9976da8
  }
  
  export interface UpdateProjectInput extends CommandMetadata {
-@@ -321,6 +323,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+@@ -162,6 +164,8 @@ interface StartThreadBootstrap {
+     readonly baseBranch: string;
+     readonly branch?: string;
+     readonly startFromOrigin?: boolean;
++    /** Multi-repository projects: the repository ids to check out; omitted means all. */
++    readonly repositories?: ReadonlyArray<string>;
+   };
+   readonly runSetupScript?: boolean;
+ }
+@@ -321,6 +325,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
          readonly createWorkspaceRootIfMissing?: boolean;
          readonly defaultModelSelection?: ModelSelection | null;
          readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -27,7 +36,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..885395498557d71b2398fa3be9976da8
        }
      | {
          readonly type: "project.update";
-@@ -357,6 +360,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
+@@ -357,6 +362,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
        ? {}
        : { defaultModelSelection: input.defaultModelSelection }),
      ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
@@ -35,3 +44,13 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..885395498557d71b2398fa3be9976da8
    });
  });
  
+@@ -698,6 +704,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+             ...(prepareWorktree.startFromOrigin === undefined
+               ? {}
+               : { startFromOrigin: prepareWorktree.startFromOrigin }),
++            ...(prepareWorktree.repositories === undefined
++              ? {}
++              : { repositories: [...prepareWorktree.repositories] }),
+           }
+         : bootstrap?.worktreePath
+           ? {

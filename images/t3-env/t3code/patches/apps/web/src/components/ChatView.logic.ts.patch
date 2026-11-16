@@ -1,6 +1,7 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+# Multi-repo projects: worktree base for multi-repo projects is "each repository's default branch".
 diff --git a/apps/web/src/components/ChatView.logic.ts b/apps/web/src/components/ChatView.logic.ts
-index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a82a3c248b 100644
+index 09a25ee55910d697af48052837dfa8506482bc5e..4640638777f4b601d433290d666846c054c3326e 100644
 --- a/apps/web/src/components/ChatView.logic.ts
 +++ b/apps/web/src/components/ChatView.logic.ts
 @@ -15,7 +15,11 @@ import type { SetStateAction } from "react";
@@ -16,7 +17,13 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  import {
    ANTIGRAVITY_DEFAULT_MODEL,
    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-@@ -30,6 +34,7 @@ import {
+@@ -25,11 +29,13 @@ import {
+   type CommandId,
+   type EnvironmentId,
+   isProviderDriverKind,
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
+   ProjectId,
+   type MessageId,
    type ModelSelection,
    type OrchestrationMessageContext,
    type PreviewAnnotationPayload,
@@ -24,7 +31,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
    ProviderDriverKind,
    type ProviderInstanceId,
    type ServerProvider,
-@@ -71,7 +76,8 @@ import {
+@@ -71,7 +77,8 @@ import {
  } from "../composerDraftStore";
  import * as Schema from "effect/Schema";
  import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -34,7 +41,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  import {
    filterTerminalContextsWithText,
    formatTerminalContextLabel,
-@@ -88,7 +94,7 @@ import {
+@@ -88,7 +95,7 @@ import {
  } from "../lib/composerContextRecords";
  import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
  import type { DraftThreadEnvMode } from "../composerDraftStore";
@@ -43,7 +50,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  import type { ReviewCommentContext } from "../reviewCommentContext";
  import { derivePhase, type TimelineEntry } from "../session-logic";
  import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
-@@ -533,6 +539,21 @@ export function resolveComposerProviderSelection(input: {
+@@ -533,6 +540,21 @@ export function resolveComposerProviderSelection(input: {
    };
  }
  
@@ -65,7 +72,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  export function getAntigravitySendBlockReason(
    provider:
      | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
-@@ -798,6 +819,22 @@ export function shouldShowBranchMismatchBanner(input: {
+@@ -798,6 +820,22 @@ export function shouldShowBranchMismatchBanner(input: {
    return input.composerHasContent || input.wasShownForCurrentMismatch;
  }
  
@@ -88,7 +95,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  const sessionDismissedBranchMismatchKeys = new Set<string>();
  
  export function dismissBranchMismatchForSession(key: string): void {
-@@ -836,6 +873,18 @@ function threadHasStarted(thread: Thread | null | undefined): boolean {
+@@ -836,6 +874,18 @@ function threadHasStarted(thread: Thread | null | undefined): boolean {
    return Boolean(thread && (thread.latestRun !== null || thread.itemCount > 0 || thread.runtime));
  }
  
@@ -107,7 +114,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  // Imported history lacks a session until its first prompt; resolve its instance before locking the driver.
  export function deriveLockedProvider(input: {
    thread: Thread | null | undefined;
-@@ -890,6 +939,19 @@ export function getStartedThreadModelChangeBlockReason(input: {
+@@ -890,6 +940,19 @@ export function getStartedThreadModelChangeBlockReason(input: {
    };
  }
  
@@ -127,7 +134,7 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  export async function waitForRevertedMessage(
    threadRef: ScopedThreadRef,
    turnCount: number,
-@@ -1106,6 +1168,50 @@ export function shouldRefocusComposerOnWindowFocus(
+@@ -1106,6 +1169,50 @@ export function shouldRefocusComposerOnWindowFocus(
    );
  }
  
@@ -178,3 +185,45 @@ index 09a25ee55910d697af48052837dfa8506482bc5e..abe25b44b1cacd7fac048b916cd359a8
  /** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */
  export function mergeDirectPreviewAnnotation(input: {
    readonly images: ReadonlyArray<ComposerImageAttachment>;
+@@ -1292,6 +1399,14 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
+ 
+ export type ComposerSendSnapshot = ReturnType<typeof snapshotComposerSend>;
+ 
++/** Multi-repository worktrees start each repository from its own default branch. */
++export function resolveWorktreeBaseBranch(input: {
++  readonly multiRepository: boolean;
++  readonly activeThreadBranch: string | null;
++}): string | null {
++  return input.multiRepository ? MULTI_REPOSITORY_DEFAULT_BASE_REF : input.activeThreadBranch;
++}
++
+ /** How a composer send dispatches: where it runs and whether it waits behind other work. */
+ export function planComposerTurn(input: {
+   readonly messageText: string;
+@@ -1301,6 +1416,7 @@ export function planComposerTurn(input: {
+   readonly sendEnvMode: DraftThreadEnvMode;
+   readonly worktreePath: string | null;
+   readonly activeThreadBranch: string | null;
++  readonly multiRepository: boolean;
+   readonly resumeCompactionTokens: number | null;
+   readonly keepFullHistory: boolean;
+   readonly phase: SessionPhase;
+@@ -1312,6 +1428,7 @@ export function planComposerTurn(input: {
+     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
+   const shouldCreateWorktree =
+     isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
++  const worktreeBaseBranch = resolveWorktreeBaseBranch(input);
+   // A stale Claude session compacts before this message so the turn does not re-read the
+   // old history. The message queues behind the /compact run, since steering into it is
+   // rejected.
+@@ -1327,8 +1444,8 @@ export function planComposerTurn(input: {
+   return {
+     // In worktree mode, require an explicit base branch so we don't silently
+     // fall back to local execution when branch selection is missing.
+-    missingWorktreeBaseBranch: shouldCreateWorktree && !input.activeThreadBranch,
+-    baseBranchForWorktree: shouldCreateWorktree ? input.activeThreadBranch : null,
++    missingWorktreeBaseBranch: shouldCreateWorktree && !worktreeBaseBranch,
++    baseBranchForWorktree: shouldCreateWorktree ? worktreeBaseBranch : null,
+     compactBeforeSend,
+     turnDispatchMode:
+       compactBeforeSend || input.sendQueuesBehindSetup ? ("queue" as const) : dispatchMode,

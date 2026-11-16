@@ -1,0 +1,18 @@
+# Multi-repo projects: multi-repo worktree folders are kept with an explicit reason (no automatic cleanup yet).
+diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
+index a5f9cd7eefa1255e3e1efa0e95f94e2bb519fff6..4d4e6e8db5317a9bb1cda7c1609747b11ad59ff1 100644
+--- a/apps/server/src/storageCleanup.ts
++++ b/apps/server/src/storageCleanup.ts
+@@ -846,6 +846,12 @@ const make = Effect.gen(function* () {
+         return "worktree is a symbolic link";
+       if (!roots.some((root) => inside(root, realPath)))
+         return "outside the managed worktree folder";
++      // Multi-repository projects (T3 Manager): these hold one worktree per repository.
++      const aggregate = yield* sql<{ readonly found: number }>`
++        SELECT 1 AS "found" FROM t3m_aggregate_worktrees WHERE container_path = ${worktreePath}
++      `.pipe(Effect.orElseSucceed(() => []));
++      if (aggregate.length > 0)
++        return "multi-repository worktrees aren't cleaned up automatically yet";
+       if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File")
+         return "not a linked worktree";
+       return null;

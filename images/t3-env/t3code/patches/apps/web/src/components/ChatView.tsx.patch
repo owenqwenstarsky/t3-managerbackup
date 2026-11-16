@@ -1,7 +1,7 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 # Multi-repo projects: git status and the details panel use the selected repository; multi-repo threads stay in the project folder.
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4e1c52507 100644
+index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..9d3ed2b4280030805587a44c491688e3ca17d486 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -28,6 +28,7 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
@@ -106,22 +106,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
          dispatchMode: "queue",
        },
      });
-@@ -2197,9 +2228,11 @@ export default function ChatView(props: ChatViewProps) {
-   const setPendingServerThreadBranch = (branch: string | null) => {
-     if (activeThread) setPendingServerThreadBranchEntry({ threadId: activeThread.id, branch });
-   };
--  const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
--    ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
--    : derivedEnvMode;
-+  const envMode: DraftThreadEnvMode = aggregateRepository
-+    ? "local"
-+    : canOverrideServerThreadEnvMode
-+      ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
-+      : derivedEnvMode;
-   const activeThreadBranch =
-     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
-       ? pendingServerThreadBranchEntryForThread.branch
-@@ -2462,8 +2495,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2462,8 +2493,18 @@ export default function ChatView(props: ChatViewProps) {
      activeEnvironmentUnavailable ||
      feedbackUploading ||
      pendingApprovals.length > 0 ||
@@ -141,7 +126,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
    const resumeCompactionTokens =
      activeContextWindow &&
      resolveIdleCompaction(
-@@ -2829,11 +2872,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2829,11 +2870,14 @@ export default function ChatView(props: ChatViewProps) {
  
    const {
      getModelDisabledReason,
@@ -156,7 +141,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
    } = useComposerSelection({
      environmentId,
      composerDraftTarget,
-@@ -2847,6 +2893,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2847,6 +2891,8 @@ export default function ChatView(props: ChatViewProps) {
      supportsProviderSwitchingViaHandoff,
      multipleModelSelections,
      runtimeMode,
@@ -165,7 +150,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
      isLocalDraftThread,
      canOverrideServerThreadEnvMode,
      setPendingServerThreadEnvModeEntry,
-@@ -2865,6 +2913,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2865,6 +2911,7 @@ export default function ChatView(props: ChatViewProps) {
      threadDetailLoading,
      activeEnvironmentUnavailable,
      runtimeMode,
@@ -173,7 +158,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
      localCheckoutBranchMismatch,
      composerRef,
      persistThreadSettingsForNextTurn,
-@@ -2872,6 +2921,21 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2872,6 +2919,21 @@ export default function ChatView(props: ChatViewProps) {
      scrollToEnd,
      setThreadError,
    });
@@ -195,7 +180,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
    const { onSend } = useComposerSend({
      environmentId,
      routeThreadKey,
-@@ -2883,6 +2947,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2883,6 +2945,7 @@ export default function ChatView(props: ChatViewProps) {
      activeThreadBranch,
      activeProject,
      activeProjectDefaultModelSelection,
@@ -203,7 +188,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
      activeMessageCount,
      isServerThread,
      isLocalDraftThread,
-@@ -2913,6 +2978,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2913,6 +2976,7 @@ export default function ChatView(props: ChatViewProps) {
      keepFullHistory,
      freshSessionAvailable: freshSessionCommandAvailable,
      resumeCompactionTokens,
@@ -211,7 +196,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
      usageLimitsKey,
      usageLimitsOffered,
      openUsageLimits,
-@@ -2941,11 +3007,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2941,11 +3005,13 @@ export default function ChatView(props: ChatViewProps) {
      setKeepFullHistory,
      anchorNewTurn,
      acknowledgeActiveThreadWoke,
@@ -225,7 +210,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
  
    const onWorktreeSetupWorkLocally = () => {
      if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
-@@ -3584,6 +3652,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3584,6 +3650,7 @@ export default function ChatView(props: ChatViewProps) {
                                  activeThreadId={activeThreadId}
                                  activeThread={activeThread}
                                  activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
@@ -233,7 +218,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
                                  promptHistoryEntries={timelineEntries}
                                  forceExpandedOnMobile={
                                    forceExpandedMobileComposer && isDraftHeroState
-@@ -3650,8 +3719,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3650,8 +3717,14 @@ export default function ChatView(props: ChatViewProps) {
                                  activePendingDraftAnswers={activePendingDraftAnswers}
                                  activePendingQuestionIndex={activePendingQuestionIndex}
                                  respondingRequestIds={respondingRequestIds}
@@ -248,7 +233,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
                                  lockedProvider={modelPickerLockedProvider}
                                  providerStatuses={providerStatuses as ServerProvider[]}
                                  providerCatalogKnown={serverConfig !== null}
-@@ -3661,8 +3736,12 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3661,8 +3734,12 @@ export default function ChatView(props: ChatViewProps) {
                                  activeThreadModelSelection={activeThread?.modelSelection}
                                  activeProjectId={activeProject?.id ?? null}
                                  projectName={activeProject?.title}
@@ -261,7 +246,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
                                  resolvedTheme={resolvedTheme}
                                  settings={settings}
                                  keybindings={keybindings}
-@@ -3692,6 +3771,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3692,6 +3769,7 @@ export default function ChatView(props: ChatViewProps) {
                                  onSend={onComposerSendStable}
                                  onResume={onComposerResumeStable}
                                  onInterrupt={onInterruptStable}
@@ -269,7 +254,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
                                  onSelectActivePendingUserInputOption={
                                    onSelectActivePendingUserInputOptionStable
                                  }
-@@ -3708,7 +3788,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3708,7 +3786,9 @@ export default function ChatView(props: ChatViewProps) {
                                  onProviderModelSelect={onProviderModelSelectStable}
                                  onOpenProviderSetup={openProviderSetupStable}
                                  getModelDisabledReason={getModelDisabledReason}
@@ -279,7 +264,7 @@ index f4561188df0cc87c8b9a457f14d6dea49b6f1db8..d5e28ffa7094df54c5903fd4cc483cc4
                                  focusComposer={focusComposerStable}
                                  scheduleComposerFocus={scheduleComposerFocusStable}
                                  setThreadError={setThreadError}
-@@ -3852,6 +3934,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3852,6 +3932,7 @@ export default function ChatView(props: ChatViewProps) {
                      )
                    }
                    gitCwd={gitCwd}
