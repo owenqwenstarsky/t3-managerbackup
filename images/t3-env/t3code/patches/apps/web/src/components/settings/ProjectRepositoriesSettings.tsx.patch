@@ -1,44 +1,236 @@
-# Multi-repo projects: read-only Repositories section in project settings.
+# Multi-repo projects: Repositories section in project settings, with add (folder or URL) and remove.
 diff --git a/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b5198b92144aa7742d01bf55f9dfb9edac69c95
+index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0b9f3c7be
 --- /dev/null
 +++ b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
-@@ -0,0 +1,37 @@
-+import type { ProjectRepository } from "@t3tools/contracts";
+@@ -0,0 +1,229 @@
++import {
++  isAtomCommandInterrupted,
++  settlePromise,
++  squashAtomCommandFailure,
++  type AtomCommandResult,
++} from "@t3tools/client-runtime/state/runtime";
++import {
++  AuthOrchestrationOperateScope,
++  AuthSourceControlWriteScope,
++  type EnvironmentId,
++  type ProjectId,
++  type ProjectRepository,
++} from "@t3tools/contracts";
++import { PlusIcon, Trash2Icon } from "lucide-react";
++import { useState } from "react";
 +
++import {
++  type MultiRepoProjectRow,
++  multiRepoProjectHasClones,
++  multiRepoProjectRepositories,
++} from "../../lib/multiRepoProject";
++import { ensureLocalApi } from "../../localApi";
++import { projectEnvironment } from "../../state/projects";
++import { useEnvironmentScope } from "../../state/session";
++import { useOrchestrationCommand } from "../../state/use-orchestration-command";
++import { MultiRepoRepositoryFields } from "../MultiRepoRepositoryFields";
 +import { Badge } from "../ui/badge";
++import { Button } from "../ui/button";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import { SettingsRow, SettingsSection } from "./settingsLayout";
 +
-+/** Read-only for now; adding and removing repositories comes later. */
++let nextRowKey = 0;
++const newRow = (): MultiRepoProjectRow => ({
++  key: `repository-${nextRowKey++}`,
++  kind: "local",
++  path: "",
++  slug: "",
++});
++
++function failureMessage(result: AtomCommandResult<unknown, unknown>, fallback: string) {
++  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
++  const cause = squashAtomCommandFailure(result);
++  return cause instanceof Error ? cause.message : fallback;
++}
++
++function removalConfirmation(repository: ProjectRepository): string {
++  return repository.ownership === "external"
++    ? `Unlink '${repository.slug}' from this project?\nThe repository itself is not touched.`
++    : `Detach '${repository.slug}' from this project?\nIts folder stays on disk at ${repository.path}.`;
++}
++
 +export function ProjectRepositoriesSettings({
-+  repositories,
++  project,
 +}: {
-+  readonly repositories: ReadonlyArray<ProjectRepository> | undefined;
++  readonly project: {
++    readonly environmentId: EnvironmentId;
++    readonly id: ProjectId;
++    readonly repositories?: ReadonlyArray<ProjectRepository> | null | undefined;
++  };
 +}) {
-+  if (repositories === undefined) return null;
++  const { environmentId, repositories } = project;
++  const canEdit = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
++  const canClone = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
++  const updateProject = useOrchestrationCommand(projectEnvironment.update, {
++    reportFailure: false,
++  });
++  const [draft, setDraft] = useState<MultiRepoProjectRow | null>(null);
++  const [adding, setAdding] = useState(false);
++  const [addError, setAddError] = useState<string | null>(null);
++  const [removingId, setRemovingId] = useState<string | null>(null);
++  const [removeError, setRemoveError] = useState<{ id: string; message: string } | null>(null);
++
++  if (repositories == null) return null;
++  const busy = adding || removingId !== null;
++  const cloning = adding && draft !== null && multiRepoProjectHasClones([draft]);
++
++  const add = async () => {
++    if (draft === null || busy) return;
++    const parsed = multiRepoProjectRepositories([draft]);
++    if (!parsed.ok) {
++      setAddError(parsed.error);
++      return;
++    }
++    setAdding(true);
++    setAddError(null);
++    const result = await updateProject({
++      environmentId,
++      input: { projectId: project.id, addRepositories: parsed.repositories },
++    });
++    setAdding(false);
++    if (result._tag === "Failure") {
++      setAddError(failureMessage(result, "Could not add the repository."));
++      return;
++    }
++    setDraft(null);
++  };
++
++  const remove = async (repository: ProjectRepository) => {
++    if (busy) return;
++    const confirmed = await settlePromise(() =>
++      ensureLocalApi().dialogs.confirm(removalConfirmation(repository), {
++        variant: "destructive",
++      }),
++    );
++    if (confirmed._tag === "Failure" || !confirmed.value) return;
++    setRemovingId(repository.id);
++    setRemoveError(null);
++    const result = await updateProject({
++      environmentId,
++      input: { projectId: project.id, removeRepositoryIds: [repository.id] },
++    });
++    setRemovingId(null);
++    const message = failureMessage(result, "Could not remove the repository.");
++    if (message !== null) setRemoveError({ id: repository.id, message });
++  };
++
 +  return (
-+    <SettingsSection title="Repositories">
-+      {repositories.map((repository) => (
++    <SettingsSection
++      title="Repositories"
++      headerAction={
++        canEdit && draft === null ? (
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={busy}
++            onClick={() => {
++              setAddError(null);
++              setDraft(newRow());
++            }}
++          >
++            <PlusIcon />
++            Add repository
++          </Button>
++        ) : null
++      }
++    >
++      {repositories.map((repository) => {
++        const error = removeError?.id === repository.id ? removeError.message : null;
++        return (
++          <SettingsRow
++            key={repository.id}
++            title={repository.slug}
++            description={
++              <Tooltip>
++                <TooltipTrigger render={<span className="block truncate" />}>
++                  {repository.path}
++                </TooltipTrigger>
++                <TooltipPopup>{repository.path}</TooltipPopup>
++              </Tooltip>
++            }
++            status={error ? <span className="text-destructive-foreground">{error}</span> : null}
++            control={
++              <>
++                <Badge variant="outline">
++                  {repository.ownership === "external" ? "linked" : "in folder"}
++                </Badge>
++                {canEdit ? (
++                  <Button
++                    size="icon-xs"
++                    variant="ghost-muted"
++                    aria-label={`Remove ${repository.slug}`}
++                    title={
++                      repositories.length <= 1
++                        ? "A project keeps at least one repository."
++                        : `Remove ${repository.slug}`
++                    }
++                    disabled={busy || repositories.length <= 1}
++                    onClick={() => void remove(repository)}
++                  >
++                    <Trash2Icon />
++                  </Button>
++                ) : null}
++              </>
++            }
++          />
++        );
++      })}
++      {draft !== null ? (
 +        <SettingsRow
-+          key={repository.id}
-+          title={repository.slug}
++          title="Add repository"
 +          description={
-+            <Tooltip>
-+              <TooltipTrigger render={<span className="block truncate" />}>
-+                {repository.path}
-+              </TooltipTrigger>
-+              <TooltipPopup>{repository.path}</TooltipPopup>
-+            </Tooltip>
++            canClone
++              ? "Link a local repository, or clone a Git URL into the project folder."
++              : "Link a local repository into the project folder."
 +          }
-+          control={
-+            <Badge variant="outline">
-+              {repository.ownership === "external" ? "linked" : "in folder"}
-+            </Badge>
-+          }
-+        />
-+      ))}
++        >
++          <form
++            className="flex flex-col gap-2 pb-2"
++            onSubmit={(event) => {
++              event.preventDefault();
++              void add();
++            }}
++          >
++            <MultiRepoRepositoryFields
++              row={draft}
++              label="New repository"
++              canClone={canClone}
++              disabled={adding}
++              onChange={setDraft}
++            />
++            {cloning ? (
++              <p className="text-muted-foreground text-xs">
++                Cloning. This can take a few minutes for large repositories.
++              </p>
++            ) : null}
++            {addError ? <p className="text-destructive-foreground text-xs">{addError}</p> : null}
++            <div className="flex justify-end gap-2">
++              <Button
++                type="button"
++                size="sm"
++                variant="outline"
++                disabled={adding}
++                onClick={() => {
++                  setDraft(null);
++                  setAddError(null);
++                }}
++              >
++                Cancel
++              </Button>
++              <Button type="submit" size="sm" disabled={adding}>
++                {cloning ? "Cloning…" : adding ? "Adding…" : "Add"}
++              </Button>
++            </div>
++          </form>
++        </SettingsRow>
++      ) : null}
 +    </SettingsSection>
 +  );
 +}

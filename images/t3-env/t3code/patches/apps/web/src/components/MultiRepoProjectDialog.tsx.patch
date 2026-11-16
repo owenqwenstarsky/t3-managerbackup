@@ -1,17 +1,17 @@
 # Multi-repo projects: dialog to create a project from several repositories.
 diff --git a/apps/web/src/components/MultiRepoProjectDialog.tsx b/apps/web/src/components/MultiRepoProjectDialog.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8f5eae619
+index 0000000000000000000000000000000000000000..3bb4223d4634ae0f9e294863d07a870e8bd30e5a
 --- /dev/null
 +++ b/apps/web/src/components/MultiRepoProjectDialog.tsx
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,259 @@
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import {
 +  isAtomCommandInterrupted,
 +  settlePromise,
 +  squashAtomCommandFailure,
 +} from "@t3tools/client-runtime/state/runtime";
-+import type { EnvironmentId } from "@t3tools/contracts";
++import { AuthSourceControlWriteScope, type EnvironmentId } from "@t3tools/contracts";
 +import { resolvePastedPath } from "@t3tools/shared/path";
 +import { PlusIcon, XIcon } from "lucide-react";
 +import { useId, useState } from "react";
@@ -21,13 +21,13 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +import {
 +  type MultiRepoProjectRow,
 +  defaultMultiRepoProjectFolder,
++  multiRepoProjectHasClones,
 +  multiRepoProjectRepositories,
-+  repositorySlugFromPath,
-+  repositorySlugProblem,
 +} from "../lib/multiRepoProject";
 +import { newProjectId } from "../lib/utils";
 +import { useEnvironments } from "../state/environments";
 +import { projectEnvironment } from "../state/projects";
++import { useEnvironmentScope } from "../state/session";
 +import { useAtomCommand } from "../state/use-atom-command";
 +import { Button } from "./ui/button";
 +import {
@@ -41,6 +41,7 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +} from "./ui/dialog";
 +import { Input } from "./ui/input";
 +import { Label } from "./ui/label";
++import { MultiRepoRepositoryFields } from "./MultiRepoRepositoryFields";
 +import { stackedThreadToast, toastManager } from "./ui/toast";
 +
 +const useRequest = create<{ environmentId: EnvironmentId | null; session: number }>(() => ({
@@ -84,6 +85,8 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +  const [rows, setRows] = useState<ReadonlyArray<MultiRepoProjectRow>>(() => [newRow()]);
 +  const [submitting, setSubmitting] = useState(false);
 +  const [error, setError] = useState<string | null>(null);
++  const canClone = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
++  const cloning = submitting && multiRepoProjectHasClones(rows);
 +
 +  const defaultFolder = defaultMultiRepoProjectFolder(
 +    environment?.serverConfig?.settings.addProjectBaseDirectory,
@@ -91,8 +94,8 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +  );
 +  const folder = folderOverride ?? defaultFolder;
 +
-+  const updateRow = (key: string, patch: Partial<Pick<MultiRepoProjectRow, "path" | "slug">>) =>
-+    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
++  const updateRow = (next: MultiRepoProjectRow) =>
++    setRows((current) => current.map((row) => (row.key === next.key ? next : row)));
 +
 +  const submit = async () => {
 +    if (submitting) return;
@@ -152,7 +155,8 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +    <Dialog
 +      open
 +      onOpenChange={(open) => {
-+        if (!open) close();
++        // The request keeps running if the dialog closes, so stay open to report its outcome.
++        if (!open && !submitting) close();
 +      }}
 +    >
 +      <DialogPopup className="sm:max-w-xl">
@@ -201,14 +205,28 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +            <div className="flex flex-col gap-1.5">
 +              <Label>Repositories</Label>
 +              {rows.map((row, index) => (
-+                <RepositoryRow
++                <MultiRepoRepositoryFields
 +                  key={row.key}
 +                  row={row}
-+                  index={index}
-+                  removable={rows.length > 1}
-+                  onChange={(patch) => updateRow(row.key, patch)}
-+                  onRemove={() =>
-+                    setRows((current) => current.filter((candidate) => candidate.key !== row.key))
++                  label={`Repository ${index + 1}`}
++                  canClone={canClone}
++                  disabled={submitting}
++                  onChange={updateRow}
++                  action={
++                    <Button
++                      type="button"
++                      variant="ghost-muted"
++                      size="icon-xs"
++                      aria-label={`Remove repository ${index + 1}`}
++                      disabled={rows.length <= 1 || submitting}
++                      onClick={() =>
++                        setRows((current) =>
++                          current.filter((candidate) => candidate.key !== row.key),
++                        )
++                      }
++                    >
++                      <XIcon />
++                    </Button>
 +                  }
 +                />
 +              ))}
@@ -217,6 +235,7 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +                  type="button"
 +                  variant="ghost"
 +                  size="xs"
++                  disabled={submitting}
 +                  onClick={() => setRows((current) => [...current, newRow()])}
 +                >
 +                  <PlusIcon />
@@ -225,70 +244,23 @@ index 0000000000000000000000000000000000000000..d2b6f866848c7d8aea37901189e417c8
 +              </div>
 +            </div>
 +
++            {cloning ? (
++              <p className="text-muted-foreground text-sm">
++                Cloning repositories. This can take a few minutes for large repositories.
++              </p>
++            ) : null}
 +            {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
 +          </DialogPanel>
 +          <DialogFooter>
-+            <Button type="button" variant="outline" onClick={close}>
++            <Button type="button" variant="outline" disabled={submitting} onClick={close}>
 +              Cancel
 +            </Button>
 +            <Button type="submit" disabled={submitting}>
-+              {submitting ? "Creating…" : "Create project"}
++              {cloning ? "Cloning…" : submitting ? "Creating…" : "Create project"}
 +            </Button>
 +          </DialogFooter>
 +        </form>
 +      </DialogPopup>
 +    </Dialog>
-+  );
-+}
-+
-+function RepositoryRow({
-+  row,
-+  index,
-+  removable,
-+  onChange,
-+  onRemove,
-+}: {
-+  row: MultiRepoProjectRow;
-+  index: number;
-+  removable: boolean;
-+  onChange: (patch: Partial<Pick<MultiRepoProjectRow, "path" | "slug">>) => void;
-+  onRemove: () => void;
-+}) {
-+  const slugProblem = repositorySlugProblem(row.slug);
-+  return (
-+    <div className="flex flex-col gap-1">
-+      <div className="flex items-center gap-2">
-+        <Input
-+          className="min-w-0 flex-[2]"
-+          aria-label={`Repository ${index + 1} folder`}
-+          placeholder="/path/to/repository"
-+          value={row.path}
-+          onChange={(event) => onChange({ path: resolvePastedPath(row.path, event.target.value) })}
-+          spellCheck={false}
-+          autoComplete="off"
-+        />
-+        <Input
-+          className="min-w-0 flex-1"
-+          aria-label={`Repository ${index + 1} name`}
-+          aria-invalid={slugProblem !== null || undefined}
-+          placeholder={row.path.trim().length > 0 ? repositorySlugFromPath(row.path) : "name"}
-+          value={row.slug}
-+          onChange={(event) => onChange({ slug: event.target.value })}
-+          spellCheck={false}
-+          autoComplete="off"
-+        />
-+        <Button
-+          type="button"
-+          variant="ghost-muted"
-+          size="icon-xs"
-+          aria-label={`Remove repository ${index + 1}`}
-+          disabled={!removable}
-+          onClick={onRemove}
-+        >
-+          <XIcon />
-+        </Button>
-+      </div>
-+      {slugProblem ? <p className="text-destructive-foreground text-xs">{slugProblem}</p> : null}
-+    </div>
 +  );
 +}

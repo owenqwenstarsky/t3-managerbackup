@@ -1,6 +1,6 @@
-# Multi-repo projects: project reads include the repository list; create lays out aggregate folders; their folder cannot move.
+# Multi-repo projects: project reads include repositories; create lays out aggregate folders; update adds/removes repositories; the folder cannot move.
 diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
-index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a91800cd96b87596493472c66fd952ddf938225e 100644
+index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a00590639b0edf8d2d2e0e3d7cec5229dc4abe1a 100644
 --- a/apps/server/src/project/ProjectService.ts
 +++ b/apps/server/src/project/ProjectService.ts
 @@ -34,6 +34,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
@@ -53,7 +53,7 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a91800cd96b87596493472c66fd952dd
        yield* commit({
          type: "project.create",
          commandId: input.commandId,
-@@ -390,6 +409,7 @@ export const make = Effect.gen(function* () {
+@@ -390,12 +409,52 @@ export const make = Effect.gen(function* () {
          title: input.title,
          workspaceRoot,
          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
@@ -61,10 +61,59 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a91800cd96b87596493472c66fd952dd
        });
        yield* projectEnrichment.invalidate([workspaceRoot]);
        return yield* readCommitted(input.projectId);
-@@ -403,6 +423,13 @@ export const make = Effect.gen(function* () {
+     },
+   );
+ 
++  // Multi-repository projects (T3 Manager): links and clones are made before the update commits.
++  const changeRepositories = Effect.fn("ProjectService.changeRepositories")(function* (
++    row: ProjectStore.ProjectRow,
++    input: ProjectUpdateInput,
++  ) {
++    const invalid = (detail: string) =>
++      new ProjectInvalidError({ projectId: input.projectId, detail });
++    if (row.repositories == null) {
++      return yield* invalid("Only multi-repository projects have repositories to add or remove.");
++    }
++    if (Option.isNone(aggregateWorkspaces)) {
++      return yield* invalid("This server cannot change multi-repository projects.");
++    }
++    const removed = new Set(input.removeRepositoryIds ?? []);
++    for (const id of removed) {
++      if (!row.repositories.some((repository) => repository.id === id)) {
++        return yield* invalid(`Repository '${id}' is not part of this project.`);
++      }
++    }
++    const kept = row.repositories.filter((repository) => !removed.has(repository.id));
++    const added =
++      input.addRepositories === undefined || input.addRepositories.length === 0
++        ? []
++        : yield* aggregateWorkspaces.value
++            .prepare({
++              workspaceRoot: row.workspaceRoot,
++              repositories: input.addRepositories,
++              existing: kept,
++            })
++            .pipe(Effect.mapError((error) => invalid(error.detail)));
++    if (kept.length + added.length === 0) {
++      return yield* invalid("A multi-repository project needs at least one repository.");
++    }
++    return {
++      repositories: [...kept, ...added],
++      detached: row.repositories.filter((repository) => removed.has(repository.id)),
++    };
++  });
++
+   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
+     function* (input) {
+       const existing = yield* readRow(input.projectId);
+@@ -403,6 +462,17 @@ export const make = Effect.gen(function* () {
          return yield* new ProjectNotFoundError({ projectId: input.projectId });
        }
        const previousRoot = existing.value.workspaceRoot;
++      const repositoryChange =
++        input.addRepositories === undefined && input.removeRepositoryIds === undefined
++          ? undefined
++          : yield* changeRepositories(existing.value, input);
 +      if (existing.value.repositories != null && input.workspaceRoot !== undefined) {
 +        // Its repository links and worktrees are recorded under the current folder.
 +        return yield* new ProjectInvalidError({
@@ -75,3 +124,17 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..a91800cd96b87596493472c66fd952dd
        const workspaceRoot =
          input.workspaceRoot === undefined
            ? previousRoot
+@@ -428,7 +498,13 @@ export const make = Effect.gen(function* () {
+         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+         ...(input.archived === undefined ? {} : { archived: input.archived }),
++        ...(repositoryChange === undefined ? {} : { repositories: repositoryChange.repositories }),
+       });
++      if (repositoryChange !== undefined && Option.isSome(aggregateWorkspaces)) {
++        for (const repository of repositoryChange.detached) {
++          yield* aggregateWorkspaces.value.detach({ workspaceRoot: previousRoot, repository });
++        }
++      }
+       if (workspaceRoot !== previousRoot) {
+         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
+       }

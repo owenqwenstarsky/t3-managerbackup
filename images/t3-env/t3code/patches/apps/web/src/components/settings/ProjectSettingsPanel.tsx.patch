@@ -1,6 +1,6 @@
 # Multi-repo projects: show the Repositories section.
 diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-index 379be839e2e286d8357d8c7ca1e25ba2020054dc..e60f4d47db4b99da546147acfa17a7c31f2746ed 100644
+index 379be839e2e286d8357d8c7ca1e25ba2020054dc..c718721fc815571f36fc40c14a15473cec889f44 100644
 --- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
 @@ -50,6 +50,7 @@ import {
@@ -15,7 +15,7 @@ index 379be839e2e286d8357d8c7ca1e25ba2020054dc..e60f4d47db4b99da546147acfa17a7c3
          </SettingsSection>
          <ProjectDefaultsSettings category="project" />
          <ProjectActionsSettings />
-+        <ProjectRepositoriesSettings repositories={representative.repositories} />
++        <ProjectRepositoriesSettings project={representative} />
          {checkoutChoices}
          <SettingsSection title="Danger">
            <SettingsRow

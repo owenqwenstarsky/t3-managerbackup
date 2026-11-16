@@ -1,6 +1,6 @@
-# Multi-repo projects: projects carry the optional repository list; create takes repository inputs.
+# Multi-repo projects: projects carry repositories; create takes repository inputs; update adds/removes repositories.
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index b987d073cdfdcc510996baf4c42af92d354e9b0a..5207732f5e8b90b7b17b13844fd683d4fa9879b8 100644
+index b987d073cdfdcc510996baf4c42af92d354e9b0a..edcce31b6e857bf783ef44af49f7b30854d532a2 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
 @@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
@@ -32,3 +32,14 @@ index b987d073cdfdcc510996baf4c42af92d354e9b0a..5207732f5e8b90b7b17b13844fd683d4
  });
  export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
  
+@@ -195,6 +203,10 @@ export const ProjectUpdatePayload = Schema.Struct({
+   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
+   scripts: Schema.optional(Schema.Array(ProjectScript)),
+   pinned: Schema.optional(Schema.Boolean),
++  /** Multi-repository projects (T3 Manager): repositories to link or clone into the folder. */
++  addRepositories: Schema.optional(Schema.Array(ProjectRepositoryInput)),
++  /** Multi-repository projects (T3 Manager): repositories to detach; clones stay on disk. */
++  removeRepositoryIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+   archived: Schema.optional(
+     Schema.Boolean.annotate({
+       description: "Threads and files are kept.",

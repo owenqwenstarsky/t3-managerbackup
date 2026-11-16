@@ -1,10 +1,10 @@
 # Multi-repo projects: storage, command validation and the never-git-init guards for aggregate roots.
 diff --git a/apps/server/src/project/ProjectRepositories.test.ts b/apps/server/src/project/ProjectRepositories.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e482e644d9b189a33a7f1cf1f0ed4e2e569f902
+index 0000000000000000000000000000000000000000..72af77deba6380053940cab603421f80fffa7e11
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.test.ts
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,308 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
 +import {
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..3e482e644d9b189a33a7f1cf1f0ed4e2
 +  EventId,
 +  ProjectId,
 +  type ProjectRepository,
++  requiredScopesForProjectMutation,
 +  SourceControlProviderKind,
 +} from "@t3tools/contracts";
 +import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -285,5 +286,30 @@ index 0000000000000000000000000000000000000000..3e482e644d9b189a33a7f1cf1f0ed4e2
 +  it("updates an aggregate's list but never turns a single-repository project into one", () => {
 +    assert.isTrue(Result.isSuccess(update([repository("smp")], row([repository("core")]))));
 +    assert.include(detail(update([repository("smp")], row())), "cannot gain a repository list");
++  });
++});
++
++describe("multi-repository project scopes", () => {
++  it("requires the clone scope only when a mutation clones", () => {
++    const create = (repositories: ReadonlyArray<{ path: string } | { remoteUrl: string }>) =>
++      requiredScopesForProjectMutation({
++        type: "project.create",
++        commandId: CommandId.make("cmd-scopes"),
++        projectId: ProjectId.make("project-scopes"),
++        title: "Scopes",
++        workspaceRoot: "/srv/scopes",
++        repositories,
++      });
++    assert.notInclude(create([{ path: "/srv/core" }]), "source-control:write");
++    assert.include(create([{ remoteUrl: "https://example.com/core.git" }]), "source-control:write");
++    assert.include(
++      requiredScopesForProjectMutation({
++        type: "project.update",
++        commandId: CommandId.make("cmd-scopes-update"),
++        projectId: ProjectId.make("project-scopes"),
++        addRepositories: [{ remoteUrl: "git@example.com:org/lobby.git" }],
++      }),
++      "source-control:write",
++    );
 +  });
 +});

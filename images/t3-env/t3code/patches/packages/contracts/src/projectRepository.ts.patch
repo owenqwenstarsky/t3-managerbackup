@@ -1,10 +1,10 @@
-# Multi-repo projects: repository schema, slug rules and list validation.
+# Multi-repo projects: repository schema, inputs (path or URL), slug rules, list validation, default-branches base marker.
 diff --git a/packages/contracts/src/projectRepository.ts b/packages/contracts/src/projectRepository.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2340faef8e765d9945d288de985d43ab2defb3a
+index 0000000000000000000000000000000000000000..5e76710874a5b6fca3064fe217e8601ccd515f5a
 --- /dev/null
 +++ b/packages/contracts/src/projectRepository.ts
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,81 @@
 +import * as Schema from "effect/Schema";
 +
 +import { TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -39,11 +39,20 @@ index 0000000000000000000000000000000000000000..e2340faef8e765d9945d288de985d43a
 +
 +export const ProjectRepositories = Schema.Array(ProjectRepository);
 +
-+/** A repository to add: an existing local work tree. The slug defaults to its folder name. */
-+export const ProjectRepositoryInput = Schema.Struct({
-+  path: TrimmedNonEmptyString,
-+  slug: Schema.optional(ProjectRepositorySlug),
-+});
++/**
++ * A repository to add: an existing local work tree, or a URL cloned into the project folder. The
++ * slug defaults to the folder or repository name.
++ */
++export const ProjectRepositoryInput = Schema.Union([
++  Schema.Struct({
++    path: TrimmedNonEmptyString,
++    slug: Schema.optional(ProjectRepositorySlug),
++  }),
++  Schema.Struct({
++    remoteUrl: TrimmedNonEmptyString,
++    slug: Schema.optional(ProjectRepositorySlug),
++  }),
++]);
 +export type ProjectRepositoryInput = typeof ProjectRepositoryInput.Type;
 +export type ProjectRepositories = typeof ProjectRepositories.Type;
 +

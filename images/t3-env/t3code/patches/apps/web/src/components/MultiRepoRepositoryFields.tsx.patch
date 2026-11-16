@@ -1,0 +1,115 @@
+# Multi-repo projects: shared repository row (local folder or Git URL) for the dialog and settings.
+diff --git a/apps/web/src/components/MultiRepoRepositoryFields.tsx b/apps/web/src/components/MultiRepoRepositoryFields.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..33340f087b902c5654e0dc65fbf60d4e422672f3
+--- /dev/null
++++ b/apps/web/src/components/MultiRepoRepositoryFields.tsx
+@@ -0,0 +1,108 @@
++import { resolvePastedPath } from "@t3tools/shared/path";
++import type { ReactNode } from "react";
++
++import {
++  type MultiRepoProjectRow,
++  multiRepoProjectRowDefaultSlug,
++  repositorySlugProblem,
++} from "../lib/multiRepoProject";
++import { Input } from "./ui/input";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
++
++const KIND_LABELS = { local: "Local folder", url: "Git URL" } as const;
++
++function withKind(
++  row: MultiRepoProjectRow,
++  kind: MultiRepoProjectRow["kind"],
++): MultiRepoProjectRow {
++  if (row.kind === kind) return row;
++  return kind === "local"
++    ? { key: row.key, kind, path: "", slug: row.slug }
++    : { key: row.key, kind, remoteUrl: "", slug: row.slug };
++}
++
++/** One repository to add: where it comes from (folder or Git URL) and an optional name. */
++export function MultiRepoRepositoryFields({
++  row,
++  label,
++  canClone,
++  disabled = false,
++  onChange,
++  action,
++}: {
++  row: MultiRepoProjectRow;
++  /** Prefix for the fields' accessible names, e.g. "Repository 2". */
++  label: string;
++  /** Cloning needs the source-control write scope; without it only local folders are offered. */
++  canClone: boolean;
++  disabled?: boolean;
++  onChange: (row: MultiRepoProjectRow) => void;
++  action?: ReactNode;
++}) {
++  const slugProblem = repositorySlugProblem(row.slug);
++  return (
++    <div className="flex flex-col gap-1">
++      <div className="flex items-center gap-2">
++        {canClone || row.kind === "url" ? (
++          <Select
++            value={row.kind}
++            disabled={disabled}
++            onValueChange={(value) => {
++              if (value === "local" || value === "url") onChange(withKind(row, value));
++            }}
++          >
++            <SelectTrigger className="w-28 shrink-0" size="sm" aria-label={`${label} source`}>
++              <SelectValue>{KIND_LABELS[row.kind]}</SelectValue>
++            </SelectTrigger>
++            <SelectPopup alignItemWithTrigger={false}>
++              <SelectItem hideIndicator value="local">
++                {KIND_LABELS.local}
++              </SelectItem>
++              <SelectItem hideIndicator value="url" disabled={!canClone}>
++                {KIND_LABELS.url}
++              </SelectItem>
++            </SelectPopup>
++          </Select>
++        ) : null}
++        {row.kind === "local" ? (
++          <Input
++            className="min-w-0 flex-[2]"
++            aria-label={`${label} folder`}
++            placeholder="/path/to/repository"
++            value={row.path}
++            disabled={disabled}
++            onChange={(event) =>
++              onChange({ ...row, path: resolvePastedPath(row.path, event.target.value) })
++            }
++            spellCheck={false}
++            autoComplete="off"
++          />
++        ) : (
++          <Input
++            className="min-w-0 flex-[2]"
++            aria-label={`${label} Git URL`}
++            placeholder="https://github.com/owner/repo.git"
++            value={row.remoteUrl}
++            disabled={disabled}
++            onChange={(event) => onChange({ ...row, remoteUrl: event.target.value })}
++            spellCheck={false}
++            autoComplete="off"
++          />
++        )}
++        <Input
++          className="min-w-0 flex-1"
++          aria-label={`${label} name`}
++          aria-invalid={slugProblem !== null || undefined}
++          placeholder={multiRepoProjectRowDefaultSlug(row)}
++          value={row.slug}
++          disabled={disabled}
++          onChange={(event) => onChange({ ...row, slug: event.target.value })}
++          spellCheck={false}
++          autoComplete="off"
++        />
++        {action}
++      </div>
++      {slugProblem ? <p className="text-destructive-foreground text-xs">{slugProblem}</p> : null}
++    </div>
++  );
++}

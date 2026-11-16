@@ -1,6 +1,6 @@
 # Multi-repo projects: createProject passes repositories.
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
-index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6affa510a5a0 100644
+index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc461254b8de 100644
 --- a/packages/client-runtime/src/operations/commands.ts
 +++ b/packages/client-runtime/src/operations/commands.ts
 @@ -16,6 +16,7 @@ import {
@@ -19,7 +19,16 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6aff
  }
  
  export interface UpdateProjectInput extends CommandMetadata {
-@@ -162,6 +164,8 @@ interface StartThreadBootstrap {
+@@ -62,6 +64,8 @@ export interface UpdateProjectInput extends CommandMetadata {
+   readonly scripts?: ReadonlyArray<ProjectScript>;
+   readonly pinned?: boolean;
+   readonly archived?: boolean;
++  readonly addRepositories?: ReadonlyArray<ProjectRepositoryInput>;
++  readonly removeRepositoryIds?: ReadonlyArray<string>;
+ }
+ 
+ export interface DeleteProjectInput extends CommandMetadata {
+@@ -162,6 +166,8 @@ interface StartThreadBootstrap {
      readonly baseBranch: string;
      readonly branch?: string;
      readonly startFromOrigin?: boolean;
@@ -28,7 +37,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6aff
    };
    readonly runSetupScript?: boolean;
  }
-@@ -321,6 +325,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+@@ -321,6 +327,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
          readonly createWorkspaceRootIfMissing?: boolean;
          readonly defaultModelSelection?: ModelSelection | null;
          readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -36,7 +45,16 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6aff
        }
      | {
          readonly type: "project.update";
-@@ -357,6 +362,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
+@@ -330,6 +337,8 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+         readonly workspaceRoot?: string;
+         readonly defaultModelSelection?: ModelSelection | null;
+         readonly scripts?: ReadonlyArray<ProjectScript>;
++        readonly addRepositories?: ReadonlyArray<ProjectRepositoryInput>;
++        readonly removeRepositoryIds?: ReadonlyArray<string>;
+       }
+     | {
+         readonly type: "project.delete";
+@@ -357,6 +366,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
        ? {}
        : { defaultModelSelection: input.defaultModelSelection }),
      ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
@@ -44,7 +62,18 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..3a0d091d074f1b1315d02f6093ad6aff
    });
  });
  
-@@ -698,6 +704,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+@@ -381,6 +391,10 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
+     ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+     ...(input.archived === undefined ? {} : { archived: input.archived }),
++    ...(input.addRepositories === undefined ? {} : { addRepositories: input.addRepositories }),
++    ...(input.removeRepositoryIds === undefined
++      ? {}
++      : { removeRepositoryIds: input.removeRepositoryIds }),
+   });
+ });
+ 
+@@ -698,6 +712,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
              ...(prepareWorktree.startFromOrigin === undefined
                ? {}
                : { startFromOrigin: prepareWorktree.startFromOrigin }),
