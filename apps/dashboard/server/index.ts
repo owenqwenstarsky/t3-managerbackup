@@ -9,6 +9,7 @@ import { apiKeys } from "./apikeys.js";
 import { checkPassword, clearSession, isAuthenticated, issueSession, requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { createDevApi } from "./devapi.js";
+import { createEnvLimitsApi } from "./envlimits.js";
 import { docker, imageExists, imageInfo } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -77,6 +78,19 @@ app.route(
     listEnvs: () => envs.list(),
     threads,
     streams: new StreamRegistry(),
+  }),
+);
+
+// --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
+// T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
+app.route(
+  "/api/env/cliproxy",
+  createEnvLimitsApi({
+    envKeys: () => Object.entries(settings.raw.envs).flatMap(([env, r]) => (r.proxyKey ? [{ env, key: r.proxyKey }] : [])),
+    limits: () => proxy.limits(),
+    accounts: () => proxy.accounts(),
+    consumeResetCredit: (id) => proxy.consumeResetCredit(id),
+    resetCooldown: (index) => proxy.resetCooldown(index),
   }),
 );
 

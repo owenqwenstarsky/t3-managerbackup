@@ -1,0 +1,93 @@
+# T3 Manager: hides a local provider's failed limits probe when a usage-limit source (the dashboard's account pool) reports that driver.
+diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
+index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b182ca73a 100644
+--- a/packages/shared/src/usageLimits.ts
++++ b/packages/shared/src/usageLimits.ts
+@@ -142,13 +142,22 @@ function cursorUsageWindowRank(id: string): number {
+   return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
+ }
+ 
+-function providersWithLimits(providers: readonly ServerProvider[]): readonly ServerProvider[] {
++// T3 Manager: behind the account-pool proxy a local probe fails; when a usage-limit source
++// reports that driver's accounts, its unusable reading is not shown as a notice next to them.
++function providersWithLimits(
++  providers: readonly ServerProvider[],
++  sources: UsageLimitSourceSnapshots = [],
++): readonly ServerProvider[] {
++  const covered = new Set(
++    sources.flatMap((source) => source.accounts.map((account) => String(account.driver))),
++  );
+   return providers.filter(
+     (provider) =>
+       provider.enabled &&
+       provider.installed &&
+       isProviderAvailable(provider) &&
+-      provider.usageLimits !== undefined,
++      provider.usageLimits !== undefined &&
++      !(covered.has(String(provider.driver)) && limitsNotice(provider.usageLimits) !== null),
+   );
+ }
+ 
+@@ -174,7 +183,10 @@ export function collectExternalUsageLinks(presentations: LimitPresentations) {
+     }
+   >();
+   for (const presentation of presentations.values()) {
+-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
++    for (const provider of providersWithLimits(
++      presentation.serverConfig?.providers ?? [],
++      presentation.serverConfig?.usageLimitSources,
++    )) {
+       const external = provider.usageLimits?.externalUsage;
+       if (external && provider.auth.status === "authenticated") {
+         const account = `${provider.displayName ?? provider.instanceId} on ${presentation.entry.target.label}`;
+@@ -338,7 +350,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+   );
+   for (const [environmentId, presentation] of presentations) {
+     const label = presentation.entry.target.label;
+-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
++    for (const provider of providersWithLimits(
++      presentation.serverConfig?.providers ?? [],
++      presentation.serverConfig?.usageLimitSources,
++    )) {
+       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+       merge(resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`, {
+         key: `${environmentId}:${provider.instanceId}`,
+@@ -396,7 +411,10 @@ export function collectLimitNotices(presentations: LimitPresentations): readonly
+   const notices: string[] = [];
+   for (const presentation of presentations.values()) {
+     const environmentLabel = presentation.entry.target.label;
+-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
++    for (const provider of providersWithLimits(
++      presentation.serverConfig?.providers ?? [],
++      presentation.serverConfig?.usageLimitSources,
++    )) {
+       if (provider.usageLimits?.unavailable?.reason === "unsupported") continue;
+       const notice = provider.usageLimits ? limitsNotice(provider.usageLimits) : null;
+       const name = provider.displayName?.trim() || String(provider.driver);
+@@ -749,7 +767,7 @@ export function hasProviderUsageLimits(
+   sources: UsageLimitSourceSnapshots,
+ ): boolean {
+   return (
+-    providersWithLimits(providers).some((provider) => provider.driver === driver) ||
++    providersWithLimits(providers, sources).some((provider) => provider.driver === driver) ||
+     sources.some(
+       (source) =>
+         source.accounts.some((account) => account.driver === driver) ||
+@@ -781,7 +799,7 @@ export function withUsageLimitsCommands(
+   sources: UsageLimitSourceSnapshots,
+ ): ServerProvider[] {
+   const supportedDrivers = new Set([
+-    ...providersWithLimits(providers).map((provider) => provider.driver),
++    ...providersWithLimits(providers, sources).map((provider) => provider.driver),
+     ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
+   ]);
+   const unreadableSource = sources.some(
+@@ -825,7 +843,7 @@ export function collectProviderUsageLimits(
+     string,
+     { usage: NativeSnapshot; credits: NativeSnapshot | null }
+   >();
+-  for (const provider of providersWithLimits(providers)) {
++  for (const provider of providersWithLimits(providers, sources)) {
+     if (provider.driver !== selected.driver || !provider.usageLimits) continue;
+     const snapshot = { provider, limits: provider.usageLimits };
+     const key = resolveKey(nativeReport(provider)) ?? `instance:${provider.instanceId}`;

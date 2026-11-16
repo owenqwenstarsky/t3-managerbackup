@@ -18,6 +18,8 @@ export const config = {
   proxyUrl: env("PROXY_URL", "http://proxy:8317"),
   /** URL environments use to reach the proxy (same network by default). */
   proxyUrlForEnvs: env("PROXY_URL_FOR_ENVS", env("PROXY_URL", "http://proxy:8317")),
+  /** URL environments use to reach this dashboard (T3 Code reads pool limits from it). */
+  dashboardUrlForEnvs: env("DASHBOARD_URL_FOR_ENVS", "http://dashboard:8080"),
   proxyManagementKey: env("PROXY_MANAGEMENT_PASSWORD"),
   /** The MCP hub's management API (admin port; dashboard only). */
   mcpHubUrl: env("MCP_HUB_URL", "http://mcp-hub:8319"),

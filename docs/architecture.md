@@ -89,6 +89,32 @@ the provider's own numbers, so `t3ext` reads them from the provider:
 - **After a reset.** If a window's reset time has passed since the last
   reading, the dashboard shows it as full again.
 
+### In T3 Code (`apps/dashboard/server/envlimits.ts`)
+
+T3 Code's own limit check sees only the proxy, which isn't an account. So each
+environment's T3 Code reads the pool from the dashboard instead, and
+**Usage → Limits** shows one bar per pool account.
+
+- **How T3 Code finds it.** T3 Code can already read accounts from a
+  CLIProxyAPI hub (a `usageLimitSources` entry of kind `cliproxy`). The
+  dashboard answers that protocol at `/api/env/cliproxy/v0/management/*`.
+  `configure-agents.sh` adds a `t3manager` entry to T3 Code's `settings.json`
+  on every start, using `T3M_DASHBOARD_URL`, which the dashboard sets from
+  `DASHBOARD_URL_FOR_ENVS` (default `http://dashboard:8080`). A policy lock
+  isn't used because T3 Code won't take a credential in its policy file.
+- **Auth.** The bearer token is the environment's own proxy key. The session
+  cookie and the management key aren't accepted.
+- **No pass-through.** `api-call` only answers the provider usage, banked-reset
+  list and redeem URLs, using the limits above (one shared snapshot, about
+  15 s). It never forwards a request, so environments can't use the pool's
+  tokens.
+- **Banked resets.** Environments may redeem a Codex account's banked reset
+  from T3 Code. That goes through the same proxy route as the Accounts page and
+  then clears the account's cooldown.
+- **Local readings.** A patch to T3 Code's `packages/shared/src/usageLimits.ts`
+  hides a local provider's failed check when a source reports that provider's
+  accounts. Otherwise Codex would show "couldn't read usage" next to the pool.
+
 ## Git setup (`apps/dashboard/server/git.ts`)
 
 The dashboard keeps git tokens (one per `host[:port]`) and an author template

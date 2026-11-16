@@ -88,7 +88,9 @@ PROXY_KEY=""
 [ -s /etc/t3m/proxy_key ] && PROXY_KEY="$(cat /etc/t3m/proxy_key)"
 if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
   setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
-    PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" /usr/local/lib/t3m/configure-agents.sh
+    PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" \
+    T3M_DASHBOARD_URL="${T3M_DASHBOARD_URL:-}" T3CODE_HOME="$T3CODE_HOME" \
+    /usr/local/lib/t3m/configure-agents.sh
 else
   log "no proxy configured; Claude Code and Codex need their own login"
 fi
