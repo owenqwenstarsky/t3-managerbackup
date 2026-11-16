@@ -46,8 +46,9 @@ WORKDIR /src
 COPY t3code/package.json t3code/upstream.json t3code/.gitattributes ./
 COPY t3code/scripts/ scripts/
 COPY t3code/test/ test/
-RUN npm test
+# The tests read patches/ (identity checks), so copy them first.
 COPY t3code/patches/ patches/
+RUN npm test
 RUN --mount=type=cache,id=t3code-build,target=/src/.build,sharing=locked \
     --mount=type=cache,id=t3code-pnpm,target=/root/.local/share/pnpm,sharing=locked \
     --mount=type=cache,id=t3code-cargo,target=/opt/cargo/registry,sharing=locked \
