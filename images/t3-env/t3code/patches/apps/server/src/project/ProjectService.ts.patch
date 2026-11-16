@@ -1,0 +1,13 @@
+# Multi-repo projects: project reads include the repository list.
+diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
+index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..e7421866673e92992d47708002f2a15a61d0f2b7 100644
+--- a/apps/server/src/project/ProjectService.ts
++++ b/apps/server/src/project/ProjectService.ts
+@@ -193,6 +193,7 @@ export const make = Effect.gen(function* () {
+     title: row.title,
+     workspaceRoot: row.workspaceRoot,
+     repositoryIdentity: enrichment?.repositoryIdentity ?? null,
++    ...(row.repositories == null ? {} : { repositories: row.repositories }),
+     faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
+     defaultModelSelection: row.defaultModelSelection,
+     defaultThreadEnvMode: row.defaultThreadEnvMode,

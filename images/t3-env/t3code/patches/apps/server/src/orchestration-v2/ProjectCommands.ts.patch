@@ -1,0 +1,73 @@
+# Multi-repo projects: create/update carry a validated repository list; a single-repo project never gains one by update.
+diff --git a/apps/server/src/orchestration-v2/ProjectCommands.ts b/apps/server/src/orchestration-v2/ProjectCommands.ts
+index d4c1abb3ceda2c1fabbc6ce7aabe86e853fa328e..1e0dabe423cde706ce04c1797e843df53a3e2845 100644
+--- a/apps/server/src/orchestration-v2/ProjectCommands.ts
++++ b/apps/server/src/orchestration-v2/ProjectCommands.ts
+@@ -5,6 +5,8 @@ import {
+   type ModelSelection,
+   type ProjectIconOverride,
+   ProjectId,
++  type ProjectRepositories,
++  projectRepositoriesProblem,
+   type ProjectScript,
+   SCRIPT_RUN_COMMAND_PATTERN,
+   type ThreadEnvMode,
+@@ -23,6 +25,7 @@ export interface ProjectCreateCommand {
+   readonly title: string;
+   readonly workspaceRoot: string;
+   readonly scripts?: ReadonlyArray<ProjectScript>;
++  readonly repositories?: ProjectRepositories;
+ }
+ 
+ export interface ProjectMetaUpdateCommand {
+@@ -37,6 +40,7 @@ export interface ProjectMetaUpdateCommand {
+   readonly faviconPath?: string | null;
+   readonly projectIcon?: ProjectIconOverride | null;
+   readonly scripts?: ReadonlyArray<ProjectScript>;
++  readonly repositories?: ProjectRepositories;
+   readonly pinned?: boolean;
+   readonly archived?: boolean;
+ }
+@@ -152,6 +156,11 @@ export function planProjectCommand(input: {
+       }
+       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
+       if (conflict !== undefined) return Result.fail(conflict);
++      const repositoriesProblem =
++        command.repositories === undefined
++          ? null
++          : projectRepositoriesProblem(command.repositories);
++      if (repositoriesProblem !== null) return invariant(repositoriesProblem);
+       return Result.succeed({
+         ...base,
+         type: "project.created",
+@@ -163,6 +172,7 @@ export function planProjectCommand(input: {
+           faviconPath: null,
+           projectIcon: null,
+           scripts: command.scripts ?? [],
++          ...(command.repositories === undefined ? {} : { repositories: command.repositories }),
+           createdAt: occurredAt,
+           updatedAt: occurredAt,
+         },
+@@ -189,6 +199,14 @@ export function planProjectCommand(input: {
+           }
+         }
+       }
++      if (command.repositories !== undefined) {
++        // A single-repository project never becomes an aggregate by update; conversion
++        // creates a new project, so threads and checkpoints keep their recorded roots.
++        if (project.repositories == null)
++          return invariant("A single-repository project cannot gain a repository list.");
++        const problem = projectRepositoriesProblem(command.repositories);
++        if (problem !== null) return invariant(problem);
++      }
+       if (command.workspaceRoot !== undefined) {
+         const conflict = requireWorkspaceAvailable(command.workspaceRoot);
+         if (conflict !== undefined) return Result.fail(conflict);
+@@ -210,6 +228,7 @@ export function planProjectCommand(input: {
+           ...(command.faviconPath === undefined ? {} : { faviconPath: command.faviconPath }),
+           ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
+           ...(command.scripts === undefined ? {} : { scripts: command.scripts }),
++          ...(command.repositories === undefined ? {} : { repositories: command.repositories }),
+           // Repeating a pin or archive keeps the original time.
+           ...(command.pinned === undefined
+             ? {}

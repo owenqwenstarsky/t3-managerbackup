@@ -1,0 +1,117 @@
+# Multi-repo projects: repository lists persist in the t3m_project_repositories side table (not a numbered migration, which would collide with upstream ids).
+diff --git a/apps/server/src/orchestration-v2/ProjectStore.ts b/apps/server/src/orchestration-v2/ProjectStore.ts
+index 2be0a765c784f779e1d7a1a14d0d89b7ed979a85..51a73bddfb34ca85b2889dc2802b24994244552c 100644
+--- a/apps/server/src/orchestration-v2/ProjectStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectStore.ts
+@@ -5,6 +5,7 @@ import {
+   type OrchestrationProjectShell,
+   StoredProjectIcon,
+   ProjectId,
++  ProjectRepositories,
+   ProjectScript,
+   ThreadEnvMode,
+ } from "@t3tools/contracts";
+@@ -17,6 +18,8 @@ import * as Schema from "effect/Schema";
+ import * as SqlClient from "effect/sql/SqlClient";
+ import * as SqlSchema from "effect/sql/SqlSchema";
+ 
++import { ensureProjectRepositoriesTable } from "../project/ProjectRepositories.ts";
++
+ export class ProjectStoreV2Error extends Schema.TaggedError<ProjectStoreV2Error>()(
+   "ProjectStoreV2Error",
+   {
+@@ -39,6 +42,8 @@ export const ProjectRow = Schema.Struct({
+   faviconPath: Schema.NullOr(Schema.String),
+   projectIcon: Schema.NullOr(StoredProjectIcon),
+   scripts: Schema.Array(ProjectScript),
++  /** Multi-repository projects (T3 Manager): null for single-repository projects. */
++  repositories: Schema.optionalKey(Schema.NullOr(ProjectRepositories)),
+   pinnedAt: Schema.NullOr(IsoDateTime),
+   archivedAt: Schema.NullOr(IsoDateTime),
+   createdAt: IsoDateTime,
+@@ -53,6 +58,7 @@ const ProjectDbRow = Schema.Struct({
+   autoPull: Schema.BooleanFromBit,
+   projectIcon: Schema.NullOr(Schema.fromJsonString(StoredProjectIcon)),
+   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
++  repositories: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ProjectRepositories))),
+ });
+ 
+ function toShell(row: ProjectRow): OrchestrationProjectShell {
+@@ -67,6 +73,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
+     faviconPath: row.faviconPath,
+     projectIcon: row.projectIcon,
+     scripts: row.scripts,
++    ...(row.repositories == null ? {} : { repositories: row.repositories }),
+     pinnedAt: row.pinnedAt,
+     archivedAt: row.archivedAt,
+     createdAt: row.createdAt,
+@@ -104,6 +111,7 @@ export class ProjectStoreV2 extends Context.Service<
+ export const make = Effect.gen(function* () {
+   const sql = yield* SqlClient.SqlClient;
+   const encodeRow = Schema.encodeEffect(ProjectDbRow);
++  yield* ensureProjectRepositoriesTable(sql).pipe(Effect.orDie);
+ 
+   const selectRows = SqlSchema.findAll({
+     Request: Schema.Struct({
+@@ -124,12 +132,14 @@ export const make = Effect.gen(function* () {
+         favicon_path AS "faviconPath",
+         project_icon_json AS "projectIcon",
+         scripts_json AS "scripts",
++        repositories.repositories_json AS "repositories",
+         pinned_at AS "pinnedAt",
+         archived_at AS "archivedAt",
+         created_at AS "createdAt",
+         updated_at AS "updatedAt",
+         deleted_at AS "deletedAt"
+       FROM projection_projects
++      LEFT JOIN t3m_project_repositories AS repositories USING (project_id)
+       WHERE ${sql.and([
+         ...(request.includeDeleted ? [] : [sql`deleted_at IS NULL`]),
+         ...(request.projectId === undefined ? [] : [sql`project_id = ${request.projectId}`]),
+@@ -144,8 +154,8 @@ export const make = Effect.gen(function* () {
+ 
+   const upsertRow = (row: ProjectRow) =>
+     encodeRow(row).pipe(
+-      Effect.flatMap(
+-        (encoded) => sql`
++      Effect.flatMap((encoded) =>
++        sql`
+           INSERT INTO projection_projects (
+             project_id,
+             title,
+@@ -193,7 +203,18 @@ export const make = Effect.gen(function* () {
+             created_at = excluded.created_at,
+             updated_at = excluded.updated_at,
+             deleted_at = excluded.deleted_at
+-        `,
++        `.pipe(
++          Effect.andThen(
++            encoded.repositories == null
++              ? sql`DELETE FROM t3m_project_repositories WHERE project_id = ${encoded.projectId}`
++              : sql`
++                  INSERT INTO t3m_project_repositories (project_id, repositories_json)
++                  VALUES (${encoded.projectId}, ${encoded.repositories})
++                  ON CONFLICT (project_id)
++                  DO UPDATE SET repositories_json = excluded.repositories_json
++                `,
++          ),
++        ),
+       ),
+     );
+ 
+@@ -238,6 +259,7 @@ export const make = Effect.gen(function* () {
+           faviconPath: payload.faviconPath ?? null,
+           projectIcon: payload.projectIcon ?? null,
+           scripts: payload.scripts,
++          repositories: payload.repositories ?? null,
+           pinnedAt: null,
+           archivedAt: null,
+           createdAt: payload.createdAt,
+@@ -270,6 +292,7 @@ export const make = Effect.gen(function* () {
+         ...(payload.faviconPath === undefined ? {} : { faviconPath: payload.faviconPath }),
+         ...(payload.projectIcon === undefined ? {} : { projectIcon: payload.projectIcon }),
+         ...(payload.scripts === undefined ? {} : { scripts: payload.scripts }),
++        ...(payload.repositories === undefined ? {} : { repositories: payload.repositories }),
+         ...(payload.pinnedAt === undefined ? {} : { pinnedAt: payload.pinnedAt }),
+         ...(payload.archivedAt === undefined ? {} : { archivedAt: payload.archivedAt }),
+         updatedAt: payload.updatedAt,
