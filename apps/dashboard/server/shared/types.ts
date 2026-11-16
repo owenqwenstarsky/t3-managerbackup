@@ -337,3 +337,107 @@ export interface GiteaSyncResult {
   /** Docker itself was unreachable. */
   error?: string;
 }
+
+// --- Developer API ----------------------------------------------------------
+
+/** A developer API key as the admin UI sees it (never the key or its hash). */
+export interface PublicApiKey {
+  id: string;
+  name: string;
+  /** Last 4 characters of the key. */
+  hint: string;
+  /** "*" for every environment, or the environments it may use. */
+  envs: "*" | string[];
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** Returned once, when a key is created. */
+export interface CreatedApiKey {
+  key: string;
+  apiKey: PublicApiKey;
+}
+
+/** GET /api/v1/envs */
+export interface ApiEnv {
+  name: string;
+  phase: EnvPhase;
+  running: boolean;
+  url?: string;
+}
+
+/** GET /api/v1/envs/:env/projects */
+export interface ApiProject {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+}
+
+export type ApiThreadStatus =
+  | "idle"
+  | "preparing"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "interrupted"
+  | "failed"
+  | "cancelled"
+  | "rolled_back";
+
+export interface ApiThread {
+  id: string;
+  projectId: string;
+  title: string;
+  status: ApiThreadStatus | string;
+  /** Opens the thread in this environment's T3 Code web app. */
+  url?: string;
+  provider: string | null;
+  model: string | null;
+  runtimeMode: string | null;
+  interactionMode: string | null;
+  branch: string | null;
+  worktreePath: string | null;
+  latestRunId: string | null;
+  activeRunId: string | null;
+  /** Questions or approvals the agent is waiting on. */
+  pendingRequestCount: number;
+  itemCount: number;
+  settled: boolean;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiRun {
+  id: string;
+  ordinal: number;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  requestedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface ApiItem {
+  position: number;
+  id: string;
+  runId: string | null;
+  type: string;
+  status: string;
+  title: string | null;
+  text: string;
+  /** More text is available: read the thread with fullText=1. */
+  textTruncated: boolean;
+  updatedAt: string;
+}
+
+export interface ApiThreadPage {
+  thread: ApiThread;
+  runs: ApiRun[];
+  items: ApiItem[];
+  nextPosition: number | null;
+  hasMore: boolean;
+}

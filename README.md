@@ -152,6 +152,10 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    environments that need it. The key stays in the internal MCP hub; agents
    can't create, delete, suspend or reinstall servers. See
    [`docs/mcp-hub.md`](docs/mcp-hub.md).
+   **Settings → Developer API** (optional): create API keys so scripts,
+   bots and CI can start threads in environments, read them, send messages and
+   follow them live over SSE at `/api/v1`. See
+   [`docs/developer-api.md`](docs/developer-api.md).
 5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
@@ -262,6 +266,12 @@ Chromium. There is **no Docker** inside environments.
   deleted. The hub's admin API requires `MCP_HUB_MANAGEMENT_PASSWORD`. Still
   use a dedicated subuser with only the permissions agents need.
 
+- Developer API keys (Settings → Developer API) can start agents with full
+  access in the environments they cover. Only their sha256 is stored, and they
+  open nothing but `/api/v1`. Use the tailnet HTTPS address: the published port
+  is plain HTTP. To reach T3 Code, the dashboard signs in to each environment
+  as an MCP client ("T3 Manager API" in its paired devices).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -286,6 +296,7 @@ Chromium. There is **no Docker** inside environments.
 | `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
+| `docs/developer-api.md` | The `/api/v1` developer API: threads over HTTP and SSE |
 
 ## Development
 
