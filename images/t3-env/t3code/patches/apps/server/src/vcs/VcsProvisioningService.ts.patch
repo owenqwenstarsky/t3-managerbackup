@@ -1,0 +1,35 @@
+# Multi-repo projects: git init refuses an aggregate project folder.
+diff --git a/apps/server/src/vcs/VcsProvisioningService.ts b/apps/server/src/vcs/VcsProvisioningService.ts
+index 96674e940f03bcbce2ea900a6c9135c9e1dd8888..a28b321d3a850c5114400585b26eb83e9d7b2ca1 100644
+--- a/apps/server/src/vcs/VcsProvisioningService.ts
++++ b/apps/server/src/vcs/VcsProvisioningService.ts
+@@ -9,6 +9,7 @@ import {
+   VcsUnsupportedOperationError,
+ } from "@t3tools/contracts";
+ import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
++import { AGGREGATE_ROOT_REFUSAL, makeAggregateRootGuard } from "../project/ProjectRepositories.ts";
+ 
+ export class VcsProvisioningService extends Context.Service<
+   VcsProvisioningService,
+@@ -38,11 +39,21 @@ function resolveRequestedKind(
+ /** @public */
+ export const make = Effect.gen(function* () {
+   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
++  const refuseAggregateRoot = yield* makeAggregateRootGuard;
+ 
+   const initRepository: VcsProvisioningService["Service"]["initRepository"] = Effect.fn(
+     "VcsProvisioningService.initRepository",
+   )(function* (input) {
+     const kind = yield* resolveRequestedKind(input.kind);
++    yield* refuseAggregateRoot(
++      input.cwd,
++      () =>
++        new VcsUnsupportedOperationError({
++          operation: "VcsProvisioningService.initRepository",
++          kind,
++          detail: AGGREGATE_ROOT_REFUSAL,
++        }),
++    );
+     const driver = yield* registry.get(kind);
+     return yield* driver.initRepository(input);
+   });

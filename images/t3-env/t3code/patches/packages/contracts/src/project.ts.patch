@@ -1,0 +1,22 @@
+# Multi-repo projects: projects carry the optional repository list.
+diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
+index b987d073cdfdcc510996baf4c42af92d354e9b0a..29799d7b9e9fa3ef9633fa19832849087c7e3803 100644
+--- a/packages/contracts/src/project.ts
++++ b/packages/contracts/src/project.ts
+@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
+ import * as SchemaTransformation from "effect/SchemaTransformation";
+ import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
+ import { ModelSelection } from "./modelSelection.ts";
++import { ProjectRepositories } from "./projectRepository.ts";
+ import {
+   CommandId,
+   ForwardCompatibleUnion,
+@@ -155,6 +156,8 @@ export const Project = Schema.Struct({
+   title: TrimmedNonEmptyString,
+   workspaceRoot: TrimmedNonEmptyString,
+   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
++  /** Multi-repository projects (T3 Manager). Absent for single-repository projects. */
++  repositories: Schema.optional(ProjectRepositories),
+   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
+   defaultModelSelection: Schema.NullOr(ModelSelection),

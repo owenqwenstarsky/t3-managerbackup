@@ -1,0 +1,90 @@
+# Multi-repo projects: the side table and the AggregateRoots lookup that keeps aggregate project folders from becoming Git repositories.
+diff --git a/apps/server/src/project/ProjectRepositories.ts b/apps/server/src/project/ProjectRepositories.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..04bb73d016382b13efc314783a687628bd305d48
+--- /dev/null
++++ b/apps/server/src/project/ProjectRepositories.ts
+@@ -0,0 +1,83 @@
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Path from "effect/Path";
++import * as SqlClient from "effect/sql/SqlClient";
++
++/**
++ * Multi-repository projects (T3 Manager).
++ *
++ * An aggregate project's workspace root is a plain folder holding its repositories, and it must
++ * never become a Git repository. Aggregate roots are never inside a Git work tree, so Git commands
++ * run there fail on their own; only operations that would create a repository need this guard.
++ */
++
++/**
++ * Created here rather than by a numbered migration: upstream's migrator rejects databases whose
++ * recorded migration names differ from its own, so a fork-only id would collide with upstream's.
++ */
++export const ensureProjectRepositoriesTable = (sql: SqlClient.SqlClient) => sql`
++  CREATE TABLE IF NOT EXISTS t3m_project_repositories (
++    project_id TEXT PRIMARY KEY NOT NULL,
++    repositories_json TEXT NOT NULL
++  )
++`;
++
++export class AggregateRoots extends Context.Service<
++  AggregateRoots,
++  {
++    /** True when `cwd` is the workspace root of an active multi-repository project. */
++    readonly isAggregateRoot: (cwd: string) => Effect.Effect<boolean>;
++  }
++>()("t3/project/ProjectRepositories/AggregateRoots") {}
++
++export const AGGREGATE_ROOT_REFUSAL =
++  "This is a multi-repository project folder. It holds the project's repositories and never becomes a Git repository itself; run this in one of its repositories instead.";
++
++/** @public */
++export const make = Effect.gen(function* () {
++  const sql = yield* SqlClient.SqlClient;
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  yield* ensureProjectRepositoriesTable(sql).pipe(Effect.orDie);
++
++  const canonical = (value: string) =>
++    fileSystem.realPath(path.resolve(value)).pipe(Effect.orElseSucceed(() => path.resolve(value)));
++
++  const isAggregateRoot: AggregateRoots["Service"]["isAggregateRoot"] = Effect.fn(
++    "AggregateRoots.isAggregateRoot",
++  )(function* (cwd) {
++    const rows = yield* sql<{ readonly workspaceRoot: string }>`
++      SELECT projects.workspace_root AS "workspaceRoot"
++      FROM projection_projects AS projects
++      INNER JOIN t3m_project_repositories USING (project_id)
++      WHERE projects.deleted_at IS NULL
++    `.pipe(Effect.orDie);
++    if (rows.length === 0) return false;
++    const target = yield* canonical(cwd);
++    for (const row of rows) {
++      if ((yield* canonical(row.workspaceRoot)) === target) return true;
++    }
++    return false;
++  });
++
++  return AggregateRoots.of({ isAggregateRoot });
++});
++
++export const layer = Layer.effect(AggregateRoots, make);
++
++/**
++ * Captured while building a layer, so services whose tests don't provide it keep working. The
++ * guard returned fails with `refuse()` when `cwd` is an aggregate root.
++ */
++export const makeAggregateRootGuard = Effect.gen(function* () {
++  const service = yield* Effect.serviceOption(AggregateRoots);
++  return <E>(cwd: string, refuse: () => E): Effect.Effect<void, E> =>
++    Option.isNone(service)
++      ? Effect.void
++      : service.value
++          .isAggregateRoot(cwd)
++          .pipe(Effect.flatMap((aggregate) => (aggregate ? Effect.fail(refuse()) : Effect.void)));
++});

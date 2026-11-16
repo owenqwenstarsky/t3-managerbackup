@@ -1,0 +1,35 @@
+# Multi-repo projects: provide AggregateRoots to the services that guard aggregate roots.
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 47190f60dcf516c86ab246ef8e1951ae6aae17f9..7f2324d70fe75b5fe585777b9ce06ddebc40221c 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -200,6 +200,7 @@ import * as UsageService from "./usage/UsageService.ts";
+ import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
+ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
+ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
++import * as ProjectRepositories from "./project/ProjectRepositories.ts";
+ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
+ import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+@@ -443,6 +444,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
+ const layerSourceControlRepositoryService = SourceControlRepositoryService.layer.pipe(
+   Layer.provideMerge(GitVcsDriver.layer),
+   Layer.provideMerge(layerSourceControlProviderRegistry),
++  Layer.provide(ProjectRepositories.layer),
+ );
+ 
+ const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
+@@ -463,7 +465,12 @@ const layerReview = ReviewService.layer.pipe(
+ const layerVcs = Layer.empty.pipe(
+   Layer.provideMerge(VcsProjectConfig.layer),
+   Layer.provideMerge(layerVcsDriverRegistry),
+-  Layer.provideMerge(VcsProvisioningService.layer.pipe(Layer.provide(layerVcsDriverRegistry))),
++  Layer.provideMerge(
++    VcsProvisioningService.layer.pipe(
++      Layer.provide(layerVcsDriverRegistry),
++      Layer.provide(ProjectRepositories.layer),
++    ),
++  ),
+   Layer.provideMerge(layerGitWorkflow),
+   Layer.provideMerge(layerReview),
+   Layer.provideMerge(layerSourceControlRepositoryService),
