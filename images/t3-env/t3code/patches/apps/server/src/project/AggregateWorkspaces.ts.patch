@@ -1,10 +1,10 @@
-# Multi-repo projects: validates repositories and links them into a plain project folder outside any Git repository.
+# Multi-repo projects: validates repositories, links local ones and clones URLs into a plain folder outside any Git repository, with rollback; detach unlinks.
 diff --git a/apps/server/src/project/AggregateWorkspaces.ts b/apps/server/src/project/AggregateWorkspaces.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c03f872d3d
+index 0000000000000000000000000000000000000000..c03f3137d0f871b78ac776457122df0b5b066fe2
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorkspaces.ts
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,281 @@
 +import {
 +  PROJECT_REPOSITORY_SLUG_PATTERN,
 +  type ProjectRepository,
@@ -20,6 +20,7 @@ index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c0
 +import * as Path from "effect/Path";
 +import * as Schema from "effect/Schema";
 +
++import { redactUrlCredentials } from "../sourceControl/SourceControlRepositoryService.ts";
 +import * as VcsProcess from "../vcs/VcsProcess.ts";
 +
 +/**
@@ -41,13 +42,39 @@ index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c0
 +export class AggregateWorkspaces extends Context.Service<
 +  AggregateWorkspaces,
 +  {
-+    /** Validates the repositories and links them into `workspaceRoot`, which must exist. */
++    /**
++     * Validates the repositories, then links local ones and clones URLs into `workspaceRoot`, which
++     * must exist. `existing` are the project's current repositories, whose names stay taken.
++     * `rollback` removes what this call created, for when the project change then fails.
++     */
 +    readonly prepare: (input: {
 +      readonly workspaceRoot: string;
 +      readonly repositories: ReadonlyArray<ProjectRepositoryInput>;
-+    }) => Effect.Effect<ReadonlyArray<ProjectRepository>, AggregateWorkspaceError>;
++      readonly existing?: ReadonlyArray<ProjectRepository>;
++    }) => Effect.Effect<
++      {
++        readonly repositories: ReadonlyArray<ProjectRepository>;
++        readonly rollback: Effect.Effect<void>;
++      },
++      AggregateWorkspaceError
++    >;
++    /** Removes a detached repository's link; clones and repositories already in the folder stay. */
++    readonly detach: (input: {
++      readonly workspaceRoot: string;
++      readonly repository: ProjectRepository;
++    }) => Effect.Effect<void>;
 +  }
 +>()("t3/project/AggregateWorkspaces") {}
++
++/** `https://host/owner/name.git` or `git@host:owner/name.git` → `name`. */
++export function slugFromRemoteUrl(url: string): string {
++  const last =
++    url
++      .replace(/[/\\]+$/, "")
++      .split(/[/:\\]/)
++      .at(-1) ?? "";
++  return slugFromFolderName(last.replace(/\.git$/i, ""));
++}
 +
 +export function slugFromFolderName(name: string): string {
 +  const slug = name
@@ -80,11 +107,26 @@ index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c0
 +      })
 +      .pipe(Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "", stderr: "" })));
 +
++  const clone = (url: string, destination: string) =>
++    vcsProcess
++      .run({
++        operation: "AggregateWorkspaces.clone",
++        command: "git",
++        cwd: path.dirname(destination),
++        args: ["clone", "--", url, destination],
++        // Refuse credential prompts that would hang without a terminal.
++        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
++        allowNonZeroExit: true,
++        timeoutMs: 10 * 60_000,
++      })
++      .pipe(Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "", stderr: "git clone failed" })));
++
 +  const prepare: AggregateWorkspaces["Service"]["prepare"] = Effect.fn(
 +    "AggregateWorkspaces.prepare",
 +  )(function* (input) {
 +    const root = yield* realPath(input.workspaceRoot);
-+    if (input.repositories.length === 0) {
++    const existing = input.existing ?? [];
++    if (input.repositories.length === 0 && existing.length === 0) {
 +      return yield* fail("A multi-repository project needs at least one repository.");
 +    }
 +    const enclosing = yield* git(root, ["rev-parse", "--absolute-git-dir"]);
@@ -95,10 +137,42 @@ index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c0
 +    }
 +
 +    const home = yield* HostProcess.HomeDirectory;
-+    const slugs = new Set<string>();
-+    const sources = new Set<string>();
-+    const planned: Array<{ readonly slug: string; readonly source: string }> = [];
++    const slugs = new Set(existing.map((repository) => repository.slug));
++    const sources = new Set(existing.map((repository) => repository.path));
++    // Checkouts sharing one repository (linked worktrees) share checkpoint refs and branches.
++    const commonDir = (cwd: string) =>
++      git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
++        Effect.flatMap((result) =>
++          result.exitCode === 0 ? realPath(result.stdout.trim()) : Effect.succeed(null),
++        ),
++      );
++    const commonDirs = new Map<string, string>();
++    for (const repository of existing) {
++      const dir = yield* commonDir(repository.path);
++      if (dir !== null) commonDirs.set(dir, repository.path);
++    }
++    const takeSlug = (requested: string | undefined, derived: string) => {
++      if (requested !== undefined) {
++        if (slugs.has(requested)) return null;
++        slugs.add(requested);
++        return requested;
++      }
++      let slug = derived;
++      for (let suffix = 2; slugs.has(slug); suffix += 1) slug = `${derived}-${suffix}`;
++      slugs.add(slug);
++      return slug;
++    };
++    type Planned =
++      | { readonly kind: "local"; readonly slug: string; readonly source: string }
++      | { readonly kind: "clone"; readonly slug: string; readonly url: string };
++    const planned: Array<Planned> = [];
 +    for (const repository of input.repositories) {
++      if ("remoteUrl" in repository) {
++        const slug = takeSlug(repository.slug, slugFromRemoteUrl(repository.remoteUrl));
++        if (slug === null) return yield* fail(`The name '${repository.slug}' is used twice.`);
++        planned.push({ kind: "clone", slug, url: repository.remoteUrl });
++        continue;
++      }
 +      const expanded = path.resolve(expandHomePath(repository.path, home));
 +      if (!(yield* fileSystem.exists(expanded).pipe(Effect.orElseSucceed(() => false)))) {
 +        return yield* fail(`${repository.path} does not exist.`);
@@ -112,55 +186,103 @@ index 0000000000000000000000000000000000000000..0d43f01d7a4a65104a502d122ffd03c0
 +      }
 +      if (sources.has(source)) return yield* fail(`${repository.path} is added twice.`);
 +      sources.add(source);
-+
-+      let slug = repository.slug ?? slugFromFolderName(path.basename(source));
-+      if (slugs.has(slug)) {
-+        if (repository.slug !== undefined) return yield* fail(`The name '${slug}' is used twice.`);
-+        let suffix = 2;
-+        while (slugs.has(`${slug}-${suffix}`)) suffix += 1;
-+        slug = `${slug}-${suffix}`;
++      const dir = yield* commonDir(source);
++      const sharing = dir === null ? undefined : commonDirs.get(dir);
++      if (sharing !== undefined) {
++        return yield* fail(
++          `${repository.path} and ${sharing} are checkouts of the same repository. Add only one of them.`,
++        );
 +      }
-+      slugs.add(slug);
-+      planned.push({ slug, source });
++      if (dir !== null) commonDirs.set(dir, source);
++      const slug = takeSlug(repository.slug, slugFromFolderName(path.basename(source)));
++      if (slug === null) return yield* fail(`The name '${repository.slug}' is used twice.`);
++      planned.push({ kind: "local", slug, source });
 +    }
 +
-+    // Check every entry before creating any link.
-+    for (const { slug, source } of planned) {
-+      const entry = path.join(root, slug);
-+      const exists = yield* fileSystem.exists(entry).pipe(Effect.orElseSucceed(() => false));
-+      const linked = yield* fileSystem.readLink(entry).pipe(Effect.orElseSucceed(() => null));
-+      if ((exists || linked !== null) && (yield* realPath(entry)) !== source) {
-+        return yield* fail(`${entry} already exists and is not ${source}.`);
++    // Check every entry before creating any link or clone.
++    for (const entry of planned) {
++      const target = path.join(root, entry.slug);
++      const exists = yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
++      const linked = yield* fileSystem.readLink(target).pipe(Effect.orElseSucceed(() => null));
++      if (entry.kind === "clone" && (exists || linked !== null)) {
++        return yield* fail(`${target} already exists, so the repository can't be cloned there.`);
 +      }
-+    }
-+
-+    const repositories: Array<ProjectRepository> = [];
-+    for (const { slug, source } of planned) {
-+      const entry = path.join(root, slug);
-+      const insideRoot = entry === source;
 +      if (
-+        !insideRoot &&
-+        !(yield* fileSystem.exists(entry).pipe(Effect.orElseSucceed(() => false)))
++        entry.kind === "local" &&
++        (exists || linked !== null) &&
++        (yield* realPath(target)) !== entry.source
 +      ) {
-+        yield* fileSystem
-+          .symlink(source, entry)
-+          .pipe(
-+            Effect.catch((cause) =>
-+              fail(`Could not link ${source} into the project folder: ${cause.message}`),
-+            ),
-+          );
++        return yield* fail(`${target} already exists and is not ${entry.source}.`);
 +      }
-+      repositories.push({
-+        id: `repo-${yield* random.uuidV4()}`,
-+        slug,
-+        path: source,
-+        ownership: insideRoot ? "managed" : "external",
-+      });
 +    }
-+    return repositories;
++
++    const createdLinks: Array<string> = [];
++    const createdClones: Array<string> = [];
++    const repositories: Array<ProjectRepository> = [];
++    const materialize = Effect.gen(function* () {
++      for (const entry of planned) {
++        const target = path.join(root, entry.slug);
++        if (entry.kind === "clone") {
++          createdClones.push(target);
++          const cloned = yield* clone(entry.url, target);
++          if (cloned.exitCode !== 0) {
++            return yield* fail(
++              redactUrlCredentials(
++                `Could not clone ${entry.url}: ${cloned.stderr.trim().split("\n").at(-1) ?? "git clone failed"}`,
++              ),
++            );
++          }
++          repositories.push({
++            id: `repo-${yield* random.uuidV4()}`,
++            slug: entry.slug,
++            path: yield* realPath(target),
++            ownership: "managed",
++          });
++          continue;
++        }
++        const insideRoot = target === entry.source;
++        if (
++          !insideRoot &&
++          !(yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)))
++        ) {
++          yield* fileSystem
++            .symlink(entry.source, target)
++            .pipe(
++              Effect.catch((cause) =>
++                fail(`Could not link ${entry.source} into the project folder: ${cause.message}`),
++              ),
++            );
++          createdLinks.push(target);
++        }
++        repositories.push({
++          id: `repo-${yield* random.uuidV4()}`,
++          slug: entry.slug,
++          path: entry.source,
++          ownership: insideRoot ? "managed" : "external",
++        });
++      }
++    });
++    // A failed add leaves the folder as it was: no half-cloned or dangling entries.
++    const rollback = Effect.gen(function* () {
++      for (const link of createdLinks) yield* fileSystem.remove(link).pipe(Effect.ignore);
++      for (const target of createdClones) {
++        yield* fileSystem.remove(target, { recursive: true }).pipe(Effect.ignore);
++      }
++    }).pipe(Effect.uninterruptible);
++    yield* materialize.pipe(Effect.onError(() => rollback));
++    return { repositories, rollback };
 +  });
 +
-+  return AggregateWorkspaces.of({ prepare });
++  const detach: AggregateWorkspaces["Service"]["detach"] = Effect.fn("AggregateWorkspaces.detach")(
++    function* (input) {
++      if (input.repository.ownership !== "external") return;
++      const entry = path.join(input.workspaceRoot, input.repository.slug);
++      const linked = yield* fileSystem.readLink(entry).pipe(Effect.orElseSucceed(() => null));
++      if (linked !== null) yield* fileSystem.remove(entry).pipe(Effect.ignore);
++    },
++  );
++
++  return AggregateWorkspaces.of({ prepare, detach });
 +});
 +
 +export const layer = Layer.effect(AggregateWorkspaces, make);

@@ -1,10 +1,10 @@
 # Multi-repo projects: branch/worktree operations on an aggregate folder or multi-repo worktree folder act on each repository.
 diff --git a/apps/server/src/git/AggregateGitWorkflow.ts b/apps/server/src/git/AggregateGitWorkflow.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..42ef7055b718bdd1c85946f43c146dbfaf973d73
+index 0000000000000000000000000000000000000000..80683f46532177ece09ef15d163908ccfac21048
 --- /dev/null
 +++ b/apps/server/src/git/AggregateGitWorkflow.ts
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,136 @@
 +import * as Effect from "effect/Effect";
 +import * as Option from "effect/Option";
 +
@@ -84,8 +84,15 @@ index 0000000000000000000000000000000000000000..42ef7055b718bdd1c85946f43c146dbf
 +            : base.removeWorktree(input),
 +        ),
 +      ),
++    // Only a worktree folder's own repositories: the project folder lists every repository, where
++    // a same-named branch may hold unrelated work.
 +    deleteLocalBranch: (input) =>
-+      sources(input.cwd).pipe(
++      roots.workspace(input.cwd).pipe(
++        Effect.map((workspace) =>
++          workspace?.worktreeContainer
++            ? workspace.expected.map((member) => member.sourcePath)
++            : null,
++        ),
 +        Effect.flatMap((paths) =>
 +          paths === null
 +            ? base.deleteLocalBranch(input)

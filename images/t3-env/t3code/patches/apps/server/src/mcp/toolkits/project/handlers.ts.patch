@@ -1,0 +1,20 @@
+# Multi-repo projects: a titled (git-initialised) project can't take repositories; repository fields pass through.
+diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
+index ab27b6b5bc4b44b29e6c2c6d720239ce5497e4dc..2fba2fb153ba4fcf4560572baae3e5970002a374 100644
+--- a/apps/server/src/mcp/toolkits/project/handlers.ts
++++ b/apps/server/src/mcp/toolkits/project/handlers.ts
+@@ -313,6 +313,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
+       Effect.gen(function* () {
+         const projects = yield* Project.ProjectService;
+         if (workspaceRoot === undefined) {
++          // Multi-repository projects (T3 Manager): a titled project is a new Git repository, which
++          // a multi-repository project folder must never be.
++          if (input.repositories !== undefined)
++            return yield* new OrchestratorMcpFailure({
++              code: "invalid_request",
++              message:
++                "A multi-repository project needs `workspaceRoot`: the folder that holds its repositories.",
++            });
+           // Only updates record model defaults; reject defaults that creation would silently drop.
+           if (
+             input.scripts !== undefined ||

@@ -1,6 +1,6 @@
 # Multi-repo projects: "New multi-repo project…" in the add-project sources.
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 2e65d62188df2b85ae64b2dba9f71100f8408615..df52b5e97e751fc877725ca6dc075d18e9a565fc 100644
+index 2e65d62188df2b85ae64b2dba9f71100f8408615..22007d4f78e8ec08895a90a01ac0e40de356942e 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -65,6 +65,7 @@ import {
@@ -19,21 +19,26 @@ index 2e65d62188df2b85ae64b2dba9f71100f8408615..df52b5e97e751fc877725ca6dc075d18
  import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
  import { openGuestShareDialog } from "./chat/guestShareDialogState";
  import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
-@@ -1056,6 +1058,18 @@ function OpenCommandPaletteDialog(props: {
+@@ -1056,6 +1058,23 @@ function OpenCommandPaletteDialog(props: {
        });
      }
  
-+    sourceItems.push({
-+      kind: "action",
-+      value: `action:add-project:${environmentId}:multi-repo`,
-+      searchTerms: ["multi-repo", "multiple repositories", "monorepo", "workspace", "folder"],
-+      title: "New multi-repo project…",
-+      description: "One folder holding several repositories",
-+      icon: <FoldersIcon className={ITEM_ICON_CLASS} />,
-+      run: async () => {
-+        openMultiRepoProjectDialog(environmentId);
-+      },
-+    });
++    // Older or upstream servers would drop the repository list and create an empty project.
++    const supportsMultiRepo =
++      environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
++        ?.environment.capabilities.multiRepositoryProjects === true;
++    if (supportsMultiRepo)
++      sourceItems.push({
++        kind: "action",
++        value: `action:add-project:${environmentId}:multi-repo`,
++        searchTerms: ["multi-repo", "multiple repositories", "monorepo", "workspace", "folder"],
++        title: "New multi-repo project…",
++        description: "One folder holding several repositories",
++        icon: <FoldersIcon className={ITEM_ICON_CLASS} />,
++        run: async () => {
++          openMultiRepoProjectDialog(environmentId);
++        },
++      });
 +
      const orderedSources: ReadonlyArray<AddProjectRemoteSource> = [
        "url",

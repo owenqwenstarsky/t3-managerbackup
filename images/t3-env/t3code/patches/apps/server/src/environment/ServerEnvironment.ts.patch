@@ -1,0 +1,13 @@
+# Multi-repo projects: advertise the multiRepositoryProjects capability.
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index 9e29b0fdedc953bad66bc01d37fc34383f95fe0c..33b2fd490923f796e4cd53c71b75b01f6530463b 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -233,6 +233,7 @@ export const make = Effect.gen(function* () {
+       threadSettlement: true,
+       threadAutoSettlement: true,
+       storageCleanup: true,
++      multiRepositoryProjects: true,
+       storageCleanupRun: true,
+       databaseStorage: true,
+       otlpEndpointCheck: true,

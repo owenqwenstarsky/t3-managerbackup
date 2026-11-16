@@ -1,9 +1,18 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+# Multi-repo projects: mutations that clone repositories need the source-control write scope.
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 346213992e4b2cbb531f2a02bb68c49855bc0369..f6616bffd08f79195f29eb16903a9a6a9ab93b02 100644
+index 346213992e4b2cbb531f2a02bb68c49855bc0369..6ee92a54bb27de798edc9681ec153761a45b6e7c 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -505,6 +505,8 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -1,6 +1,7 @@
+ import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
+ import {
+   AuthOrchestrationOperateScope,
++  AuthSourceControlWriteScope,
+   AuthSettingsWriteScope,
+   AuthProvidersManageScope,
+   type AuthEnvironmentScope,
+@@ -505,6 +506,8 @@ export const ClientSettingsSchema = Schema.Struct({
  
    pullRequestLinksOpenInApp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
  
@@ -12,7 +21,30 @@ index 346213992e4b2cbb531f2a02bb68c49855bc0369..f6616bffd08f79195f29eb16903a9a6a
    composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
    sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
      Schema.withDecodingDefault(Effect.succeed("enter")),
-@@ -2028,6 +2030,8 @@ export const ClientSettingsPatch = Schema.Struct({
+@@ -1971,11 +1974,21 @@ export function requiredScopesForServerSettingsPatch(
+ export function requiredScopesForProjectMutation(
+   mutation: ProjectMutation,
+ ): ReadonlyArray<AuthEnvironmentScope> {
++  // Multi-repository projects (T3 Manager): cloning needs the same scope as other clones.
++  const repositories =
++    mutation.type === "project.create"
++      ? mutation.repositories
++      : mutation.type === "project.update"
++        ? mutation.addRepositories
++        : undefined;
++  const clones = repositories?.some((repository) => "remoteUrl" in repository) === true;
++  const cloneScopes = clones ? [AuthSourceControlWriteScope] : [];
+   if (mutation.type === "project.delete" || mutation.scripts === undefined) {
+-    return [AuthOrchestrationOperateScope];
++    return [AuthOrchestrationOperateScope, ...cloneScopes];
+   }
+   return [
+     AuthOrchestrationOperateScope,
++    ...cloneScopes,
+     ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
+   ];
+ }
+@@ -2028,6 +2041,8 @@ export const ClientSettingsPatch = Schema.Struct({
      Schema.Record(TrimmedNonEmptyString, PullRequestMergeMethod),
    ),
    pullRequestLinksOpenInApp: Schema.optionalKey(Schema.Boolean),

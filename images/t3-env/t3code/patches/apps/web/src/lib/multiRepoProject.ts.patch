@@ -1,10 +1,10 @@
 # Multi-repo projects: dialog and repository-selection helpers.
 diff --git a/apps/web/src/lib/multiRepoProject.ts b/apps/web/src/lib/multiRepoProject.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..02bea03014b8c68ab3202c3630e378deca2112b9
+index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396db60c915
 --- /dev/null
 +++ b/apps/web/src/lib/multiRepoProject.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,168 @@
 +import {
 +  getAddProjectInitialQuery,
 +  getCloneDestinationPath,
@@ -31,14 +31,29 @@ index 0000000000000000000000000000000000000000..02bea03014b8c68ab3202c3630e378de
 +  );
 +}
 +
-+/** Mirrors the server's default slug for a repository folder. */
-+export function repositorySlugFromPath(path: string): string {
-+  const slug = pathLeaf(path)
++function slugFromName(name: string): string {
++  const slug = name
 +    .toLowerCase()
 +    .replace(/[^a-z0-9._-]+/g, "-")
 +    .replace(/^[._-]+/, "")
 +    .slice(0, 64);
 +  return PROJECT_REPOSITORY_SLUG_PATTERN.test(slug) ? slug : "repo";
++}
++
++/** Mirrors the server's default slug for a repository folder. */
++export function repositorySlugFromPath(path: string): string {
++  return slugFromName(pathLeaf(path));
++}
++
++/** Mirrors the server's default slug for a clone: `host/owner/name.git` or `host:owner/name.git` → `name`. */
++export function repositorySlugFromRemoteUrl(url: string): string {
++  const last =
++    url
++      .trim()
++      .replace(/[/\\]+$/, "")
++      .split(/[/:\\]/)
++      .at(-1) ?? "";
++  return slugFromName(last.replace(/\.git$/i, ""));
 +}
 +
 +export function repositorySlugProblem(slug: string): string | null {
@@ -105,13 +120,34 @@ index 0000000000000000000000000000000000000000..02bea03014b8c68ab3202c3630e378de
 +  return next.length === 0 ? current : next;
 +}
 +
-+/** One row of the new multi-repository project form./** One row of the new multi-repository project form. Clone-from-URL rows join this union later. */
-+export type MultiRepoProjectRow = {
-+  readonly key: string;
-+  readonly kind: "local";
-+  readonly path: string;
-+  readonly slug: string;
-+};
++/** One row of the new multi-repository project form: a local repository or a URL to clone. */
++export type MultiRepoProjectRow =
++  | {
++      readonly key: string;
++      readonly kind: "local";
++      readonly path: string;
++      readonly slug: string;
++    }
++  | {
++      readonly key: string;
++      readonly kind: "url";
++      readonly remoteUrl: string;
++      readonly slug: string;
++    };
++
++export const multiRepoProjectRowSource = (row: MultiRepoProjectRow): string =>
++  row.kind === "local" ? row.path : row.remoteUrl;
++
++export function multiRepoProjectRowDefaultSlug(row: MultiRepoProjectRow): string {
++  const source = multiRepoProjectRowSource(row);
++  if (source.trim().length === 0) return "name";
++  return row.kind === "local"
++    ? repositorySlugFromPath(source)
++    : repositorySlugFromRemoteUrl(source);
++}
++
++export const multiRepoProjectHasClones = (rows: ReadonlyArray<MultiRepoProjectRow>): boolean =>
++  rows.some((row) => row.kind === "url" && row.remoteUrl.trim().length > 0);
 +
 +export function multiRepoProjectRepositories(
 +  rows: ReadonlyArray<MultiRepoProjectRow>,
@@ -120,15 +156,19 @@ index 0000000000000000000000000000000000000000..02bea03014b8c68ab3202c3630e378de
 +  | { readonly ok: false; readonly error: string } {
 +  const repositories: Array<ProjectRepositoryInput> = [];
 +  for (const row of rows) {
-+    const path = row.path.trim();
++    const source = multiRepoProjectRowSource(row).trim();
 +    const slug = row.slug.trim();
-+    if (path.length === 0) {
-+      if (slug.length > 0) return { ok: false, error: `Enter a folder for '${slug}'.` };
++    if (source.length === 0) {
++      if (slug.length > 0) {
++        const missing = row.kind === "local" ? "a folder" : "a Git URL";
++        return { ok: false, error: `Enter ${missing} for '${slug}'.` };
++      }
 +      continue;
 +    }
 +    const slugProblem = repositorySlugProblem(slug);
 +    if (slugProblem !== null) return { ok: false, error: `'${slug}': ${slugProblem}` };
-+    repositories.push(slug.length === 0 ? { path } : { path, slug });
++    const input = row.kind === "local" ? { path: source } : { remoteUrl: source };
++    repositories.push(slug.length === 0 ? input : { ...input, slug });
 +  }
 +  if (repositories.length === 0) return { ok: false, error: "Add at least one repository." };
 +  return { ok: true, repositories };

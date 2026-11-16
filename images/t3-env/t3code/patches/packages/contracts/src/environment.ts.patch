@@ -1,0 +1,14 @@
+# Multi-repo projects: a capability flag, so clients only offer multi-repo projects on servers that support them.
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index 5e9cca70752b6d7e02d3979be1cbae5475662696..6126b6be18ae6fa2c62f7b401e70fab7558090a0 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -95,6 +95,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   threadSettlement: Schema.optionalKey(Schema.Boolean),
+   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
+   storageCleanup: Schema.optionalKey(Schema.Boolean),
++  /** T3 Manager: projects holding several repositories. */
++  multiRepositoryProjects: Schema.optionalKey(Schema.Boolean),
+   storageCleanupRun: Schema.optionalKey(Schema.Boolean),
+   databaseStorage: Schema.optionalKey(Schema.Boolean),
+   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
