@@ -24,6 +24,14 @@ connects to HTTPS backends, and the mobile app expects HTTPS too. Serve gives ea
 node a certificate for `<node>.<tailnet>.ts.net` and proxies to T3 on loopback,
 so T3 never listens on a network interface.
 
+**Tailscale SSH for Open in VS Code.** When the client isn't on the server's
+machine, T3 Code opens a thread in an editor with a
+`vscode://vscode-remote/ssh-remote+dev@<node>.<tailnet>.ts.net/<path>` link. It
+only advertises that route when the machine has an SSH server, so the
+entrypoint runs `tailscale set --ssh` and tailscaled's own SSH server (it works
+in userspace mode) provides one. There's no sshd; the tailnet policy's `ssh`
+rules decide who may log in.
+
 **One shared model proxy.** CLIProxyAPI turns subscription OAuth accounts into
 Anthropic- and OpenAI-compatible endpoints and spreads load across accounts.
 T3 Code treats a non-Anthropic `ANTHROPIC_BASE_URL` as an authenticated custom
@@ -238,6 +246,66 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
 - **Files.** File edits are exact replacements applied in the hub, so the agent
   never sends whole files. Uploads and downloads go through single-use links
   that the agent's `curl` streams through the hub to Wings' signed URLs.
+
+## Developer API (`apps/dashboard/server/devapi.ts`)
+
+`/api/v1` lets scripts start, read, message and follow threads in
+environments (see [developer-api.md](developer-api.md)). It is a separate
+Hono sub-app mounted before the dashboard's `/api`, authenticated only by API
+keys (`apikeys.ts`):
+
+- `t3mk_` plus 32 random bytes.
+- Only the sha256 is stored in the settings file.
+- Each key is scoped to some or all environments.
+
+The session cookie doesn't work there, and the keys don't work anywhere else.
+
+- **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
+  endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
+  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the
+  tools the `t3 thread` CLI itself uses. `t3mcp.ts` is a small Streamable HTTP
+  client for it: `initialize`, keep `Mcp-Session-Id`, `tools/call`, with JSON
+  or SSE replies. It starts a new MCP session when T3 forgets one (after a
+  restart).
+- **Reaching a loopback port.** T3 listens on 127.0.0.1 inside the container.
+  For each HTTP request the dashboard runs `socat - TCP:127.0.0.1:<T3_PORT>`
+  with `docker exec` (stdin attached, as `dev`), wraps the exec's stdio in a
+  Duplex (`docker.openExecStream`) and gives it to Node's HTTP client as the
+  socket. This works without the tailnet, and nothing new listens on `t3-net`.
+- **Credentials.** `/mcp` only accepts *MCP client* sessions; tokens from
+  `t3 auth session issue` are rejected, and they couldn't carry a runtime-mode
+  ceiling anyway. So the dashboard signs in the way any MCP client does, through
+  T3's OAuth flow for MCP clients:
+  1. `t3 auth pairing create` mints a one-time pairing code with the scopes
+     `full-access` needs.
+  2. `POST /oauth/mcp/register`.
+  3. `POST /oauth/mcp/decision` approves the request with
+     `{_tag: "pairing-code", access: "full-access"}`.
+  4. `POST /oauth/mcp/token` exchanges the code (PKCE).
+
+  The 30-day token is stored in the environment's record
+  (`EnvRecord.apiSession`) and renewed a week before it expires, or when T3
+  answers 401. The dashboard then revokes its older sessions. They show in
+  the environment's paired devices as "T3 Manager API". Deleting the
+  environment deletes the record.
+- **Events.** `threadstream.ts` keeps one poller per (environment, thread),
+  shared by every SSE client following it. Each tick:
+  1. Read the activity timeline from the first item that may still change
+     (or after the last one).
+  2. Have each subscriber diff that read against its own state
+     (`diffThreadState` in `threadlogic.ts`).
+  3. Send each subscriber the resulting `thread`, `item.added`,
+     `item.updated` (with text deltas), `run.*` and `input.required` events.
+
+  Item events carry their position as the SSE `id`, so `Last-Event-ID`
+  resumes exactly. A subscriber that joins with an earlier start triggers one
+  full re-read for it. The poller runs every 0.75 s while the thread works,
+  every 4 s while it's idle, backs off on errors and stops 30 s after its last
+  subscriber leaves. Streams are capped at 10 per key and 100 in total.
+- **Why polling rather than T3's WebSocket push.** T3's web app gets
+  token-level updates over an internal WebSocket RPC (`subscribeThread`), but
+  that protocol changes with upstream. The MCP tools are the contract T3's own
+  CLI depends on.
 
 ## Environment image and toolchains (`images/t3-env`)
 

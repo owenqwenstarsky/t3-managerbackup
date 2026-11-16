@@ -6,9 +6,9 @@ import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../ser
 import { normalizeGiteaUrl } from "../../../server/gitea";
 import { normalizePanelUrl, type PteroMode, type PteroServerSetting } from "../../../server/ptero";
 import { SANDBOX_LIMITS, SANDBOX_SIZES, SIZE_LABELS, type SandboxSize, type SandboxTestResult } from "../../../server/sandbox";
-import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, SandboxSyncResult, Settings } from "../../../server/shared/types";
+import type { AgentSyncResult, CreatedApiKey, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, PublicApiKey, SandboxSyncResult, Settings } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
-import { Button, Card, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
+import { Button, Card, CopyButton, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Segmented, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
 
@@ -28,6 +28,7 @@ const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
   { id: "sandbox", label: "Cloud sandboxes", icon: <Boxes className="size-4" /> },
   { id: "ptero", label: "Pterodactyl", icon: <Server className="size-4" /> },
+  { id: "api", label: "Developer API", icon: <KeyRound className="size-4" /> },
   { id: "pricing", label: "Pricing", icon: <Calculator className="size-4" /> },
 ];
 
@@ -130,6 +131,7 @@ export function SettingsPage() {
           <AgentInstructionsCard s={s} />
           <SandboxCard s={s} />
           <PteroCard s={s} />
+          <DeveloperApiCard />
           <PricingCard s={s} onSave={onSave} saving={save.isPending} />
         </div>
       </div>
@@ -1785,5 +1787,194 @@ function PteroCard({ s }: { s: SettingsResponse }) {
         </div>
       )}
     </Card>
+  );
+}
+
+// --- Developer API -------------------------------------------------------------
+
+function DeveloperApiCard() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const keys = useQuery({ queryKey: ["api-keys"], queryFn: () => api<PublicApiKey[]>("/api-keys") });
+  const [creating, setCreating] = useState(false);
+  const revoke = useMutation({
+    mutationFn: (id: string) => api<{ ok: true }>(`/api-keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("API key revoked");
+      void qc.invalidateQueries({ queryKey: ["api-keys"] });
+    },
+    onError: (e) => toast.error("Could not revoke the key", errorMessage(e)),
+  });
+  const base = `${window.location.origin}/api/v1`;
+  const list = keys.data ?? [];
+
+  return (
+    <Card className="p-5 space-y-5" id="section-api">
+      <SectionTitle
+        title="Developer API"
+        subtitle={
+          <>
+            Lets scripts, bots and CI start threads in environments, read them, send messages and follow them live over SSE, at{" "}
+            <span className="font-mono">{base}</span>. Send a key as <span className="font-mono">Authorization: Bearer t3mk_…</span>. See{" "}
+            <span className="font-mono">docs/developer-api.md</span>.
+          </>
+        }
+      />
+      <div>
+        <div className="flex items-end justify-between gap-3 mb-2">
+          <div>
+            <h3 className="text-sm font-semibold">API keys</h3>
+            <p className="text-xs text-ink-3 mt-0.5">A key is shown once, when it's created. It only opens the developer API, never the dashboard.</p>
+          </div>
+          <Button size="sm" variant={list.length ? "secondary" : "primary"} icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+            Create key
+          </Button>
+        </div>
+        {keys.error ? (
+          <Notice tone="critical">{errorMessage(keys.error)}</Notice>
+        ) : !keys.data ? (
+          <Skeleton className="h-14 rounded-lg" />
+        ) : list.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">No API keys yet.</div>
+        ) : (
+          <div className="rounded-lg border border-line divide-y divide-line">
+            {list.map((k) => (
+              <div key={k.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5">
+                <KeyRound className="size-4 text-ink-3 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium truncate">
+                    {k.name} <span className="font-mono text-xs text-ink-3">t3mk_…{k.hint}</span>
+                  </div>
+                  <div className="text-xs text-ink-3">
+                    {k.envs === "*" ? "All environments" : k.envs.join(", ")} · <RelativeTime value={k.createdAt} prefix="created" /> ·{" "}
+                    {k.lastUsedAt ? <RelativeTime value={k.lastUsedAt} prefix="last used" /> : "never used"}
+                  </div>
+                </div>
+                <IconButton
+                  label={`Revoke ${k.name}`}
+                  icon={<Trash2 className="size-4" />}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Revoke ${k.name}?`,
+                      body: "Requests with this key fail right away, and its open event streams close within 15 seconds. This can't be undone.",
+                      confirmLabel: "Revoke key",
+                      danger: true,
+                    });
+                    if (ok) revoke.mutate(k.id);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-ink-3 mt-2">
+          A key can start agents in its environments with full access, like someone using T3 Code there. Give it only the environments it needs.
+        </p>
+      </div>
+      {creating && <CreateApiKeyModal onClose={() => setCreating(false)} onCreated={() => qc.invalidateQueries({ queryKey: ["api-keys"] })} />}
+    </Card>
+  );
+}
+
+function CreateApiKeyModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const envs = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs") });
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<"all" | "some">("some");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [created, setCreated] = useState<CreatedApiKey | null>(null);
+  const create = useMutation({
+    mutationFn: () => api<CreatedApiKey>("/api-keys", { body: { name, envs: scope === "all" ? "*" : picked } }),
+    onSuccess: (r) => {
+      setCreated(r);
+      onCreated();
+    },
+  });
+  const canCreate = !!name.trim() && (scope === "all" || picked.length > 0) && !create.isPending;
+
+  if (created) {
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title="Copy your API key"
+        subtitle="It won't be shown again. If you lose it, revoke it and create another."
+        footer={<Button variant="primary" onClick={onClose}>Done</Button>}
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <input className={cx(inputClass, "font-mono text-xs")} readOnly value={created.key} onFocus={(e) => e.currentTarget.select()} aria-label="API key" />
+            <CopyButton text={created.key} />
+          </div>
+          <pre className="overflow-x-auto rounded-lg bg-surface-2 p-3 text-xs font-mono text-ink-2">{`curl -H "Authorization: Bearer $T3M_KEY" \\\n  ${window.location.origin}/api/v1/envs`}</pre>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Create an API key"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!canCreate} loading={create.isPending} onClick={() => create.mutate()}>
+            Create key
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canCreate) create.mutate();
+        }}
+      >
+        <Field label="Name" hint="What uses it, e.g. CI or the Discord bot.">
+          <input className={inputClass} autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="CI" />
+        </Field>
+        <div className="space-y-2">
+          <div className="text-[13px] font-medium">Environments</div>
+          <Segmented
+            label="Environments"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "some", label: "Chosen ones" },
+              { value: "all", label: "All, including new ones" },
+            ]}
+          />
+          {scope === "some" &&
+            (envs.data ? (
+              envs.data.length === 0 ? (
+                <p className="text-xs text-ink-3">There are no environments yet.</p>
+              ) : (
+                <div className="rounded-lg border border-line divide-y divide-line max-h-56 overflow-y-auto">
+                  {envs.data.map((e) => (
+                    <label key={e.name} className="flex items-center gap-3 px-3 py-2 text-[13px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(e.name)}
+                        onChange={(ev) => setPicked((p) => (ev.target.checked ? [...p, e.name] : p.filter((x) => x !== e.name)))}
+                      />
+                      <span className="font-mono">{e.name}</span>
+                      {e.owner && <span className="text-xs text-ink-3">{e.owner}</span>}
+                    </label>
+                  ))}
+                </div>
+              )
+            ) : envs.error ? (
+              <Notice tone="critical">{errorMessage(envs.error)}</Notice>
+            ) : (
+              <Spinner />
+            ))}
+        </div>
+        {create.error && <Notice tone="critical">{errorMessage(create.error)}</Notice>}
+        <button type="submit" className="hidden" />
+      </form>
+    </Modal>
   );
 }

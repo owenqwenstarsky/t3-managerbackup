@@ -45,8 +45,19 @@ In the [Tailscale admin console](https://login.tailscale.com/admin):
    "tagOwners": { "tag:t3": ["autogroup:admin"] },
    "grants": [
      { "src": ["autogroup:member"], "dst": ["tag:t3"], "ip": ["tcp:443"] }
+   ],
+   // Optional: for T3's "Open in VS Code" (see "Open in VS Code" below)
+   "ssh": [
+     { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:t3"], "users": ["dev"] }
    ]
    ```
+
+   Every environment turns on Tailscale SSH, but nobody can use it until an
+   `ssh` rule allows them. An SSH login is a shell as `dev` **without T3
+   pairing**, so narrow `src` to the people who should have it (specific users
+   or groups), or use `"action": "check"` to make them re-authenticate. Without
+   an `ssh` rule, nothing changes except that T3's Open menu shows "No SSH
+   route".
 
 3. **Keys:** generate an auth key that is **reusable**, **pre-approved** and
    **tagged** `tag:t3`, and **not ephemeral** (an ephemeral node disappears when its
@@ -141,6 +152,10 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    environments that need it. The key stays in the internal MCP hub; agents
    can't create, delete, suspend or reinstall servers. See
    [`docs/mcp-hub.md`](docs/mcp-hub.md).
+   **Settings → Developer API** (optional): create API keys so scripts,
+   bots and CI can start threads in environments, read them, send messages and
+   follow them live over SSE at `/api/v1`. See
+   [`docs/developer-api.md`](docs/developer-api.md).
 5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
@@ -151,6 +166,23 @@ API-equivalent value. OpenAI prices use the short-context (≤272K input) tier,
 so very long prompts are underestimated. Models with no published price (e.g.
 gpt-oss) stay unpriced rather than getting an invented number; add a rule to
 include them.
+
+### Open in VS Code
+
+A thread's **Open → VS Code** button opens its folder in VS Code on your own
+computer, over SSH to the environment. To use it:
+
+- Add the `ssh` rule from [tailnet setup](#1-one-time-tailnet-setup) for the people who should have it.
+- On their computer: Tailscale with MagicDNS, and VS Code with the
+  **Remote - SSH** extension.
+
+The link connects as `dev@t3-<name>.<tailnet>.ts.net` through Tailscale SSH,
+which every environment turns on at start. There's no sshd and no key to set
+up. VS Code Server installs into `~/.vscode-server` in the home volume, so it
+survives updates. Existing environments pick this up the next time they start
+on an image with this change (**Update** on the Environments page). T3 checks
+for the SSH route about once a minute, so the button can take that long to
+appear after a start.
 
 ## Operations
 
@@ -235,6 +267,12 @@ Chromium. There is **no Docker** inside environments.
   deleted. The hub's admin API requires `MCP_HUB_MANAGEMENT_PASSWORD`. Still
   use a dedicated subuser with only the permissions agents need.
 
+- Developer API keys (Settings → Developer API) can start agents with full
+  access in the environments they cover. Only their sha256 is stored, and they
+  open nothing but `/api/v1`. Use the tailnet HTTPS address: the published port
+  is plain HTTP. To reach T3 Code, the dashboard signs in to each environment
+  as an MCP client ("T3 Manager API" in its paired devices).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -259,6 +297,7 @@ Chromium. There is **no Docker** inside environments.
 | `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image and the T3 Manager desktop app ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
+| `docs/developer-api.md` | The `/api/v1` developer API: threads over HTTP and SSE |
 
 ## Development
 

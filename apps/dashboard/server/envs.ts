@@ -556,6 +556,25 @@ export const envs = {
     return { id: c.Id, dns: probe.info.dnsName };
   },
 
+  /**
+   * A running environment for the developer API: its container and the port
+   * T3 Code listens on (loopback only). Unlike running(), it doesn't need
+   * the tailnet: the API reaches T3 through docker exec.
+   */
+  async apiTarget(name: string): Promise<{ id: string; port: number }> {
+    const c = await findEnvContainer(name);
+    if (!c) throw new HttpError(404, `No environment named ${name}`);
+    if (c.State !== "running") throw new HttpError(409, `${name} is not running`);
+    const inspect = await docker.getContainer(c.Id).inspect();
+    const port = Number(inspect.Config.Env?.find((e) => e.startsWith("T3_PORT="))?.slice(8)) || 3773;
+    return { id: c.Id, port };
+  },
+
+  /** Runs the t3 CLI as dev in a running environment. */
+  t3(containerId: string, args: string[], timeoutMs = 60_000) {
+    return exec(containerId, ["t3", ...args], { user: "dev", env: T3_ENV, timeoutMs });
+  },
+
   async pair(name: string, opts: { label?: string; ttl?: string }): Promise<PairLink> {
     const { id, dns } = await this.running(name);
     const baseUrl = `https://${dns}`;
