@@ -1,22 +1,38 @@
-# Multi-repo projects: per-thread repository picker that points Git controls at <folder>/<slug>.
+# Multi-repo projects: per-thread repository picker and worktree repository selection.
 diff --git a/apps/web/src/components/AggregateRepositorySelector.tsx b/apps/web/src/components/AggregateRepositorySelector.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d20b88a2eb20ba167fda7b5ada45226a69b53690
+index 0000000000000000000000000000000000000000..eeb204bc9e5f2380856b9991022341ca6e3f535f
 --- /dev/null
 +++ b/apps/web/src/components/AggregateRepositorySelector.tsx
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,253 @@
 +import { Select as SelectPrimitive } from "@base-ui/react/select";
 +import type { ProjectRepository } from "@t3tools/contracts";
 +import { FolderGitIcon } from "lucide-react";
 +import { create } from "zustand";
 +
-+import { aggregateRepositoryCwd, selectAggregateRepository } from "~/lib/multiRepoProject";
++import {
++  aggregateRepositoryCwd,
++  checkedWorktreeRepositories,
++  selectAggregateRepository,
++  toggleWorktreeRepository,
++} from "~/lib/multiRepoProject";
 +import { cn } from "~/lib/utils";
 +import { ComposerContextLabel } from "./ComposerContextLabel";
 +import { ComposerSelectControl } from "./chat/ComposerControl";
 +import { useComposerMenuProps } from "./chat/composerEventScope";
++import { RefreshIcon } from "./ui/refresh-icon";
 +import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 +import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
++import { ComposerControl } from "./chat/ComposerControl";
++import {
++  Menu,
++  MenuCheckboxItem,
++  MenuGroup,
++  MenuGroupLabel,
++  MenuPopup,
++  MenuSeparator,
++  MenuTrigger,
++} from "./ui/menu";
 +import {
 +  Select,
 +  SelectGroup,
@@ -26,12 +42,21 @@ index 0000000000000000000000000000000000000000..d20b88a2eb20ba167fda7b5ada45226a
 +  SelectValue,
 +} from "./ui/select";
 +
-+const useSelectedSlugs = create<{ readonly byThread: Readonly<Record<string, string>> }>(() => ({
-+  byThread: {},
-+}));
++/** Per-thread choices, keyed by scoped thread key so a draft's choice carries into its started thread. */
++const useAggregateThreadState = create<{
++  readonly selectedSlugByThread: Readonly<Record<string, string>>;
++  /** Repository ids a new worktree checks out; absent means all. */
++  readonly worktreeRepositoryIdsByThread: Readonly<Record<string, ReadonlyArray<string>>>;
++}>(() => ({ selectedSlugByThread: {}, worktreeRepositoryIdsByThread: {} }));
 +
 +function selectRepository(threadKey: string, slug: string) {
-+  useSelectedSlugs.setState((state) => ({ byThread: { ...state.byThread, [threadKey]: slug } }));
++  useAggregateThreadState.setState((state) => ({
++    selectedSlugByThread: { ...state.selectedSlugByThread, [threadKey]: slug },
++  }));
++}
++
++export function readWorktreeRepositoryIds(threadKey: string): ReadonlyArray<string> | undefined {
++  return useAggregateThreadState.getState().worktreeRepositoryIdsByThread[threadKey];
 +}
 +
 +interface AggregateRepositoryState {
@@ -48,16 +73,28 @@ index 0000000000000000000000000000000000000000..d20b88a2eb20ba167fda7b5ada45226a
 +export function useAggregateRepository(
 +  threadKey: string | null,
 +  project:
-+    | { readonly repositories?: ReadonlyArray<ProjectRepository> | undefined }
++    | {
++        readonly repositories?: ReadonlyArray<ProjectRepository> | undefined;
++        readonly workspaceRoot?: string;
++      }
 +    | null
 +    | undefined,
 +  folder: string | null,
 +): AggregateRepositoryState | null {
-+  const selectedSlug = useSelectedSlugs((state) =>
-+    threadKey === null ? undefined : state.byThread[threadKey],
++  const selectedSlug = useAggregateThreadState((state) =>
++    threadKey === null ? undefined : state.selectedSlugByThread[threadKey],
 +  );
-+  const repositories = project?.repositories;
-+  if (repositories === undefined) return null;
++  const worktreeRepositoryIds = useAggregateThreadState((state) =>
++    threadKey === null ? undefined : state.worktreeRepositoryIdsByThread[threadKey],
++  );
++  const projectRepositories = project?.repositories;
++  if (projectRepositories === undefined) return null;
++  // A thread worktree holds only the repositories checked at launch. After a reload the
++  // choice is gone and every repository is offered; a missing one shows as not a repository.
++  const repositories =
++    folder !== null && folder !== project?.workspaceRoot
++      ? checkedWorktreeRepositories(projectRepositories, worktreeRepositoryIds)
++      : projectRepositories;
 +  const selected = selectAggregateRepository(repositories, selectedSlug);
 +  return {
 +    repositories,
@@ -128,5 +165,96 @@ index 0000000000000000000000000000000000000000..d20b88a2eb20ba167fda7b5ada45226a
 +        </SelectGroup>
 +      </SelectPopup>
 +    </Select>
++  );
++}
++
++/**
++ * Replaces the base branch picker for a new worktree in a multi-repository project: each
++ * repository starts from its own default branch, and the user picks which ones to check out.
++ */
++export function AggregateWorktreeRepositoriesMenu({
++  threadKey,
++  repositories,
++  startFromOrigin,
++  onStartFromOriginChange,
++  displayMode = "toolbar",
++}: {
++  readonly threadKey: string;
++  readonly repositories: ReadonlyArray<ProjectRepository>;
++  readonly startFromOrigin: boolean;
++  readonly onStartFromOriginChange: (checked: boolean) => void;
++  readonly displayMode?: "toolbar" | "panel";
++}) {
++  const composerFloatingLayerProps = useComposerMenuProps();
++  const checkedIds = useAggregateThreadState(
++    (state) => state.worktreeRepositoryIdsByThread[threadKey],
++  );
++  if (repositories.length === 0) return null;
++  const checked = checkedWorktreeRepositories(repositories, checkedIds);
++  const isPanel = displayMode === "panel";
++  const label =
++    checked.length === repositories.length
++      ? "Default branches"
++      : `Default branches · ${checked.length} of ${repositories.length} repos`;
++  const setChecked = (id: string, next: boolean) =>
++    useAggregateThreadState.setState((state) => ({
++      worktreeRepositoryIdsByThread: {
++        ...state.worktreeRepositoryIdsByThread,
++        [threadKey]: toggleWorktreeRepository(
++          repositories,
++          state.worktreeRepositoryIdsByThread[threadKey],
++          id,
++          next,
++        ),
++      },
++    }));
++  return (
++    <Menu>
++      <MenuTrigger
++        render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
++        className={isPanel ? undefined : "min-w-0 flex-initial @xl/composer-surface:ml-auto"}
++        aria-label="Worktree repositories"
++        data-composer-context-control
++      >
++        <FolderGitIcon
++          className={cn("size-3 shrink-0", isPanel && THREAD_DETAILS_PANEL_ICON_CLASS)}
++        />
++        <ComposerContextLabel displayMode={displayMode}>{label}</ComposerContextLabel>
++      </MenuTrigger>
++      <MenuPopup
++        align={isPanel ? "start" : "end"}
++        side={isPanel ? "bottom" : "top"}
++        className={isPanel ? "w-(--anchor-width)" : undefined}
++        {...(isPanel ? {} : composerFloatingLayerProps)}
++      >
++        <MenuGroup>
++          <MenuGroupLabel>Repositories in the worktree</MenuGroupLabel>
++          {repositories.map((repository) => {
++            const isChecked = checked.includes(repository);
++            return (
++              <MenuCheckboxItem
++                key={repository.id}
++                checked={isChecked}
++                disabled={isChecked && checked.length === 1}
++                onCheckedChange={(next) => setChecked(repository.id, next)}
++              >
++                {repository.slug}
++              </MenuCheckboxItem>
++            );
++          })}
++        </MenuGroup>
++        <MenuSeparator />
++        <MenuCheckboxItem
++          variant="switch"
++          checked={startFromOrigin}
++          onCheckedChange={onStartFromOriginChange}
++        >
++          <span className="flex items-center gap-1.5">
++            <RefreshIcon aria-hidden="true" className="size-3 shrink-0" />
++            Start from remote
++          </span>
++        </MenuCheckboxItem>
++      </MenuPopup>
++    </Menu>
 +  );
 +}

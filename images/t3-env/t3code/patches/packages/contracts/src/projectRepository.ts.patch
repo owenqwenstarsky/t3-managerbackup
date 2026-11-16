@@ -1,10 +1,10 @@
 # Multi-repo projects: repository schema, slug rules and list validation.
 diff --git a/packages/contracts/src/projectRepository.ts b/packages/contracts/src/projectRepository.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5f1de313feee82a551669c38226470f17116ead
+index 0000000000000000000000000000000000000000..e2340faef8e765d9945d288de985d43ab2defb3a
 --- /dev/null
 +++ b/packages/contracts/src/projectRepository.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,72 @@
 +import * as Schema from "effect/Schema";
 +
 +import { TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -71,3 +71,9 @@ index 0000000000000000000000000000000000000000..e5f1de313feee82a551669c38226470f
 +  }
 +  return null;
 +}
++
++/**
++ * A worktree launch base meaning "each repository's own default branch". `:` can't appear in a Git
++ * ref name, so it never collides with a real base.
++ */
++export const MULTI_REPOSITORY_DEFAULT_BASE_REF = "t3m:default-branches";

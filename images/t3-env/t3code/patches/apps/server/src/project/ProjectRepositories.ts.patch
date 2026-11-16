@@ -1,10 +1,10 @@
-# Multi-repo projects: the side table and the AggregateRoots lookup that keeps aggregate project folders from becoming Git repositories.
+# Multi-repo projects: side tables (repository lists, multi-repo worktree folders) and the AggregateRoots lookup; aggregate folders never become Git repositories.
 diff --git a/apps/server/src/project/ProjectRepositories.ts b/apps/server/src/project/ProjectRepositories.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f76244558bc84
+index 0000000000000000000000000000000000000000..164433a67c4b1bebc07d1d98cff8e7a0ec1044ff
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.ts
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,260 @@
 +import { ProjectRepositories } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -39,6 +39,17 @@ index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f7624
 +  readonly slug: string;
 +  /** `<workspace>/<slug>`: a symlink to an external repository, or a managed clone or worktree. */
 +  readonly path: string;
++  /** The project's checkout of this repository, where its branches and worktrees are managed. */
++  readonly sourcePath: string;
++}
++
++export interface AggregateWorkspace {
++  readonly projectId: string;
++  readonly projectRoot: string;
++  /** Null for the project folder itself; the folder for a thread's multi-repository worktree. */
++  readonly worktreeContainer: string | null;
++  /** Every repository this workspace should hold, present on disk or not. */
++  readonly expected: ReadonlyArray<AggregateMember>;
 +}
 +
 +export class AggregateRoots extends Context.Service<
@@ -46,11 +57,20 @@ index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f7624
 +  {
 +    /** True when `cwd` is the workspace root of an active multi-repository project. */
 +    readonly isAggregateRoot: (cwd: string) => Effect.Effect<boolean>;
++    /** The project folder or a multi-repository worktree folder at `cwd`, or null. */
++    readonly workspace: (cwd: string) => Effect.Effect<AggregateWorkspace | null>;
 +    /**
 +     * The repositories present in an aggregate workspace, or null when `cwd` is not one. Members
 +     * missing on disk are left out, so a workspace may hold a subset of the project's repositories.
 +     */
 +    readonly members: (cwd: string) => Effect.Effect<ReadonlyArray<AggregateMember> | null>;
++    /** Records a thread worktree folder and the repositories it holds, before creating them. */
++    readonly recordWorktree: (input: {
++      readonly container: string;
++      readonly projectId: string;
++      readonly repositoryIds: ReadonlyArray<string>;
++    }) => Effect.Effect<void>;
++    readonly forgetWorktree: (container: string) => Effect.Effect<void>;
 +  }
 +>()("t3/project/ProjectRepositories/AggregateRoots") {}
 +
@@ -58,6 +78,15 @@ index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f7624
 +  "This is a multi-repository project folder. It holds the project's repositories and never becomes a Git repository itself; run this in one of its repositories instead.";
 +
 +const decodeRepositories = Schema.decodeUnknownEffect(Schema.fromJsonString(ProjectRepositories));
++const decodeIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
++
++const ensureAggregateWorktreesTable = (sql: SqlClient.SqlClient) => sql`
++  CREATE TABLE IF NOT EXISTS t3m_aggregate_worktrees (
++    container_path TEXT PRIMARY KEY NOT NULL,
++    project_id TEXT NOT NULL,
++    repository_ids_json TEXT NOT NULL
++  )
++`;
 +
 +/** @public */
 +export const make = Effect.gen(function* () {
@@ -65,17 +94,25 @@ index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f7624
 +  const fileSystem = yield* FileSystem.FileSystem;
 +  const path = yield* Path.Path;
 +  yield* ensureProjectRepositoriesTable(sql).pipe(Effect.orDie);
++  yield* ensureAggregateWorktreesTable(sql).pipe(Effect.orDie);
 +
 +  const canonical = (value: string) =>
 +    fileSystem.realPath(path.resolve(value)).pipe(Effect.orElseSucceed(() => path.resolve(value)));
 +
++  const projectRows = sql<{
++    readonly projectId: string;
++    readonly workspaceRoot: string;
++    readonly repositories: string;
++  }>`
++    SELECT projects.project_id AS "projectId", projects.workspace_root AS "workspaceRoot",
++      repositories_json AS "repositories"
++    FROM projection_projects AS projects
++    INNER JOIN t3m_project_repositories USING (project_id)
++    WHERE projects.deleted_at IS NULL
++  `.pipe(Effect.orDie);
++
 +  const findProject = Effect.fn("AggregateRoots.findProject")(function* (cwd: string) {
-+    const rows = yield* sql<{ readonly workspaceRoot: string; readonly repositories: string }>`
-+      SELECT projects.workspace_root AS "workspaceRoot", repositories_json AS "repositories"
-+      FROM projection_projects AS projects
-+      INNER JOIN t3m_project_repositories USING (project_id)
-+      WHERE projects.deleted_at IS NULL
-+    `.pipe(Effect.orDie);
++    const rows = yield* projectRows;
 +    if (rows.length === 0) return null;
 +    const target = yield* canonical(cwd);
 +    for (const row of rows) {
@@ -87,23 +124,83 @@ index 0000000000000000000000000000000000000000..2714e116c7025d3565751045911f7624
 +  const isAggregateRoot: AggregateRoots["Service"]["isAggregateRoot"] = (cwd) =>
 +    findProject(cwd).pipe(Effect.map((row) => row !== null));
 +
-+  const members: AggregateRoots["Service"]["members"] = Effect.fn("AggregateRoots.members")(
++  const workspace: AggregateRoots["Service"]["workspace"] = Effect.fn("AggregateRoots.workspace")(
 +    function* (cwd) {
-+      const row = yield* findProject(cwd);
-+      if (row === null) return null;
-+      const repositories = yield* decodeRepositories(row.repositories).pipe(Effect.orDie);
-+      const present: Array<AggregateMember> = [];
-+      for (const repository of repositories) {
-+        const memberPath = path.join(cwd, repository.slug);
-+        if (yield* fileSystem.exists(memberPath).pipe(Effect.orElseSucceed(() => false))) {
-+          present.push({ repositoryId: repository.id, slug: repository.slug, path: memberPath });
-+        }
++      const root = yield* findProject(cwd);
++      if (root !== null) {
++        const repositories = yield* decodeRepositories(root.repositories).pipe(Effect.orDie);
++        return {
++          projectId: root.projectId,
++          projectRoot: root.workspaceRoot,
++          worktreeContainer: null,
++          expected: repositories.map((repository) => ({
++            repositoryId: repository.id,
++            slug: repository.slug,
++            path: path.join(cwd, repository.slug),
++            sourcePath: repository.path,
++          })),
++        };
 +      }
-+      return present;
++      const container = path.resolve(cwd);
++      const worktrees = yield* sql<{ readonly projectId: string; readonly repositoryIds: string }>`
++        SELECT project_id AS "projectId", repository_ids_json AS "repositoryIds"
++        FROM t3m_aggregate_worktrees WHERE container_path = ${container}
++      `.pipe(Effect.orDie);
++      const worktree = worktrees[0];
++      if (worktree === undefined) return null;
++      const project = (yield* projectRows).find((row) => row.projectId === worktree.projectId);
++      if (project === undefined) return null;
++      const repositories = yield* decodeRepositories(project.repositories).pipe(Effect.orDie);
++      const ids = new Set(yield* decodeIds(worktree.repositoryIds).pipe(Effect.orDie));
++      return {
++        projectId: project.projectId,
++        projectRoot: project.workspaceRoot,
++        worktreeContainer: container,
++        // A repository later removed from the project keeps its worktree here until cleanup.
++        expected: repositories
++          .filter((repository) => ids.has(repository.id))
++          .map((repository) => ({
++            repositoryId: repository.id,
++            slug: repository.slug,
++            path: path.join(container, repository.slug),
++            sourcePath: repository.path,
++          })),
++      };
 +    },
 +  );
 +
-+  return AggregateRoots.of({ isAggregateRoot, members });
++  const members: AggregateRoots["Service"]["members"] = Effect.fn("AggregateRoots.members")(
++    function* (cwd) {
++      const found = yield* workspace(cwd);
++      if (found === null) return null;
++      return yield* Effect.filter(found.expected, (member) =>
++        fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => false)),
++      );
++    },
++  );
++
++  const recordWorktree: AggregateRoots["Service"]["recordWorktree"] = (input) =>
++    sql`
++      INSERT INTO t3m_aggregate_worktrees (container_path, project_id, repository_ids_json)
++      VALUES (${path.resolve(input.container)}, ${input.projectId}, ${JSON.stringify(input.repositoryIds)})
++      ON CONFLICT (container_path) DO UPDATE SET
++        project_id = excluded.project_id,
++        repository_ids_json = excluded.repository_ids_json
++    `.pipe(Effect.asVoid, Effect.orDie);
++
++  const forgetWorktree: AggregateRoots["Service"]["forgetWorktree"] = (container) =>
++    sql`DELETE FROM t3m_aggregate_worktrees WHERE container_path = ${path.resolve(container)}`.pipe(
++      Effect.asVoid,
++      Effect.orDie,
++    );
++
++  return AggregateRoots.of({
++    isAggregateRoot,
++    workspace,
++    members,
++    recordWorktree,
++    forgetWorktree,
++  });
 +});
 +
 +export const layer = Layer.effect(AggregateRoots, make);

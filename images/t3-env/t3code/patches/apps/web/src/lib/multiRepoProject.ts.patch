@@ -1,10 +1,10 @@
 # Multi-repo projects: dialog and repository-selection helpers.
 diff --git a/apps/web/src/lib/multiRepoProject.ts b/apps/web/src/lib/multiRepoProject.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..25db09ad8ebf0f9286479d7d2330c0d709a21887
+index 0000000000000000000000000000000000000000..02bea03014b8c68ab3202c3630e378deca2112b9
 --- /dev/null
 +++ b/apps/web/src/lib/multiRepoProject.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,128 @@
 +import {
 +  getAddProjectInitialQuery,
 +  getCloneDestinationPath,
@@ -63,7 +63,49 @@ index 0000000000000000000000000000000000000000..25db09ad8ebf0f9286479d7d2330c0d7
 +  );
 +}
 +
-+/** One row of the new multi-repository project form. Clone-from-URL rows join this union later. */
++interface RepositoryRef {
++  readonly id: string;
++  readonly slug: string;
++}
++
++/** The repositories a new worktree checks out: all unless the thread narrowed them. */
++export function checkedWorktreeRepositories<Repository extends RepositoryRef>(
++  repositories: ReadonlyArray<Repository>,
++  checkedIds: ReadonlyArray<string> | undefined,
++): ReadonlyArray<Repository> {
++  if (checkedIds === undefined) return repositories;
++  const checked = repositories.filter((repository) => checkedIds.includes(repository.id));
++  return checked.length === 0 ? repositories : checked;
++}
++
++/** `prepareWorktree.repositories`: omitted when every repository is checked. */
++export function worktreeRepositoryIdsForLaunch(
++  repositories: ReadonlyArray<RepositoryRef>,
++  checkedIds: ReadonlyArray<string> | undefined,
++): ReadonlyArray<string> | undefined {
++  const checked = checkedWorktreeRepositories(repositories, checkedIds);
++  return checked.length === repositories.length
++    ? undefined
++    : checked.map((repository) => repository.id);
++}
++
++/** Toggles one repository, keeping at least one checked. */
++export function toggleWorktreeRepository(
++  repositories: ReadonlyArray<RepositoryRef>,
++  checkedIds: ReadonlyArray<string> | undefined,
++  id: string,
++  checked: boolean,
++): ReadonlyArray<string> {
++  const current = checkedWorktreeRepositories(repositories, checkedIds).map(
++    (repository) => repository.id,
++  );
++  const next = repositories
++    .map((repository) => repository.id)
++    .filter((repositoryId) => (repositoryId === id ? checked : current.includes(repositoryId)));
++  return next.length === 0 ? current : next;
++}
++
++/** One row of the new multi-repository project form./** One row of the new multi-repository project form. Clone-from-URL rows join this union later. */
 +export type MultiRepoProjectRow = {
 +  readonly key: string;
 +  readonly kind: "local";

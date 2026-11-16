@@ -1,18 +1,21 @@
 # Multi-repo projects: dialog and repository-selection helpers.
 diff --git a/apps/web/src/lib/multiRepoProject.test.ts b/apps/web/src/lib/multiRepoProject.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a58cf3d0202c2ce8b11acd2d8f87abe95a841b6
+index 0000000000000000000000000000000000000000..484022d14cda9f72dc0e10065d9197fc091af030
 --- /dev/null
 +++ b/apps/web/src/lib/multiRepoProject.test.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,96 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
 +  aggregateRepositoryCwd,
++  checkedWorktreeRepositories,
 +  defaultMultiRepoProjectFolder,
 +  multiRepoProjectRepositories,
 +  repositorySlugFromPath,
 +  selectAggregateRepository,
++  toggleWorktreeRepository,
++  worktreeRepositoryIdsForLaunch,
 +} from "./multiRepoProject";
 +
 +const row = (path: string, slug = "") => ({ key: path, kind: "local" as const, path, slug });
@@ -63,5 +66,38 @@ index 0000000000000000000000000000000000000000..7a58cf3d0202c2ce8b11acd2d8f87abe
 +  it("runs Git in the repository's folder inside the thread folder", () => {
 +    expect(aggregateRepositoryCwd("/work/stack/", "api")).toBe("/work/stack/api");
 +    expect(aggregateRepositoryCwd("C:\\work\\stack", "api")).toBe("C:\\work\\stack\\api");
++  });
++});
++
++describe("worktree repository choice", () => {
++  const repositories = [
++    { id: "r-web", slug: "web" },
++    { id: "r-api", slug: "api" },
++    { id: "r-docs", slug: "docs" },
++  ];
++
++  it("launches with every repository unless the thread narrowed them", () => {
++    expect(worktreeRepositoryIdsForLaunch(repositories, undefined)).toBeUndefined();
++    expect(worktreeRepositoryIdsForLaunch(repositories, ["r-docs", "r-web", "r-api"])).toBe(
++      undefined,
++    );
++    expect(worktreeRepositoryIdsForLaunch(repositories, ["r-docs", "r-web"])).toEqual([
++      "r-web",
++      "r-docs",
++    ]);
++    // Ids of removed repositories never reach the server; nothing left means all.
++    expect(worktreeRepositoryIdsForLaunch(repositories, ["gone"])).toBeUndefined();
++    expect(checkedWorktreeRepositories(repositories, ["r-api", "gone"])).toEqual([repositories[1]]);
++  });
++
++  it("keeps at least one repository checked", () => {
++    const narrowed = toggleWorktreeRepository(repositories, undefined, "r-api", false);
++    expect(narrowed).toEqual(["r-web", "r-docs"]);
++    expect(toggleWorktreeRepository(repositories, ["r-web"], "r-web", false)).toEqual(["r-web"]);
++    expect(toggleWorktreeRepository(repositories, narrowed, "r-api", true)).toEqual([
++      "r-web",
++      "r-api",
++      "r-docs",
++    ]);
 +  });
 +});
