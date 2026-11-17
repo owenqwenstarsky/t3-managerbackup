@@ -128,7 +128,7 @@ export function duplexOf(readable: Readable, writable: Writable, destroy: () => 
 /** Writes files into a container (works before it starts). */
 export interface TarFile {
   name: string;
-  content?: string;
+  content?: string | Buffer;
   mode?: number;
   uid?: number;
   gid?: number;

@@ -8,6 +8,7 @@ import { normalizePanelUrl, type PteroMode, type PteroServerSetting } from "../.
 import { SANDBOX_LIMITS, SANDBOX_SIZES, SIZE_LABELS, type SandboxSize, type SandboxTestResult } from "../../../server/sandbox";
 import type { AgentSyncResult, CreatedApiKey, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, PublicApiKey, SandboxSyncResult, Settings } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
+import { AgentSyncNotice } from "../components/SyncNotice";
 import { Button, Card, CopyButton, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Segmented, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
@@ -1050,39 +1051,6 @@ These apply in every repository on this machine. Each repository's own CLAUDE.md
 ## Safety
 - Never commit secrets, tokens or \`.env\` files.
 `;
-
-const plural = (n: number, word: string) => `${n} environment${n === 1 ? "" : "s"}${word}`;
-
-/** Where saved instructions went: rewritten now, on next start, or not at all. */
-function AgentSyncNotice({ sync }: { sync: AgentSyncResult }) {
-  if (sync.error) return <Notice tone="warning">{sync.error}</Notice>;
-  return (
-    <div className="space-y-2">
-      {sync.failed.length > 0 && (
-        <Notice tone="warning" title={`${plural(sync.failed.length, "")} weren't updated`}>
-          <ul className="mt-1 space-y-0.5 text-xs">
-            {sync.failed.map((f) => (
-              <li key={f.env}>
-                <span className="font-medium">{f.env}</span>: {f.error}
-              </li>
-            ))}
-          </ul>
-        </Notice>
-      )}
-      {sync.outdated.length > 0 && (
-        <Notice tone="warning" title="Some environments run an image that can't apply these yet">
-          {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
-          these environments from the Environments page.
-        </Notice>
-      )}
-      <p className="text-xs text-ink-3">
-        {sync.applied.length > 0 && <>Applied in {sync.applied.join(", ")}: agents use them from their next conversation. </>}
-        {sync.unchecked.length > 0 && <>Stopped, so they get them on their next start: {sync.unchecked.join(", ")}. </>}
-        {sync.synced === 0 && "No environments yet. New environments get them when they're created."}
-      </p>
-    </div>
-  );
-}
 
 function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   const qc = useQueryClient();

@@ -36,10 +36,13 @@ import {
   type GitVars,
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
+import { SKILLS_APPLY_SCRIPT, SKILLS_PRUNE_SCRIPT } from "./skills.js";
+import { skillStore } from "./skillstore.js";
 import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
 import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
 import { HUB_APPLY_SCRIPT, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
+import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
 import { settings } from "./settings.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
@@ -79,6 +82,12 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
 /** Writes the global agent instructions file into a container (running or stopped). */
 async function writeAgentFiles(containerId: string): Promise<void> {
   await putFiles(containerId, "/", agentTarFiles(settings.raw.agentInstructions));
+  await writeSkillFiles(containerId);
+}
+
+/** Writes the current generation of global skills into a container (running or stopped). */
+async function writeSkillFiles(containerId: string): Promise<void> {
+  await putFiles(containerId, "/", skillStore.tarFiles());
 }
 
 /**
@@ -172,14 +181,7 @@ async function forEachEnvContainer(
 const TS = ["tailscale", "--socket=/var/run/tailscale/tailscaled.sock"];
 const T3_ENV = ["T3CODE_HOME=/home/dev/.t3", "HOME=/home/dev"];
 
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { HttpError };
 
 interface TsProbe {
   at: number;
@@ -440,6 +442,29 @@ export const envs = {
         return;
       }
       const res = await exec(c.Id, ["sh", "-c", AGENT_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      if (res.stdout.includes("missing")) result.outdated.push(env);
+      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    });
+    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+    return result;
+  },
+
+  /**
+   * Pushes the global skills into every environment, and in running ones
+   * installs them in ~/.claude/skills and ~/.codex/skills right away.
+   */
+  async syncSkills(): Promise<AgentSyncResult> {
+    const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+      await writeSkillFiles(c.Id);
+      result.synced++;
+      if (!inspect.State.Running) {
+        result.unchecked.push(env);
+        return;
+      }
+      await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
+      const res = await exec(c.Id, ["sh", "-c", SKILLS_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
       if (res.stdout.includes("missing")) result.outdated.push(env);
       else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
       else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
