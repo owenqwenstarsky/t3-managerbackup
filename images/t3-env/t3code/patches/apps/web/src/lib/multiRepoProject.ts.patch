@@ -1,15 +1,20 @@
 # Multi-repo projects: dialog and repository-selection helpers.
 diff --git a/apps/web/src/lib/multiRepoProject.ts b/apps/web/src/lib/multiRepoProject.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396db60c915
+index 0000000000000000000000000000000000000000..3ad670d617d9a0b3aaf12c86ebb5602039faaf5b
 --- /dev/null
 +++ b/apps/web/src/lib/multiRepoProject.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,188 @@
 +import {
 +  getAddProjectInitialQuery,
 +  getCloneDestinationPath,
 +} from "@t3tools/client-runtime/operations/projects";
-+import { PROJECT_REPOSITORY_SLUG_PATTERN, type ProjectRepositoryInput } from "@t3tools/contracts";
++import {
++  MIN_PROJECT_REPOSITORIES,
++  minimumThreadRepositories,
++  PROJECT_REPOSITORY_SLUG_PATTERN,
++  type ProjectRepositoryInput,
++} from "@t3tools/contracts";
 +import { newProjectFolderName } from "@t3tools/shared/path";
 +
 +export function defaultMultiRepoProjectFolder(
@@ -83,14 +88,19 @@ index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396
 +  readonly slug: string;
 +}
 +
-+/** The repositories a new worktree checks out: all unless the thread narrowed them. */
++/**
++ * The repositories a new worktree checks out: all unless the thread narrowed them. A narrowed
++ * choice left below the minimum (its repositories were removed) falls back to all.
++ */
 +export function checkedWorktreeRepositories<Repository extends RepositoryRef>(
 +  repositories: ReadonlyArray<Repository>,
 +  checkedIds: ReadonlyArray<string> | undefined,
 +): ReadonlyArray<Repository> {
 +  if (checkedIds === undefined) return repositories;
 +  const checked = repositories.filter((repository) => checkedIds.includes(repository.id));
-+  return checked.length === 0 ? repositories : checked;
++  return checked.length === 0 || checked.length < minimumThreadRepositories(repositories.length)
++    ? repositories
++    : checked;
 +}
 +
 +/** `prepareWorktree.repositories`: omitted when every repository is checked. */
@@ -104,7 +114,7 @@ index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396
 +    : checked.map((repository) => repository.id);
 +}
 +
-+/** Toggles one repository, keeping at least one checked. */
++/** Toggles one repository, keeping at least `minimumThreadRepositories` checked. */
 +export function toggleWorktreeRepository(
 +  repositories: ReadonlyArray<RepositoryRef>,
 +  checkedIds: ReadonlyArray<string> | undefined,
@@ -117,7 +127,9 @@ index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396
 +  const next = repositories
 +    .map((repository) => repository.id)
 +    .filter((repositoryId) => (repositoryId === id ? checked : current.includes(repositoryId)));
-+  return next.length === 0 ? current : next;
++  return next.length === 0 || next.length < minimumThreadRepositories(repositories.length)
++    ? current
++    : next;
 +}
 +
 +/** One row of the new multi-repository project form: a local repository or a URL to clone. */
@@ -149,8 +161,10 @@ index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396
 +export const multiRepoProjectHasClones = (rows: ReadonlyArray<MultiRepoProjectRow>): boolean =>
 +  rows.some((row) => row.kind === "url" && row.remoteUrl.trim().length > 0);
 +
++/** `minimum`: how many filled rows are required (a new project needs `MIN_PROJECT_REPOSITORIES`). */
 +export function multiRepoProjectRepositories(
 +  rows: ReadonlyArray<MultiRepoProjectRow>,
++  { minimum = MIN_PROJECT_REPOSITORIES }: { readonly minimum?: number } = {},
 +):
 +  | { readonly ok: true; readonly repositories: ReadonlyArray<ProjectRepositoryInput> }
 +  | { readonly ok: false; readonly error: string } {
@@ -170,6 +184,12 @@ index 0000000000000000000000000000000000000000..bc85c63318f6bbc3d1c22ec8e0dd0396
 +    const input = row.kind === "local" ? { path: source } : { remoteUrl: source };
 +    repositories.push(slug.length === 0 ? input : { ...input, slug });
 +  }
-+  if (repositories.length === 0) return { ok: false, error: "Add at least one repository." };
++  if (repositories.length === 0 || repositories.length < minimum) {
++    return {
++      ok: false,
++      error:
++        minimum <= 1 ? "Add at least one repository." : `Add at least ${minimum} repositories.`,
++    };
++  }
 +  return { ok: true, repositories };
 +}

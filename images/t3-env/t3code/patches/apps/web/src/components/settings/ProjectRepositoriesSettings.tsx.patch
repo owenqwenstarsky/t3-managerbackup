@@ -1,10 +1,10 @@
 # Multi-repo projects: Repositories section in project settings, with add (folder or URL) and remove.
 diff --git a/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0b9f3c7be
+index 0000000000000000000000000000000000000000..89266a6c2032ef70fddf4771a5200b0a9dc529f1
 --- /dev/null
 +++ b/apps/web/src/components/settings/ProjectRepositoriesSettings.tsx
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,236 @@
 +import {
 +  isAtomCommandInterrupted,
 +  settlePromise,
@@ -15,6 +15,7 @@ index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0
 +  AuthOrchestrationOperateScope,
 +  AuthSourceControlWriteScope,
 +  type EnvironmentId,
++  MIN_PROJECT_REPOSITORIES,
 +  type ProjectId,
 +  type ProjectRepository,
 +} from "@t3tools/contracts";
@@ -83,7 +84,7 @@ index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0
 +
 +  const add = async () => {
 +    if (draft === null || busy) return;
-+    const parsed = multiRepoProjectRepositories([draft]);
++    const parsed = multiRepoProjectRepositories([draft], { minimum: 1 });
 +    if (!parsed.ok) {
 +      setAddError(parsed.error);
 +      return;
@@ -167,11 +168,11 @@ index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0
 +                    variant="ghost-muted"
 +                    aria-label={`Remove ${repository.slug}`}
 +                    title={
-+                      repositories.length <= 1
-+                        ? "A project keeps at least one repository."
++                      repositories.length <= MIN_PROJECT_REPOSITORIES
++                        ? `A project keeps at least ${MIN_PROJECT_REPOSITORIES} repositories.`
 +                        : `Remove ${repository.slug}`
 +                    }
-+                    disabled={busy || repositories.length <= 1}
++                    disabled={busy || repositories.length <= MIN_PROJECT_REPOSITORIES}
 +                    onClick={() => void remove(repository)}
 +                  >
 +                    <Trash2Icon />
@@ -182,6 +183,12 @@ index 0000000000000000000000000000000000000000..13936bb5cd5fd96a3ba31a4c6bfaf9f0
 +          />
 +        );
 +      })}
++      {repositories.length < MIN_PROJECT_REPOSITORIES ? (
++        <SettingsRow
++          title="Add another repository"
++          description={`Multi-repository projects need at least ${MIN_PROJECT_REPOSITORIES} repositories.`}
++        />
++      ) : null}
 +      {draft !== null ? (
 +        <SettingsRow
 +          title="Add repository"

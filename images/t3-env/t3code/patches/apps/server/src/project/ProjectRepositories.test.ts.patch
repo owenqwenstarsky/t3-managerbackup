@@ -1,10 +1,10 @@
 # Multi-repo projects: storage, command validation and the never-git-init guards for aggregate roots.
 diff --git a/apps/server/src/project/ProjectRepositories.test.ts b/apps/server/src/project/ProjectRepositories.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..72af77deba6380053940cab603421f80fffa7e11
+index 0000000000000000000000000000000000000000..171574b980298058d023bf50c695b8fa53a5303c
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.test.ts
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,315 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
 +import {
@@ -272,7 +272,8 @@ index 0000000000000000000000000000000000000000..72af77deba6380053940cab603421f80
 +      (Result.getOrThrow(valid).payload as { repositories?: unknown }).repositories,
 +      [repository("core"), repository("smp")],
 +    );
-+    assert.include(detail(create([])), "at least one repository");
++    assert.include(detail(create([])), "at least 2 repositories");
++    assert.include(detail(create([repository("core")])), "at least 2 repositories");
 +    assert.include(
 +      detail(create([repository("core"), { ...repository("core"), id: "other", path: "/x" }])),
 +      "used twice",
@@ -284,7 +285,13 @@ index 0000000000000000000000000000000000000000..72af77deba6380053940cab603421f80
 +  });
 +
 +  it("updates an aggregate's list but never turns a single-repository project into one", () => {
-+    assert.isTrue(Result.isSuccess(update([repository("smp")], row([repository("core")]))));
++    const pair = row([repository("core"), repository("smp")]);
++    assert.isTrue(Result.isSuccess(update([repository("smp"), repository("lobby")], pair)));
++    assert.include(detail(update([repository("smp")], pair)), "at least 2 repositories");
++    // Projects made before the minimum was raised may keep their size or grow.
++    const legacy = row([repository("core")]);
++    assert.isTrue(Result.isSuccess(update([repository("smp")], legacy)));
++    assert.isTrue(Result.isSuccess(update([repository("core"), repository("smp")], legacy)));
 +    assert.include(detail(update([repository("smp")], row())), "cannot gain a repository list");
 +  });
 +});

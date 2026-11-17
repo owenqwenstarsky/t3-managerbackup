@@ -1,9 +1,18 @@
 # Multi-repo projects: worktree launches provision one worktree per selected repository via AggregateWorktrees.
 diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
-index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86e268f88f 100644
+index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc07252875ee01a26 100644
 --- a/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
-@@ -53,6 +53,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+@@ -6,6 +6,8 @@ import {
+   CommandId,
+   type ChatAttachment,
+   type MessageId,
++  MIN_PROJECT_REPOSITORIES,
++  minimumThreadRepositories,
+   type ModelSelection,
+   type OrchestrationV2Actor,
+   type OrchestrationV2CreationSource,
+@@ -53,6 +55,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
  import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
  import { DispatchModeLimit } from "./DispatchModeLimit.ts";
  import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -12,7 +21,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
  
  export type ThreadLaunchWorkspaceStrategy =
    | { readonly type: "root"; readonly branch?: string | undefined }
-@@ -66,6 +68,9 @@ export type ThreadLaunchWorkspaceStrategy =
+@@ -66,6 +70,9 @@ export type ThreadLaunchWorkspaceStrategy =
        readonly baseRef: string;
        readonly branch?: string | undefined;
        readonly startFromOrigin?: boolean | undefined;
@@ -22,7 +31,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
      };
  
  export interface ThreadLaunchInitialMessage {
-@@ -207,6 +212,9 @@ const make = Effect.gen(function* () {
+@@ -207,6 +214,9 @@ const make = Effect.gen(function* () {
    const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
    const terminals = yield* TerminalManager.TerminalManager;
    const git = yield* GitWorkflow.GitWorkflowService;
@@ -32,7 +41,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
    const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
    const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
    const serverSettings = yield* ServerSettings.ServerSettingsService;
-@@ -269,6 +277,8 @@ const make = Effect.gen(function* () {
+@@ -269,6 +279,8 @@ const make = Effect.gen(function* () {
      const unresolved = yield* Effect.gen(function* () {
        const project = Option.getOrUndefined(yield* projects.getById(input.projectId));
        if (project === undefined) return undefined;
@@ -41,7 +50,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
        const cwd = project.workspaceRoot;
        // `git worktree add` reads `-` as the previous checkout.
        if (yield* git.hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef }))
-@@ -396,74 +406,140 @@ const make = Effect.gen(function* () {
+@@ -396,74 +408,149 @@ const make = Effect.gen(function* () {
              })
              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
          }
@@ -82,6 +91,15 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
 +                    strategy.repositories!.includes(repository.id) ||
 +                    strategy.repositories!.includes(repository.slug),
 +                );
++          if (selected.length < minimumThreadRepositories(project.repositories.length)) {
++            return yield* mapError(
++              input,
++              "provision-worktree",
++              threadId,
++            )(
++              `Choose at least ${MIN_PROJECT_REPOSITORIES} repositories for a multi-repository worktree.`,
++            );
++          }
 +          if (
 +            branch !== null &&
 +            isTemporaryWorktreeBranch(branch) &&
@@ -246,7 +264,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
        }
  
        // Do not rewrite reused worktrees; that could undo the original branch rename.
-@@ -695,41 +771,52 @@ const make = Effect.gen(function* () {
+@@ -695,41 +782,52 @@ const make = Effect.gen(function* () {
              if (branchRename !== null) yield* Fiber.interrupt(branchRename);
              const removedPath = createdWorktreePath;
              const removedBranch = createdBranch;
@@ -332,7 +350,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..77f57c02608ea4fa8ecd1d9d1a93cd86
            }
          }),
        ),
-@@ -855,6 +942,25 @@ const make = Effect.gen(function* () {
+@@ -855,6 +953,25 @@ const make = Effect.gen(function* () {
            }),
          ),
        );

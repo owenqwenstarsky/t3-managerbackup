@@ -1,6 +1,6 @@
 # Multi-repo projects: create/update carry a validated repository list; a single-repo project never gains one by update.
 diff --git a/apps/server/src/orchestration-v2/ProjectCommands.ts b/apps/server/src/orchestration-v2/ProjectCommands.ts
-index d4c1abb3ceda2c1fabbc6ce7aabe86e853fa328e..1e0dabe423cde706ce04c1797e843df53a3e2845 100644
+index d4c1abb3ceda2c1fabbc6ce7aabe86e853fa328e..a45bc8f3d18dd7b0898ab7657649572322ed029c 100644
 --- a/apps/server/src/orchestration-v2/ProjectCommands.ts
 +++ b/apps/server/src/orchestration-v2/ProjectCommands.ts
 @@ -5,6 +5,8 @@ import {
@@ -48,7 +48,7 @@ index d4c1abb3ceda2c1fabbc6ce7aabe86e853fa328e..1e0dabe423cde706ce04c1797e843df5
            createdAt: occurredAt,
            updatedAt: occurredAt,
          },
-@@ -189,6 +199,14 @@ export function planProjectCommand(input: {
+@@ -189,6 +199,16 @@ export function planProjectCommand(input: {
            }
          }
        }
@@ -57,13 +57,15 @@ index d4c1abb3ceda2c1fabbc6ce7aabe86e853fa328e..1e0dabe423cde706ce04c1797e843df5
 +        // creates a new project, so threads and checkpoints keep their recorded roots.
 +        if (project.repositories == null)
 +          return invariant("A single-repository project cannot gain a repository list.");
-+        const problem = projectRepositoriesProblem(command.repositories);
++        const problem = projectRepositoriesProblem(command.repositories, {
++          previousCount: project.repositories.length,
++        });
 +        if (problem !== null) return invariant(problem);
 +      }
        if (command.workspaceRoot !== undefined) {
          const conflict = requireWorkspaceAvailable(command.workspaceRoot);
          if (conflict !== undefined) return Result.fail(conflict);
-@@ -210,6 +228,7 @@ export function planProjectCommand(input: {
+@@ -210,6 +230,7 @@ export function planProjectCommand(input: {
            ...(command.faviconPath === undefined ? {} : { faviconPath: command.faviconPath }),
            ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
            ...(command.scripts === undefined ? {} : { scripts: command.scripts }),
