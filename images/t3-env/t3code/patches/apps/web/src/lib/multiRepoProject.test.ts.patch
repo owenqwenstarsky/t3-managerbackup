@@ -1,10 +1,10 @@
 # Multi-repo projects: dialog and repository-selection helpers.
 diff --git a/apps/web/src/lib/multiRepoProject.test.ts b/apps/web/src/lib/multiRepoProject.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f97e6ad84434619246defe2d951a92f26892294c
+index 0000000000000000000000000000000000000000..e30f843bddc0ae9fb1ec863534b68ae8c4278691
 --- /dev/null
 +++ b/apps/web/src/lib/multiRepoProject.test.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,144 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -76,8 +76,16 @@ index 0000000000000000000000000000000000000000..f97e6ad84434619246defe2d951a92f2
 +    });
 +  });
 +
-+  it("needs a repository, a folder for each name, and valid names", () => {
++  it("needs two repositories, a folder for each name, and valid names", () => {
 +    expect(multiRepoProjectRepositories([row("")]).ok).toBe(false);
++    expect(multiRepoProjectRepositories([row("/a"), row("")])).toEqual({
++      ok: false,
++      error: "Add at least 2 repositories.",
++    });
++    expect(multiRepoProjectRepositories([row("/a")], { minimum: 1 })).toEqual({
++      ok: true,
++      repositories: [{ path: "/a" }],
++    });
 +    expect(multiRepoProjectRepositories([row("", "core")]).ok).toBe(false);
 +    expect(multiRepoProjectRepositories([row("/a", "Core")]).ok).toBe(false);
 +    expect(multiRepoProjectRepositories([urlRow("", "core")])).toEqual({
@@ -119,15 +127,21 @@ index 0000000000000000000000000000000000000000..f97e6ad84434619246defe2d951a92f2
 +      "r-web",
 +      "r-docs",
 +    ]);
-+    // Ids of removed repositories never reach the server; nothing left means all.
++    // Ids of removed repositories never reach the server; fewer than two left means all.
 +    expect(worktreeRepositoryIdsForLaunch(repositories, ["gone"])).toBeUndefined();
-+    expect(checkedWorktreeRepositories(repositories, ["r-api", "gone"])).toEqual([repositories[1]]);
++    expect(checkedWorktreeRepositories(repositories, ["r-api", "gone"])).toEqual(repositories);
 +  });
 +
-+  it("keeps at least one repository checked", () => {
++  it("keeps at least two repositories checked", () => {
 +    const narrowed = toggleWorktreeRepository(repositories, undefined, "r-api", false);
 +    expect(narrowed).toEqual(["r-web", "r-docs"]);
-+    expect(toggleWorktreeRepository(repositories, ["r-web"], "r-web", false)).toEqual(["r-web"]);
++    expect(toggleWorktreeRepository(repositories, narrowed, "r-web", false)).toEqual(narrowed);
++    const pair = repositories.slice(0, 2);
++    expect(toggleWorktreeRepository(pair, undefined, "r-web", false)).toEqual(["r-web", "r-api"]);
++    // A project made before the minimum was raised keeps its single repository.
++    expect(toggleWorktreeRepository(pair.slice(0, 1), undefined, "r-web", false)).toEqual([
++      "r-web",
++    ]);
 +    expect(toggleWorktreeRepository(repositories, narrowed, "r-api", true)).toEqual([
 +      "r-web",
 +      "r-api",

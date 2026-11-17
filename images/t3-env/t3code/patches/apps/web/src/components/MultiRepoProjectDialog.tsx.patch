@@ -1,17 +1,21 @@
 # Multi-repo projects: dialog to create a project from several repositories.
 diff --git a/apps/web/src/components/MultiRepoProjectDialog.tsx b/apps/web/src/components/MultiRepoProjectDialog.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bb4223d4634ae0f9e294863d07a870e8bd30e5a
+index 0000000000000000000000000000000000000000..c27c53759bf2aad2e1a0d8efa68c31cc24780ada
 --- /dev/null
 +++ b/apps/web/src/components/MultiRepoProjectDialog.tsx
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,265 @@
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import {
 +  isAtomCommandInterrupted,
 +  settlePromise,
 +  squashAtomCommandFailure,
 +} from "@t3tools/client-runtime/state/runtime";
-+import { AuthSourceControlWriteScope, type EnvironmentId } from "@t3tools/contracts";
++import {
++  AuthSourceControlWriteScope,
++  type EnvironmentId,
++  MIN_PROJECT_REPOSITORIES,
++} from "@t3tools/contracts";
 +import { resolvePastedPath } from "@t3tools/shared/path";
 +import { PlusIcon, XIcon } from "lucide-react";
 +import { useId, useState } from "react";
@@ -82,7 +86,9 @@ index 0000000000000000000000000000000000000000..3bb4223d4634ae0f9e294863d07a870e
 +  const handleNewThread = useNewThreadHandler();
 +  const [name, setName] = useState("");
 +  const [folderOverride, setFolderOverride] = useState<string | null>(null);
-+  const [rows, setRows] = useState<ReadonlyArray<MultiRepoProjectRow>>(() => [newRow()]);
++  const [rows, setRows] = useState<ReadonlyArray<MultiRepoProjectRow>>(() =>
++    Array.from({ length: MIN_PROJECT_REPOSITORIES }, newRow),
++  );
 +  const [submitting, setSubmitting] = useState(false);
 +  const [error, setError] = useState<string | null>(null);
 +  const canClone = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -218,7 +224,7 @@ index 0000000000000000000000000000000000000000..3bb4223d4634ae0f9e294863d07a870e
 +                      variant="ghost-muted"
 +                      size="icon-xs"
 +                      aria-label={`Remove repository ${index + 1}`}
-+                      disabled={rows.length <= 1 || submitting}
++                      disabled={rows.length <= MIN_PROJECT_REPOSITORIES || submitting}
 +                      onClick={() =>
 +                        setRows((current) =>
 +                          current.filter((candidate) => candidate.key !== row.key),
