@@ -38,6 +38,10 @@ export const RESERVED_SKILL_NAMES = ["ptero-servers"];
 export const SKILL_FILE = "SKILL.md";
 /** The marker agent-guidance.sh writes; a skill can't ship its own. */
 const MARKER = ".t3m-managed";
+/** The suffix of the store's half-written files (hidden from listings). */
+export const TMP_SUFFIX = ".t3m-tmp";
+/** A generation's file list, next to its skill folders (not a skill itself). */
+export const GENERATION_FILES = ".files";
 
 export function validateSkillName(name: string): string | null {
   if (!name) return "Enter a name";
@@ -76,7 +80,9 @@ export function normalizeSkillPath(raw: string): { path: string } | { error: str
     if (/[\u0000-\u001f\u007f:*?"<>|]/.test(part)) return { error: `"${part}" has characters file names can't use` };
     if (part !== part.trim()) return { error: `"${part}" starts or ends with a space` };
   }
-  if (parts[parts.length - 1] === MARKER) return { error: `${MARKER} is reserved for T3 Manager` };
+  const last = parts[parts.length - 1];
+  if (last === MARKER) return { error: `${MARKER} is reserved for T3 Manager` };
+  if (last.endsWith(TMP_SUFFIX)) return { error: `Names ending in ${TMP_SUFFIX} are reserved for T3 Manager` };
   return { path: parts.join("/") };
 }
 

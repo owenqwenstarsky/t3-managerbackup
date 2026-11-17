@@ -9,6 +9,7 @@ import { config } from "./config.js";
 import type { TarFile } from "./docker.js";
 import { HttpError } from "./httperror.js";
 import {
+  GENERATION_FILES,
   SKILL_FILE,
   SKILL_LIMITS,
   SKILLS_DIR,
@@ -20,6 +21,7 @@ import {
   skillIssues,
   skillTemplate,
   slugifySkillName,
+  TMP_SUFFIX,
   validateSkillName,
   withFrontmatter,
 } from "./skills.js";
@@ -29,6 +31,14 @@ import { readZip, writeZip, ZipError, type ZipEntry } from "./zip.js";
 export interface ImportFile {
   path: string;
   data: Buffer;
+}
+
+/** One generation of every skill, ready for the environments. */
+export interface SkillBundle {
+  gen: string;
+  files: TarFile[];
+  /** Every file, as <skill>/<path>. */
+  paths: string[];
 }
 
 export interface ImportResult {
@@ -114,7 +124,7 @@ export class SkillStore {
         const r = rel ? `${rel}/${d.name}` : d.name;
         const full = path.join(dir, d.name);
         if (d.isDirectory()) visit(full, r);
-        else if (d.isFile() && !d.name.endsWith(".t3m-tmp")) {
+        else if (d.isFile() && !d.name.endsWith(TMP_SUFFIX)) {
           const st = statSync(full);
           out.push({ path: r, full, size: st.size, mtime: st.mtimeMs });
         }
@@ -208,7 +218,7 @@ export class SkillStore {
   private writeRaw(name: string, rel: string, data: Buffer): void {
     const full = this.file(name, rel);
     mkdirSync(path.dirname(full), { recursive: true });
-    const tmp = `${full}.t3m-tmp`;
+    const tmp = `${full}${TMP_SUFFIX}`;
     writeFileSync(tmp, data, { mode: 0o600 });
     renameSync(tmp, full);
   }
@@ -322,21 +332,33 @@ export class SkillStore {
     const skipped: string[] = [];
     const L = SKILL_LIMITS;
     // Unpack zips (not when adding files to a skill: there a zip is just a file).
+    // One budget for the whole upload, so many small zips can't add up to more
+    // than the skills could ever hold (every zip unpacks into memory).
+    let budget = L.maxTotalBytes;
+    let entryBudget = L.maxFilesPerSkill * 10;
+    const tooBig = `The upload unpacks to more than ${formatBytes(L.maxTotalBytes)}, the limit for all skills together`;
     let files: ImportFile[] = [];
     for (const f of input) {
       if (!opts.into && /\.zip$/i.test(f.path)) {
+        if (entryBudget <= 0) throw bad(`The upload has more than ${L.maxFilesPerSkill * 10} files`);
         let entries: ZipEntry[];
         try {
-          entries = readZip(f.data, { maxEntryBytes: L.maxFileBytes, maxTotalBytes: L.maxTotalBytes, maxEntries: L.maxFilesPerSkill * 10 });
+          entries = readZip(f.data, { maxEntryBytes: L.maxFileBytes, maxTotalBytes: budget, maxEntries: entryBudget, totalError: tooBig });
         } catch (e) {
           throw bad(e instanceof ZipError ? `${f.path}: ${e.message}` : `${f.path} couldn't be read`);
         }
+        budget -= entries.reduce((n, e) => n + e.data.length, 0);
+        entryBudget -= entries.length;
         // A zip with SKILL.md at its top is named after the zip.
         const stem = slugifySkillName(path.posix.basename(f.path));
         const top = entries.some((e) => e.path.replace(/^\.?\/+/, "") === SKILL_FILE);
         for (const e of entries) files.push({ path: top && input.length > 1 ? `${stem}/${e.path}` : e.path, data: e.data });
         if (top && input.length === 1) opts = { ...opts, fallbackName: opts.fallbackName ?? stem };
-      } else files.push(f);
+      } else {
+        budget -= f.data.length;
+        if (budget < 0) throw bad(tooBig);
+        files.push(f);
+      }
     }
     files = files
       .map((f) => ({ ...f, path: f.path.replace(/\\/g, "/").replace(/^\.?\/+/, "") }))
@@ -429,44 +451,89 @@ export class SkillStore {
 
   /** The generation id: a hash of every skill's files. */
   generation(): string {
-    const h = createHash("sha256");
-    for (const name of this.names()) {
-      for (const f of this.walk(name)) {
-        h.update(`${name}/${f.path}\0`);
-        h.update(readFileSync(f.full));
-        h.update("\0");
-      }
-    }
-    return h.digest("hex").slice(0, 16);
+    return this.bundle().gen;
   }
 
   /** The tar entries for an environment (extracted at /). */
   tarFiles(): TarFile[] {
-    const gen = this.generation();
-    const base = `${SKILLS_DIR.replace(/^\//, "")}`;
+    return this.bundle().files;
+  }
+
+  /**
+   * Everything an environment needs, reading each file once: the generation
+   * id (a content hash), its tar entries (extracted at /) and its file list.
+   * The list is also written as <generation>/.files, so the dashboard can
+   * empty an old generation's files in a stopped environment, where it can't
+   * delete them.
+   */
+  bundle(): SkillBundle {
+    const h = createHash("sha256");
+    const skills = this.names().map((name) => ({
+      name,
+      files: this.walk(name).map((f) => {
+        const data = readFileSync(f.full);
+        h.update(`${name}/${f.path}\0`);
+        h.update(data);
+        h.update("\0");
+        return { path: f.path, data };
+      }),
+    }));
+    const gen = h.digest("hex").slice(0, 16);
+    const base = SKILLS_DIR.replace(/^\//, "");
     const out: TarFile[] = [
       { name: `${path.posix.dirname(base)}/`, dir: true, mode: 0o755 },
       { name: `${base}/`, dir: true, mode: 0o755 },
       { name: `${base}/${gen}/`, dir: true, mode: 0o755 },
     ];
-    for (const name of this.names()) {
-      const dirs = new Set<string>([`${base}/${gen}/${name}/`]);
+    const paths: string[] = [];
+    for (const s of skills) {
+      const dirs = new Set<string>([`${base}/${gen}/${s.name}/`]);
       const files: TarFile[] = [];
-      for (const f of this.walk(name)) {
+      for (const f of s.files) {
         const parts = f.path.split("/");
-        for (let i = 1; i < parts.length; i++) dirs.add(`${base}/${gen}/${name}/${parts.slice(0, i).join("/")}/`);
-        const data = readFileSync(f.full);
+        for (let i = 1; i < parts.length; i++) dirs.add(`${base}/${gen}/${s.name}/${parts.slice(0, i).join("/")}/`);
         // Scripts stay runnable.
-        const exec = data.subarray(0, 2).toString() === "#!";
-        files.push({ name: `${base}/${gen}/${name}/${f.path}`, content: data, mode: exec ? 0o755 : 0o644 });
+        const exec = f.data.subarray(0, 2).toString() === "#!";
+        files.push({ name: `${base}/${gen}/${s.name}/${f.path}`, content: f.data, mode: exec ? 0o755 : 0o644 });
+        paths.push(`${s.name}/${f.path}`);
       }
       for (const d of [...dirs].sort()) out.push({ name: d, dir: true, mode: 0o755 });
       out.push(...files);
     }
+    out.push({ name: `${base}/${gen}/${GENERATION_FILES}`, content: paths.map((p) => `${p}\n`).join(""), mode: 0o644 });
     // Last, so the pointer only moves once the generation is in place.
     out.push({ name: `${base}/current`, content: `${gen}\n`, mode: 0o644 });
-    return out;
+    return { gen, files: out, paths };
   }
+}
+
+/**
+ * Tar entries that empty an old generation's files (from its .files list),
+ * for a stopped environment, where files can be overwritten but not deleted.
+ * Lines that aren't a skill file's path are ignored.
+ */
+export function staleGenerationFiles(gen: string, list: string): TarFile[] {
+  if (!/^[a-f0-9]{16}$/.test(gen)) return [];
+  const base = SKILLS_DIR.replace(/^\//, "");
+  const out: TarFile[] = [];
+  for (const line of list.split("\n")) {
+    const [skill, ...rest] = line.split("/");
+    if (!skill || validateSkillName(skill) || !rest.length) continue;
+    const placed = normalizeSkillPath(rest.join("/"));
+    if (!("path" in placed) || placed.path !== rest.join("/")) continue;
+    out.push({ name: `${base}/${gen}/${skill}/${placed.path}`, content: "", mode: 0o644 });
+  }
+  return out;
+}
+
+/** Runs the functions given to it one at a time, in call order (a failure doesn't stop the next). */
+export function serialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return (fn) => {
+    const run = tail.then(fn);
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }
 
 export const skillStore = new SkillStore(path.join(config.dataDir, "skills"));

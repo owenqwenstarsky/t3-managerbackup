@@ -32,6 +32,7 @@ import {
   isMarkdownPath,
   normalizeSkillPath,
   parseFrontmatter,
+  slugifySkillName,
   validateSkillName,
   withFrontmatter,
 } from "../../../server/skills";
@@ -179,10 +180,17 @@ export function SkillsPage() {
     [confirm, dirty, selFile, selSkill, setParams],
   );
 
-  /** Takes a reply from any change: the new list, and where it went. */
+  /**
+   * Takes a reply from any change: the new list, and where it went. Cached
+   * files may be out of date after it (an upload can replace them, a skill can
+   * be deleted and uploaded again), so closed ones are dropped and the open one
+   * reloads (its editor keeps unsaved edits). A save already knows what it wrote.
+   */
   const apply = useCallback(
-    (r: SkillsReply, success?: string) => {
+    (r: SkillsReply, success?: string, opts: { saved?: boolean } = {}) => {
       qc.setQueryData<SkillsState>(["skills"], { skills: r.skills, usage: r.usage });
+      qc.removeQueries({ queryKey: ["skill-file"], type: "inactive" });
+      if (!opts.saved) void qc.invalidateQueries({ queryKey: ["skill-file"], type: "active" });
       const s = r.sync;
       const noteworthy = !!s.error || s.failed.length > 0 || s.outdated.length > 0;
       setLastSync(noteworthy ? s : null);
@@ -219,11 +227,18 @@ export function SkillsPage() {
   );
 
   const upload = useCallback(
-    async (files: Upload[], into?: { skill: string; dir?: string }) => {
+    async (files: Upload[], into?: { skill: string; dir?: string }, fallbackName?: string) => {
       if (!files.length) return;
       const total = files.reduce((n, f) => n + f.file.size, 0);
       if (total > MAX_UPLOAD_BYTES) {
         toast.error("That upload is too large", `It's ${formatBytes(total)}; skills are limited to ${formatBytes(SKILL_LIMITS.maxTotalBytes)} in all.`);
+        return;
+      }
+      // A SKILL.md picked on its own comes without its folder's name: use its
+      // frontmatter name, or ask.
+      const loose = !into && !fallbackName ? files.find((f) => f.path === SKILL_FILE) : undefined;
+      if (loose && !files.some((f) => /\.zip$/i.test(f.path)) && !slugifySkillName(parseFrontmatter(await loose.file.text()).name ?? "")) {
+        setModal({ kind: "name-upload", files });
         return;
       }
       setBusy(true);
@@ -231,6 +246,7 @@ export function SkillsPage() {
         const payload = {
           files: await Promise.all(files.map(async (f) => ({ path: f.path, data: await toBase64(f.file) }))),
           into,
+          fallbackName,
         };
         let r: SkillsReply;
         try {
@@ -317,7 +333,7 @@ export function SkillsPage() {
         danger: true,
       });
       if (!ok) return;
-      if (selSkill === skill) setDirty(false);
+      // The open editor closes (and clears the unsaved flag) once the skill is gone.
       await run(() => api(skillUrl(skill), { method: "DELETE" }), `Deleted ${skill}`, "Could not delete the skill");
     },
     deletePath: async (skill, path, isDir) => {
@@ -459,7 +475,7 @@ export function SkillsPage() {
                 names={skills!.map((s) => s.name)}
                 onDirtyChange={setDirty}
                 onSaved={(r, target) => {
-                  apply(r, "Saved");
+                  apply(r, "Saved", { saved: true });
                   if (target !== current.name) void select(target, selFile, { force: true });
                 }}
                 onBack={() => void select(null)}
@@ -497,6 +513,7 @@ export function SkillsPage() {
         skills={skills!}
         run={run}
         onSelect={(s, f) => void select(s, f, { force: true })}
+        onUpload={(files, name) => upload(files, undefined, name)}
         selSkill={selSkill}
         selFile={selFile}
         dirty={dirty}
@@ -917,14 +934,23 @@ function FileEditor({
     queryKey: ["skill-file", skill.name, path],
     queryFn: () => api<FileData>(skillUrl(skill.name, `/file${qs({ path })}`)),
     enabled: !!info,
-    staleTime: Infinity,
+    // Reloads whenever the file is opened (another tab may have changed it);
+    // the draft only follows the server while it has no edits.
+    staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const [draft, setDraft] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(skill.name);
   const [mode, setMode] = useState<"form" | "raw">("form");
+  // New content from the server replaces the draft only when it has no edits
+  // (typing during a save, or before a reload finishes, is kept).
+  const loaded = useRef<string | null>(null);
   useEffect(() => {
-    if (q.data?.encoding === "utf8") setDraft(q.data.content);
+    if (q.data?.encoding !== "utf8") return;
+    const prev = loaded.current;
+    const next = q.data.content;
+    loaded.current = next;
+    setDraft((d) => (d === null || d === prev ? next : d));
   }, [q.data]);
 
   const original = q.data?.encoding === "utf8" ? q.data.content : null;
@@ -938,20 +964,27 @@ function FileEditor({
   const tooLong = descLength > SKILL_LIMITS.maxDescriptionLength;
   const tooBig = draft !== null && new Blob([draft]).size > SKILL_LIMITS.maxFileBytes;
 
+  // The file is written first, then the skill renamed: if the rename fails,
+  // the content is safe and the editor still shows the new name to try again.
   const save = useMutation({
     mutationFn: async () => {
-      let target = skill.name;
-      if (isSkillMd && nameDraft !== skill.name) {
-        await api<SkillsReply>(skillUrl(skill.name, "/rename"), { body: { to: nameDraft } });
-        target = nameDraft;
+      const content = draft!;
+      const rename = isSkillMd && nameDraft !== skill.name ? nameDraft : null;
+      const saved = (name: string) => qc.setQueryData<FileData>(["skill-file", name, path], { path, size: new Blob([content]).size, encoding: "utf8", content });
+      const r = await api<SkillsReply>(skillUrl(skill.name, "/file"), { method: "PUT", body: { path, content, encoding: "utf8" } });
+      saved(skill.name);
+      if (!rename) return { r, target: skill.name };
+      try {
+        const r2 = await api<SkillsReply>(skillUrl(skill.name, "/rename"), { body: { to: rename } });
+        saved(rename);
+        return { r: r2, target: rename };
+      } catch (e) {
+        return { r, target: skill.name, renameError: e };
       }
-      const r = await api<SkillsReply>(skillUrl(target, "/file"), { method: "PUT", body: { path, content: draft, encoding: "utf8" } });
-      return { r, target, content: draft! };
     },
-    onSuccess: ({ r, target, content }) => {
-      qc.setQueryData<FileData>(["skill-file", target, path], { path, size: new Blob([content]).size, encoding: "utf8", content });
-      onDirtyChange(false);
+    onSuccess: ({ r, target, renameError }) => {
       onSaved(r, target);
+      if (renameError) toast.error(`Saved, but could not rename the skill to ${nameDraft}`, errorMessage(renameError));
     },
     onError: (e) => toast.error("Could not save", errorMessage(e)),
   });
@@ -1213,6 +1246,7 @@ function BinaryView({ skill, path, data, actions }: { skill: string; path: strin
 
 type ModalState =
   | { kind: "new-skill" }
+  | { kind: "name-upload"; files: Upload[] }
   | { kind: "new-file"; skill: string; dir?: string }
   | { kind: "rename-skill"; skill: string }
   | { kind: "move"; skill: string; path: string; isDir: boolean };
@@ -1223,6 +1257,7 @@ function SkillModals({
   skills,
   run,
   onSelect,
+  onUpload,
   selSkill,
   selFile,
   dirty,
@@ -1233,6 +1268,7 @@ function SkillModals({
   skills: SkillSummary[];
   run: (fn: () => Promise<SkillsReply>, success: string, failure: string) => Promise<SkillsReply | null>;
   onSelect: (skill: string, file?: string) => void;
+  onUpload: (files: Upload[], name: string) => Promise<void>;
   selSkill: string | null;
   selFile: string | null;
   dirty: boolean;
@@ -1246,6 +1282,27 @@ function SkillModals({
 
   if (modal.kind === "new-skill") {
     return <NewSkillModal names={names} onClose={onClose} run={run} onCreated={(n) => onSelect(n, SKILL_FILE)} okToLeave={() => okToLeave(true)} />;
+  }
+  if (modal.kind === "name-upload") {
+    return (
+      <PromptModal
+        title="Name the skill"
+        label="Name"
+        initial=""
+        placeholder="code-review"
+        mono
+        hint="This SKILL.md doesn't name its skill, so it needs a folder name. Add the same name to its frontmatter after uploading."
+        confirmLabel="Upload"
+        validate={(v) => validateSkillName(v)}
+        transform={(v) => v.toLowerCase().replace(/\s+/g, "-")}
+        onClose={onClose}
+        onSubmit={async (name) => {
+          onClose();
+          await onUpload(modal.files, name);
+          return false;
+        }}
+      />
+    );
   }
   if (modal.kind === "rename-skill") {
     return (

@@ -13,7 +13,9 @@ import {
   imageId,
   listEnvContainers,
   logs,
+  packFiles,
   putFiles,
+  readContainerFile,
   removeEnvContainer,
 } from "./docker.js";
 import {
@@ -36,8 +38,8 @@ import {
   type GitVars,
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
-import { SKILLS_APPLY_SCRIPT, SKILLS_PRUNE_SCRIPT } from "./skills.js";
-import { skillStore } from "./skillstore.js";
+import { GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
+import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
 import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
 import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
 import { HUB_APPLY_SCRIPT, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
@@ -79,15 +81,42 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
   return checks;
 }
 
-/** Writes the global agent instructions file into a container (running or stopped). */
-async function writeAgentFiles(containerId: string): Promise<void> {
+/** Writes the global agent instructions file and skills into a container (running or stopped). */
+async function writeAgentFiles(containerId: string, skills: PackedSkills, running: boolean): Promise<void> {
   await putFiles(containerId, "/", agentTarFiles(settings.raw.agentInstructions));
-  await writeSkillFiles(containerId);
+  await writeSkillFiles(containerId, skills, running);
+}
+
+/**
+ * Skill pushes run one at a time and each packs the skills when its turn
+ * comes, so the newest skills always land last (otherwise a slower, older
+ * push could move "current" back and have the newer generation pruned).
+ */
+const skillQueue = serialQueue();
+function withSkills<T>(fn: (skills: PackedSkills) => Promise<T>): Promise<T> {
+  return skillQueue(async () => {
+    const bundle = skillStore.bundle();
+    return fn({ bundle, tar: await packFiles(bundle.files) });
+  });
+}
+
+/** The skills, read and packed once per push for every environment. */
+interface PackedSkills {
+  bundle: SkillBundle;
+  tar: Buffer;
 }
 
 /** Writes the current generation of global skills into a container (running or stopped). */
-async function writeSkillFiles(containerId: string): Promise<void> {
-  await putFiles(containerId, "/", skillStore.tarFiles());
+async function writeSkillFiles(containerId: string, skills: PackedSkills, running: boolean): Promise<void> {
+  const prev = (await readContainerFile(containerId, `${SKILLS_DIR}/current`))?.replace(/[^a-zA-Z0-9]/g, "");
+  if (prev === skills.bundle.gen) return;
+  await putFiles(containerId, "/", skills.tar);
+  // Running environments are pruned right after. Stopped ones can't delete the
+  // previous generation until they start, so empty its files instead: they'd
+  // otherwise keep a full copy of every skill per change.
+  if (running || !prev) return;
+  const stale = staleGenerationFiles(prev, (await readContainerFile(containerId, `${SKILLS_DIR}/${prev}/${GENERATION_FILES}`)) ?? "");
+  if (stale.length) await putFiles(containerId, "/", stale);
 }
 
 /**
@@ -286,7 +315,7 @@ async function startEnvContainer(input: {
   await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
   // gt logs in at start (see the image's entrypoint).
   await writeGiteaFiles(container.id);
-  await writeAgentFiles(container.id);
+  await withSkills((skills) => writeAgentFiles(container.id, skills, false));
   // The entrypoint registers the MCP server (configure-mcp.sh) at start.
   await writeSandboxFiles(container.id, input.name);
   // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
@@ -433,21 +462,25 @@ export const envs = {
    * ones rewrites ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md right away.
    */
   async syncAgents(): Promise<AgentSyncResult> {
-    const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
-    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeAgentFiles(c.Id);
-      result.synced++;
-      if (!inspect.State.Running) {
-        result.unchecked.push(env);
-        return;
-      }
-      const res = await exec(c.Id, ["sh", "-c", AGENT_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
-      if (res.stdout.includes("missing")) result.outdated.push(env);
-      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
-      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    return withSkills(async (skills) => {
+      const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+      result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+        await writeAgentFiles(c.Id, skills, inspect.State.Running);
+        result.synced++;
+        if (!inspect.State.Running) {
+          result.unchecked.push(env);
+          return;
+        }
+        // Saving instructions also reinstalls the skills; drop old generations first.
+        await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
+        const res = await exec(c.Id, ["sh", "-c", AGENT_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+        if (res.stdout.includes("missing")) result.outdated.push(env);
+        else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+        else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+      });
+      for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+      return result;
     });
-    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
-    return result;
   },
 
   /**
@@ -455,22 +488,24 @@ export const envs = {
    * installs them in ~/.claude/skills and ~/.codex/skills right away.
    */
   async syncSkills(): Promise<AgentSyncResult> {
-    const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
-    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeSkillFiles(c.Id);
-      result.synced++;
-      if (!inspect.State.Running) {
-        result.unchecked.push(env);
-        return;
-      }
-      await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
-      const res = await exec(c.Id, ["sh", "-c", SKILLS_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
-      if (res.stdout.includes("missing")) result.outdated.push(env);
-      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
-      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    return withSkills(async (skills) => {
+      const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+      result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+        await writeSkillFiles(c.Id, skills, inspect.State.Running);
+        result.synced++;
+        if (!inspect.State.Running) {
+          result.unchecked.push(env);
+          return;
+        }
+        await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
+        const res = await exec(c.Id, ["sh", "-c", SKILLS_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+        if (res.stdout.includes("missing")) result.outdated.push(env);
+        else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+        else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+      });
+      for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+      return result;
     });
-    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
-    return result;
   },
 
   /**

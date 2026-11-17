@@ -16,7 +16,7 @@ export class ZipError extends Error {}
  * Reads every file of a zip archive. `maxEntryBytes` and `maxTotalBytes` stop
  * zip bombs before they inflate: declared and actual sizes are both checked.
  */
-export function readZip(buf: Buffer, limits: { maxEntryBytes: number; maxTotalBytes: number; maxEntries: number }): ZipEntry[] {
+export function readZip(buf: Buffer, limits: { maxEntryBytes: number; maxTotalBytes: number; maxEntries: number; totalError?: string }): ZipEntry[] {
   // End of central directory: the last 22+ bytes (a comment can follow it).
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
@@ -54,7 +54,7 @@ export function readZip(buf: Buffer, limits: { maxEntryBytes: number; maxTotalBy
     if (flags & 0x1) throw new ZipError(`"${name}" is encrypted`);
     if (size > limits.maxEntryBytes) throw new ZipError(`"${name}" is larger than ${Math.round(limits.maxEntryBytes / 1024)} KB`);
     total += size;
-    if (total > limits.maxTotalBytes) throw new ZipError(`The zip unpacks to more than ${Math.round(limits.maxTotalBytes / 1024 / 1024)} MB`);
+    if (total > limits.maxTotalBytes) throw new ZipError(limits.totalError ?? `The zip unpacks to more than ${Math.round(limits.maxTotalBytes / 1024 / 1024)} MB`);
     if (buf.readUInt32LE(localOffset) !== 0x04034b50) throw new ZipError("The zip file is damaged");
     const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
     const raw = buf.subarray(start, start + compSize);

@@ -13,7 +13,7 @@ import {
   withFrontmatter,
   yamlScalar,
 } from "../server/skills";
-import { ConflictError, SkillStore, looksLikeText } from "../server/skillstore";
+import { ConflictError, SkillStore, looksLikeText, serialQueue, staleGenerationFiles } from "../server/skillstore";
 import { readZip, writeZip } from "../server/zip";
 
 const SCRIPT = path.resolve(__dirname, "../../../images/t3-env/lib/agent-guidance.sh");
@@ -170,10 +170,64 @@ describe("SkillStore", () => {
     expect(s.generation()).not.toBe(gen);
   });
 
+  it("limits what one upload may unpack, across all its zips", () => {
+    const s = store();
+    const mb = Buffer.alloc(1024 * 1024, 0x61);
+    // Each zip is small and under the limit on its own; together they unpack past 32 MB.
+    const zip = (name: string) => writeZip([{ path: `${name}/SKILL.md`, data: Buffer.from(skillTemplate(name, "d")) }, ...Array.from({ length: 17 }, (_, i) => ({ path: `${name}/f${i}.txt`, data: mb }))]);
+    const a = zip("a");
+    expect(a.length).toBeLessThan(1024 * 1024);
+    expect(() => s.import([{ path: "a.zip", data: a }, { path: "b.zip", data: zip("b") }], {})).toThrow(/upload unpacks to more than 32(\.0)? MB/);
+    expect(s.list()).toEqual([]);
+  });
+
+  it("refuses the store's own temporary file names", () => {
+    expect(normalizeSkillPath("big.t3m-tmp")).toHaveProperty("error");
+    expect(normalizeSkillPath("dir/x.t3m-tmp")).toHaveProperty("error");
+    const s = store();
+    s.create("a", "x");
+    expect(() => s.writeFile("a", "big.t3m-tmp", Buffer.from("x"))).toThrow(/reserved/);
+  });
+
+  it("lists each generation's files so a stopped environment can empty them", () => {
+    const s = store();
+    s.create("a", "x");
+    s.writeFile("a", "refs/b.md", Buffer.from("b"));
+    const b = s.bundle();
+    expect(b.paths).toEqual(["a/refs/b.md", "a/SKILL.md"]);
+    const list = b.files.find((f) => f.name === `etc/t3m-agent/skills/${b.gen}/.files`);
+    expect(list?.content).toBe("a/refs/b.md\na/SKILL.md\n");
+    expect(staleGenerationFiles(b.gen, String(list!.content))).toEqual([
+      { name: `etc/t3m-agent/skills/${b.gen}/a/refs/b.md`, content: "", mode: 0o644 },
+      { name: `etc/t3m-agent/skills/${b.gen}/a/SKILL.md`, content: "", mode: 0o644 },
+    ]);
+    // Anything that isn't a skill file's path (it's read back from the environment) is ignored.
+    expect(staleGenerationFiles(b.gen, "../../etc/passwd\na/../../x\n/abs\nBad/x\na\n")).toEqual([]);
+    expect(staleGenerationFiles("../x", "a/SKILL.md")).toEqual([]);
+  });
+
   it("tells text from binary", () => {
     expect(looksLikeText(Buffer.from("héllo"))).toBe(true);
     expect(looksLikeText(Buffer.from([0x68, 0, 0x69]))).toBe(false);
     expect(looksLikeText(Buffer.from([0xff, 0xfe, 0x41]))).toBe(false);
+  });
+});
+
+describe("serialQueue", () => {
+  it("runs pushes one at a time, in order, even after a failure", async () => {
+    const q = serialQueue();
+    const log: string[] = [];
+    const step = (name: string, ms: number, fail = false) =>
+      q(async () => {
+        log.push(`start ${name}`);
+        await new Promise((r) => setTimeout(r, ms));
+        log.push(`end ${name}`);
+        if (fail) throw new Error(name);
+        return name;
+      });
+    const results = await Promise.allSettled([step("a", 30, true), step("b", 1), step("c", 5)]);
+    expect(log).toEqual(["start a", "end a", "start b", "end b", "start c", "end c"]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
   });
 });
 
