@@ -1,0 +1,72 @@
+# Build stamp: a dismissible composer notice when the server runs a newer T3 Manager build (e.g. an old desktop app missing multi-repo support).
+diff --git a/apps/web/src/components/chat/useSystemComposerBanners.tsx b/apps/web/src/components/chat/useSystemComposerBanners.tsx
+index 1d29dfcb19ea13d4fabefd3c50879e36b494b1b3..1ec50e45fb6bc588dd43ef3afafaba9c549ac099 100644
+--- a/apps/web/src/components/chat/useSystemComposerBanners.tsx
++++ b/apps/web/src/components/chat/useSystemComposerBanners.tsx
+@@ -8,7 +8,8 @@ import {
+   isAtomCommandInterrupted,
+   squashAtomCommandFailure,
+ } from "@t3tools/client-runtime/state/runtime";
+-import { WifiOffIcon } from "lucide-react";
++import { CircleArrowUpIcon, WifiOffIcon } from "lucide-react";
++import * as Schema from "effect/Schema";
+ import { stackedThreadToast, toastManager } from "../ui/toast";
+ import { environmentCatalog } from "../../connection/catalog";
+ import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+@@ -25,6 +26,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
+ import { Button } from "../ui/button";
+ import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
+ import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
++import { useLocalStorage } from "../../hooks/useLocalStorage";
++import { resolveT3mBuildSkewKey, T3M_BUILD_SKEW_DISMISSALS_STORAGE_KEY } from "../../t3mBuildSkew";
+ import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
+ import {
+   dismissServerUpdateFailure,
+@@ -34,6 +37,9 @@ import {
+   supportsDesktopAppUpdate,
+ } from "../../versionSkew";
+ 
++const T3mBuildSkewDismissals = Schema.Array(Schema.String);
++const NO_T3M_BUILD_SKEW_DISMISSALS: ReadonlyArray<string> = [];
++
+ export type EnvironmentUnavailableState = {
+   readonly environmentId: EnvironmentId;
+   readonly label: string;
+@@ -153,6 +159,15 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
+   const serverUpdateFailureDismissed =
+     serverUpdateState === dismissedServerUpdateState ||
+     isServerUpdateFailureDismissed(serverUpdateState);
++  const t3mBuildSkewKey = resolveT3mBuildSkewKey(
++    activeThreadEnvironmentId,
++    serverConfig?.environment.t3mBuild,
++  );
++  const [t3mBuildSkewDismissals, setT3mBuildSkewDismissals] = useLocalStorage(
++    T3M_BUILD_SKEW_DISMISSALS_STORAGE_KEY,
++    NO_T3M_BUILD_SKEW_DISMISSALS,
++    T3mBuildSkewDismissals,
++  );
+   return (() => {
+     const items: ComposerBannerStackItem[] = [];
+     const updateRunning = serverUpdateState.status === "running";
+@@ -259,6 +274,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
+           : {}),
+       });
+     }
++    if (t3mBuildSkewKey !== null && !t3mBuildSkewDismissals.includes(t3mBuildSkewKey)) {
++      items.push({
++        id: `t3m-build-skew:${t3mBuildSkewKey}`,
++        variant: "info",
++        group: "environment",
++        icon: <CircleArrowUpIcon />,
++        title: `The ${versionMismatchServerLabel} runs a newer T3 Manager build`,
++        description: "Update this app to see its newest features.",
++        dismissLabel: "Dismiss build notice",
++        onDismiss: () =>
++          setT3mBuildSkewDismissals((keys) =>
++            keys.includes(t3mBuildSkewKey) ? keys : [...keys, t3mBuildSkewKey],
++          ),
++      });
++    }
+     if (autoBalanceUpdateBanner) items.push(autoBalanceUpdateBanner);
+     return items;
+   })() as ComposerBannerStackItem[];

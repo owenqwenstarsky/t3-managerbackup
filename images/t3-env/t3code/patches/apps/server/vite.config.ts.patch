@@ -1,0 +1,15 @@
+# Build stamp: defines the patch digest and build time the T3 Manager build scripts pass in (T3M_PATCHES_SHA256, T3M_BUILT_AT).
+diff --git a/apps/server/vite.config.ts b/apps/server/vite.config.ts
+index 02fe582953abddd24d81285458678532f9fe5db8..b207ba3b42c34823a0acb741140df7b5873863f9 100644
+--- a/apps/server/vite.config.ts
++++ b/apps/server/vite.config.ts
+@@ -128,6 +128,9 @@ export default mergeConfig(
+       define: {
+         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
++        // T3 Manager: set by images/t3-env/t3code's build scripts.
++        __T3M_PATCHES_SHA256__: JSON.stringify(process.env.T3M_PATCHES_SHA256?.trim() ?? ""),
++        __T3M_BUILT_AT__: JSON.stringify(process.env.T3M_BUILT_AT?.trim() ?? ""),
+         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),
+         __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
+           repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",

@@ -144,9 +144,23 @@ export function patchesDigest(ctx: Ctx): { sha: string; count: number } {
   return { sha: sha256(h), count: patches.length };
 }
 
-/** Steps 1-3 of every build: dependencies, the release version stamp, and the JS bundles. */
-export function buildJs(ctx: Ctx, tc: Toolchain, version: string, step: (title: string) => void): void {
+export interface BuildStamp {
+  sha: string;
+  count: number;
+  builtAt: string;
+}
+
+/**
+ * Steps 1-3 of every build: dependencies, the release version stamp, and the JS bundles.
+ * The server and web bundles get the patch digest and build time (T3M_PATCHES_SHA256,
+ * T3M_BUILT_AT), so a client can tell it is older than the server it talks to even when
+ * both report the same upstream version. Returns them for t3m-build.json.
+ */
+export function buildJs(ctx: Ctx, tc: Toolchain, version: string, step: (title: string) => void): BuildStamp {
   const cwd = ctx.checkout;
+  const stamp = { ...patchesDigest(ctx), builtAt: new Date().toISOString() };
+  tc.env.T3M_PATCHES_SHA256 = stamp.sha;
+  tc.env.T3M_BUILT_AT = stamp.builtAt;
   // Same order as upstream's release: install first, since the stamp script imports workspace packages.
   step("installing dependencies");
   run("pnpm install", "pnpm", ["install", "--frozen-lockfile"], { cwd, env: tc.env });
@@ -158,6 +172,7 @@ export function buildJs(ctx: Ctx, tc: Toolchain, version: string, step: (title: 
   const scripts = readJson(path.join(cwd, "package.json")).scripts ?? {};
   const bundleScript = scripts["build:desktop:bundle"] ? "build:desktop:bundle" : "build:desktop";
   run("JS build", "vp", ["run", bundleScript], { cwd, env: tc.env });
+  return stamp;
 }
 
 /** Steps 4-7: the Linux self-contained CLI archive, after buildJs. Returns the .tar.gz path. */
@@ -219,7 +234,7 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
   const step = stepper(7);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-build-"));
   try {
-    buildJs(ctx, tc, version, step);
+    const digest = buildJs(ctx, tc, version, step);
     const archive = buildCliArchive(ctx, tc, version, scratch, step);
     const dist = path.join(ctx.root, "dist");
     fs.rmSync(dist, { recursive: true, force: true });
@@ -227,7 +242,6 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
     run("extract", "tar", ["-xzf", archive, "-C", dist, "--strip-components=1"], { cwd: ctx.root, env: tc.env });
     const smoke = capture(path.join(dist, "t3"), ["--version"]);
     if (!smoke.ok) throw new UserError(`dist/t3 --version failed:\n${smoke.out}`);
-    const digest = patchesDigest(ctx);
     const info = {
       version,
       upstreamRepo: up.repo,
@@ -236,7 +250,7 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
       patchesSha256: digest.sha,
       platform: key,
       node: tc.node,
-      builtAt: new Date().toISOString(),
+      builtAt: digest.builtAt,
     };
     fs.writeFileSync(path.join(dist, "t3m-build.json"), `${JSON.stringify(info, null, 2)}\n`);
     const mins = ((Date.now() - started) / 60000).toFixed(1);

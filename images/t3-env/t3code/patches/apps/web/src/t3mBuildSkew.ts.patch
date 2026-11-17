@@ -1,0 +1,33 @@
+# Build stamp: tells when the server runs a newer T3 Manager build than this client (both report the same upstream version).
+diff --git a/apps/web/src/t3mBuildSkew.ts b/apps/web/src/t3mBuildSkew.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29678311e17861e5fff6d2d90bef3788eaf57a05
+--- /dev/null
++++ b/apps/web/src/t3mBuildSkew.ts
+@@ -0,0 +1,26 @@
++import type { EnvironmentId, T3mBuildStamp } from "@t3tools/contracts";
++
++/** This client's build; null in dev builds, which have no stamp. */
++const CLIENT_T3M_BUILD: T3mBuildStamp | null =
++  import.meta.env.T3M_PATCHES_SHA256 && import.meta.env.T3M_BUILT_AT
++    ? { patchesSha256: import.meta.env.T3M_PATCHES_SHA256, builtAt: import.meta.env.T3M_BUILT_AT }
++    : null;
++
++export const T3M_BUILD_SKEW_DISMISSALS_STORAGE_KEY = "t3m:build-skew-dismissals:v1";
++
++/**
++ * The dismissal key when the server runs a different, newer T3 Manager build than this client,
++ * else null. Both builds report upstream's version, so the version-skew check can't see this.
++ */
++export function resolveT3mBuildSkewKey(
++  environmentId: EnvironmentId | null,
++  server: T3mBuildStamp | undefined,
++  client: T3mBuildStamp | null = CLIENT_T3M_BUILD,
++): string | null {
++  if (environmentId === null || server === undefined || client === null) return null;
++  if (server.patchesSha256 === client.patchesSha256) return null;
++  const serverTime = Date.parse(server.builtAt);
++  const clientTime = Date.parse(client.builtAt);
++  if (!(serverTime > clientTime)) return null;
++  return `${environmentId}:${server.patchesSha256}:${client.patchesSha256}`;
++}
