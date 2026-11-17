@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { buildCliArchive, buildJs, capture, CLI_TOOLS, missingTools, patchesDigest, readJson, run, stepper, toolchain, which } from "./build.ts";
+import { buildCliArchive, buildJs, capture, CLI_TOOLS, missingTools, readJson, run, stepper, toolchain, which } from "./build.ts";
 import { sha256 } from "./patches.ts";
 import { c, UserError } from "./report.ts";
 import { readUpstream, sync } from "./workspace.ts";
@@ -347,7 +347,7 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
   const step = stepper(t.needsCliArchive ? 9 : 4);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-desktop-"));
   try {
-    buildJs(ctx, tc, version, step);
+    const digest = buildJs(ctx, tc, version, step);
 
     const extra: string[] = [];
     if (t.needsCliArchive) {
@@ -384,7 +384,6 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
     }
     for (const deb of installers.filter((f) => f.endsWith(".deb"))) checkDeb(deb);
 
-    const digest = patchesDigest(ctx);
     const info = {
       productName: PRODUCT_NAME,
       appId: APP_ID,
@@ -400,7 +399,7 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
       autoUpdate: false,
       t3Connect: cloud !== null,
       node: tc.node,
-      builtAt: new Date().toISOString(),
+      builtAt: digest.builtAt,
       artifacts: fs.readdirSync(outDir).filter((n) => fs.statSync(path.join(outDir, n)).isFile()).map((n) => artifactInfo(path.join(outDir, n))),
     };
     fs.writeFileSync(path.join(outDir, "t3m-build.json"), `${JSON.stringify(info, null, 2)}\n`);

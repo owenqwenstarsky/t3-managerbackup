@@ -136,6 +136,14 @@ which records the commit and a digest of the patches. Afterwards the checkout is
 put back to the pin plus patches. The image's `t3code` build stage runs the same
 command.
 
+Both builds also bake that digest and the build time into the server and web
+bundles (`T3M_PATCHES_SHA256`, `T3M_BUILT_AT`). The server reports them as
+`t3mBuild` in its environment descriptor. When a client talks to a server with a
+different, newer build, it shows a notice in the composer, because both report
+the same upstream version and upstream's version check can't tell them apart.
+This catches a desktop app built before the server's newest patches. Dev builds
+have no stamp and never show the notice.
+
 If upstream changes its release steps, update `scripts/lib/build.ts` to match
 `.github/workflows/release-desktop.yml` (and `scripts/lib/desktop.ts` to match
 its "Build desktop artifact" step).

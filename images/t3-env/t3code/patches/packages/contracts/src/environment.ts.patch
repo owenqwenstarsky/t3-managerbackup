@@ -1,6 +1,7 @@
 # Multi-repo projects: a capability flag, so clients only offer multi-repo projects on servers that support them.
+# Build stamp: the server descriptor carries t3mBuild (patch digest and build time) so clients can tell they are older.
 diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
-index 5e9cca70752b6d7e02d3979be1cbae5475662696..6126b6be18ae6fa2c62f7b401e70fab7558090a0 100644
+index 5e9cca70752b6d7e02d3979be1cbae5475662696..06c3443f548712c5dbab42b99e3133865e9f25d1 100644
 --- a/packages/contracts/src/environment.ts
 +++ b/packages/contracts/src/environment.ts
 @@ -95,6 +95,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
@@ -12,3 +13,26 @@ index 5e9cca70752b6d7e02d3979be1cbae5475662696..6126b6be18ae6fa2c62f7b401e70fab7
    storageCleanupRun: Schema.optionalKey(Schema.Boolean),
    databaseStorage: Schema.optionalKey(Schema.Boolean),
    otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
+@@ -187,6 +189,13 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+ });
+ export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
+ 
++/** T3 Manager: which patched build a server or client is, since both report upstream's version. */
++export const T3mBuildStamp = Schema.Struct({
++  patchesSha256: TrimmedNonEmptyString,
++  builtAt: TrimmedNonEmptyString,
++});
++export type T3mBuildStamp = typeof T3mBuildStamp.Type;
++
+ export const ExecutionEnvironmentDescriptor = Schema.Struct({
+   environmentId: EnvironmentId,
+   label: TrimmedNonEmptyString,
+@@ -195,6 +204,8 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
+   orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
+   /** Highest migration this server's database holds; absent on older servers. */
+   databaseMigration: Schema.optionalKey(Schema.Int),
++  /** T3 Manager: absent on dev builds and official servers. */
++  t3mBuild: Schema.optionalKey(T3mBuildStamp),
+   capabilities: ExecutionEnvironmentCapabilities,
+ });
+ export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;

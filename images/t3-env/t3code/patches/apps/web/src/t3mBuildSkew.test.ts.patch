@@ -1,0 +1,30 @@
+# Build stamp: tests for t3mBuildSkew.ts.
+diff --git a/apps/web/src/t3mBuildSkew.test.ts b/apps/web/src/t3mBuildSkew.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..88d3e70484c7205f6aab581abf566a69c5c2d026
+--- /dev/null
++++ b/apps/web/src/t3mBuildSkew.test.ts
+@@ -0,0 +1,23 @@
++import { EnvironmentId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { resolveT3mBuildSkewKey } from "./t3mBuildSkew";
++
++const environmentId = EnvironmentId.make("env-1");
++const older = { patchesSha256: "aaa", builtAt: "2026-11-14T15:29:47.223Z" };
++const newer = { patchesSha256: "bbb", builtAt: "2026-11-16T21:20:51.549Z" };
++
++describe("resolveT3mBuildSkewKey", () => {
++  it("flags a server running a newer build than the client", () => {
++    expect(resolveT3mBuildSkewKey(environmentId, newer, older)).toBe("env-1:bbb:aaa");
++  });
++
++  it("stays quiet for the same build, an older server, or a missing or unreadable stamp", () => {
++    expect(resolveT3mBuildSkewKey(environmentId, newer, newer)).toBeNull();
++    expect(resolveT3mBuildSkewKey(environmentId, { ...newer, builtAt: "later" }, older)).toBeNull();
++    expect(resolveT3mBuildSkewKey(environmentId, older, newer)).toBeNull();
++    expect(resolveT3mBuildSkewKey(environmentId, undefined, older)).toBeNull();
++    expect(resolveT3mBuildSkewKey(environmentId, newer, null)).toBeNull();
++    expect(resolveT3mBuildSkewKey(null, newer, older)).toBeNull();
++  });
++});
