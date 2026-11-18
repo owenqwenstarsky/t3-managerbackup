@@ -68,11 +68,18 @@ if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
   mkdir -p "$(dirname "$t3settings")"
   [ -s "$t3settings" ] || echo '{}' > "$t3settings"
   tmp="$(mktemp)"
-  jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" --arg key "$PROXY_KEY" '
+  if jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" --arg key "$PROXY_KEY" '
     .usageLimitSources = ((.usageLimitSources // {}) + {
       t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: $key, enabled: true }
     })
-  ' "$t3settings" > "$tmp" && mv "$tmp" "$t3settings"
+  ' "$t3settings" > "$tmp" 2>/dev/null; then
+    mv "$tmp" "$t3settings"
+  else
+    # Left as is: replacing it would drop the user's settings. T3 Code can't
+    # save settings until it's fixed, so say so in the container log.
+    rm -f "$tmp"
+    echo "t3-env: $t3settings is not valid JSON; T3 Code can't save settings until it's repaired" >&2
+  fi
   chmod 600 "$t3settings"
 fi
 echo "t3-env: agents configured for ${PROXY_URL}"
