@@ -128,15 +128,15 @@ export function duplexOf(readable: Readable, writable: Writable, destroy: () => 
 /** Writes files into a container (works before it starts). */
 export interface TarFile {
   name: string;
-  content?: string;
+  content?: string | Buffer;
   mode?: number;
   uid?: number;
   gid?: number;
   dir?: boolean;
 }
 
-export async function putFiles(containerId: string, dir: string, files: TarFile[]): Promise<void> {
-  await docker.getContainer(containerId).putArchive(await packFiles(files), { path: dir });
+export async function putFiles(containerId: string, dir: string, files: TarFile[] | Buffer): Promise<void> {
+  await docker.getContainer(containerId).putArchive(Buffer.isBuffer(files) ? files : await packFiles(files), { path: dir });
 }
 
 /** Builds a tar archive; files default to root-owned 0600. */
@@ -283,6 +283,16 @@ export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name
   else archive.pipe(extract);
   await done;
   return found;
+}
+
+/** Reads a small file from a container, running or stopped; null when it's missing. */
+export async function readContainerFile(containerId: string, path: string): Promise<string | null> {
+  try {
+    const archive = (await docker.getContainer(containerId).getArchive({ path })) as NodeJS.ReadableStream;
+    return await readTarEntry(archive, path.split("/").pop()!);
+  } catch {
+    return null;
+  }
 }
 
 export function parseToolchains(text: string | null): ImageToolchains | null {

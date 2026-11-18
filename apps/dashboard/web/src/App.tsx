@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sun, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, WifiOff } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
 import { Button, Card, Field, IconButton, Notice, Skeleton, Spinner, cx, inputClass } from "./components/ui";
@@ -8,13 +8,15 @@ import { buildHash, pendingNavigationBlock, splitHash, useDocumentTitle, useHash
 import { AccountsPage } from "./pages/Accounts";
 import { EnvironmentsPage } from "./pages/Environments";
 import { SettingsPage } from "./pages/Settings";
+import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 
-type Page = "envs" | "accounts" | "usage" | "settings";
+type Page = "envs" | "accounts" | "usage" | "skills" | "settings";
 const NAV: { id: Page; label: string; short: string; icon: ReactNode }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
   { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" /> },
   { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" /> },
+  { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" /> },
   { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" /> },
 ];
 
@@ -165,6 +167,7 @@ export function App() {
         {page === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
         {page === "accounts" && <AccountsPage />}
         {page === "usage" && <UsageWithEnv />}
+        {page === "skills" && <SkillsPage />}
         {page === "settings" && <SettingsPage />}
       </main>
     </div>

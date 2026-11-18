@@ -176,6 +176,39 @@ person's and is kept. After a save, the dashboard also runs the script in each
 running environment, so the change applies without a restart. Environments on
 an image older than this feature are reported as needing a rebuild.
 
+## Global skills (`apps/dashboard/server/skills.ts`, `skillstore.ts`)
+
+The **Skills** page is a file manager for skills that every environment gets
+for Claude Code and Codex: folders with a `SKILL.md` (name and description in
+its frontmatter) plus any reference files and scripts. They live on the host in
+`<DATA_DIR>/skills/<name>/…`, not in `settings.json`. The page edits
+`SKILL.md` as name/description fields plus a markdown body (or raw), other
+markdown in the markdown editor and other text in a code editor; binary files
+can be uploaded and downloaded. Uploads take zips, folders and loose files: in
+an upload, every folder with a `SKILL.md` becomes a skill. A skill downloads
+as a zip that uploads back as the same skill. One upload may unpack to at
+most the 32 MB total, across all its zips. Limits (`SKILL_LIMITS`): 100
+skills, 200 files and 8 MB per skill, 1 MB per file, 32 MB in all. Names
+follow Claude Code's rules (lowercase, digits, hyphens, 64 characters), and
+`ptero-servers` is reserved for the image's built-in skill.
+
+Every change is pushed to every environment (running or stopped) through the
+archive API, as a new generation: `/etc/t3m-agent/skills/<hash>/<skill>/…`
+plus `/etc/t3m-agent/skills/current` holding the hash. Tar can't delete files,
+so a new folder per change is what makes deleted skills and files disappear
+from stopped containers too. `agent-guidance.sh` copies the current generation
+into `~/.claude/skills` and `~/.codex/skills` with a `.t3m-managed` marker
+whose first line starts with `global:`, removes global skills that are no
+longer listed, and leaves skills it didn't install alone (even with the same
+name). Old generations are removed by the dashboard after a change (running
+environments) and by the entrypoint at start. A stopped environment can't
+delete them meanwhile, so each generation also lists its files in
+`<hash>/.files`, and the next change overwrites the previous generation's files
+with empty ones (an unchanged generation isn't written again). Pushes run one
+at a time and read and pack the skills once for every environment, so the
+newest skills always land last. Running environments apply the change right
+away; ones on an older image are reported as needing a rebuild.
+
 ## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`)
 
 Environments have no Docker and share the host's CPU. Agents can run

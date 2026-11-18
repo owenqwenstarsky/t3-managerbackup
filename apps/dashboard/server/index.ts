@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
 import { apiKeys } from "./apikeys.js";
@@ -21,6 +22,8 @@ import { proxy, ProxyError } from "./proxy.js";
 import { MAX_PTERO_SERVERS, normalizePanelUrl, PTERO_MODES, pteroHubConfig, pteroKeyWarning, validatePtero, type PteroSettings } from "./ptero.js";
 import { normalizeApiUrl, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type SandboxSettings } from "./sandbox.js";
 import { settings } from "./settings.js";
+import { ConflictError, skillStore } from "./skillstore.js";
+import { SKILL_LIMITS } from "./skills.js";
 import { threads } from "./threads.js";
 import { StreamRegistry } from "./threadstream.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
@@ -35,6 +38,7 @@ app.onError((err, c) => {
       return c.json({ error: `Docker is not reachable at ${config.dockerSocket} (${code})` }, 503);
     }
   }
+  if (err instanceof ConflictError) return c.json({ error: err.message, conflicts: err.conflicts }, 409);
   const status = err instanceof HttpError || err instanceof ProxyError || err instanceof HubError ? err.status : 500;
   if (status >= 500) console.error(err);
   return c.json({ error: err.message }, status as 400);
@@ -435,6 +439,93 @@ api.put("/agents/instructions", async (c) => {
   return agentsReply(c);
 });
 api.post("/agents/sync", agentsReply);
+
+// --- global skills (~/.claude/skills and ~/.codex/skills in every environment) -
+async function syncSkills(): Promise<AgentSyncResult> {
+  try {
+    return await envs.syncSkills();
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    const why = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "Docker isn't reachable" : err.message;
+    return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
+  }
+}
+const skillsState = () => {
+  const skills = skillStore.list();
+  return { skills, usage: skillStore.usage(skills) };
+};
+/** After a change: the new state, and where it went. */
+const skillsReply = async (c: Context, extra: Record<string, unknown> = {}) => c.json({ ...skillsState(), ...extra, sync: await syncSkills() });
+const skillPathQuery = (c: Context) => c.req.query("path") ?? "";
+/** Text as UTF-8, binary as base64. */
+const fileContent = z.object({ content: z.string(), encoding: z.enum(["utf8", "base64"]).default("utf8") });
+const decode = (f: { content: string; encoding: "utf8" | "base64" }) => Buffer.from(f.content, f.encoding);
+const attachment = (name: string) => `attachment; filename="${name.replace(/[^\w.-]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+api.get("/skills", (c) => c.json(skillsState()));
+api.post("/skills", async (c) => {
+  const input = await body(c, z.object({ name: z.string().max(100), description: z.string().max(SKILL_LIMITS.maxDescriptionLength * 2).default("") }));
+  skillStore.create(input.name.trim(), input.description);
+  return skillsReply(c);
+});
+api.post("/skills/sync", (c) => skillsReply(c));
+api.post(
+  "/skills/import",
+  // Base64 grows the upload by a third.
+  bodyLimit({ maxSize: Math.ceil(SKILL_LIMITS.maxTotalBytes * 1.4) + 64 * 1024, onError: (c) => c.json({ error: "That upload is too large" }, 413) }),
+  async (c) => {
+    const input = await body(
+      c,
+      z.object({
+        files: z.array(z.object({ path: z.string().max(1000), data: z.string() })).min(1).max(SKILL_LIMITS.maxFilesPerSkill * 10),
+        into: z.object({ skill: z.string(), dir: z.string().optional() }).optional(),
+        replace: z.boolean().default(false),
+        fallbackName: z.string().max(200).optional(),
+      }),
+    );
+    const result = skillStore.import(
+      input.files.map((f) => ({ path: f.path, data: Buffer.from(f.data, "base64") })),
+      { into: input.into, replace: input.replace, fallbackName: input.fallbackName },
+    );
+    return skillsReply(c, { imported: result });
+  },
+);
+api.get("/skills/:name/file", (c) => c.json(skillStore.read(c.req.param("name"), skillPathQuery(c))));
+api.get("/skills/:name/raw", (c) => {
+  const { path: p, data } = skillStore.raw(c.req.param("name"), skillPathQuery(c));
+  return c.body(new Uint8Array(data), 200, { "Content-Type": "application/octet-stream", "Content-Disposition": attachment(p.split("/").pop() ?? p) });
+});
+api.get("/skills/:name/zip", (c) => {
+  const name = c.req.param("name");
+  return c.body(new Uint8Array(skillStore.zip(name)), 200, { "Content-Type": "application/zip", "Content-Disposition": attachment(`${name}.zip`) });
+});
+api.put(
+  "/skills/:name/file",
+  bodyLimit({ maxSize: Math.ceil(SKILL_LIMITS.maxFileBytes * 1.4) + 64 * 1024, onError: (c) => c.json({ error: "That file is too large" }, 413) }),
+  async (c) => {
+    const input = await body(c, fileContent.extend({ path: z.string().max(1000), create: z.boolean().default(false) }));
+    const p = skillStore.writeFile(c.req.param("name"), input.path, decode(input), { create: input.create });
+    return skillsReply(c, { path: p });
+  },
+);
+api.delete("/skills/:name/file", async (c) => {
+  skillStore.deleteFile(c.req.param("name"), skillPathQuery(c));
+  return skillsReply(c);
+});
+api.post("/skills/:name/move", async (c) => {
+  const input = await body(c, z.object({ from: z.string().max(1000), to: z.string().max(1000) }));
+  const p = skillStore.move(c.req.param("name"), input.from, input.to);
+  return skillsReply(c, { path: p });
+});
+api.post("/skills/:name/rename", async (c) => {
+  const input = await body(c, z.object({ to: z.string().max(100) }));
+  skillStore.rename(c.req.param("name"), input.to.trim());
+  return skillsReply(c);
+});
+api.delete("/skills/:name", async (c) => {
+  skillStore.deleteSkill(c.req.param("name"));
+  return skillsReply(c);
+});
 
 // --- Cloud sandboxes (MCP server registered in every environment) ----------
 async function syncSandbox(): Promise<SandboxSyncResult> {

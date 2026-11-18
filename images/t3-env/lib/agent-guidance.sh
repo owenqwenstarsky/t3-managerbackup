@@ -11,6 +11,9 @@
 #      hub's "ptero" module (Settings → Pterodactyl; /etc/t3m-mcp/hub.json).
 # With ptero it also installs the "ptero-servers" skill (share/skills/) for
 # both agents, and removes it again when ptero is turned off.
+# It also installs the global skills edited in the dashboard (Skills), which
+# the dashboard writes to /etc/t3m-agent/skills/<generation>/, and removes the
+# ones that were deleted there.
 # Runs as dev on every start, and again when the dashboard saves new
 # instructions. Anything outside the markers is the user's and is kept.
 set -euo pipefail
@@ -117,3 +120,49 @@ sync_skill() { # name enabled
   done
 }
 sync_skill ptero-servers "$ptero"
+
+# Global skills (the dashboard's Skills page): /etc/t3m-agent/skills/current
+# names the generation folder that holds every skill. Their marker starts with
+# "global:", so skills deleted in the dashboard can be told apart from the
+# built-in ones above and from the user's own, and removed.
+global_root="${T3M_GLOBAL_SKILLS:-/etc/t3m-agent/skills}"
+global_src=
+if [ -r "$global_root/current" ]; then
+  gen="$(tr -dc 'a-zA-Z0-9' <"$global_root/current")"
+  [ -n "$gen" ] && [ -d "$global_root/$gen" ] && global_src="$global_root/$gen"
+fi
+is_global() { # dir: installed here as a global skill?
+  local first=
+  [ -f "$1/.t3m-managed" ] || return 1
+  IFS= read -r first <"$1/.t3m-managed" || true
+  [ "${first#global:}" != "$first" ]
+}
+global_marker="global: Installed by T3 Manager (Skills in the dashboard); rewritten on every start and when skills change there."
+for root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+  if [ -d "$root" ]; then
+    for dest in "$root"/*/; do
+      dest="${dest%/}"
+      is_global "$dest" || continue
+      name="$(basename "$dest")"
+      if [ -z "$global_src" ] || [ ! -s "$global_src/$name/SKILL.md" ]; then
+        rm -rf "$dest"
+      fi
+    done
+  fi
+  [ -n "$global_src" ] || continue
+  for src in "$global_src"/*/; do
+    [ -s "${src}SKILL.md" ] || continue
+    name="$(basename "$src")"
+    dest="$root/$name"
+    if [ -e "$dest" ] && ! is_global "$dest"; then
+      echo "t3-env: $dest exists and isn't a global skill from T3 Manager; leaving it as it is"
+      continue
+    fi
+    mkdir -p "$root"
+    rm -rf "$dest.tmp"
+    cp -R "${src%/}" "$dest.tmp"
+    echo "$global_marker" >"$dest.tmp/.t3m-managed"
+    rm -rf "$dest"
+    mv "$dest.tmp" "$dest"
+  done
+done

@@ -122,7 +122,7 @@ const TOOLS: { icon: LucideIcon; label: string; run: (v: EditorView) => boolean 
 
 // --- look --------------------------------------------------------------------
 
-const theme = EditorView.theme({
+export const editorTheme = EditorView.theme({
   "&": { backgroundColor: "transparent", color: "var(--ink)", fontSize: "13px", height: "100%" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.65", overflow: "auto" },
@@ -135,7 +135,7 @@ const theme = EditorView.theme({
   ".cm-gutters": { display: "none" },
 });
 
-const highlight = HighlightStyle.define([
+export const editorHighlight = HighlightStyle.define([
   { tag: t.heading1, fontWeight: "700", fontSize: "1.15em", color: "var(--ink)" },
   { tag: t.heading2, fontWeight: "700", fontSize: "1.08em", color: "var(--ink)" },
   { tag: [t.heading3, t.heading4, t.heading5, t.heading6], fontWeight: "700", color: "var(--ink)" },
@@ -169,7 +169,7 @@ export function MarkdownEditor({
   onChange: (v: string) => void;
   placeholder?: string;
   maxLength?: number;
-  height?: number;
+  height?: number | string;
   label: string;
 }) {
   const [view, setView] = useState<View>("split");
@@ -177,7 +177,7 @@ export function MarkdownEditor({
   const extensions = useMemo<Extension[]>(
     () => [
       markdown({ base: markdownLanguage, codeLanguages: languages }),
-      syntaxHighlighting(highlight),
+      syntaxHighlighting(editorHighlight),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": label }),
       keymap.of([
@@ -187,7 +187,7 @@ export function MarkdownEditor({
         { key: "Mod-k", run: link },
       ]),
       ...(placeholder ? [placeholderExt(placeholder)] : []),
-      theme,
+      editorTheme,
     ],
     [placeholder, label],
   );

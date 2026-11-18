@@ -94,6 +94,15 @@ if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
 else
   log "no proxy configured; Claude Code and Codex need their own login"
 fi
+# Global skills: the dashboard writes a new generation per change (it can't
+# delete files in a stopped container); keep only the current one.
+skills_dir=/etc/t3m-agent/skills
+if [ -r "$skills_dir/current" ]; then
+  gen="$(tr -dc 'a-zA-Z0-9' <"$skills_dir/current")"
+  if [ -n "$gen" ]; then
+    find "$skills_dir" -mindepth 1 -maxdepth 1 -type d ! -name "$gen" -exec rm -rf {} + || true
+  fi
+fi
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
   /usr/local/lib/t3m/agent-guidance.sh || log "couldn't write the tools list for the agents"
 # MCP servers (Settings → Cloud sandboxes, and the MCP hub's modules such as

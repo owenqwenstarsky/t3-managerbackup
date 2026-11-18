@@ -190,6 +190,7 @@ appear after a start.
 | --- | --- |
 | Update everything | `git pull && docker compose up -d --build`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one) |
 | Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
+| Give every agent the same skills | **Skills**: a file manager for skill folders (`SKILL.md` plus reference files and scripts). Create, upload (zip or folder), edit, rename and delete them; they're installed in `~/.claude/skills` and `~/.codex/skills` in every environment, applied right away to running ones |
 | Change the preinstalled tools | Edit the lists in `images/t3-env/toolchains/` and rebuild. See [`docs/toolchains.md`](docs/toolchains.md) |
 | Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
 | Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |

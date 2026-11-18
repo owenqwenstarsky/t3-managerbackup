@@ -310,6 +310,42 @@ export interface AgentSyncResult {
   error?: string;
 }
 
+/** One file of a global skill. */
+export interface SkillFileInfo {
+  /** Relative to the skill's folder, with forward slashes. */
+  path: string;
+  size: number;
+  /** ms since epoch */
+  updatedAt: number;
+  /** Opened in an editor (by its name; the content decides in the end). */
+  text: boolean;
+}
+
+/** A global skill (Skills page): a folder with a SKILL.md. */
+export interface SkillSummary {
+  name: string;
+  /** From SKILL.md's frontmatter. */
+  description?: string;
+  files: SkillFileInfo[];
+  size: number;
+  updatedAt: number;
+  /** Problems agents would have with it (missing SKILL.md, name, description…). */
+  issues: string[];
+}
+
+export interface SkillsUsage {
+  skills: number;
+  bytes: number;
+  limits: {
+    maxSkills: number;
+    maxFilesPerSkill: number;
+    maxFileBytes: number;
+    maxSkillBytes: number;
+    maxTotalBytes: number;
+    maxDescriptionLength: number;
+  };
+}
+
 /** Result of pushing git settings into environment containers. */
 export interface GitSyncResult {
   synced: number;
