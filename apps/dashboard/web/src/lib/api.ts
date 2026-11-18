@@ -1,8 +1,11 @@
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
   }
 }
+
+/** Answers that mean the session changed (signed out, setup pending, new password needed): App re-reads it. */
+const SESSION_CODES = new Set(["setup_required", "password_change_required", "db_unavailable"]);
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -19,8 +22,9 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     // plain text response
   }
   if (!res.ok) {
-    if (res.status === 401) window.dispatchEvent(new Event("t3m:unauthorized"));
-    throw new ApiError((data as { error?: string })?.error ?? `${res.status} ${res.statusText}`, res.status);
+    const body = data as { error?: string; code?: string } | undefined;
+    if (res.status === 401 || SESSION_CODES.has(body?.code ?? "")) window.dispatchEvent(new Event("t3m:unauthorized"));
+    throw new ApiError(body?.error ?? `${res.status} ${res.statusText}`, res.status, body?.code);
   }
   return data as T;
 }

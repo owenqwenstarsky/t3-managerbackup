@@ -10,6 +10,12 @@ export const config = {
   host: env("HOST", "0.0.0.0"),
   dataDir: path.resolve(env("DATA_DIR", "./data")),
   webDir: path.resolve(env("WEB_DIR", path.join(import.meta.dirname, "..", "web"))),
+  /**
+   * Postgres for users, sessions and usage limits. `pglite:<dir>` runs an
+   * embedded Postgres instead (development only; needs the dev dependencies).
+   */
+  databaseUrl: env("DATABASE_URL"),
+  /** Before multi-user setup: the old shared password. It only unlocks the setup wizard now. */
   adminPassword: env("ADMIN_PASSWORD"),
   dockerSocket: env("DOCKER_SOCKET", "/var/run/docker.sock"),
   /** Docker network shared by the proxy and every environment. */

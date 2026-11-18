@@ -129,7 +129,7 @@ export const settings = {
       image: current.image,
       pricing: current.pricing,
       proxyUrl: config.proxyUrl,
-      authRequired: config.adminPassword !== "",
+      authRequired: true,
       gitCredentials: current.gitCredentials
         .map((g) => ({ host: g.host, customUsername: !!g.username, allowHttp: !!g.allowHttp, updatedAt: g.updatedAt }))
         .sort((a, b) => a.host.localeCompare(b.host)),

@@ -306,6 +306,74 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
   never sends whole files. Uploads and downloads go through single-use links
   that the agent's `curl` streams through the hub to Wings' signed URLs.
 
+## Users and sessions (`apps/dashboard/server/users.ts`, `auth.ts`, `setup.ts`)
+
+The dashboard has user accounts with two roles. They live in **Postgres**
+(`db.ts`, migrations in `migrations.ts`), next to environment owners and usage
+limits. Everything else (git, Gitea, sandboxes, Pterodactyl, skills, pricing,
+each environment's infrastructure record) stays in `settings.json`.
+
+- **Database.** Compose runs `postgres:17-alpine` on its own `internal`
+  network, `t3-db`. Only the dashboard joins it; environments, which have
+  `sudo`, are on `t3-net` and can't reach it.
+  - `DATABASE_URL` can point at an external server instead.
+  - Migrations run at startup in one transaction under an advisory lock.
+  - Start-up retries the connection for a minute, then keeps retrying in the
+    background. Meanwhile `/api/session` reports `db-unavailable` and the UI
+    explains it, instead of the container crash-looping.
+  - Tests use PGlite (an embedded Postgres) through the same `Db` interface,
+    and so can local development (`DATABASE_URL=pglite:<dir>`).
+- **Roles.**
+  - **Admins** can do everything there was before.
+  - **Users** see only the environments they own. They can start, stop,
+    restart, update, pair, and see logs and paired devices.
+  - Routes are admin-only unless they're on a short allow-list in `index.ts`
+    (`USER_ROUTES`), so a new route is safe by default.
+  - Environment routes also check ownership (`assertEnvAccess`). Someone
+    else's environment answers 404, as if it didn't exist.
+- **Owners.** `env_owners` maps an environment to a user. `users.directory`
+  mirrors users and owners in memory, so listings don't query per
+  environment. The `{owner}` in the git author template is the owner's
+  display name.
+- **Passwords and sessions.**
+  - Passwords are scrypt hashes.
+  - The `t3m_sid` cookie holds 32 random bytes; only their sha256 is stored.
+    Sessions last 30 days after their last use.
+  - Disabling a user, changing a password or setting a temporary one ends
+    their sessions.
+  - New users and password resets get a temporary password, shown once, and
+    must choose their own at the next sign-in. Until they do, every other
+    route answers `403 password_change_required`.
+  - Failed sign-ins back off per username after 3 failures, and per client
+    address after 30 (behind Tailscale Serve, browsers can share one address).
+- **There is always an admin.** The last active admin can't be demoted,
+  disabled or deleted. Users who own environments can't be deleted.
+- **Recovery.** `node dist/server/cli.js reset-admin <username>` gives that
+  user a new temporary password and makes them an active admin, creating the
+  account if needed.
+
+### Setup and the upgrade from one password
+
+Until there is an active admin, every API route answers
+`409 setup_required`, and the UI shows the setup wizard.
+
+- **Who may run it.** The wizard first asks for a secret, so nobody else on
+  the network can claim the first admin account:
+  - the one-time setup code the dashboard prints to its log at start, or
+  - on an upgrade, the old `ADMIN_PASSWORD`.
+
+  Passing either sets a two-hour `t3m_setup` cookie.
+- **Upgrade vs fresh.** It counts as an upgrade when `settings.json` has
+  environments or `ADMIN_PASSWORD` is set. On an upgrade, the wizard groups
+  every environment by its old free-text owner (the record, or the
+  container's `t3m.owner` label). Each group goes to the new admin or to a new
+  user, with the username derived from the text.
+- **All or nothing.** Nothing is stored until **Finish**. Then the admin, the
+  new users (with temporary passwords, shown once) and the owners are written
+  in one transaction. The answers, but never passwords, are kept in the tab's
+  `sessionStorage`, so a reload resumes. After setup, `ADMIN_PASSWORD` isn't
+  used; the dashboard warns at start while it's still set.
+
 ## Developer API (`apps/dashboard/server/devapi.ts`)
 
 `/api/v1` lets scripts start, read, message and follow threads in

@@ -7,11 +7,14 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
 import { apiKeys } from "./apikeys.js";
-import { checkPassword, clearSession, isAuthenticated, issueSession, requireAuth } from "./auth.js";
+import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
+import { connectDb, dbState, onDbReady } from "./db.js";
+import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
+import { directory, owners, publicUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
 import { createDevApi } from "./devapi.js";
 import { createEnvLimitsApi } from "./envlimits.js";
-import { docker, imageExists, imageInfo } from "./docker.js";
+import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
 import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.js";
@@ -27,7 +30,7 @@ import { SKILL_LIMITS } from "./skills.js";
 import { threads } from "./threads.js";
 import { StreamRegistry } from "./threadstream.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
-import type { AgentSyncResult, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PanelServer, PteroTestResult, SandboxSyncResult, UsageDim } from "./shared/types.js";
+import type { AgentSyncResult, CreatedUser, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PanelServer, PteroTestResult, SandboxSyncResult, SessionInfo, UsageDim } from "./shared/types.js";
 
 const app = new Hono();
 
@@ -39,7 +42,9 @@ app.onError((err, c) => {
     }
   }
   if (err instanceof ConflictError) return c.json({ error: err.message, conflicts: err.conflicts }, 409);
-  const status = err instanceof HttpError || err instanceof ProxyError || err instanceof HubError ? err.status : 500;
+  const tagged = (err as { status?: unknown }).status;
+  const status =
+    err instanceof HttpError || err instanceof ProxyError || err instanceof HubError ? err.status : tagged === 503 ? 503 : 500;
   if (status >= 500) console.error(err);
   return c.json({ error: err.message }, status as 400);
 });
@@ -57,20 +62,130 @@ async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
 }
 
 // --- session ---------------------------------------------------------------
-app.get("/api/session", (c) => c.json({ authenticated: isAuthenticated(c), authRequired: config.adminPassword !== "" }));
+async function sessionInfo(c: Context): Promise<SessionInfo> {
+  const db = dbState();
+  if (db.state === "connecting") return { state: "db-unavailable", error: "Still connecting to the database…" };
+  if (db.state === "unavailable") return { state: "db-unavailable", error: db.error };
+  // An admin may have been created from the command line (cli.ts reset-admin).
+  if (needsSetup()) await refreshDirectorySoon();
+  if (needsSetup()) return { state: "setup", kind: setupKind(), verified: setupVerified(c) };
+  const user = await currentUser(c);
+  if (!user) return { state: "signed-out" };
+  return { state: "signed-in", user: publicUser(user.row, directory.envsOf(user.id)) };
+}
+let lastDirectoryRefresh = 0;
+async function refreshDirectorySoon(): Promise<void> {
+  if (Date.now() - lastDirectoryRefresh < 5000) return;
+  lastDirectoryRefresh = Date.now();
+  await directory.refresh().catch(() => undefined);
+}
+app.get("/api/session", async (c) => c.json(await sessionInfo(c)));
+
+const throttle = new LoginThrottle();
+function clientIp(c: Context): string {
+  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "direct";
+}
 app.post("/api/login", async (c) => {
-  const { password } = await body(c, z.object({ password: z.string() }));
-  if (!checkPassword(password)) {
-    await new Promise((r) => setTimeout(r, 600));
-    return c.json({ error: "Wrong password" }, 401);
+  const csrf = csrfCheck(c);
+  if (csrf) return csrf;
+  if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+  if (needsSetup()) throw new HttpError(409, "Finish setting up T3 Manager first");
+  const { username, password } = await body(c, z.object({ username: z.string().max(100), password: z.string().max(500) }));
+  const keys = { user: username.trim().toLowerCase(), ip: clientIp(c) };
+  const wait = throttle.wait(keys);
+  if (wait > 0) {
+    c.header("Retry-After", String(Math.ceil(wait / 1000)));
+    return c.json({ error: `Too many attempts. Try again in ${Math.ceil(wait / 1000)} s.` }, 429);
   }
-  issueSession(c);
+  const user = await users.authenticate(username, password);
+  if (!user) {
+    throttle.fail(keys);
+    await new Promise((r) => setTimeout(r, 600));
+    return c.json({ error: "Wrong username or password" }, 401);
+  }
+  throttle.succeed(keys);
+  const { token } = await sessions.create(user.id, c.req.header("user-agent"));
+  setSessionCookie(c, token);
+  return c.json(await sessionInfoFor(user.id));
+});
+async function sessionInfoFor(userId: string): Promise<SessionInfo> {
+  return { state: "signed-in", user: publicUser(await users.get(userId), directory.envsOf(userId)) };
+}
+app.post("/api/logout", async (c) => {
+  const token = sessionToken(c);
+  if (token && dbState().state === "ready") await sessions.remove(token).catch(() => undefined);
+  clearSessionCookie(c);
   return c.json({ ok: true });
 });
-app.post("/api/logout", (c) => {
-  clearSession(c);
+
+// --- first-run setup (no admin yet) -------------------------------------------
+const setupApi = new Hono();
+setupApi.use("*", async (c, next) => {
+  const csrf = csrfCheck(c);
+  if (csrf) return csrf;
+  if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+  if (!needsSetup()) return c.json({ error: "T3 Manager is already set up" }, 409);
+  await next();
+});
+setupApi.post("/verify", async (c) => {
+  const { secret } = await body(c, z.object({ secret: z.string().max(500) }));
+  const keys = { user: "(setup)", ip: clientIp(c) };
+  const wait = throttle.wait(keys);
+  if (wait > 0) return c.json({ error: `Too many attempts. Try again in ${Math.ceil(wait / 1000)} s.` }, 429);
+  if (!checkSetupSecret(secret)) {
+    throttle.fail(keys);
+    await new Promise((r) => setTimeout(r, 600));
+    return c.json({ error: setupKind() === "upgrade" ? "That isn't the current admin password or the setup code" : "That isn't the setup code" }, 401);
+  }
+  throttle.succeed(keys);
+  issueSetupCookie(c);
   return c.json({ ok: true });
 });
+setupApi.use("*", async (c, next) => {
+  if (!setupVerified(c)) return c.json({ error: "Enter the setup code or the current admin password first", code: "setup_unverified" }, 401);
+  await next();
+});
+async function existingEnvs() {
+  const containers = await listEnvContainers().catch(() => []);
+  return setupInfo(
+    containers.map((ct) => ({
+      name: ct.Labels[LABEL_NAME] ?? ct.Names[0]?.replace(/^\//, "") ?? ct.Id,
+      owner: ct.Labels[LABEL_OWNER] || undefined,
+      createdAt: ct.Created * 1000,
+    })),
+  );
+}
+setupApi.get("/info", async (c) => c.json(await existingEnvs()));
+const setupAccount = z.object({ username: z.string().max(100), displayName: z.string().max(200), password: z.string().max(500) });
+const setupSchema = z.object({
+  admin: setupAccount,
+  assignments: z
+    .array(
+      z.object({
+        env: z.string().max(100),
+        to: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("admin") }),
+          z.object({ kind: z.literal("new"), username: z.string().max(100), displayName: z.string().max(200) }),
+        ]),
+      }),
+    )
+    .max(1000),
+});
+setupApi.post("/complete", async (c) => {
+  const input = await body(c, setupSchema);
+  const known = new Set((await existingEnvs()).envs.map((e) => e.name));
+  const unknown = input.assignments.filter((a) => !known.has(a.env)).map((a) => a.env);
+  if (unknown.length) throw new HttpError(400, `Unknown environments: ${unknown.join(", ")}`);
+  const result = await completeSetup(input);
+  clearSetupCookie(c);
+  const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"));
+  setSessionCookie(c, token);
+  console.log(`Setup finished: admin ${result.admin.username}, ${result.created.length} new user(s).`);
+  if (config.adminPassword) console.warn("ADMIN_PASSWORD is no longer used; you can remove it from .env.");
+  void envs.syncGit().catch(() => undefined);
+  return c.json({ session: await sessionInfoFor(result.admin.id), created: result.created satisfies CreatedUser[] });
+});
+app.route("/api/setup", setupApi);
 
 // --- developer API (API keys, not the session cookie) -------------------------
 // Mounted before the dashboard's /api so its requests never reach requireAuth.
@@ -98,11 +213,98 @@ app.route(
   }),
 );
 
-const api = new Hono();
+const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);
+
+/**
+ * What users (not admins) may call. Everything else is admin-only, so a new
+ * route is safe by default. Environment routes also check ownership.
+ */
+const USER_ROUTES: [string, RegExp][] = [
+  ["GET", /^\/api\/me$/],
+  ["POST", /^\/api\/me\/password$/],
+  ["GET", /^\/api\/me\/usage$/],
+  ["GET", /^\/api\/status$/],
+  ["GET", /^\/api\/envs$/],
+  ["GET", /^\/api\/envs\/[^/]+$/],
+  ["GET", /^\/api\/envs\/[^/]+\/(logs|sessions)$/],
+  ["POST", /^\/api\/envs\/[^/]+\/(start|stop|restart|update|pair)$/],
+  ["DELETE", /^\/api\/envs\/[^/]+\/sessions\/[^/]+$/],
+];
+api.use("*", async (c, next) => {
+  const user = c.get("user");
+  if (user.role !== "admin" && !USER_ROUTES.some(([m, re]) => m === c.req.method && re.test(c.req.path))) {
+    return c.json({ error: "Only admins can do that" }, 403);
+  }
+  await next();
+});
+/** The environment named in the path, after checking the user may see it. */
+function envParam(c: Context<AuthEnv>): string {
+  const name = c.req.param("name") ?? "";
+  assertEnvAccess(c.get("user"), name);
+  return name;
+}
+
+// --- me ----------------------------------------------------------------------
+api.get("/me", (c) => {
+  const u = c.get("user");
+  return c.json(publicUser(u.row, directory.envsOf(u.id)));
+});
+api.post("/me/password", async (c) => {
+  const u = c.get("user");
+  const input = await body(c, z.object({ current: z.string().max(500).optional(), password: z.string().max(500) }));
+  // A temporary password was just typed to sign in; otherwise confirm the current one.
+  if (!u.mustChangePassword && !(await verifyPassword(input.current ?? "", u.row.password_hash))) {
+    await new Promise((r) => setTimeout(r, 600));
+    throw new HttpError(400, "The current password is wrong");
+  }
+  if (input.current !== undefined && input.current === input.password) throw new HttpError(400, "Choose a password that differs from the current one");
+  await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId });
+  return c.json(await sessionInfoFor(u.id));
+});
+
+// --- users (admin) -------------------------------------------------------------
+api.get("/users", async (c) => c.json(await users.list()));
+const roleSchema = z.enum(["admin", "user"]);
+api.post("/users", async (c) => {
+  const input = await body(c, z.object({ username: z.string().max(100), displayName: z.string().max(200), role: roleSchema }));
+  const temporary = temporaryPassword();
+  const row = await users.create({ ...input, password: temporary, mustChangePassword: true }, c.get("user").id);
+  return c.json({ user: publicUser(row), temporaryPassword: temporary } satisfies CreatedUser, 201);
+});
+const micros = z.number().int().min(0).max(1e12).nullable();
+api.patch("/users/:id", async (c) => {
+  const input = await body(
+    c,
+    z.object({
+      displayName: z.string().max(200).optional(),
+      role: roleSchema.optional(),
+      disabled: z.boolean().optional(),
+      limits: z.object({ unlimited: z.boolean(), fiveHourMicros: micros, weeklyMicros: micros }).optional(),
+    }),
+  );
+  const me = c.get("user");
+  if (c.req.param("id") === me.id && (input.disabled || input.role === "user")) throw new HttpError(400, "You can't disable or demote yourself");
+  const row = await users.update(c.req.param("id"), input, me.id);
+  if (input.displayName !== undefined) void envs.syncGit().catch(() => undefined);
+  return c.json(publicUser(row, directory.envsOf(row.id)));
+});
+/** Sets a new temporary password (shown once) and signs the user out everywhere. */
+api.post("/users/:id/password", async (c) => {
+  const row = await users.get(c.req.param("id"));
+  const temporary = temporaryPassword();
+  await users.setPassword(row.id, temporary, { temporary: true, actor: c.get("user").id });
+  return c.json({ user: publicUser(await users.get(row.id), directory.envsOf(row.id)), temporaryPassword: temporary } satisfies CreatedUser);
+});
+api.delete("/users/:id", async (c) => {
+  if (c.req.param("id") === c.get("user").id) throw new HttpError(400, "You can't delete yourself");
+  await users.remove(c.req.param("id"), c.get("user").id);
+  return c.json({ ok: true });
+});
 
 // --- system ----------------------------------------------------------------
 api.get("/status", async (c) => {
+  if (c.get("user").role !== "admin") return c.json({ docker: await docker.ping().then(() => true).catch(() => false) });
   const [dockerOk, proxyHealth, image] = await Promise.all([
     docker.ping().then(() => true).catch(() => false),
     proxy.health().catch(() => ({ ok: false })),
@@ -120,45 +322,57 @@ api.get("/status", async (c) => {
 api.get("/image", async (c) => c.json(await imageInfo(settings.raw.image)));
 
 // --- environments ----------------------------------------------------------
-api.get("/envs", async (c) => c.json(await envs.list()));
+api.get("/envs", async (c) => {
+  const user = c.get("user");
+  return c.json((await envs.list()).filter((e) => canSeeEnv(user, e.name)));
+});
 api.post("/envs", async (c) => {
   const input = await body(
     c,
     z.object({
       name: z.string(),
-      owner: z.string().max(80).optional(),
+      ownerId: z.string().uuid().optional(),
       tsAuthKey: z.string().optional(),
       features: z.object({ ptero: z.boolean().optional() }).optional(),
     }),
   );
-  return c.json(await envs.create(input), 201);
+  return c.json(await envs.create({ ...input, actor: c.get("user").id }), 201);
+});
+/** Gives an environment to a user (null: unassigned, admins only). */
+api.put("/envs/:name/owner", async (c) => {
+  const name = c.req.param("name");
+  const { userId } = await body(c, z.object({ userId: z.string().uuid().nullable() }));
+  await envs.get(name);
+  await owners.set(name, userId, c.get("user").id);
+  void envs.syncGit().catch(() => undefined);
+  return c.json(await envs.get(name));
 });
 /** Per-environment opt-ins, e.g. { ptero: true } for the Pterodactyl tools. */
 api.put("/envs/:name/features", async (c) => {
   const input = await body(c, z.object({ ptero: z.boolean().optional() }));
   return c.json(await envs.setFeatures(c.req.param("name"), input));
 });
-api.get("/envs/:name", async (c) => c.json(await envs.get(c.req.param("name"))));
+api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
-  await envs.action(c.req.param("name"), c.req.param("action") as "start" | "stop" | "restart");
+  await envs.action(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
   return c.json({ ok: true });
 });
-api.post("/envs/:name/update", async (c) => c.json(await envs.update(c.req.param("name"))));
+api.post("/envs/:name/update", async (c) => c.json(await envs.update(envParam(c))));
 api.delete("/envs/:name", async (c) => {
   await envs.remove(c.req.param("name"), c.req.query("purge") === "1");
   return c.json({ ok: true });
 });
 api.get("/envs/:name/logs", async (c) => {
   const tail = Math.min(Number(c.req.query("tail") ?? 300) || 300, 5000);
-  return c.text(await envs.logs(c.req.param("name"), tail));
+  return c.text(await envs.logs(envParam(c), tail));
 });
 api.post("/envs/:name/pair", async (c) => {
   const opts = await body(c, z.object({ label: z.string().max(60).optional(), ttl: z.string().optional() }));
-  return c.json(await envs.pair(c.req.param("name"), opts));
+  return c.json(await envs.pair(envParam(c), opts));
 });
-api.get("/envs/:name/sessions", async (c) => c.json(await envs.sessions(c.req.param("name"))));
+api.get("/envs/:name/sessions", async (c) => c.json(await envs.sessions(envParam(c))));
 api.delete("/envs/:name/sessions/:id", async (c) => {
-  await envs.revokeSession(c.req.param("name"), c.req.param("id"));
+  await envs.revokeSession(envParam(c), c.req.param("id"));
   return c.json({ ok: true });
 });
 
@@ -703,62 +917,83 @@ if (existsSync(config.webDir)) {
   app.get("*", (c) => c.html(indexHtml));
 }
 
-serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
-  console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);
-  if (!config.adminPassword) console.warn("ADMIN_PASSWORD is not set: the dashboard is open to anyone who can reach it.");
-  if (!config.proxyManagementKey) console.warn("PROXY_MANAGEMENT_PASSWORD is not set: model proxy features are disabled.");
-  if (!config.mcpHubManagementKey) console.warn("MCP_HUB_MANAGEMENT_PASSWORD is not set: the Pterodactyl tools (MCP hub) are disabled.");
-  // Bring every environment's git setup in line with the saved settings.
-  envs
-    .syncGit()
-    .then((r) => {
-      if (r.failed.length) console.warn(`git settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-      for (const c of r.checks.filter((k) => !k.ok)) console.warn(`git in ${c.env} gets no token for ${c.protocol}://${c.host}: ${c.detail ?? ""}`);
-    })
-    .catch(() => undefined);
-  envs
-    .syncGitea()
-    .then((r) => {
-      if (r.failed.length) console.warn(`Gitea CLI settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-      for (const c of r.checks.filter((k) => !k.ok)) console.warn(`gt in ${c.env} couldn't log in to ${c.url}: ${c.detail ?? ""}`);
-    })
-    .catch(() => undefined);
-  // Same for the global agent instructions.
-  envs
-    .syncAgents()
-    .then((r) => {
-      if (r.failed.length) console.warn(`agent instructions not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-      if (r.outdated.length) console.warn(`agent instructions need a newer image in: ${r.outdated.join(", ")}`);
-    })
-    .catch(() => undefined);
-  // And the MCP hub: its state, and each environment's hub.json and registration.
-  envs
-    .syncHub()
-    .then((r) => {
-      if (r.hubError && settings.raw.ptero.enabled) {
-        // The hub may still be starting: try again for a minute.
-        void (async () => {
-          for (let i = 0; i < 6; i++) {
-            await new Promise((ok) => setTimeout(ok, 10_000));
-            try {
-              await envs.pushHubState();
-              return;
-            } catch {
-              // keep trying
+export { app };
+
+// Tests import the app without listening or connecting (they bring their own database).
+if (!process.env.VITEST) start();
+
+function start(): void {
+  void connectDb(config.databaseUrl);
+  onDbReady(() => {
+    directory
+      .refresh()
+      .then(() => {
+        if (needsSetup()) {
+          const how = setupKind() === "upgrade" ? "the current ADMIN_PASSWORD or this setup code" : "this setup code";
+          console.log(`T3 Manager needs setting up. Open the dashboard and enter ${how}:\n\n    ${setupCodeForLog()}\n`);
+        } else if (config.adminPassword) {
+          console.warn("ADMIN_PASSWORD is set but no longer used (T3 Manager has user accounts now). You can remove it from .env.");
+        }
+      })
+      .catch((e) => console.error(`Could not load users: ${(e as Error).message}`));
+  });
+
+  serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+    console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);
+    if (!config.proxyManagementKey) console.warn("PROXY_MANAGEMENT_PASSWORD is not set: model proxy features are disabled.");
+    if (!config.mcpHubManagementKey) console.warn("MCP_HUB_MANAGEMENT_PASSWORD is not set: the Pterodactyl tools (MCP hub) are disabled.");
+    // Bring every environment's git setup in line with the saved settings.
+    envs
+      .syncGit()
+      .then((r) => {
+        if (r.failed.length) console.warn(`git settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+        for (const c of r.checks.filter((k) => !k.ok)) console.warn(`git in ${c.env} gets no token for ${c.protocol}://${c.host}: ${c.detail ?? ""}`);
+      })
+      .catch(() => undefined);
+    envs
+      .syncGitea()
+      .then((r) => {
+        if (r.failed.length) console.warn(`Gitea CLI settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+        for (const c of r.checks.filter((k) => !k.ok)) console.warn(`gt in ${c.env} couldn't log in to ${c.url}: ${c.detail ?? ""}`);
+      })
+      .catch(() => undefined);
+    // Same for the global agent instructions.
+    envs
+      .syncAgents()
+      .then((r) => {
+        if (r.failed.length) console.warn(`agent instructions not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+        if (r.outdated.length) console.warn(`agent instructions need a newer image in: ${r.outdated.join(", ")}`);
+      })
+      .catch(() => undefined);
+    // And the MCP hub: its state, and each environment's hub.json and registration.
+    envs
+      .syncHub()
+      .then((r) => {
+        if (r.hubError && settings.raw.ptero.enabled) {
+          // The hub may still be starting: try again for a minute.
+          void (async () => {
+            for (let i = 0; i < 6; i++) {
+              await new Promise((ok) => setTimeout(ok, 10_000));
+              try {
+                await envs.pushHubState();
+                return;
+              } catch {
+                // keep trying
+              }
             }
-          }
-          console.warn(`MCP hub not updated: ${r.hubError}`);
-        })();
-      }
-      if (r.failed.length) console.warn(`MCP hub settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-    })
-    .catch(() => undefined);
-  // And the sandbox MCP server registration (also removes the old Daytona one).
-  envs
-    .syncSandbox()
-    .then((r) => {
-      if (r.failed.length) console.warn(`cloud sandbox settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
-      if (settings.raw.sandbox.enabled && r.outdated.length) console.warn(`cloud sandboxes need a newer image in: ${r.outdated.join(", ")}`);
-    })
-    .catch(() => undefined);
-});
+            console.warn(`MCP hub not updated: ${r.hubError}`);
+          })();
+        }
+        if (r.failed.length) console.warn(`MCP hub settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+      })
+      .catch(() => undefined);
+    // And the sandbox MCP server registration (also removes the old Daytona one).
+    envs
+      .syncSandbox()
+      .then((r) => {
+        if (r.failed.length) console.warn(`cloud sandbox settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
+        if (settings.raw.sandbox.enabled && r.outdated.length) console.warn(`cloud sandboxes need a newer image in: ${r.outdated.join(", ")}`);
+      })
+      .catch(() => undefined);
+  });
+}
