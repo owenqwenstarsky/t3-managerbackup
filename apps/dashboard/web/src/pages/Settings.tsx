@@ -373,7 +373,7 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: SaveF
         <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setRows((r) => [...r, { match: "", input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }])}>
           Add rule
         </Button>
-        <span className="text-xs text-ink-3">OpenAI / Codex models have no default price. Add a rule (for example <span className="font-mono">gpt-*</span>) to include them in cost estimates.</span>
+        <span className="text-xs text-ink-3">Defaults cover Claude and OpenAI GPT models with published prices. Add a rule (for example <span className="font-mono">gpt-oss*</span>) to price others.</span>
       </div>
     </Card>
   );

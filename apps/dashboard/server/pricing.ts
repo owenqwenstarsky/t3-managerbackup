@@ -6,11 +6,11 @@ import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
  * value. Everything is editable in Settings. First match wins, so specific
  * globs come before broader ones.
  *
- * Anthropic: list prices cached 2026-10-06. Cache read/write follow the
+ * Anthropic: list prices cached 2026-11-18. Cache read/write follow the
  * published per-model rates or the standard 0.1x / 1.25x of input.
  *
  * OpenAI: standard-tier list prices from developers.openai.com/api/docs/pricing,
- * cached 2026-11-08. Rates are the short-context tier (<=272K input tokens);
+ * cached 2026-11-18. Rates are the short-context tier (<=272K input tokens);
  * longer prompts cost more and are underestimated here. cacheWrite is the
  * 30-minute write rate; models without a write charge bill writes as input.
  * Models with no cached-input rate (the -pro models) bill cache reads as input.
@@ -19,6 +19,8 @@ import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
  * unpriced.
  */
 export const DEFAULT_PRICING: PriceRule[] = [
+  { match: "claude-fable-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
+  { match: "claude-mythos-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
   { match: "claude-fable-5-1*", input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { match: "claude-mythos-5-1*", input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { match: "claude-fable-5*", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
@@ -28,11 +30,14 @@ export const DEFAULT_PRICING: PriceRule[] = [
   { match: "claude-opus-4-1*", input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   { match: "claude-opus-4-2025*", input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   { match: "claude-opus-4*", input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  { match: "claude-sonnet-5-5*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   { match: "claude-sonnet-5*", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   { match: "claude-sonnet-4*", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
   { match: "claude-haiku-5*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   { match: "claude-haiku-4*", input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
 
+  { match: "gpt-6.2-astra*", input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+  { match: "gpt-6.2-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   { match: "gpt-6-astra*", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   { match: "gpt-6-sol*", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   { match: "gpt-6-luna*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },

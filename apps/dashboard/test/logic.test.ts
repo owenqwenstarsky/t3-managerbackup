@@ -111,7 +111,14 @@ describe("pricing", () => {
     expect(pricer.ruleFor("claude-opus-4-8")?.input).toBe(5);
     expect(pricer.ruleFor("claude-fable-5-1")?.cacheRead).toBe(0.25);
     expect(pricer.ruleFor("anthropic/claude-sonnet-5-5")?.input).toBe(2);
+    expect(pricer.ruleFor("claude-sonnet-5-5")?.cacheRead).toBe(0.1);
+    expect(pricer.ruleFor("claude-sonnet-5")?.cacheRead).toBe(0.2);
+    expect(pricer.ruleFor("claude-fable-5-2")?.input).toBe(8);
+    expect(pricer.ruleFor("claude-mythos-5-2")?.cacheRead).toBe(0.2);
+    expect(pricer.ruleFor("claude-fable-5")?.cacheRead).toBe(1);
     expect(pricer.ruleFor("gpt-6-astra")?.input).toBe(10);
+    expect(pricer.ruleFor("gpt-6.2-astra")?.input).toBe(8);
+    expect(pricer.ruleFor("gpt-6.2-sol")?.cacheRead).toBe(0.1);
     expect(pricer.ruleFor("openai/gpt-6.1-sol")?.cacheRead).toBe(0.1);
     expect(pricer.ruleFor("gpt-6-sol")?.cacheRead).toBe(0.2);
     expect(pricer.ruleFor("gpt-5.6-terra")?.output).toBe(12);
