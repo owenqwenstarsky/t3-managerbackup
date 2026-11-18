@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerProviderModel.ts b/apps/web/src/components/chat/useComposerProviderModel.ts
-index 105df9fa4df54d3344c5c1ce911a304c83d7da7a..7d36d56b08922f0365f7ed06b8663a2abfc5e252 100644
+index a3db11d09a0fa21bc8d8fb28dd5ddcb95b7616d8..67d36aba40dd161c8a5ce1a6e227258f6d6454c6 100644
 --- a/apps/web/src/components/chat/useComposerProviderModel.ts
 +++ b/apps/web/src/components/chat/useComposerProviderModel.ts
-@@ -82,6 +82,7 @@ export function useComposerProviderModel(
+@@ -91,6 +91,7 @@ export function useComposerProviderModel(
      models: selectedProviderModels,
      promptInjectionState,
      modelOptions: modelState.modelOptions?.[selectedInstanceId],

@@ -1,6 +1,6 @@
 # Multi-repo projects: runtime policy carries additional repository directories.
 diff --git a/packages/provider-core/src/server/ProviderAdapter.ts b/packages/provider-core/src/server/ProviderAdapter.ts
-index e925f10c8f154cb4cfff229040181739fc454535..0fd25e2977673175a916fdca55f0de82c59fe4b5 100644
+index ff879ef0f723f20369c7a743d1a686e0c34166f8..e09b65366353565ee6bf3ed505c1231e0a647c0d 100644
 --- a/packages/provider-core/src/server/ProviderAdapter.ts
 +++ b/packages/provider-core/src/server/ProviderAdapter.ts
 @@ -56,6 +56,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({

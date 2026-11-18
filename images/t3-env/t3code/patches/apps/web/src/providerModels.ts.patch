@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/providerModels.ts b/apps/web/src/providerModels.ts
-index 0d3229718cb7d006ef84822ea7e4879e0e98568c..1b7d139bd087145256b4502e7a1e2e0f9162f2b5 100644
+index 0db7a420d8e6183be244d7156b0f7940173db92b..fba07d642cd66f850e20c2b6e0bce88fa538dbd7 100644
 --- a/apps/web/src/providerModels.ts
 +++ b/apps/web/src/providerModels.ts
-@@ -53,12 +53,12 @@ export function getProviderModelCapabilities(
+@@ -88,12 +88,12 @@ export function getProviderModelCapabilities(
    models: ReadonlyArray<ServerProviderModel>,
    model: string | null | undefined,
    provider: ProviderDriverKind,

@@ -1,11 +1,11 @@
 # Multi-repo projects: branch listing and checkout run in the selected repository.
 diff --git a/apps/web/src/components/BranchToolbarBranchSelector.tsx b/apps/web/src/components/BranchToolbarBranchSelector.tsx
-index 9782f258afe19e17a772ce638805b44967295ebb..7e9c0b742fc045057d7b7afc381a663e6293b3fc 100644
+index 92a6b87f689bfda94d69e9e09867de82bc085993..5e3c9a4e5490c7dad23ddab9e9fbb86fac99ef6c 100644
 --- a/apps/web/src/components/BranchToolbarBranchSelector.tsx
 +++ b/apps/web/src/components/BranchToolbarBranchSelector.tsx
-@@ -3,7 +3,11 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
- import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
- import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+@@ -1,7 +1,11 @@
+ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+ import { ComposerContextLabel } from "./ComposerContextLabel";
  import { useRightPanelStore } from "../rightPanelStore";
 -import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import {
@@ -16,18 +16,18 @@ index 9782f258afe19e17a772ce638805b44967295ebb..7e9c0b742fc045057d7b7afc381a663e
  import {
    isAtomCommandInterrupted,
    squashAtomCommandFailure,
-@@ -62,6 +66,7 @@ import {
-   useLinkedThreadPullRequest,
+@@ -67,6 +71,7 @@ import {
+   useThreadDisplayedPullRequest,
  } from "./ThreadStatusIndicators";
  
 +import { useAggregateRepository } from "./AggregateRepositorySelector";
  import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
  import { ComposerControl } from "./chat/ComposerControl";
  import { MiddleTruncate } from "./ui/middle-truncate";
-@@ -154,8 +159,17 @@ export function BranchToolbarBranchSelector({
-   const activeWorktreePath = forceNewWorktree
-     ? null
-     : (serverThread?.worktreePath ?? draftThread?.worktreePath ?? null);
+@@ -166,8 +171,17 @@ export function BranchToolbarBranchSelector({
+     : serverThread
+       ? serverThread.worktreePath
+       : (draftThread?.worktreePath ?? null);
 -  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
 -  const branchCwd = activeWorktreePath ?? activeProjectCwd;
 +  const aggregateRepository = useAggregateRepository(

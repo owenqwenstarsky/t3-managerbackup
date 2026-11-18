@@ -1,6 +1,6 @@
 # Multi-repo projects: browsing and search follow repository links in an aggregate folder.
 diff --git a/apps/server/src/workspace/WorkspaceEntries.ts b/apps/server/src/workspace/WorkspaceEntries.ts
-index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331aec30e4135 100644
+index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c240adc6d 100644
 --- a/apps/server/src/workspace/WorkspaceEntries.ts
 +++ b/apps/server/src/workspace/WorkspaceEntries.ts
 @@ -29,6 +29,10 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -23,11 +23,11 @@ index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331ae
    const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
    const vcsProcess = yield* VcsProcess.VcsProcess;
  
-@@ -260,16 +266,45 @@ export const make = Effect.gen(function* () {
+@@ -258,27 +264,58 @@ export const make = Effect.gen(function* () {
        const normalizedQuery = normalizeSearchQuery(input.query, {
          trimLeadingPattern: /^[@./]+/,
        });
--      return yield* Effect.gen(function* () {
+-      const result = yield* Effect.gen(function* () {
 -        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
 -        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
 -      }).pipe(
@@ -53,8 +53,30 @@ index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331ae
 +            ),
            ),
 -        ),
+-      );
+-      if (input.kind === "directory" || input.imageOnly) return result;
+-      const worktreeFiles = yield* findNestedWorktreeFiles(
+-        normalizedCwd,
+-        input.query,
+-        result.entries,
        );
-+      const result = yield* searchIn(normalizedCwd);
+-      if (worktreeFiles.length === 0) return result;
+-      const entries = [...worktreeFiles, ...result.entries];
++      let result = yield* searchIn(normalizedCwd);
++      if (input.kind !== "directory" && !input.imageOnly) {
++        const worktreeFiles = yield* findNestedWorktreeFiles(
++          normalizedCwd,
++          input.query,
++          result.entries,
++        );
++        if (worktreeFiles.length > 0) {
++          const merged = [...worktreeFiles, ...result.entries];
++          result = {
++            entries: merged.slice(0, input.limit),
++            truncated: result.truncated || merged.length > input.limit,
++          };
++        }
++      }
 +      // Multi-repository projects (T3 Manager): indexes don't follow repository links.
 +      const linked = yield* linkedMembers(normalizedCwd);
 +      if (linked.length === 0) return result;
@@ -70,14 +92,14 @@ index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331ae
 +          entries.push({ ...entry, path: `${member.slug}/${entry.path}` });
 +        }
 +      }
-+      return {
-+        entries: entries.slice(0, input.limit),
+       return {
+         entries: entries.slice(0, input.limit),
+-        truncated: result.truncated || entries.length > input.limit,
 +        truncated: truncated || entries.length > input.limit,
-+      };
+       };
      },
    );
- 
-@@ -277,16 +312,37 @@ export const make = Effect.gen(function* () {
+@@ -356,16 +393,37 @@ export const make = Effect.gen(function* () {
      "WorkspaceEntries.searchContents",
    )(function* (input) {
      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
@@ -123,7 +145,7 @@ index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331ae
    });
  
    const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(
-@@ -310,11 +366,19 @@ export const make = Effect.gen(function* () {
+@@ -389,11 +447,19 @@ export const make = Effect.gen(function* () {
                    relativePath: directoryPath,
                  })
                  .pipe(Effect.mapError(toError));
@@ -144,7 +166,7 @@ index 7b2a0aa0a7c7cb1498b56568f9746ec2cd18538c..237669b3f0f1cda25a1f06e0b5c331ae
              if (
                relative === ".." ||
                relative.startsWith(`..${path.sep}`) ||
-@@ -351,10 +415,13 @@ export const make = Effect.gen(function* () {
+@@ -430,10 +496,13 @@ export const make = Effect.gen(function* () {
                const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
                  () => undefined,
                );

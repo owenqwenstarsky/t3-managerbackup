@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index 72361dd24204782e6ddddef8beaa8ccdc698fca8..e9f83cb4c775589c63c59e911c5005f4765a84a7 100644
+index 425a5cecac599086e59b6d8bf899165c2fe2f920..be4deca880186721ee4e33a9da1c84d58c86f498 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-@@ -41,6 +41,7 @@ import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/r
+@@ -44,6 +44,7 @@ import {
  import type {
    EnvironmentId,
    MessageId,
@@ -11,7 +11,7 @@ index 72361dd24204782e6ddddef8beaa8ccdc698fca8..e9f83cb4c775589c63c59e911c5005f4
    RuntimeRequestId,
    ScopedThreadRef,
    ServerConfig as T3ServerConfig,
-@@ -302,6 +303,7 @@ export interface ThreadDetailScreenProps {
+@@ -310,6 +311,7 @@ export interface ThreadDetailScreenProps {
    ) => Promise<MessageId | null>;
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
@@ -19,7 +19,7 @@ index 72361dd24204782e6ddddef8beaa8ccdc698fca8..e9f83cb4c775589c63c59e911c5005f4
    readonly onRespondToApproval: ApprovalResponder;
    readonly onSelectUserInputOption: (
      requestId: RuntimeRequestId,
-@@ -1912,6 +1914,7 @@ function ThreadDetailBody(
+@@ -1930,6 +1932,7 @@ function ThreadDetailBody(
                          onSendMessage={handleSendMessage}
                          onShowUsageLimits={showUsageLimits}
                          canSwitchProvider={props.canSwitchThreadProvider}

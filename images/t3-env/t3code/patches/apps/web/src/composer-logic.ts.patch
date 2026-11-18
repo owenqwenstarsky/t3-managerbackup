@@ -1,10 +1,10 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/composer-logic.ts b/apps/web/src/composer-logic.ts
-index 37fef411897fcb339148421be0e3504166aae1da..30f4e8dfb8b120398209d96d683be9ba037864ef 100644
+index ca266c77e0d45d052b5270d53310207ca6a405d6..f462a6f4bc943d6e8af391d929be33d673c54e79 100644
 --- a/apps/web/src/composer-logic.ts
 +++ b/apps/web/src/composer-logic.ts
-@@ -18,7 +18,7 @@ import {
- import { resolveShortcutCommand, type ShortcutEventLike } from "./keybindings";
+@@ -22,7 +22,7 @@ import {
+ } from "./keybindings";
  
  export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 -export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
@@ -12,7 +12,7 @@ index 37fef411897fcb339148421be0e3504166aae1da..30f4e8dfb8b120398209d96d683be9ba
  export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
  
  export interface ComposerTrigger {
-@@ -318,6 +318,18 @@ export function composerStateAtPromptEnd(
+@@ -325,6 +325,18 @@ export function composerStateAtPromptEnd(
    };
  }
  

@@ -1,18 +1,22 @@
 # Tests for gt: login parsing, precedence over fj/tea, API error mapping, discovery; existing tests run without gt.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
-index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a6bce9dcc 100644
+index 76137928af065dc100a5439664463067d13224e6..7c9213d0e0c24e21416c7d30e1aa92e44f0c8096 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
-@@ -10,7 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+@@ -12,7 +12,11 @@ import * as TestClock from "effect/testing/TestClock";
  import * as HttpClient from "effect/http/HttpClient";
  import * as HttpClientRequest from "effect/http/HttpClientRequest";
  import * as HttpClientResponse from "effect/http/HttpClientResponse";
--import { VcsProcessSpawnError } from "@t3tools/contracts";
-+import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
+-import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts";
++import {
++  VcsProcessExitError,
++  VcsProcessSpawnError,
++  VcsProcessTimeoutError,
++} from "@t3tools/contracts";
  import { firstNonEmptyLine } from "@t3tools/source-control-core/server/discovery";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-@@ -32,6 +32,19 @@ const requestJson = (request: HttpClientRequest.HttpClientRequest): unknown => {
+@@ -34,6 +38,19 @@ const requestJson = (request: HttpClientRequest.HttpClientRequest): unknown => {
      : undefined;
  };
  const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -32,7 +36,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
  
  it.effect("reads clone URLs on the given host rather than the checkout's", () => {
    const urls: string[] = [];
-@@ -90,6 +103,7 @@ it.effect("reads clone URLs on the given host rather than the checkout's", () =>
+@@ -92,6 +109,7 @@ it.effect("reads clone URLs on the given host rather than the checkout's", () =>
                  processOutput("origin\thttps://code.example/maria/project.git (fetch)"),
                );
              }
@@ -40,7 +44,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              return Effect.succeed(processOutput(""));
-@@ -1436,6 +1450,213 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
+@@ -1597,6 +1615,213 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
    ),
  );
  
@@ -251,10 +255,68 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
 +  ),
 +);
 +
- it.effect("routes mounted Forgejo repositories without repeating the mount in API paths", () =>
+ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
    Effect.gen(function* () {
      const cli = yield* ForgejoCli.make;
-@@ -1507,6 +1728,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
+@@ -1631,27 +1856,36 @@ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
+       TestSourceControlHost.layer({
+         process: {
+           run: (input) =>
+-            Effect.succeed(
+-              input.args[0] === "login"
+-                ? processOutput(
+-                    encodeJson([
+-                      {
+-                        name: "work",
+-                        url: "http://forgejo.local:3000",
+-                        ssh_host: "forgejo.local",
+-                        user: "maria",
+-                        default: "true",
+-                      },
+-                    ]),
+-                  )
+-                : processOutput(
+-                    '{"message":"The head branch is behind the base branch","url":"http://forgejo.local:3000/api/swagger"}',
+-                    {
+-                      stderr:
+-                        "HTTP/1.1 405 Method Not Allowed\nContent-Type: application/json;charset=utf-8\n",
+-                    },
+-                  ),
+-            ),
++            input.command === "gt"
++              ? Effect.fail(
++                  new VcsProcessSpawnError({
++                    operation: input.operation,
++                    command: input.command,
++                    cwd: input.cwd,
++                    cause: new Error("gt not found"),
++                  }),
++                )
++              : Effect.succeed(
++                  input.args[0] === "login"
++                    ? processOutput(
++                        encodeJson([
++                          {
++                            name: "work",
++                            url: "http://forgejo.local:3000",
++                            ssh_host: "forgejo.local",
++                            user: "maria",
++                            default: "true",
++                          },
++                        ]),
++                      )
++                    : processOutput(
++                        '{"message":"The head branch is behind the base branch","url":"http://forgejo.local:3000/api/swagger"}',
++                        {
++                          stderr:
++                            "HTTP/1.1 405 Method Not Allowed\nContent-Type: application/json;charset=utf-8\n",
++                        },
++                      ),
++                ),
+         },
+       }),
+     ),
+@@ -1729,6 +1963,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -262,7 +324,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
              if (input.command === "git")
                return Effect.succeed(
                  processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) }),
-@@ -1645,6 +1867,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
+@@ -1867,6 +2102,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -270,7 +332,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
              commands.push(input.command);
              if (input.command === "git") {
                repositoryCwd = input.cwd;
-@@ -1773,6 +1996,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
+@@ -1995,6 +2231,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
                  processOutput("origin\thttps://forgejo.test/maria/project.git (fetch)"),
                );
              }
@@ -278,7 +340,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              assert.strictEqual(input.cwd, "/home/maria");
-@@ -1845,6 +2069,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2123,6 +2360,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
            TestSourceControlHost.layer({
              process: {
                run: (input) => {
@@ -286,7 +348,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
                  assert.strictEqual(
                    input.command,
                    "fj",
-@@ -1861,17 +2086,27 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2139,17 +2377,27 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
  );
  
  it.effect(
@@ -317,7 +379,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
            assert.strictEqual(
              result.auth.status,
              scenario === "revoked"
-@@ -1884,21 +2119,22 @@ it.effect(
+@@ -2162,21 +2410,22 @@ it.effect(
              assert.deepStrictEqual(result.auth.host, Option.some("forgejo.local:3000"));
            assert.deepStrictEqual(
              result.auth.account,
@@ -345,7 +407,7 @@ index 3ee3cd47eb5c2720818124e48e6355181d0e8663..d13cbdb8b6f07f0fc85510e6ddd9db0a
                    assert.deepStrictEqual(input, {
                      cwd: "/repo",
                      baseUrl: "http://forgejo.local:3000",
-@@ -1937,6 +2173,32 @@ it.effect(
+@@ -2215,6 +2464,32 @@ it.effect(
                        return Effect.succeed(
                          processOutput("http://forgejo.local:3000/maria/project.git\n"),
                        );

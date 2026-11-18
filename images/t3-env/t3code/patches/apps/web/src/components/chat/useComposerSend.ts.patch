@@ -1,7 +1,7 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 # Multi-repo projects: worktree sends carry the repository selection and default-branches base.
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41af253b864 100644
+index 93ff79432708c6e289f61ea1619fd56448131d12..c479d3eb5bcf73376e256f5db4f5814aa5112698 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -4,12 +4,14 @@ import {
@@ -25,9 +25,9 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    type ModelSelection,
 +  MULTI_REPOSITORY_DEFAULT_BASE_REF,
    type PreviewAnnotationPayload,
+   type ScopedThreadRef,
    type ThreadId,
-   ProviderInteractionMode,
-@@ -55,11 +58,15 @@ import {
+@@ -55,12 +58,16 @@ import {
  import {
    type ComposerSubmissionIntent,
    collapseExpandedComposerCursor,
@@ -38,22 +38,23 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
 +import { type ChatMessage } from "../../types";
  import { recordPromptSent } from "../GitHubStarPrompt";
  import { stackedThreadToast, toastManager } from "../ui/toast";
+ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
  import { newMessageId, newThreadId } from "~/lib/utils";
 +import { worktreeRepositoryIdsForLaunch } from "~/lib/multiRepoProject";
 +import { readWorktreeRepositoryIds } from "../AggregateRepositorySelector";
  import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
  import { buildThreadRouteParams } from "../../threadRoutes";
  import {
-@@ -87,7 +94,7 @@ import {
+@@ -94,7 +101,7 @@ import {
  import { environmentServerConfigsAtom } from "../../state/server";
  import { threadEnvironment } from "../../state/threads";
  import { runMobileComposerTransition } from "./draftHeroTransition";
 -import { useClientSettingsHydrated } from "../../hooks/useSettings";
 +import { useClientSettingsHydrated, useEnvironmentSettings } from "../../hooks/useSettings";
+ import { useStableCallback } from "../../hooks/useStableCallback";
  import { environmentPresentations } from "../../state/presentation";
  import {
-   approvalRedirectNotice,
-@@ -95,6 +102,7 @@ import {
+@@ -104,6 +111,7 @@ import {
    multipleModelSendBlock,
    referencedThreadContexts,
  } from "./composerSend.logic";
@@ -61,7 +62,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
  import { useMultipleModelSend } from "./useMultipleModelSend";
  import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
  import {
-@@ -125,6 +133,7 @@ import type {
+@@ -134,6 +142,7 @@ import type {
    EnvironmentProject,
    EnvironmentThreadShell,
  } from "@t3tools/client-runtime/state/shell";
@@ -69,7 +70,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
  import type { Dispatch } from "react";
  import type { ComposerThreadTarget } from "../../composerDraftStore";
  import type { ProviderInstanceEntry } from "../../providerInstances";
-@@ -132,6 +141,7 @@ import type { SessionPhase } from "../../types";
+@@ -141,6 +150,7 @@ import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -77,7 +78,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
  import type { useLocalDispatchState } from "./useLocalDispatchState";
  import type { usePendingThreadRequests } from "./usePendingThreadRequests";
-@@ -142,6 +152,8 @@ import type { useWorktreeSetup } from "./useWorktreeSetup";
+@@ -151,6 +161,8 @@ import type { useWorktreeSetup } from "./useWorktreeSetup";
  
  const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
  
@@ -86,15 +87,15 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
  function readEnvironmentPresentation(environmentId: EnvironmentId) {
    return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
  }
-@@ -168,6 +180,7 @@ interface ComposerSendInput {
-   readonly activeThreadBranch: string | null;
+@@ -178,6 +190,7 @@ interface ComposerSendInput {
    readonly activeProject: EnvironmentProject | null;
+   readonly activeProjectIsScratch: boolean;
    readonly activeProjectDefaultModelSelection: ModelSelection | null;
 +  readonly activeProposedPlan: LatestProposedPlanState | null;
    readonly activeMessageCount: number;
    readonly isServerThread: boolean;
    readonly isLocalDraftThread: boolean;
-@@ -202,6 +215,7 @@ interface ComposerSendInput {
+@@ -212,6 +225,7 @@ interface ComposerSendInput {
    /** `/clear` can arm a fresh session on this thread. */
    readonly freshSessionAvailable: boolean;
    readonly resumeCompactionTokens: number | null;
@@ -102,7 +103,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    readonly usageLimitsKey: string | null;
    readonly usageLimitsOffered: boolean;
    readonly openUsageLimits: UsageLimitsPanel["open"];
-@@ -233,6 +247,7 @@ interface ComposerSendInput {
+@@ -244,6 +258,7 @@ interface ComposerSendInput {
    readonly setKeepFullHistory: (threadKey: string, keep: boolean) => void;
    readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
    readonly acknowledgeActiveThreadWoke: () => void;
@@ -110,15 +111,15 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    /** Resolves true once the side chat started and got the prompt. */
    readonly onSideChat?: ((prompt: string) => Promise<boolean>) | undefined;
    /** Refuses `/side` with this reason and keeps the draft. */
-@@ -265,6 +280,7 @@ export function useComposerSend(input: ComposerSendInput) {
-     activeThreadBranch,
+@@ -279,6 +294,7 @@ export function useComposerSend(input: ComposerSendInput) {
      activeProject,
+     activeProjectIsScratch,
      activeProjectDefaultModelSelection,
 +    activeProposedPlan,
      activeMessageCount,
      isServerThread,
      isLocalDraftThread,
-@@ -295,6 +311,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -309,6 +325,7 @@ export function useComposerSend(input: ComposerSendInput) {
      keepFullHistory,
      freshSessionAvailable,
      resumeCompactionTokens,
@@ -126,7 +127,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      usageLimitsKey,
      usageLimitsOffered,
      openUsageLimits,
-@@ -320,6 +337,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -335,6 +352,7 @@ export function useComposerSend(input: ComposerSendInput) {
      setKeepFullHistory,
      anchorNewTurn,
      acknowledgeActiveThreadWoke,
@@ -134,7 +135,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      onSideChat,
      sideChatDisabledReason,
      handleNewThreadInActiveProject,
-@@ -329,6 +347,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -345,6 +363,7 @@ export function useComposerSend(input: ComposerSendInput) {
    const handleNewThread = useNewThreadHandler();
    const navigate = useNavigate();
    const clientSettingsHydrated = useClientSettingsHydrated();
@@ -142,7 +143,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
      reportFailure: false,
    });
-@@ -336,6 +355,17 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -352,6 +371,17 @@ export function useComposerSend(input: ComposerSendInput) {
      reportFailure: false,
    });
    const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -160,7 +161,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
    const sendToMultipleModels = useMultipleModelSend({
      environmentId,
-@@ -350,6 +380,24 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -366,6 +396,24 @@ export function useComposerSend(input: ComposerSendInput) {
      resetLocalDispatch,
      setThreadError,
    });
@@ -185,7 +186,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
    const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
    const composerSendGenerationRef = useRef(0);
    const environmentUnavailableSendToastSlotRef = useRef(0);
-@@ -510,6 +558,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -550,6 +598,14 @@ export function useComposerSend(input: ComposerSendInput) {
        (approval) =>
          approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
      );
@@ -200,7 +201,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      const multipleModelBlock =
        multipleModelSelections === null
          ? null
-@@ -520,7 +576,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -560,7 +616,7 @@ export function useComposerSend(input: ComposerSendInput) {
                  .capabilities.requiredWorktreeBootstrap === true,
              isLocalDraftThread,
              isGitRepo,
@@ -209,7 +210,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
            });
      if (multipleModelBlock === "server-outdated") {
        setThreadError(activeThread.id, "Update this server before starting multiple models.");
-@@ -550,6 +606,8 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -590,6 +646,8 @@ export function useComposerSend(input: ComposerSendInput) {
        selectedProviderModels: ctxSelectedProviderModels,
        selectedPromptEffort: ctxSelectedPromptEffort,
        selectedModelSelection: ctxSelectedModelSelection,
@@ -218,7 +219,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      } = sendCtx;
      const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
        mergeDirectPreviewAnnotation({
-@@ -691,6 +749,99 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -754,6 +812,99 @@ export function useComposerSend(input: ComposerSendInput) {
      }
      // Read once: an arm made while this send is in flight belongs to the next message.
      const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
@@ -318,15 +319,15 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      if (!hasSendableContent) {
        if (expiredTerminalContextCount > 0) {
          const toastCopy = buildExpiredTerminalContextToastCopy(
-@@ -753,6 +904,7 @@ export function useComposerSend(input: ComposerSendInput) {
-       sendEnvMode,
+@@ -818,6 +969,7 @@ export function useComposerSend(input: ComposerSendInput) {
        worktreePath: activeThread.worktreePath,
        activeThreadBranch,
+       isScratchProject: activeProjectIsScratch,
 +      multiRepository,
        resumeCompactionTokens,
        keepFullHistory,
        phase,
-@@ -814,6 +966,8 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -880,6 +1032,8 @@ export function useComposerSend(input: ComposerSendInput) {
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
        messageText: messageTextForSend,
@@ -335,7 +336,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1063,7 +1217,8 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1160,7 +1314,8 @@ export function useComposerSend(input: ComposerSendInput) {
        await sendToMultipleModels({
          threadId: threadIdForSend,
          project: activeProject,
@@ -345,7 +346,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
          selections: multipleModelSelections,
          targets: multipleTargets,
          sendSnapshot,
-@@ -1151,7 +1306,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1252,7 +1407,7 @@ export function useComposerSend(input: ComposerSendInput) {
            ? { branch: localCheckoutBranchMismatch.currentBranch }
            : {}),
          runtimeMode,
@@ -354,7 +355,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
        });
        if (settingsResult._tag === "Failure") {
          failure = settingsResult;
-@@ -1184,7 +1339,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1285,7 +1440,7 @@ export function useComposerSend(input: ComposerSendInput) {
            },
            modelSelection: ctxSelectedModelSelection,
            runtimeMode,
@@ -363,7 +364,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
          },
        });
        if (compactResult._tag === "Failure") {
-@@ -1205,8 +1360,12 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1306,8 +1461,12 @@ export function useComposerSend(input: ComposerSendInput) {
                        title,
                        modelSelection: threadCreateModelSelection,
                        runtimeMode,
@@ -378,7 +379,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
                        worktreePath: activeThread.worktreePath,
                        createdAt: activeThread.createdAt,
                      },
-@@ -1218,6 +1377,9 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1319,6 +1478,9 @@ export function useComposerSend(input: ComposerSendInput) {
                        projectCwd: activeProject.workspaceRoot,
                        baseBranch: baseBranchForWorktree,
                        ...(startFromOrigin ? { startFromOrigin: true } : {}),
@@ -388,7 +389,7 @@ index 2b1b8d73c756b6bfc6d5beee803ab5c595780224..a55291995ff906deb689c5e8fe08d41a
                      },
                      runSetupScript: true,
                    }
-@@ -1247,7 +1409,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1355,7 +1517,7 @@ export function useComposerSend(input: ComposerSendInput) {
            modelSelection: ctxSelectedModelSelection,
            titleSeed: title,
            runtimeMode,

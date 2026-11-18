@@ -1,17 +1,17 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/composerCommandKey.ts b/apps/web/src/components/chat/composerCommandKey.ts
-index ac5bba34755427110306ed7bd3af5823ab771395..046106c25904f4164289095c8f4b8ed2456ad10b 100644
+index 549c3ee12f6503029e2eba42c9139cb53289931c..17a78c35f62f8098945f848efdf2c5fb2e99508f 100644
 --- a/apps/web/src/components/chat/composerCommandKey.ts
 +++ b/apps/web/src/components/chat/composerCommandKey.ts
-@@ -41,6 +41,7 @@ export function composerCommandKeyHandler(input: {
-   readonly isCompacting: boolean;
+@@ -47,6 +47,7 @@ export function composerCommandKeyHandler(input: {
+   readonly canSteer: boolean;
    readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
    readonly isSoftwareKeyboardOpen: boolean;
 +  readonly planModeUiEnabled: boolean;
    readonly isLiteralPendingAnswer: boolean;
    readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
    readonly promptHistoryEntries: ChatComposerProps["promptHistoryEntries"];
-@@ -67,6 +68,7 @@ export function composerCommandKeyHandler(input: {
+@@ -81,6 +82,7 @@ export function composerCommandKeyHandler(input: {
    readonly setComposerTrigger: (trigger: ComposerTrigger | null) => void;
    readonly setComposerHighlightedItemId: Dispatch<SetStateAction<string | null>>;
    readonly dismissComposerTrigger: (trigger: ComposerTrigger | null) => void;
@@ -19,15 +19,15 @@ index ac5bba34755427110306ed7bd3af5823ab771395..046106c25904f4164289095c8f4b8ed2
    readonly nudgeComposerMenuHighlight: (key: "ArrowDown" | "ArrowUp") => void;
    readonly onSelectComposerItem: (item: ComposerCommandItem) => void;
    readonly resolveActiveComposerTrigger: () => { trigger: ComposerTrigger | null };
-@@ -94,6 +96,7 @@ export function composerCommandKeyHandler(input: {
-     isCompacting,
+@@ -109,6 +111,7 @@ export function composerCommandKeyHandler(input: {
+     canSteer,
      followUpBehavior,
      isSoftwareKeyboardOpen,
 +    planModeUiEnabled,
      isLiteralPendingAnswer,
      pendingUserInputs,
      promptHistoryEntries,
-@@ -114,6 +117,7 @@ export function composerCommandKeyHandler(input: {
+@@ -131,6 +134,7 @@ export function composerCommandKeyHandler(input: {
      setComposerTrigger,
      setComposerHighlightedItemId,
      dismissComposerTrigger,
@@ -35,7 +35,7 @@ index ac5bba34755427110306ed7bd3af5823ab771395..046106c25904f4164289095c8f4b8ed2
      nudgeComposerMenuHighlight,
      onSelectComposerItem,
      resolveActiveComposerTrigger,
-@@ -210,7 +214,10 @@ export function composerCommandKeyHandler(input: {
+@@ -233,7 +237,10 @@ export function composerCommandKeyHandler(input: {
        prompt: promptRef.current,
      });
      if (key === "Tab" && event.shiftKey && submissionIntent === null) {

@@ -105,7 +105,7 @@ test("public cloud config is read from upstream's .env.example", () => {
 
 test("update feed files are flagged, other build output isn't", () => {
   assert.deepEqual(
-    findUpdateFeedFiles(["T3-Manager-0.1.9-x86_64.AppImage", "latest-linux.yml", "latest.yml", "nightly-mac.yml", "app-update.yml", "builder-debug.yml", "t3m-build.json"]),
+    findUpdateFeedFiles(["T3-Manager-0.1.10-x86_64.AppImage", "latest-linux.yml", "latest.yml", "nightly-mac.yml", "app-update.yml", "builder-debug.yml", "t3m-build.json"]),
     ["latest-linux.yml", "latest.yml", "nightly-mac.yml", "app-update.yml"],
   );
 });

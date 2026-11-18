@@ -1,6 +1,6 @@
 # Multi-repo projects: isolated delegates start each repository from the parent's HEAD there.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 5211a9f7c516c34d5bfdfc64d6c9c52da186f9c2..d971d3ac000ab8bcd53fedbc7a8dab8de3be53e8 100644
+index 5c5c9636406e19db3d5d1e64fb758370ade307c0..af37fec95aa0817fa70ce1464a5f130e08b502d5 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -1,4 +1,5 @@
@@ -9,15 +9,15 @@ index 5211a9f7c516c34d5bfdfc64d6c9c52da186f9c2..d971d3ac000ab8bcd53fedbc7a8dab8d
    CommandId,
    type RunId,
    isProviderAvailable,
-@@ -129,6 +130,7 @@ import { isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+@@ -137,6 +138,7 @@ import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./t
  import * as SecretRequests from "../secrets/SecretRequests.ts";
  import * as PeerForwarding from "../peer/PeerForwarding.ts";
  import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 +import { AggregateRoots } from "../project/ProjectRepositories.ts";
  
- const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
- const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
-@@ -1037,6 +1039,8 @@ const make = Effect.gen(function* () {
+ // Return recoverable handles before common MCP client timeouts expire.
+ const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+@@ -1265,6 +1267,8 @@ const make = Effect.gen(function* () {
    const projects = yield* ProjectService.ProjectService;
    const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
    const gitDriver = yield* GitVcsDriver.GitVcsDriver;
@@ -26,7 +26,7 @@ index 5211a9f7c516c34d5bfdfc64d6c9c52da186f9c2..d971d3ac000ab8bcd53fedbc7a8dab8d
    const serverSettings = yield* ServerSettings.ServerSettingsService;
    const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
  
-@@ -2425,7 +2429,37 @@ const make = Effect.gen(function* () {
+@@ -2699,7 +2703,37 @@ const make = Effect.gen(function* () {
          input.interactionMode,
        );
        let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;

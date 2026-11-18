@@ -1,6 +1,6 @@
 # Multi-repo projects: project reads include repositories; create lays out aggregate folders; update adds/removes repositories; the folder cannot move.
 diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
-index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a24b25e838 100644
+index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a63615badc 100644
 --- a/apps/server/src/project/ProjectService.ts
 +++ b/apps/server/src/project/ProjectService.ts
 @@ -7,6 +7,8 @@ import {
@@ -12,16 +12,16 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
  } from "@t3tools/contracts";
  import * as KeyedLock from "@t3tools/shared/KeyedLock";
  import * as Context from "effect/Context";
-@@ -34,6 +36,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
- import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
- import * as ServerSettings from "../serverSettings.ts";
+@@ -36,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
+ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
  import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+ import * as ProcessRunner from "../processRunner.ts";
 +import * as AggregateWorkspaces from "./AggregateWorkspaces.ts";
  import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+ import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
  import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
- 
-@@ -184,6 +187,10 @@ export const make = Effect.gen(function* () {
-   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+@@ -190,6 +193,10 @@ export const make = Effect.gen(function* () {
+   );
    const projectLocks = yield* KeyedLock.make<ProjectId>();
    const workspaceLocks = yield* KeyedLock.make<string>();
 +  // Multi-repository projects (T3 Manager): held from reading the repository list through commit,
@@ -31,7 +31,7 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
  
    const toProject = (
      row: ProjectStore.ProjectRow,
-@@ -193,6 +200,7 @@ export const make = Effect.gen(function* () {
+@@ -199,6 +206,7 @@ export const make = Effect.gen(function* () {
      title: row.title,
      workspaceRoot: row.workspaceRoot,
      repositoryIdentity: enrichment?.repositoryIdentity ?? null,
@@ -39,7 +39,7 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
      faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
      defaultModelSelection: row.defaultModelSelection,
      defaultThreadEnvMode: row.defaultThreadEnvMode,
-@@ -378,61 +386,198 @@ export const make = Effect.gen(function* () {
+@@ -395,65 +403,202 @@ export const make = Effect.gen(function* () {
  
    const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
      function* (input) {
@@ -59,6 +59,7 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 -        createIfMissing: input.createWorkspaceRootIfMissing ?? false,
 +        createIfMissing: input.createWorkspaceRootIfMissing ?? input.repositories !== undefined,
        });
+       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
 -      yield* commit({
 +      const createCommand = {
          type: "project.create",
@@ -170,10 +171,6 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 +    row: ProjectStore.ProjectRow,
 +  ) {
 +    const previousRoot = row.workspaceRoot;
-+    const repositoryChange =
-+      input.addRepositories === undefined && input.removeRepositoryIds === undefined
-+        ? undefined
-+        : yield* changeRepositories(row, input);
 +    const workspaceRoot =
 +      input.workspaceRoot === undefined
 +        ? previousRoot
@@ -181,6 +178,13 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 +            projectId: input.projectId,
 +            workspaceRoot: input.workspaceRoot,
 +          });
++    if (workspaceRoot !== previousRoot) {
++      yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
++    }
++    const repositoryChange =
++      input.addRepositories === undefined && input.removeRepositoryIds === undefined
++        ? undefined
++        : yield* changeRepositories(row, input);
 +    yield* commit({
 +      type: "project.meta.update",
 +      commandId: input.commandId,
@@ -206,7 +210,7 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 +        yield* aggregateWorkspaces.value.detach({ workspaceRoot: previousRoot, repository });
 +      }
 +    }
-+    if (workspaceRoot !== previousRoot) {
++    if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
 +      yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
 +    }
 +    return yield* readCommitted(input.projectId);
@@ -228,6 +232,15 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 -              projectId: input.projectId,
 -              workspaceRoot: input.workspaceRoot,
 -            });
+-      if (workspaceRoot !== previousRoot) {
+-        yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
++      if (current.value.repositories != null && input.workspaceRoot !== undefined) {
++        // Its repository links and worktrees are recorded under the current folder.
++        return yield* new ProjectInvalidError({
++          projectId: input.projectId,
++          detail: "A multi-repository project's folder cannot be moved.",
++        });
+       }
 -      yield* commit({
 -        type: "project.meta.update",
 -        commandId: input.commandId,
@@ -247,19 +260,12 @@ index 70f12adf05f1f82c787ad726f2b3e663f79eae1a..ee65d3ef0fbf7c06ee230da218d751a2
 -        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
 -        ...(input.archived === undefined ? {} : { archived: input.archived }),
 -      });
--      if (workspaceRoot !== previousRoot) {
+-      if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
 -        yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
-+      if (current.value.repositories != null && input.workspaceRoot !== undefined) {
-+        // Its repository links and worktrees are recorded under the current folder.
-+        return yield* new ProjectInvalidError({
-+          projectId: input.projectId,
-+          detail: "A multi-repository project's folder cannot be moved.",
-+        });
-       }
--      return yield* readCommitted(input.projectId);
 +      if (input.addRepositories === undefined && input.removeRepositoryIds === undefined) {
 +        return yield* applyUpdate(input, current.value);
-+      }
+       }
+-      return yield* readCommitted(input.projectId);
 +      return yield* repositoryLocks.withLock(
 +        current.value.workspaceRoot,
 +        Effect.gen(function* () {

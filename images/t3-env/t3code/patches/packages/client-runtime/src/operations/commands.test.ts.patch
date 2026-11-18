@@ -1,6 +1,6 @@
 # Multi-repo projects: worktree launches carry the default-branches base and repository selection.
 diff --git a/packages/client-runtime/src/operations/commands.test.ts b/packages/client-runtime/src/operations/commands.test.ts
-index 821a92721d3570766a2cc6c59f4ce2103c125b25..fbfeae1a39996ed07f6c2c8f198677b650808d4f 100644
+index 87c8b785563b3647011559aa184224160ddd287c..f5a3aa4c535a68fbc2401b4d76ef02ef74d0fe75 100644
 --- a/packages/client-runtime/src/operations/commands.test.ts
 +++ b/packages/client-runtime/src/operations/commands.test.ts
 @@ -6,6 +6,7 @@ import {
@@ -11,7 +11,7 @@ index 821a92721d3570766a2cc6c59f4ce2103c125b25..fbfeae1a39996ed07f6c2c8f198677b6
    ORCHESTRATION_V2_WS_METHODS,
    ProjectId,
    ProviderInstanceId,
-@@ -257,6 +258,51 @@ describe("V2 environment commands", () => {
+@@ -270,6 +271,51 @@ describe("V2 environment commands", () => {
      }).pipe(Effect.provide(layerTestRandom)),
    );
  

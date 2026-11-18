@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts b/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
-index 6ea7d6a5b0e1a5a694e02b6a6cc8818de23b547c..a5a6077e6f9ec1b548b1cf9c23ada2eac4c2d56a 100644
+index b7c31f9a1c3c1c66d48629d9b4dc470d0ce9a4f4..bb7a10087fa42a2e525f857eedb59aa64dabd486 100644
 --- a/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
 +++ b/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
 @@ -1,4 +1,5 @@
@@ -31,7 +31,7 @@ index 6ea7d6a5b0e1a5a694e02b6a6cc8818de23b547c..a5a6077e6f9ec1b548b1cf9c23ada2ea
    buildFixFindingHandoff,
    canDeletePullRequestBranch,
    buildFixFindingsHandoff,
-@@ -972,6 +979,19 @@ describe("asking about a change rather than working on it", () => {
+@@ -1000,6 +1007,19 @@ describe("asking about a change rather than working on it", () => {
      isDraft: false,
    };
  

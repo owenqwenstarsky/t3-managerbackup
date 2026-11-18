@@ -1,9 +1,22 @@
 # T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
 diff --git a/scripts/build-desktop-artifact.test.ts b/scripts/build-desktop-artifact.test.ts
-index aef49abea7c63bb83c22db4b0f9ebb648822bfce..7690ba61cc55f5fb476ca08ae0791b9a6967a8ec 100644
+index c9180ec3d3ae63cc35e80c368765424a5f23b5c1..228007b5964aa7710178532b8811695a31315018 100644
 --- a/scripts/build-desktop-artifact.test.ts
 +++ b/scripts/build-desktop-artifact.test.ts
-@@ -1445,7 +1445,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+@@ -566,7 +566,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+         undefined,
+       );
+ 
+-      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "com.t3tools.T3Code");
++      assert.nestedPropertyVal(
++        linux,
++        "linux.desktop.entry.StartupWMClass",
++        "com.bloxblast.T3Manager",
++      );
+     }),
+   );
+ 
+@@ -1564,7 +1568,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
      });
  
      assert.deepStrictEqual(configuration, {
@@ -12,7 +25,7 @@ index aef49abea7c63bb83c22db4b0f9ebb648822bfce..7690ba61cc55f5fb476ca08ae0791b9a
        teamId: "ABC1234567",
        rpDomains: ["example.clerk.accounts.dev"],
        provisioningProfilePath: "/tmp/t3code.provisionprofile",
-@@ -1468,7 +1468,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+@@ -1587,7 +1591,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
        "clerk.example.com",
        "example.clerk.accounts.dev",
      ]);
@@ -21,7 +34,7 @@ index aef49abea7c63bb83c22db4b0f9ebb648822bfce..7690ba61cc55f5fb476ca08ae0791b9a
      assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
      assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
      assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
-@@ -1479,7 +1479,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+@@ -1598,7 +1602,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
    });
  
    it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
@@ -30,7 +43,7 @@ index aef49abea7c63bb83c22db4b0f9ebb648822bfce..7690ba61cc55f5fb476ca08ae0791b9a
      const profile = (entitlements: string, outside = "") =>
        `0\x82\x1f\x9a\x06\t*\x86H<?xml version="1.0"?><plist version="1.0"><dict>${outside}<key>Entitlements</key><dict>${entitlements}</dict></dict></plist>\x00\x01`;
      const teamWildcardGroups = `<key>keychain-access-groups</key>
-@@ -1521,7 +1521,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+@@ -1640,7 +1644,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
          configuration,
        ),
        {
@@ -39,7 +52,7 @@ index aef49abea7c63bb83c22db4b0f9ebb648822bfce..7690ba61cc55f5fb476ca08ae0791b9a
          browserPasskeys: true,
        },
      );
-@@ -1537,7 +1537,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+@@ -1656,7 +1660,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
      );
      assert.match(
        entitlements,

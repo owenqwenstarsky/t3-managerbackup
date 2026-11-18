@@ -1,9 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 4f61ba41c0d8606dd866c61a68c7d608cb5cf075..da8c18716c92ff9a31077939215aa37e6073cb44 100644
+index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..1fa4891af1ed7dd621e35fd193f36c5e2f6d2ce8 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -898,6 +898,18 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -931,6 +931,18 @@ export const SETTINGS_SEARCH_ITEMS = [
      title: "Open source licenses",
      to: "/settings/about",
    },
@@ -22,7 +22,7 @@ index 4f61ba41c0d8606dd866c61a68c7d608cb5cf075..da8c18716c92ff9a31077939215aa37e
    {
      id: "keybindings",
      title: "Keybindings",
-@@ -1375,6 +1387,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1422,6 +1434,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

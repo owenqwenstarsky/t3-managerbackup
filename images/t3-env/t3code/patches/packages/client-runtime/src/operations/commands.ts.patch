@@ -1,6 +1,6 @@
 # Multi-repo projects: createProject passes repositories.
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
-index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc461254b8de 100644
+index 50717d0cafd414b9dd11f14ad8fde66adbac8b82..93c9169c78cc8cbb7189a1168896f45e82ef076d 100644
 --- a/packages/client-runtime/src/operations/commands.ts
 +++ b/packages/client-runtime/src/operations/commands.ts
 @@ -16,6 +16,7 @@ import {
@@ -11,7 +11,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
    type ProjectScript,
    type ProviderApprovalDecision,
    type ProviderInteractionMode,
-@@ -48,6 +49,7 @@ export interface CreateProjectInput extends CommandMetadata {
+@@ -59,6 +60,7 @@ export interface CreateProjectInput extends CommandMetadata {
    readonly createWorkspaceRootIfMissing?: boolean;
    readonly defaultModelSelection?: ModelSelection | null;
    readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -19,7 +19,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
  }
  
  export interface UpdateProjectInput extends CommandMetadata {
-@@ -62,6 +64,8 @@ export interface UpdateProjectInput extends CommandMetadata {
+@@ -73,6 +75,8 @@ export interface UpdateProjectInput extends CommandMetadata {
    readonly scripts?: ReadonlyArray<ProjectScript>;
    readonly pinned?: boolean;
    readonly archived?: boolean;
@@ -28,7 +28,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
  }
  
  export interface DeleteProjectInput extends CommandMetadata {
-@@ -162,6 +166,8 @@ interface StartThreadBootstrap {
+@@ -174,6 +178,8 @@ interface StartThreadBootstrap {
      readonly baseBranch: string;
      readonly branch?: string;
      readonly startFromOrigin?: boolean;
@@ -37,7 +37,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
    };
    readonly runSetupScript?: boolean;
  }
-@@ -321,6 +327,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+@@ -391,6 +397,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
          readonly createWorkspaceRootIfMissing?: boolean;
          readonly defaultModelSelection?: ModelSelection | null;
          readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -45,7 +45,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
        }
      | {
          readonly type: "project.update";
-@@ -330,6 +337,8 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
+@@ -400,6 +407,8 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
          readonly workspaceRoot?: string;
          readonly defaultModelSelection?: ModelSelection | null;
          readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -54,7 +54,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
        }
      | {
          readonly type: "project.delete";
-@@ -357,6 +366,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
+@@ -427,6 +436,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
        ? {}
        : { defaultModelSelection: input.defaultModelSelection }),
      ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
@@ -62,7 +62,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
    });
  });
  
-@@ -381,6 +391,10 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
+@@ -451,6 +461,10 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
      ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
      ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
      ...(input.archived === undefined ? {} : { archived: input.archived }),
@@ -73,7 +73,7 @@ index f813ece95dc4538ff3f6e6b1536aa1b49585cfaf..a3ab7cdd86bcb955ad015ec33e85bc46
    });
  });
  
-@@ -698,6 +712,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+@@ -771,6 +785,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
              ...(prepareWorktree.startFromOrigin === undefined
                ? {}
                : { startFromOrigin: prepareWorktree.startFromOrigin }),

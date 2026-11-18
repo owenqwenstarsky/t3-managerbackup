@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/providers-fx.md b/docs/user/providers-fx.md
-index 312ca7898f6c4e3ed2cbed3547d3648313b67427..430f7a705a4995a583987e071016954f8ac1af94 100644
+index 4f80998169d439e3ecd79a951194e25778b94c28..b6bab783253828f428d90f50907c34ce99bd899e 100644
 --- a/docs/user/providers-fx.md
 +++ b/docs/user/providers-fx.md
-@@ -50,6 +50,7 @@ fx doesn't pass on a sub-agent's permission requests, so a sub-agent that needs
+@@ -52,6 +52,7 @@ fx doesn't pass on a sub-agent's permission requests, so a sub-agent that needs
  
  ## Not supported yet
  

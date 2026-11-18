@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/providers-antigravity.md b/docs/user/providers-antigravity.md
-index c3177c29a12c18a78e73f50dc0fa9507f221cf25..1d3c72936f0fa412637137464a59ae261a5780bf 100644
+index 8a284a11e782e0ab3d245d73a95d43bd99d6bbd3..217c7d926c9aa23930e46860a9aed59ad0bf412e 100644
 --- a/docs/user/providers-antigravity.md
 +++ b/docs/user/providers-antigravity.md
-@@ -78,7 +78,8 @@ Antigravity creates empty `.gemini/skills` and `.agents/skills` folders in the
+@@ -86,7 +86,8 @@ Antigravity creates empty `.gemini/skills` and `.agents/skills` folders in the
  workspace when a session starts. Git does not track empty folders, so they never
  appear in commits.
  

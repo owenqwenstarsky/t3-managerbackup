@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/session-logic.ts b/apps/web/src/session-logic.ts
-index 4b0c18b8411a37b2ddb592b6f6db5879ab3a588c..6cf2761d3d6d3b47f6be8990e87cfa1f0abf59e8 100644
+index e73b250d272172749c0d840c7b1d4ee731122000..bc2f5a24de18989b92c33b7ccafe4c4e3c632c17 100644
 --- a/apps/web/src/session-logic.ts
 +++ b/apps/web/src/session-logic.ts
 @@ -1,4 +1,4 @@
@@ -17,7 +17,7 @@ index 4b0c18b8411a37b2ddb592b6f6db5879ab3a588c..6cf2761d3d6d3b47f6be8990e87cfa1f
    type RunId,
    type ToolActivitySurface,
    type ToolActivityIcon,
-@@ -97,6 +98,15 @@ export interface WorkLogEntry {
+@@ -101,6 +102,15 @@ export interface WorkLogEntry {
  export type PendingApproval = ThreadPendingApproval;
  export type PendingUserInput = ThreadPendingUserInput;
  
@@ -33,7 +33,7 @@ index 4b0c18b8411a37b2ddb592b6f6db5879ab3a588c..6cf2761d3d6d3b47f6be8990e87cfa1f
  export type TimelineAttempt = Pick<
    OrchestrationV2RunAttempt,
    "id" | "runId" | "attemptOrdinal" | "rootNodeId" | "status" | "completedAt"
-@@ -229,6 +239,61 @@ export function derivePendingUserInputs(
+@@ -240,6 +250,61 @@ export function derivePendingUserInputs(
    return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
  }
  

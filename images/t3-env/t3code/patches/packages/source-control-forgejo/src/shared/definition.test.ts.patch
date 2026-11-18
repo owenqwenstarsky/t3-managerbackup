@@ -1,6 +1,6 @@
 # Tests that gt merges and closes count as shell merges, but `gt pr m` does not (only tea and fj take `m`).
 diff --git a/packages/source-control-forgejo/src/shared/definition.test.ts b/packages/source-control-forgejo/src/shared/definition.test.ts
-index ccf88aa461def1b51a8062f7ff1130e46eb83af9..ccc2c0dd545045657d717d4ebe989ebcb63e6626 100644
+index bd0708e30688c551ce553aa0d51a5962b5158b62..91a5009e44721679404710be4f957491eb94e33b 100644
 --- a/packages/source-control-forgejo/src/shared/definition.test.ts
 +++ b/packages/source-control-forgejo/src/shared/definition.test.ts
 @@ -144,10 +144,14 @@ describe("Forgejo CLI commands", () => {
@@ -16,5 +16,5 @@ index ccf88aa461def1b51a8062f7ff1130e46eb83af9..ccc2c0dd545045657d717d4ebe989ebc
 +    // gt has no `m` alias for merge.
 +    expect(definition.changeRequestCloseCommand.test("gt pr m 7")).toBe(false);
    });
- });
  
+   it("reads the change request from every checkout spelling tea accepts", () => {

@@ -1,9 +1,9 @@
 # Multi-repo projects: worktree launch strategy takes a repository selection and per-repository bases.
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index b1fd02b3d3a079408e47662248af5c4bcf66684f..41372ff46165e1b08fb6f2e64e3d728bf8256628 100644
+index 38d2e98ef72c2381988b63703b3775c1255cbac8..d706d1251e85f8908e1cb22ede0fa57106ea7ab2 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -674,6 +674,10 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+@@ -714,6 +714,10 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
      baseRef: TrimmedNonEmptyString,
      branch: Schema.optional(TrimmedNonEmptyString),
      startFromOrigin: Schema.optional(Schema.Boolean),

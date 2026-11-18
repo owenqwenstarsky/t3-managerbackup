@@ -1,6 +1,6 @@
 # T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
 diff --git a/apps/desktop/src/app/DesktopClerk.test.ts b/apps/desktop/src/app/DesktopClerk.test.ts
-index 8a823cde8db79d87eb7600827754f40b2a5c6efa..1a122f6d4cbe21c56f4362a2400f5b1d2069dcb9 100644
+index de687d41a4e683c198bdc11ec05a6370095e6f76..390c1c20607844d91681a698ced0fc8af1d9655e 100644
 --- a/apps/desktop/src/app/DesktopClerk.test.ts
 +++ b/apps/desktop/src/app/DesktopClerk.test.ts
 @@ -122,25 +122,25 @@ describe("DesktopClerk", () => {

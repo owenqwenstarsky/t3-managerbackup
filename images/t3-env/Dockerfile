@@ -17,7 +17,7 @@
 
 ARG BASE_IMAGE=buildpack-deps:trixie
 ARG AGENT_NODE=24
-ARG T3CODE_NODE=26.12.1
+ARG T3CODE_NODE=26.13.1
 
 FROM tailscale/tailscale:stable AS tailscale
 FROM node:${AGENT_NODE}-trixie-slim AS agentnode

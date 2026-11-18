@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerResume.browser.test.tsx b/apps/web/src/components/chat/useComposerResume.browser.test.tsx
-index 5aeeb5108df9b1a179c61774baf6b10f8103a140..959166792e13c001eb0136d35c32944a7889a12d 100644
+index adcca8da91c49125a9195dc9dcaea521b44504a8..c544e7c046859c9f52cf17490c4c74ef44aa7cb0 100644
 --- a/apps/web/src/components/chat/useComposerResume.browser.test.tsx
 +++ b/apps/web/src/components/chat/useComposerResume.browser.test.tsx
-@@ -57,6 +57,7 @@ function ResumeButton(props: {
+@@ -58,6 +58,7 @@ function ResumeButton(props: {
      threadDetailLoading: false,
      activeEnvironmentUnavailable: false,
      runtimeMode: "full-access",

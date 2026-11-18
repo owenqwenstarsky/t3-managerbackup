@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx b/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
-index 4a58d25e4875759814b85323d3d0da46c03727a9..cc6e04885c62371642befd0122aa14ef11e8c4c9 100644
+index a88da51cce16e360f7ebb0cec7c5ed55a6e30ca1..cf460e48e4bbf56799782e44ddb5d064f3809b60 100644
 --- a/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
 +++ b/apps/web/src/components/chat/useQueuedRunEdit.browser.test.tsx
-@@ -111,6 +111,8 @@ function Harness(props: {
+@@ -149,6 +149,8 @@ function Harness(props: {
        pendingAction={null}
        isRunning={false}
        canInterrupt={false}
@@ -12,7 +12,7 @@ index 4a58d25e4875759814b85323d3d0da46c03727a9..cc6e04885c62371642befd0122aa14ef
        isSendBusy={result.isSaving}
        sendDisabledReason={null}
        isEnvironmentUnavailable={false}
-@@ -120,6 +122,7 @@ function Harness(props: {
+@@ -158,6 +160,7 @@ function Harness(props: {
        onSubmitMessage={() => void result.saveEdit(savedContent(draft.prompt), () => {})}
        onPreviousPendingQuestion={() => {}}
        onInterrupt={() => {}}

@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/ProjectDefaultsSettings.tsx b/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
-index b091d0d58f3fa063de629168f82f2e008ae88ea5..d81b7ad1120ad1ae694e8bce925f69ca39cbfa0d 100644
+index 97c9ca0483ab8c75e06e19d8ef70e958187a06bf..8c6f89e7079dd1d7d4eb54805800d94b71d61d20 100644
 --- a/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
 +++ b/apps/web/src/components/settings/ProjectDefaultsSettings.tsx
-@@ -186,6 +186,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
+@@ -182,6 +182,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                  model={selection.model}
                  modelOptions={selection.options ?? []}
                  allowPromptInjectedEffort={false}
@@ -11,7 +11,7 @@ index b091d0d58f3fa063de629168f82f2e008ae88ea5..d81b7ad1120ad1ae694e8bce925f69ca
                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                  onModelOptionsChange={(options) =>
                    setModel(createModelSelection(selection.instanceId, selection.model, options))
-@@ -302,6 +303,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
+@@ -304,6 +305,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                  model={fallbackSelection.model}
                  modelOptions={fallbackSelection.options ?? []}
                  allowPromptInjectedEffort={false}

@@ -1,9 +1,9 @@
 # Multi-repo projects: project shells carry the optional repository list.
 diff --git a/packages/contracts/src/orchestrationProject.ts b/packages/contracts/src/orchestrationProject.ts
-index d98c50e56e8d1471305c71bf1f3214a68752948a..c48579561ecf1bdacc00c2be02afaa448a5b4acb 100644
+index 35cee805b881212a7fc7ef8cc6789078af597348..0d8db1767daf114071b38831508baac8716ba6d9 100644
 --- a/packages/contracts/src/orchestrationProject.ts
 +++ b/packages/contracts/src/orchestrationProject.ts
-@@ -4,12 +4,15 @@ import { IsoDateTime, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts"
+@@ -4,6 +4,7 @@ import { IsoDateTime, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts"
  import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
  import { ModelSelection } from "./modelSelection.ts";
  import { ProjectScript, ReceivedProjectIcon } from "./project.ts";
@@ -11,7 +11,8 @@ index d98c50e56e8d1471305c71bf1f3214a68752948a..c48579561ecf1bdacc00c2be02afaa44
  
  export const OrchestrationProjectShell = Schema.Struct({
    id: ProjectId,
-   title: TrimmedNonEmptyString,
+@@ -13,6 +14,8 @@ export const OrchestrationProjectShell = Schema.Struct({
+   hasCustomTitle: Schema.optional(Schema.Boolean),
    workspaceRoot: TrimmedNonEmptyString,
    repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
 +  /** Multi-repository projects (T3 Manager). Absent for single-repository projects. */

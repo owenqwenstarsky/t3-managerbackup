@@ -1,9 +1,9 @@
 # Commands that print other PRs (gt pr list, gt api, ...) must not make a `gt pr create` link the wrong PR.
 diff --git a/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts b/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
-index 9dffe4babb42402292908347ac692a1fd7d97017..a5e5335e8032f0e7689d1a1f6e72b87c011a8094 100644
+index 96f0be4e59dc6c8146514727f31541b9db1474e8..4fcd01a59b81282a7c11c0041e9e99f01dd307ca 100644
 --- a/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestSyncReactor.ts
-@@ -84,7 +84,7 @@ const QUOTED_OR_COMMENT = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|[\s;&|(])#[^\n]*
+@@ -90,7 +90,7 @@ const QUOTED_OR_COMMENT = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|[\s;&|(])#[^\n]*
  const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
  // Commands that print other change requests' URLs, so output beside them proves nothing.
  const LISTS_CHANGE_REQUESTS =

@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/composer-logic.test.ts b/apps/web/src/composer-logic.test.ts
-index 9023313d6b858460e852e911920f05dbc6e440bd..bc28bf738090850fa1498813f724574b67e7a213 100644
+index 8a714a4c572db12311de359028abad67c8edf699..ad127ea6565588942ea4f01f7dbdc3c71eab7ddb 100644
 --- a/apps/web/src/composer-logic.test.ts
 +++ b/apps/web/src/composer-logic.test.ts
-@@ -552,7 +552,7 @@ describe("extendReplacementRangeForTrailingSpace", () => {
+@@ -595,7 +595,7 @@ describe("extendReplacementRangeForTrailingSpace", () => {
  
  describe("side chat slash commands", () => {
    it("are not offered after the start of a message", () => {
@@ -12,7 +12,7 @@ index 9023313d6b858460e852e911920f05dbc6e440bd..bc28bf738090850fa1498813f724574b
        id: `slash:${command}`,
        type: "slash-command" as const,
        command,
-@@ -560,7 +560,7 @@ describe("side chat slash commands", () => {
+@@ -603,7 +603,7 @@ describe("side chat slash commands", () => {
        description: "",
      }));
      expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([

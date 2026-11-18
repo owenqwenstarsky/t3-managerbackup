@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/modelSelection.ts b/apps/web/src/modelSelection.ts
-index 61be2ece7632fae2cd8269af1d41ee3e486df786..ec2816cc2849a84d8269e840894c29aabf1d0acc 100644
+index ff8ac2b1a80ebf6e584e9843e0dbfa1b6ab09a79..92da85e9834e1af5fd657dfaf0e9ac0806ad4b19 100644
 --- a/apps/web/src/modelSelection.ts
 +++ b/apps/web/src/modelSelection.ts
-@@ -415,7 +415,7 @@ export function resolveAppModelSelectionState(
+@@ -445,7 +445,7 @@ export function resolveAppModelSelectionState(
        model,
        models: entry.models,
        modelOptions: selectedEntry ? selection.options : undefined,

@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/composerProviderState.test.tsx b/apps/web/src/components/chat/composerProviderState.test.tsx
-index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd273f9323 100644
+index a1c4e659302362eb56676e3e6fa4a9485bcb92b2..a45d895953fffb219f8cdcf77223fef559edf1b2 100644
 --- a/apps/web/src/components/chat/composerProviderState.test.tsx
 +++ b/apps/web/src/components/chat/composerProviderState.test.tsx
-@@ -72,6 +72,7 @@ describe("getComposerProviderState", () => {
+@@ -68,6 +68,7 @@ describe("getComposerProviderState", () => {
          ]),
        ]),
        modelOptions: undefined,
@@ -11,7 +11,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state).toEqual({
-@@ -90,6 +91,7 @@ describe("getComposerProviderState", () => {
+@@ -86,6 +87,7 @@ describe("getComposerProviderState", () => {
          booleanDescriptor("fastMode"),
        ]),
        modelOptions: selections(["effort", "high"], ["fastMode", false]),
@@ -19,7 +19,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state.modelOptionsForDispatch).toEqual(
-@@ -103,6 +105,7 @@ describe("getComposerProviderState", () => {
+@@ -99,6 +101,7 @@ describe("getComposerProviderState", () => {
        model: MODEL,
        models: modelWith([booleanDescriptor("thinking")]),
        modelOptions: selections(["effort", "max"], ["thinking", false]),
@@ -27,7 +27,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state).toEqual({
-@@ -128,14 +131,14 @@ describe("getComposerProviderState", () => {
+@@ -124,14 +127,14 @@ describe("getComposerProviderState", () => {
          ]),
        ]),
        modelOptions: selections(["agent", "plan"]),
@@ -44,7 +44,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      const state = getComposerProviderState({
        provider: PROVIDER,
        model: MODEL,
-@@ -146,6 +149,7 @@ describe("getComposerProviderState", () => {
+@@ -142,6 +145,7 @@ describe("getComposerProviderState", () => {
          ]),
        ]),
        modelOptions: selections(["agent", "plan"]),
@@ -52,15 +52,15 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state.modelOptionsForDispatch).toEqual(selections(["agent", "build"]));
-@@ -164,6 +168,7 @@ describe("getComposerProviderState", () => {
-         },
-       ],
-       modelOptions: selections(["variant", "max"], ["agent", "build"]),
-+      planModeEnabled: false,
-     });
+@@ -174,6 +178,7 @@ describe("getComposerProviderState", () => {
+         model,
+         models: [{ slug: catalogModel, name: catalogModel, isCustom: false, capabilities: {} }],
+         modelOptions: options,
++        planModeEnabled: false,
+       });
  
-     expect(state.modelOptionsForDispatch).toEqual(
-@@ -192,6 +197,7 @@ describe("getComposerProviderState", () => {
+       expect(state.modelOptionsForDispatch).toEqual(options);
+@@ -201,6 +206,7 @@ describe("getComposerProviderState", () => {
          },
        ],
        modelOptions: selections(["effort", "low"], ["unknown", "value"]),
@@ -68,7 +68,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state.modelOptionsForDispatch).toEqual(selections(["effort", "low"]));
-@@ -203,6 +209,7 @@ describe("getComposerProviderState", () => {
+@@ -212,6 +218,7 @@ describe("getComposerProviderState", () => {
        model: MODEL,
        models: modelWith([booleanDescriptor("fastMode", true)]),
        modelOptions: undefined,
@@ -76,7 +76,7 @@ index f854a2156551d4318a9ea7ca7f746cabdfe8dd34..41bf3f213a0a96f32c2f053b4d9814dd
      });
  
      expect(state.modelOptionsForDispatch).toEqual(selections(["fastMode", false]));
-@@ -273,6 +280,7 @@ describe("getComposerReasoningStep", () => {
+@@ -259,6 +266,7 @@ describe("getComposerReasoningStep", () => {
        modelOptions: undefined,
        prompt: "Fix the bug",
        cursor: 0,

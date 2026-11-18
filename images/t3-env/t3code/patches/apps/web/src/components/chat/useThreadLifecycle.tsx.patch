@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
-index ec2b323b9b1ee5cf72ed55bb2aade4b2fedd9929..26ff10526eabeefef41415f2682a71e9b0d0c7b9 100644
+index 4f27c18b75c7d66051676ad6e0e80f871469eab2..3560eedebe80f491946fc14e76d90d58c29f2e1b 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
 +++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
 @@ -46,7 +46,7 @@ import {
@@ -11,8 +11,8 @@ index ec2b323b9b1ee5cf72ed55bb2aade4b2fedd9929..26ff10526eabeefef41415f2682a71e9
 +import { type ChatMessage } from "../../types";
  import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
  import { stackedThreadToast, toastManager } from "../ui/toast";
- import { newMessageId } from "~/lib/utils";
-@@ -536,7 +536,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+ import { titleRegenerationToast } from "../threadTitleRegenerationToast";
+@@ -542,7 +542,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
        createdAt,
        ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
        runtimeMode,
@@ -21,7 +21,7 @@ index ec2b323b9b1ee5cf72ed55bb2aade4b2fedd9929..26ff10526eabeefef41415f2682a71e9
      });
      const result =
        settingsResult._tag === "Failure"
-@@ -548,7 +548,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -554,7 +554,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
                message: { messageId, role: "user", text, attachments: [] },
                modelSelection: context.selectedModelSelection,
                runtimeMode,

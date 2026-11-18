@@ -1,0 +1,14 @@
+# Restored plan mode (removed upstream in pingdotgg/t3code#33131): the test passes the interaction mode inputs.
+diff --git a/apps/web/src/components/chat/useComposerSelection.browser.test.tsx b/apps/web/src/components/chat/useComposerSelection.browser.test.tsx
+index 147a48aa8bd38d51308815c1bffc78bbc103448b..e2e3fbd00f913266593c24df72901d06e0f8b5b6 100644
+--- a/apps/web/src/components/chat/useComposerSelection.browser.test.tsx
++++ b/apps/web/src/components/chat/useComposerSelection.browser.test.tsx
+@@ -92,6 +92,8 @@ function Picker(props: {
+     supportsProviderSwitchingViaHandoff: true,
+     multipleModelSelections: null,
+     runtimeMode: "full-access",
++    interactionMode: "default",
++    interactionModeEnabled: false,
+     isLocalDraftThread: false,
+     canOverrideServerThreadEnvMode: false,
+     setPendingServerThreadEnvModeEntry: () => {},

@@ -1,19 +1,21 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 # Multi-repo projects: default-branches base for multi-repo worktrees.
 diff --git a/apps/web/src/components/ChatView.logic.test.ts b/apps/web/src/components/ChatView.logic.test.ts
-index 7de02cc3941adacdb467cc71b2c75723e8b8a853..b757b58adc061fd208012fb9b86f7ffd6d02b979 100644
+index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d42113ec836a 100644
 --- a/apps/web/src/components/ChatView.logic.test.ts
 +++ b/apps/web/src/components/ChatView.logic.test.ts
-@@ -3,12 +3,17 @@ import {
-   buildExpiredTerminalContextToastCopy,
+@@ -13,6 +13,7 @@ import {
    mergeDirectPreviewAnnotation,
    planComposerTurn,
+   deriveTimelineWorking,
 +  restorePlanFollowUpComposer,
    snapshotComposerSend,
    withMessageContext,
    deriveAvailableRevertTurnCounts,
+@@ -23,7 +24,11 @@ import {
+   recallCheckoutIsRepo,
+   rememberCheckoutIsRepo,
  } from "./ChatView.logic";
- import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 -import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 +import {
 +  MULTI_REPOSITORY_DEFAULT_BASE_REF,
@@ -22,16 +24,16 @@ index 7de02cc3941adacdb467cc71b2c75723e8b8a853..b757b58adc061fd208012fb9b86f7ffd
 +} from "@t3tools/contracts";
  import { deriveProviderInstanceEntries } from "../providerInstances";
  import { ensureInlineContextReferences } from "../lib/composerContextReferences";
- import { terminalContextReference } from "../lib/composerContextRecords";
-@@ -1072,6 +1077,7 @@ describe("planComposerTurn", () => {
-     sendEnvMode: "worktree" as const,
+ import {
+@@ -1322,6 +1327,7 @@ describe("planComposerTurn", () => {
      worktreePath: null,
      activeThreadBranch: "main",
+     isScratchProject: false,
 +    multiRepository: false,
      resumeCompactionTokens: null,
      keepFullHistory: false,
      phase: "ready" as const,
-@@ -1094,6 +1100,17 @@ describe("planComposerTurn", () => {
+@@ -1350,6 +1356,17 @@ describe("planComposerTurn", () => {
      });
    });
  
@@ -49,7 +51,7 @@ index 7de02cc3941adacdb467cc71b2c75723e8b8a853..b757b58adc061fd208012fb9b86f7ffd
    it("queues behind a compaction of a stale session, except for /compact itself", () => {
      const stale = { ...base, resumeCompactionTokens: 120_000 };
      for (const messageText of ["hello", "/compactfoo"]) {
-@@ -1142,6 +1159,61 @@ describe("planComposerTurn", () => {
+@@ -1404,6 +1421,61 @@ describe("planComposerTurn", () => {
    });
  });
  
