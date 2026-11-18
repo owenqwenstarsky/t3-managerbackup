@@ -74,6 +74,7 @@ const PASSWORD_CHANGE_PATHS = new Set(["/api/me", "/api/me/password"]);
 export const requireAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
   const db = dbState();
   if (db.state !== "ready") return c.json({ error: db.state === "unavailable" ? `Database unavailable: ${db.error}` : "Starting up", code: "db_unavailable" }, 503);
+  await directory.ensureLoaded();
   if (!directory.hasAdmin()) return c.json({ error: "Finish setting up T3 Manager first", code: "setup_required" }, 409);
   const user = await currentUser(c);
   if (!user) return c.json({ error: "Sign in required" }, 401);

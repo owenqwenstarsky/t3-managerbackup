@@ -145,6 +145,7 @@ interface DirUser {
 
 let dirUsers = new Map<string, DirUser>();
 let dirOwners = new Map<string, string>();
+let dirLoaded = false;
 const changeListeners: (() => void)[] = [];
 
 export const directory = {
@@ -156,7 +157,12 @@ export const directory = {
     ]);
     dirUsers = new Map(users.map((u) => [u.id, { id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: u.disabled }]));
     dirOwners = new Map(owners.map((o) => [o.env_name, o.user_id]));
+    dirLoaded = true;
     for (const l of changeListeners) l();
+  },
+  /** Loads the directory if it hasn't been yet (so "no admin" never means "not loaded"). */
+  async ensureLoaded(): Promise<void> {
+    if (!dirLoaded) await this.refresh();
   },
   /** Called after each refresh (e.g. to push usage-limit blocks). */
   onChange(fn: () => void): void {

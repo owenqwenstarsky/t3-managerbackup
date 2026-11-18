@@ -66,6 +66,7 @@ async function sessionInfo(c: Context): Promise<SessionInfo> {
   const db = dbState();
   if (db.state === "connecting") return { state: "db-unavailable", error: "Still connecting to the database…" };
   if (db.state === "unavailable") return { state: "db-unavailable", error: db.error };
+  await directory.ensureLoaded();
   // An admin may have been created from the command line (cli.ts reset-admin).
   if (needsSetup()) await refreshDirectorySoon();
   if (needsSetup()) return { state: "setup", kind: setupKind(), verified: setupVerified(c) };
@@ -89,6 +90,7 @@ app.post("/api/login", async (c) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
   if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+  await directory.ensureLoaded();
   if (needsSetup()) throw new HttpError(409, "Finish setting up T3 Manager first");
   const { username, password } = await body(c, z.object({ username: z.string().max(100), password: z.string().max(500) }));
   const keys = { user: username.trim().toLowerCase(), ip: clientIp(c) };
@@ -124,6 +126,7 @@ setupApi.use("*", async (c, next) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
   if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+  await directory.ensureLoaded();
   if (!needsSetup()) return c.json({ error: "T3 Manager is already set up" }, 409);
   await next();
 });
