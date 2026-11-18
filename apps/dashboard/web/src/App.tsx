@@ -1,24 +1,39 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, WifiOff } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
-import { Button, Card, Field, IconButton, Notice, Skeleton, Spinner, cx, inputClass } from "./components/ui";
+import { Button, Card, IconButton, Menu, Modal, Skeleton, Spinner, cx } from "./components/ui";
 import { api } from "./lib/api";
 import { buildHash, pendingNavigationBlock, splitHash, useDocumentTitle, useHashParams } from "./lib/hooks";
+import { MeContext } from "./lib/session";
 import { AccountsPage } from "./pages/Accounts";
 import { EnvironmentsPage } from "./pages/Environments";
 import { SettingsPage } from "./pages/Settings";
+import { SetupWizard } from "./pages/Setup";
+import { ChangePasswordScreen, DatabaseUnavailable, Login, PasswordForm } from "./pages/SignIn";
 import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
+import { UsersPage } from "./pages/Users";
 
-type Page = "envs" | "accounts" | "usage" | "skills" | "settings";
-const NAV: { id: Page; label: string; short: string; icon: ReactNode }[] = [
+type Page = "envs" | "accounts" | "usage" | "skills" | "users" | "settings";
+const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
-  { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" /> },
-  { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" /> },
-  { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" /> },
-  { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" /> },
+  { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" />, admin: true },
+  { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" />, admin: true },
+  { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" />, admin: true },
+  { id: "users", label: "Users", short: "Users", icon: <UsersIcon className="size-4" />, admin: true },
+  { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" />, admin: true },
 ];
+
+function userIdOf(s: SessionInfo | undefined): string | null | undefined {
+  if (!s) return undefined;
+  return s.state === "signed-in" ? s.user.id : null;
+}
+
+function navFor(user: PublicUser) {
+  return NAV.filter((n) => !n.admin || user.role === "admin");
+}
 
 function readHash(): Page {
   const h = splitHash(window.location.hash).path.replace(/^\//, "") as Page;
@@ -50,10 +65,24 @@ export function App() {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const session = useQuery({ queryKey: ["session"], queryFn: () => api<{ authenticated: boolean; authRequired: boolean }>("/session") });
+  const session = useQuery({
+    queryKey: ["session"],
+    queryFn: () => api<SessionInfo>("/session"),
+    // While the database is down, check back on its own.
+    refetchInterval: (q) => (q.state.data?.state === "db-unavailable" ? 5000 : false),
+  });
   const [page, setPage] = useState<Page>(readHash);
   const [signingOut, setSigningOut] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  /** Set once setup is finished, so the one-time passwords stay up until dismissed even though the session is now signed in. */
+  const [finishedSetup, setFinishedSetup] = useState<Extract<SessionInfo, { state: "setup" }> | null>(null);
+  /** Takes a fresh session (after sign-in, setup or a password change) and reloads everything else. */
+  const adopt = (s: SessionInfo) => {
+    qc.setQueryData(["session"], s);
+    void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "session" });
+  };
   const theme = useTheme();
+  const sessionUser = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     const onHash = () => setPage(readHash());
@@ -80,13 +109,24 @@ export function App() {
     setSigningOut(true);
     try {
       await api("/logout", { method: "POST" });
-      await qc.invalidateQueries();
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" });
+      await qc.invalidateQueries({ queryKey: ["session"] });
     } catch (e) {
       toast.error("Could not sign out", errorMessage(e));
     } finally {
       setSigningOut(false);
     }
   };
+
+  if (sessionUser.current !== userIdOf(session.data)) {
+    // Signed out, or someone else signed in (maybe in another tab): nothing cached for the previous user may show.
+    if (sessionUser.current) {
+      const others = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "session" };
+      void qc.cancelQueries(others);
+      qc.removeQueries(others);
+    }
+    sessionUser.current = userIdOf(session.data);
+  }
 
   if (session.isLoading) {
     return (
@@ -109,10 +149,32 @@ export function App() {
       </div>
     );
   }
-  if (!session.data?.authenticated) return <Login onDone={() => qc.invalidateQueries()} />;
+  const s = session.data;
+  if (!s) return null;
+  const setupSession = finishedSetup ?? (s.state === "setup" ? s : null);
+  if (setupSession) {
+    return (
+      <SetupWizard
+        session={setupSession}
+        onFinished={() => setFinishedSetup(setupSession)}
+        onDone={(next) => {
+          setFinishedSetup(null);
+          adopt(next);
+        }}
+      />
+    );
+  }
+  if (s.state === "db-unavailable") return <DatabaseUnavailable error={s.error} retrying={session.isFetching} onRetry={() => session.refetch()} />;
+  if (s.state === "signed-out") return <Login onDone={adopt} />;
+  if (s.state !== "signed-in") return null; // setup is handled above
+  const me = s.user;
+  if (me.mustChangePassword) return <ChangePasswordScreen user={me} onDone={adopt} onSignOut={signOut} />;
+  const nav = navFor(me);
+  const current = nav.some((n) => n.id === page) ? page : "envs";
 
   return (
-    <div className="min-h-screen">
+    // Keyed by user, so nothing open (a pairing token, a form) carries over to someone else.
+    <div className="min-h-screen" key={me.id}>
       <a
         href="#main"
         onClick={(e) => {
@@ -130,8 +192,8 @@ export function App() {
             <span className="hidden md:inline">T3 Manager</span>
           </div>
           <nav aria-label="Main" className="flex min-w-0 flex-1 sm:flex-none gap-0.5 sm:gap-1 overflow-x-auto scrollbar-none">
-            {NAV.map((n) => {
-              const active = page === n.id;
+            {nav.map((n) => {
+              const active = current === n.id;
               return (
                 <a
                   key={n.id}
@@ -160,15 +222,43 @@ export function App() {
             icon={theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             onClick={theme.toggle}
           />
-          {session.data.authRequired && <IconButton label="Sign out" icon={<LogOut className="size-4" />} loading={signingOut} onClick={signOut} />}
+          <div className="flex items-center gap-1">
+            <span className="hidden lg:block max-w-40 truncate text-[13px] text-ink-3" title={`${me.displayName} (${me.username})`}>
+              {me.displayName}
+            </span>
+            <Menu
+              label={`Signed in as ${me.displayName}`}
+              icon={signingOut ? <Spinner className="size-4" /> : <UserRound className="size-4" />}
+              items={[
+                { label: "Change password…", icon: <KeyRound className="size-4" />, onClick: () => setChangingPassword(true), hint: `${me.username}${me.role === "admin" ? " · admin" : ""}` },
+                { label: "Sign out", icon: <LogOut className="size-4" />, onClick: () => void signOut() },
+              ]}
+            />
+          </div>
         </div>
       </header>
+      {changingPassword && (
+        <Modal open onClose={() => setChangingPassword(false)} title="Change your password" subtitle="Your other signed-in browsers are signed out.">
+          <PasswordForm
+            forced={false}
+            onCancel={() => setChangingPassword(false)}
+            onDone={(next) => {
+              setChangingPassword(false);
+              qc.setQueryData(["session"], next);
+              toast.success("Password changed");
+            }}
+          />
+        </Modal>
+      )}
       <main id="main" tabIndex={-1} className="outline-none mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
-        {page === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
-        {page === "accounts" && <AccountsPage />}
-        {page === "usage" && <UsageWithEnv />}
-        {page === "skills" && <SkillsPage />}
-        {page === "settings" && <SettingsPage />}
+        <MeContext.Provider value={me}>
+          {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
+          {current === "accounts" && <AccountsPage />}
+          {current === "usage" && <UsageWithEnv />}
+          {current === "skills" && <SkillsPage />}
+          {current === "users" && <UsersPage />}
+          {current === "settings" && <SettingsPage />}
+        </MeContext.Provider>
       </main>
     </div>
   );
@@ -212,47 +302,6 @@ function UsageWithEnv() {
       ) : (
         <UsagePage />
       )}
-    </div>
-  );
-}
-
-function Login({ onDone }: { onDone: () => void }) {
-  useDocumentTitle("Sign in");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="min-h-screen grid place-items-center p-4">
-      <Card className="w-full max-w-sm p-6">
-        <div className="flex items-center gap-2 font-semibold mb-5">
-          <img src="/favicon.svg" alt="" className="size-7" />
-          <span className="text-lg">T3 Manager</span>
-        </div>
-        <form
-          className="space-y-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError(null);
-            try {
-              await api("/login", { body: { password } });
-              onDone();
-            } catch (err) {
-              setError((err as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <Field label="Admin password">
-            <input autoFocus type="password" autoComplete="current-password" className={inputClass} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
-          {error && <Notice tone="critical">{error}</Notice>}
-          <Button variant="primary" className="w-full" loading={busy} disabled={!password} type="submit">
-            Sign in
-          </Button>
-        </form>
-      </Card>
     </div>
   );
 }

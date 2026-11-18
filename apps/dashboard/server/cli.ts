@@ -1,0 +1,55 @@
+/**
+ * Admin recovery, run inside the dashboard container:
+ *
+ *   docker compose exec dashboard node dist/server/cli.js reset-admin <username>
+ *
+ * Sets a new temporary password for that user and makes them an active admin
+ * (creating the account if it doesn't exist), then prints the password. Their
+ * sessions end; they choose a new password at the next sign-in.
+ */
+import { config } from "./config.js";
+import { migrate, openDb, useDb } from "./db.js";
+import { directory, normalizeUsername, temporaryPassword, users, validateUsername } from "./users.js";
+
+async function resetAdmin(rawName: string | undefined): Promise<number> {
+  const username = normalizeUsername(rawName ?? "");
+  const invalid = validateUsername(username);
+  if (invalid) {
+    console.error(`Usage: node dist/server/cli.js reset-admin <username>\n${invalid}`);
+    return 2;
+  }
+  if (!config.databaseUrl) {
+    console.error("DATABASE_URL is not set.");
+    return 1;
+  }
+  const db = await openDb(config.databaseUrl);
+  try {
+    await migrate(db);
+    useDb(db);
+    const password = temporaryPassword();
+    const [existing] = await db.query<{ id: string }>("SELECT id FROM users WHERE username = $1", [username]);
+    if (existing) {
+      await db.query("UPDATE users SET role = 'admin', disabled = false WHERE id = $1", [existing.id]);
+      await users.setPassword(existing.id, password, { temporary: true, actor: null });
+      console.log(`${username} is an admin again, with a new temporary password:`);
+    } else {
+      await users.create({ username, displayName: username, password, role: "admin", mustChangePassword: true }, null);
+      console.log(`Created the admin ${username} with the temporary password:`);
+    }
+    await directory.refresh(db);
+    console.log(`\n    ${password}\n\nSign in with it and choose a new password.`);
+    return 0;
+  } finally {
+    await db.close();
+  }
+}
+
+const [command, ...args] = process.argv.slice(2);
+const run = command === "reset-admin" ? resetAdmin(args[0]) : Promise.resolve((console.error("Commands: reset-admin <username>"), 2));
+run.then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error((e as Error).message);
+    process.exit(1);
+  },
+);

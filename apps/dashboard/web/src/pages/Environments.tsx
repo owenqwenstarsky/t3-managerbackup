@@ -17,10 +17,11 @@ import {
   Smartphone,
   Square,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, Settings } from "../../../server/shared/types";
+import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, Settings } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import {
   Button,
@@ -44,6 +45,7 @@ import {
 import { api } from "../lib/api";
 import { num, usd } from "../lib/format";
 import { useDocumentTitle, useHashParams } from "../lib/hooks";
+import { useIsAdmin } from "../lib/session";
 
 const PHASE: Record<EnvPhase, { tone: Tone; label: string }> = {
   creating: { tone: "info", label: "Creating" },
@@ -90,16 +92,18 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
+  const isAdmin = useIsAdmin();
   const envs = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs"), refetchInterval: 3000 });
-  const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000 });
-  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings") });
+  // System status, settings and usage by environment are for admins.
+  const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000, enabled: isAdmin });
+  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings"), enabled: isAdmin });
   const ptero = settingsQ.data?.ptero;
   const pteroEnabled = !!ptero?.enabled;
   const usage = useQuery({
     queryKey: ["windows", "key"],
     queryFn: () => api<{ rows: WindowRow[] }>("/usage/windows?dim=key"),
     refetchInterval: 30_000,
-    enabled: !!status.data?.proxy,
+    enabled: isAdmin && !!status.data?.proxy,
   });
   const usageByEnv = useMemo(() => new Map((usage.data?.rows ?? []).map((r) => [r.label, r.windows])), [usage.data]);
 
@@ -113,6 +117,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
   const [devices, setDevices] = useState<EnvSummary | null>(null);
   const [logsFor, setLogsFor] = useState<EnvSummary | null>(null);
   const [deleting, setDeleting] = useState<EnvSummary | null>(null);
+  const [reassigning, setReassigning] = useState<EnvSummary | null>(null);
 
   const action = useMutation({
     mutationFn: ({ name, act }: { name: string; act: EnvAction }) => api(`/envs/${name}/${act}`, { method: "POST" }),
@@ -226,12 +231,18 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
     <div className="space-y-5">
       <PageHeader
         title="Environments"
-        description="Each environment is a T3 Code server in its own container, on your tailnet, using the shared model proxy."
+        description={
+          isAdmin
+            ? "Each environment is a T3 Code server in its own container, on your tailnet, using the shared model proxy."
+            : "Your T3 Code servers. Pair a device to start working in one."
+        }
         meta={envs.dataUpdatedAt > 0 && <UpdatedAt at={envs.dataUpdatedAt} fetching={envs.isFetching} />}
         actions={
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} disabled={st ? !st.docker : false}>
-            New environment
-          </Button>
+          isAdmin && (
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} disabled={st ? !st.docker : false}>
+              New environment
+            </Button>
+          )
         }
       />
 
@@ -340,7 +351,11 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
         >
           {errorMessage(envs.error)}
         </Notice>
-      ) : envs.error ? null : list.length === 0 ? (
+      ) : envs.error ? null : list.length === 0 && !isAdmin ? (
+        <EmptyState icon={<Boxes className="size-6" />} title="No environments yet">
+          An admin creates environments and assigns them to you. Once they have, they appear here.
+        </EmptyState>
+      ) : list.length === 0 ? (
         <EmptyState
           icon={<Boxes className="size-6" />}
           title="No environments yet"
@@ -365,17 +380,19 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
             <EnvCard
               key={env.name}
               env={env}
-              usage={usageByEnv.get(env.name)}
+              usage={isAdmin ? usageByEnv.get(env.name) : undefined}
+              showUsage={isAdmin}
               busy={action.isPending && action.variables?.name === env.name}
               onPair={() => setPairing(env)}
               onDevices={() => setDevices(env)}
               onLogs={() => setLogsFor(env)}
-              onUsage={() => onOpenUsage(env.name)}
+              onUsage={isAdmin ? () => onOpenUsage(env.name) : undefined}
               onAction={(act) => runAction(env, act)}
               onUpdate={() => runUpdate([env])}
               updating={updating(env.name)}
-              onDelete={() => setDeleting(env)}
-              onTogglePtero={pteroEnabled ? () => void togglePtero(env) : undefined}
+              onDelete={isAdmin ? () => setDeleting(env) : undefined}
+              onChangeOwner={isAdmin ? () => setReassigning(env) : undefined}
+              onTogglePtero={isAdmin && pteroEnabled ? () => void togglePtero(env) : undefined}
             />
           ))}
         </div>
@@ -386,6 +403,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
       {devices && <DevicesModal env={devices} onClose={() => setDevices(null)} />}
       {logsFor && <LogsModal env={logsFor} onClose={() => setLogsFor(null)} />}
       {deleting && <DeleteModal env={deleting} onClose={() => setDeleting(null)} />}
+      {reassigning && <OwnerModal env={reassigning} onClose={() => setReassigning(null)} />}
     </div>
   );
 }
@@ -402,19 +420,24 @@ function EnvCard({
   onUpdate,
   updating,
   onDelete,
+  onChangeOwner,
   onTogglePtero,
+  showUsage,
 }: {
   env: EnvSummary;
   usage?: Record<string, { total: number; requests: number }>;
+  showUsage: boolean;
   busy: boolean;
   onPair: () => void;
   onDevices: () => void;
   onLogs: () => void;
-  onUsage: () => void;
+  /** Admins only (the rest are unset for users). */
+  onUsage?: () => void;
   onAction: (a: EnvAction) => void;
   onUpdate: () => void;
   updating: boolean;
-  onDelete: () => void;
+  onDelete?: () => void;
+  onChangeOwner?: () => void;
   /** Set when the Pterodactyl tools are enabled globally. */
   onTogglePtero?: () => void;
 }) {
@@ -431,7 +454,7 @@ function EnvCard({
             {env.features.ptero && <StatusBadge tone="info" label="Pterodactyl" icon={<Server className="size-3.5" style={{ color: "var(--accent)" }} />} />}
           </div>
           <div className="text-xs text-ink-3 mt-1 truncate">
-            {env.owner ? `${env.owner} · ` : ""}
+            {env.owner ? `${env.owner} · ` : showUsage ? "Unassigned · " : ""}
             <RelativeTime value={env.createdAt} prefix="created" />
           </div>
           {env.gitAuthor && (
@@ -445,7 +468,7 @@ function EnvCard({
           icon={<MoreHorizontal className="size-4" />}
           items={[
             { label: "Paired devices", icon: <Smartphone className="size-4" />, onClick: onDevices },
-            { label: "Usage", icon: <BarChart3 className="size-4" />, onClick: onUsage },
+            onUsage ? { label: "Usage", icon: <BarChart3 className="size-4" />, onClick: onUsage } : null,
             { label: "Logs", icon: <FileText className="size-4" />, onClick: onLogs },
             running
               ? { label: "Restart…", icon: <RotateCw className="size-4" />, onClick: () => onAction("restart") }
@@ -455,7 +478,8 @@ function EnvCard({
             onTogglePtero
               ? { label: env.features.ptero ? "Turn off Pterodactyl tools…" : "Turn on Pterodactyl tools…", icon: <Server className="size-4" />, onClick: onTogglePtero }
               : null,
-            { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true },
+            onChangeOwner ? { label: env.ownerId ? "Change owner…" : "Assign to a user…", icon: <UserRound className="size-4" />, onClick: onChangeOwner } : null,
+            onDelete ? { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true } : null,
           ]}
         />
       </div>
@@ -472,19 +496,23 @@ function EnvCard({
         {env.phaseDetail && <div className="text-xs text-ink-3 mt-1">{env.phaseDetail}</div>}
       </div>
 
-      <div className="grid grid-cols-3 gap-2 text-center">
-        {[
-          ["5h", "Last 5h"],
-          ["24h", "Last 24h"],
-          ["7d", "Last 7d"],
-        ].map(([k, label]) => (
-          <div key={k} className="rounded-lg border border-line py-1.5">
-            <div className="text-[11px] text-ink-3">{label}</div>
-            <div className="text-sm font-semibold tabular">{num(usage?.[k]?.total ?? 0)}</div>
+      {showUsage && (
+        <>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              ["5h", "Last 5h"],
+              ["24h", "Last 24h"],
+              ["7d", "Last 7d"],
+            ].map(([k, label]) => (
+              <div key={k} className="rounded-lg border border-line py-1.5">
+                <div className="text-[11px] text-ink-3">{label}</div>
+                <div className="text-sm font-semibold tabular">{num(usage?.[k]?.total ?? 0)}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="text-[11px] text-ink-3 -mt-1.5">tokens through the model proxy{!env.agentsConfigured && " · agents not connected to the proxy"}</div>
+          <div className="text-[11px] text-ink-3 -mt-1.5">tokens through the model proxy{!env.agentsConfigured && " · agents not connected to the proxy"}</div>
+        </>
+      )}
 
       <div className="flex gap-2 mt-auto">
         {env.phase === "needs-login" && env.tailnet?.authUrl ? (
@@ -515,13 +543,14 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState("");
-  const [owner, setOwner] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const usersQ = useQuery({ queryKey: ["users"], queryFn: () => api<PublicUser[]>("/users") });
   const [authKey, setAuthKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [ptero, setPtero] = useState(false);
   const create = useMutation({
     mutationFn: () =>
-      api<EnvSummary>("/envs", { body: { name, owner: owner || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
+      api<EnvSummary>("/envs", { body: { name, ownerId: ownerId || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
     onSuccess: (env) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
       toast.success(`${env?.name ?? slug} is being created`, "It appears on its card as it starts and joins your tailnet.");
@@ -554,8 +583,8 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
         <Field label="Name" hint={slug ? <>Tailnet address: <span className="font-mono">t3-{slug}.your-tailnet.ts.net</span></> : "Lowercase letters, digits and dashes."}>
           <input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="alice" maxLength={32} />
         </Field>
-        <Field label="Who is it for?" hint="Optional, shown on the card.">
-          <input className={inputClass} value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="Alice Example" />
+        <Field label="Who is it for?" hint="They see it on their Environments page, and its usage counts toward their limits.">
+          <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
         </Field>
         {pteroEnabled && (
           <label className="flex items-start gap-2 text-[13px]">
@@ -822,3 +851,55 @@ function DeleteModal({ env, onClose }: { env: EnvSummary; onClose: () => void })
 }
 
 export { usd };
+
+/** Picks a user ("" = unassigned, visible to admins only). */
+function OwnerSelect({ users, value, onChange }: { users?: PublicUser[]; value: string; onChange: (id: string) => void }) {
+  const options = [
+    { value: "", label: users ? "Unassigned (admins only)" : "Loading users…" },
+    ...(users ?? [])
+      .filter((u) => !u.disabled || u.id === value)
+      .map((u) => ({ value: u.id, label: `${u.displayName} (${u.username}${u.role === "admin" ? ", admin" : ""})` })),
+  ];
+  return <Select label="Owner" className="w-full" value={value} onChange={onChange} options={options} disabled={!users} />;
+}
+
+function OwnerModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const usersQ = useQuery({ queryKey: ["users"], queryFn: () => api<PublicUser[]>("/users") });
+  const [ownerId, setOwnerId] = useState(env.ownerId ?? "");
+  const save = useMutation({
+    mutationFn: () => api<EnvSummary>(`/envs/${env.name}/owner`, { method: "PUT", body: { userId: ownerId || null } }),
+    onSuccess: (next) => {
+      qc.invalidateQueries({ queryKey: ["envs"] });
+      qc.invalidateQueries({ queryKey: ["users"] });
+      toast.success(next.ownerId ? `${env.name} now belongs to ${next.owner}` : `${env.name} is unassigned`);
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Owner of ${env.name}`}
+      subtitle="The owner sees this environment, can start, stop and pair it, and its usage counts toward their limits."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={save.isPending} disabled={ownerId === (env.ownerId ?? "")} onClick={() => save.mutate()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Owner">
+          <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
+        </Field>
+        {save.error && <Notice tone="critical">{errorMessage(save.error)}</Notice>}
+      </div>
+    </Modal>
+  );
+}

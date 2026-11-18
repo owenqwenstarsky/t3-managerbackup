@@ -47,7 +47,13 @@ import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, 
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
 import { settings } from "./settings.js";
+import { directory, owners } from "./users.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
+
+/** Who an environment is for: its owner's display name, else the old free-text owner. */
+function ownerName(env: string, label?: string): string | undefined {
+  return directory.ownerOf(env)?.displayName || label || settings.env(env)?.owner;
+}
 
 /**
  * Writes the managed git files into a container (running or stopped). The
@@ -255,9 +261,10 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
   const { phase, detail } = derivePhase({ dockerState: c.State, health, tailscale: ts?.info, serveFailed });
   const record = settings.env(name);
   const dns = ts?.info?.dnsName;
+  const owner = directory.ownerOf(name);
   const author = gitAuthorFor(settings.raw.gitAuthor, {
     env: name,
-    owner: c.Labels[LABEL_OWNER] || record?.owner,
+    owner: ownerName(name, c.Labels[LABEL_OWNER]),
     hostname: inspect.Config.Hostname,
   });
   return {
@@ -269,7 +276,8 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     dockerState: c.State,
     health,
     createdAt: c.Created * 1000,
-    owner: c.Labels[LABEL_OWNER] || record?.owner,
+    owner: ownerName(name, c.Labels[LABEL_OWNER]),
+    ownerId: owner?.id,
     hostname: inspect.Config.Hostname,
     tailnet: ts?.info
       ? {
@@ -337,7 +345,7 @@ export const envs = {
     return summarize(c, await imageId(settings.raw.image));
   },
 
-  async create(input: { name: string; owner?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean } }): Promise<EnvSummary> {
+  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean }; actor?: string }): Promise<EnvSummary> {
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
@@ -346,6 +354,9 @@ export const envs = {
     if (!(await imageExists(image))) {
       throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
     }
+    const ownerUser = input.ownerId ? directory.user(input.ownerId) : undefined;
+    if (input.ownerId && !ownerUser) throw new HttpError(400, "No such user");
+    const owner = ownerUser?.displayName;
     const tsAuthKey = input.tsAuthKey?.trim() || settings.raw.tsAuthKey;
     const hostname = `${settings.raw.hostnamePrefix}${name}`;
 
@@ -358,14 +369,17 @@ export const envs = {
 
     // The record comes first: the container's first start reads its opt-ins.
     const features = input.features?.ptero ? { ptero: true } : undefined;
-    settings.setEnv(name, { proxyKey, owner: input.owner?.trim() || undefined, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
+    settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
     try {
+      // Owners come before the proxy key is used, so the first request is metered to them.
+      if (ownerUser) await owners.set(name, ownerUser.id, input.actor ?? null);
       if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
-      await startEnvContainer({ name, image, hostname, owner: input.owner?.trim() || undefined, proxyKey, tsAuthKey });
+      await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
     } catch (e) {
       if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
       await removeEnvContainer(name, false).catch(() => undefined);
       settings.deleteEnv(name);
+      if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
       if (features) await pushHubState().catch(() => undefined);
       throw e;
     }
@@ -396,7 +410,7 @@ export const envs = {
         name,
         image,
         hostname: inspect.Config.Hostname,
-        owner: c.Labels[LABEL_OWNER] || record?.owner,
+        owner: ownerName(name, c.Labels[LABEL_OWNER]),
         proxyKey: record?.proxyKey,
         // Only used if the node isn't logged in yet; its tailnet state is in the kept volume.
         tsAuthKey: settings.raw.tsAuthKey || undefined,
@@ -418,7 +432,7 @@ export const envs = {
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
       await writeGitFiles(c.Id, {
         env,
-        owner: c.Labels[LABEL_OWNER] || settings.env(env)?.owner,
+        owner: ownerName(env, c.Labels[LABEL_OWNER]),
         hostname: inspect.Config.Hostname,
       });
       result.synced++;
@@ -594,6 +608,7 @@ export const envs = {
     await removeEnvContainer(name, purge);
     if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
     settings.deleteEnv(name);
+    if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
     // Revokes its MCP hub token.
     if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
   },

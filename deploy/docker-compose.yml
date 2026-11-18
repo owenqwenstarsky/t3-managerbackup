@@ -4,6 +4,24 @@
 name: t3-manager
 
 services:
+  # Users, sessions and usage limits. Only the dashboard can reach it: it sits
+  # on its own internal network, never on t3-net with the environments.
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: t3m
+      POSTGRES_DB: t3m
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (new in the multi-user version; generate one with openssl rand -hex 24)}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [t3-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U t3m -d t3m"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   proxy:
     build:
       context: ../services/proxy
@@ -49,9 +67,21 @@ services:
       dockerfile: apps/dashboard/Dockerfile
     image: t3m-dashboard:latest
     restart: unless-stopped
-    depends_on: [proxy, mcp-hub]
+    depends_on:
+      proxy:
+        condition: service_started
+      mcp-hub:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      # The bundled database (the dashboard percent-encodes the password into a
+      # URL). DATABASE_URL in .env points it at an external Postgres instead.
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Only unlocks the one-time setup wizard after upgrading; unused afterwards.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PROXY_URL: http://proxy:8317
       PROXY_MANAGEMENT_PASSWORD: ${PROXY_MANAGEMENT_PASSWORD}
       MCP_HUB_URL: http://mcp-hub:8319
@@ -70,7 +100,7 @@ services:
       - dashboard-tailscale:/var/lib/tailscale
     ports:
       - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8080}:8080"
-    networks: [t3-net]
+    networks: [t3-net, t3-db]
 
   # Builds the image every environment runs (all languages and tools; see
   # docs/toolchains.md). It exits immediately; the dashboard starts real
@@ -91,8 +121,13 @@ services:
 networks:
   t3-net:
     name: t3-net
+  # Postgres and the dashboard only; internal: no route to the internet.
+  t3-db:
+    name: t3-db
+    internal: true
 
 volumes:
+  pg-data:
   proxy-data:
   dashboard-data:
   dashboard-tailscale:

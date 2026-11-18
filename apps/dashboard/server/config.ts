@@ -5,11 +5,32 @@ function env(name: string, fallback = ""): string {
   return v === undefined || v.trim() === "" ? fallback : v.trim();
 }
 
+/**
+ * DATABASE_URL, or one built from POSTGRES_HOST and POSTGRES_PASSWORD (the
+ * bundled database in compose). Built here so any password works: it's
+ * percent-encoded, which a URL assembled in docker-compose.yml couldn't do.
+ */
+function databaseUrl(): string {
+  const url = env("DATABASE_URL");
+  const host = env("POSTGRES_HOST");
+  if (url || !host) return url;
+  const user = encodeURIComponent(env("POSTGRES_USER", "t3m"));
+  const password = encodeURIComponent(process.env.POSTGRES_PASSWORD ?? "");
+  const db = encodeURIComponent(env("POSTGRES_DB", "t3m"));
+  return `postgres://${user}:${password}@${host}:${env("POSTGRES_PORT", "5432")}/${db}`;
+}
+
 export const config = {
   port: Number(env("PORT", "8080")),
   host: env("HOST", "0.0.0.0"),
   dataDir: path.resolve(env("DATA_DIR", "./data")),
   webDir: path.resolve(env("WEB_DIR", path.join(import.meta.dirname, "..", "web"))),
+  /**
+   * Postgres for users, sessions and usage limits. `pglite:<dir>` runs an
+   * embedded Postgres instead (development only; needs the dev dependencies).
+   */
+  databaseUrl: databaseUrl(),
+  /** Before multi-user setup: the old shared password. It only unlocks the setup wizard now. */
   adminPassword: env("ADMIN_PASSWORD"),
   dockerSocket: env("DOCKER_SOCKET", "/var/run/docker.sock"),
   /** Docker network shared by the proxy and every environment. */

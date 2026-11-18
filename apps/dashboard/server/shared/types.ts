@@ -23,7 +23,10 @@ export interface EnvSummary {
   dockerState: string;
   health?: string;
   createdAt: number;
+  /** Who it's for: the owner's display name, or (unassigned) the old free-text owner. */
   owner?: string;
+  /** The user it belongs to. Unset: unassigned (admins only). */
+  ownerId?: string;
   hostname: string;
   tailnet?: {
     backendState: string;
@@ -476,4 +479,52 @@ export interface ApiThreadPage {
   items: ApiItem[];
   nextPosition: number | null;
   hasMore: boolean;
+}
+
+// --- users -------------------------------------------------------------------
+
+export type UserRole = "admin" | "user";
+
+export interface UserLimitOverride {
+  /** Never limited. */
+  unlimited: boolean;
+  /** null: use the global limit. */
+  fiveHourMicros: number | null;
+  weeklyMicros: number | null;
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  mustChangePassword: boolean;
+  createdAt: number;
+  lastLoginAt?: number;
+  limits: UserLimitOverride;
+  /** Environments this user owns. */
+  envs: string[];
+}
+
+/** GET /api/session */
+export type SessionInfo =
+  | { state: "db-unavailable"; error: string }
+  | { state: "setup"; kind: "fresh" | "upgrade"; verified: boolean }
+  | { state: "signed-out" }
+  | { state: "signed-in"; user: PublicUser };
+
+/** A user created by an admin or the setup wizard, with the temporary password shown once. */
+export interface CreatedUser {
+  user: PublicUser;
+  temporaryPassword: string;
+}
+
+/** GET /api/setup/info: what the wizard needs to know about the instance. */
+export interface SetupInfo {
+  kind: "fresh" | "upgrade";
+  /** Existing environments and their old free-text owners. */
+  envs: { name: string; owner?: string; createdAt?: number }[];
+  /** ADMIN_PASSWORD is set in .env (it stops being used after setup). */
+  legacyPassword: boolean;
 }

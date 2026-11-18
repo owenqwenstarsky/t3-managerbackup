@@ -83,7 +83,7 @@ cd t3-manager/deploy && cp .env.example .env
 
 Edit `.env` and set:
 
-- `ADMIN_PASSWORD`
+- `POSTGRES_PASSWORD` (`openssl rand -hex 24`)
 - `PROXY_MANAGEMENT_PASSWORD` (`openssl rand -hex 32`)
 - `TS_AUTHKEY`
 
@@ -92,6 +92,32 @@ Then:
 ```bash
 docker compose up -d --build
 ```
+
+Open the dashboard. It starts a short setup wizard. Enter the one-time setup
+code it printed to its log, then create your admin account:
+
+```bash
+docker compose logs dashboard | grep -A2 "needs setting up"
+```
+
+### Upgrading from the single-password version
+
+Older versions had one shared `ADMIN_PASSWORD`. Now there are user accounts,
+kept in Postgres:
+
+1. Add `POSTGRES_PASSWORD` to `.env`, and keep `ADMIN_PASSWORD` for now.
+2. `git pull && docker compose up -d --build`.
+3. Open the dashboard. The setup wizard asks for the old `ADMIN_PASSWORD` (or
+   the setup code from the log), then:
+   - creates your admin account
+   - lists every environment by its old "Who is it for?" text, and lets you
+     give each group to yourself or to a new user
+   - shows each new user's temporary password once
+4. Remove `ADMIN_PASSWORD` from `.env` afterwards; it isn't used any more.
+
+Lost the admin password? Run
+`docker compose exec dashboard node dist/server/cli.js reset-admin <username>`.
+It prints a new temporary password.
 
 This builds three images: the proxy, the dashboard, and `t3-env:latest`, which
 every environment runs. The `t3-env-image` service only exists to build that
@@ -111,8 +137,11 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    - ChatGPT uses a device code: open the link, type the code, done.
    - Claude opens its sign-in page. Afterwards, paste the `localhost` address
      your browser lands on into the box. It submits on paste.
-2. **Environments → New environment.** Enter a name (and optionally who it's
-   for). The card moves through *Starting → Joining tailnet → Ready*.
+2. **Users → New user** for each person, then **Environments → New
+   environment.** Enter a name and pick who it's for. The card moves through
+   *Starting → Joining tailnet → Ready*. Users see only their own
+   environments: they can start, stop, update and pair them, but not create or
+   delete them.
 3. **Get pair link.** The person scans the QR code with the T3 Code app, or opens
    the link. Each link works once and expires (15 minutes by default). Revoke
    devices under **⋯ → Paired devices**.
@@ -247,8 +276,12 @@ Chromium. There is **no Docker** inside environments.
 - The proxy publishes no ports. Its management API is reachable only on the
   internal `t3-net` network and requires `PROXY_MANAGEMENT_PASSWORD`.
 - The dashboard controls Docker through its socket, which amounts to root on the
-  host. Keep it behind `ADMIN_PASSWORD` and your tailnet, or set
+  host. Only admins can reach anything beyond their own environments; keep
+  admin accounts few, and the dashboard on your tailnet, or set
   `DASHBOARD_BIND=127.0.0.1`.
+- Postgres is on its own internal Docker network with only the dashboard, so
+  environments (where people have `sudo`) can't reach it. Passwords are scrypt
+  hashes, and sessions are stored as hashes of their cookie tokens.
 - Auth keys are handed to containers as files, deleted after joining, and never
   set as environment variables.
 - Git tokens are shared by every environment, and anyone with an environment
@@ -328,5 +361,7 @@ npm run build:desktop                                  # desktop installers; als
 ```
 
 To run the dashboard against a local proxy, set `PROXY_URL=http://127.0.0.1:8317`,
-`PROXY_MANAGEMENT_PASSWORD`, `ADMIN_PASSWORD` and `DATA_DIR`, then start
+`PROXY_MANAGEMENT_PASSWORD`, `DATA_DIR` and `DATABASE_URL`, then start
 `pnpm --filter @t3m/dashboard dev`. The UI is on :5173 and the API on :8080.
+`DATABASE_URL=pglite:./data/pg` runs an embedded Postgres (PGlite, a dev
+dependency) instead of a server.
