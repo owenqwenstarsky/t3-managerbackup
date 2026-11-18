@@ -378,6 +378,74 @@ Until there is an active admin, every API route answers
   `sessionStorage`, so a reload resumes. After setup, `ADMIN_PASSWORD` isn't
   used; the dashboard warns at start while it's still set.
 
+## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
+
+Each user has two limits, the way Claude and ChatGPT subscriptions do:
+
+- **A 5-hour session and a week.** Each window opens at the user's first
+  request after the previous one ended, so a quiet user's clock isn't
+  running.
+- **Dollars, not tokens.** Limits are a cost budget, priced with
+  Settings → Pricing, and stored as micro-dollars. Users only see a
+  percentage and the reset time; admins see dollars as well.
+- **Defaults and overrides.** The global policy (Users page) sets the
+  default. A per-user override replaces it for one or both windows, or makes
+  the user unlimited. Admins aren't limited by the default, only by their own
+  override.
+- **Manual reset.** An admin can reset either window or both. Resetting
+  deletes the window, so the next request opens a new one.
+
+**Metering.** Every 10 s the dashboard's meter does the following:
+
+1. Reads the proxy's usage feed (`GET /t3/v1/usage/feed`) from the cursor in
+   `meter_state`. The feed lists events in the order they were written. Event
+   keys are request start times, so a long request lands after newer ones; a
+   time cursor would skip it.
+2. Maps each key fingerprint to an environment, then to its owner.
+3. Prices each request.
+4. In one transaction per page:
+   - inserts it into `usage_charges`, keyed by event, so a replay is
+     harmless
+   - adds it to the owner's `usage_windows`
+   - moves the cursor forward
+
+Notes:
+
+- The first run starts at the feed's head: history isn't charged.
+- Requests from environments with no owner are recorded without a user.
+- Unpriced models count as $0, and the Users page lists them.
+- Charges are kept 35 days.
+
+**Enforcement.** The proxy refuses requests from over-limit users:
+
+- **Computing blocks.** After any batch that charged something, after any
+  change to users, owners or limits, and every minute anyway, the dashboard
+  computes the block list:
+  - every proxy key of a user over a limit, until that window resets (the
+    later reset if both are over)
+  - every proxy key of a disabled user, with no end
+
+  It sends the whole list with `PUT /t3/v1/blocks`.
+- **The proxy side.** t3ext registers an `sdk/access` provider that runs
+  before the config key check. A blocked key gets
+  `429 {"error": "T3 Manager usage limit reached (weekly). Resets …"}`;
+  anything else falls through to the normal check.
+- **Resets happen on time.** Blocks lift themselves at their reset time, even
+  if the dashboard is down.
+- **Codex WebSocket.** Its turns re-authenticate, so a block applies on the
+  next turn.
+- **Not exact.** A request that's already running finishes. Usage is counted
+  a few seconds after a request ends, so a user can go a little over a limit,
+  much as with the real subscriptions.
+- **Why not remove keys instead?** Removing keys from the proxy would have
+  meant rewriting its whole key list, with the "never remove the last key"
+  hazard. Users would also only have seen a generic 401.
+
+**In T3 Code.** For an environment whose owner has limits,
+`/api/env/cliproxy` lists a first account, "T3 Manager plan". Its 5-hour and
+weekly windows come in Claude's usage shape, so **Usage → Limits** in T3 Code
+shows the user's own budget above the pool accounts.
+
 ## Developer API (`apps/dashboard/server/devapi.ts`)
 
 `/api/v1` lets scripts start, read, message and follow threads in

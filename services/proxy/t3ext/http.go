@@ -55,6 +55,9 @@ func Mount(e *gin.Engine, cfg *config.Config, auths *coreauth.Manager) {
 	g.GET("/usage/events", h.events)
 	g.GET("/usage/live", h.live)
 	g.GET("/usage/export.csv", h.exportCSV)
+	g.GET("/usage/feed", h.feed)
+	g.GET("/blocks", h.listBlocks)
+	g.PUT("/blocks", h.putBlocks)
 	g.GET("/limits", h.listLimits)
 	g.POST("/limits/:id/reset-credit", h.consumeResetCredit)
 	g.GET("/keys", h.listKeys)
@@ -284,6 +287,62 @@ func (h *handler) exportCSV(c *gin.Context) {
 }
 
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
+
+// feed lists events in the order they were written, after the cursor
+// ?after=<seq>. ?after=now (or empty) returns no events and the current head,
+// so a new reader starts from here.
+func (h *handler) feed(c *gin.Context) {
+	s := h.store(c)
+	if s == nil {
+		return
+	}
+	raw := strings.TrimSpace(c.Query("after"))
+	if raw == "" || raw == "now" {
+		c.JSON(http.StatusOK, FeedResult{Events: []FeedEvent{}, Next: s.FeedHead()})
+		return
+	}
+	after, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "after must be a feed cursor or now"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	res, err := s.Feed(after, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *handler) listBlocks(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"blocks": Blocks.List()})
+}
+
+// putBlocks replaces the usage-limit block list (keys are fingerprints).
+func (h *handler) putBlocks(c *gin.Context) {
+	s := h.store(c)
+	if s == nil {
+		return
+	}
+	var body struct {
+		Blocks []Block `json:"blocks"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		return
+	}
+	if len(body.Blocks) > 10000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too many blocks"})
+		return
+	}
+	kept := Blocks.Set(body.Blocks)
+	if err := s.SaveBlocks(kept); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"blocks": kept})
+}
 
 func (h *handler) listKeys(c *gin.Context) {
 	s := h.store(c)

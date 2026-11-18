@@ -24,6 +24,12 @@ var (
 	bucketEvents = []byte("events")
 	bucketHourly = []byte("hourly")
 	bucketKeys   = []byte("keys")
+	// bucketFeed maps an insertion sequence (big-endian uint64) to an event
+	// key. Events are keyed by request start, so a long request lands after
+	// newer ones; the feed lists them in the order they were written.
+	bucketFeed = []byte("feed")
+	// bucketBlocks holds the usage-limit block list pushed by the dashboard.
+	bucketBlocks = []byte("blocks")
 )
 
 // Dimensions an event can be grouped or filtered by.
@@ -234,7 +240,7 @@ func OpenStore(dir string, retention Retention) (*Store, error) {
 		return nil, fmt.Errorf("t3ext: open usage db: %w", err)
 	}
 	if err = db.Update(func(tx *bbolt.Tx) error {
-		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys} {
+		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys, bucketFeed, bucketBlocks} {
 			if _, errCreate := tx.CreateBucketIfNotExists(b); errCreate != nil {
 				return errCreate
 			}
@@ -342,8 +348,16 @@ func (s *Store) RecordBatch(events []Event) error {
 	}
 	return s.db.Update(func(tx *bbolt.Tx) error {
 		eb := tx.Bucket(bucketEvents)
+		fb := tx.Bucket(bucketFeed)
 		for i := range raws {
 			if err := eb.Put(keys[i], raws[i]); err != nil {
+				return err
+			}
+			seq, err := fb.NextSequence()
+			if err != nil {
+				return err
+			}
+			if err = fb.Put(seqKey(seq), keys[i]); err != nil {
 				return err
 			}
 		}
@@ -470,6 +484,14 @@ func (s *Store) Prune() (events, rollups int, err error) {
 				}
 				events++
 			}
+			// Feed entries go with their events (they're written in roughly
+			// time order, so stop at the first one that's still kept).
+			fc := tx.Bucket(bucketFeed).Cursor()
+			for _, v := fc.First(); v != nil && bytes.Compare(v, cutoff) < 0; _, v = fc.Next() {
+				if errDel := fc.Delete(); errDel != nil {
+					return errDel
+				}
+			}
 		}
 		if s.retention.Hourly > 0 {
 			var cutoff [8]byte
@@ -552,4 +574,97 @@ func (s *Store) DeleteLabel(key string) error {
 	delete(s.labels, key)
 	s.labelsMu.Unlock()
 	return nil
+}
+
+func seqKey(seq uint64) []byte {
+	var k [8]byte
+	binary.BigEndian.PutUint64(k[:], seq)
+	return k[:]
+}
+
+// FeedEvent is one event in the order it was written, for the dashboard's
+// usage meter.
+type FeedEvent struct {
+	Seq uint64 `json:"seq"`
+	Event
+}
+
+// FeedResult is a page of the feed. Next is the cursor for the following page.
+type FeedResult struct {
+	Events []FeedEvent `json:"events"`
+	Next   uint64      `json:"next"`
+	More   bool        `json:"more"`
+}
+
+// FeedHead is the cursor just past the newest event: reading from it returns
+// only events written later.
+func (s *Store) FeedHead() uint64 {
+	var head uint64
+	_ = s.db.View(func(tx *bbolt.Tx) error {
+		head = tx.Bucket(bucketFeed).Sequence()
+		return nil
+	})
+	return head
+}
+
+// Feed returns up to limit events written after the cursor `after`, oldest
+// first. Pruned events are skipped.
+func (s *Store) Feed(after uint64, limit int) (*FeedResult, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 1000
+	}
+	res := &FeedResult{Events: []FeedEvent{}, Next: after}
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		eb := tx.Bucket(bucketEvents)
+		c := tx.Bucket(bucketFeed).Cursor()
+		for k, v := c.Seek(seqKey(after + 1)); k != nil; k, v = c.Next() {
+			if len(res.Events) >= limit {
+				res.More = true
+				break
+			}
+			seq := binary.BigEndian.Uint64(k)
+			res.Next = seq
+			raw := eb.Get(v)
+			if raw == nil {
+				continue
+			}
+			var e Event
+			if err := json.Unmarshal(raw, &e); err != nil {
+				continue
+			}
+			res.Events = append(res.Events, FeedEvent{Seq: seq, Event: e})
+		}
+		return nil
+	})
+	return res, err
+}
+
+// Block stops one client key until a time (or until lifted).
+type Block struct {
+	Key     string `json:"key"` // fingerprint
+	Message string `json:"message"`
+	// Until is unix milliseconds; nil blocks until the dashboard lifts it.
+	Until *int64 `json:"until"`
+}
+
+// SaveBlocks replaces the stored block list.
+func (s *Store) SaveBlocks(list []Block) error {
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketBlocks).Put([]byte("list"), raw) })
+}
+
+// LoadBlocks returns the stored block list.
+func (s *Store) LoadBlocks() ([]Block, error) {
+	var list []Block
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		raw := tx.Bucket(bucketBlocks).Get([]byte("list"))
+		if raw == nil {
+			return nil
+		}
+		return json.Unmarshal(raw, &list)
+	})
+	return list, err
 }

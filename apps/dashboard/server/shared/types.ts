@@ -528,3 +528,65 @@ export interface SetupInfo {
   /** ADMIN_PASSWORD is set in .env (it stops being used after setup). */
   legacyPassword: boolean;
 }
+
+// --- usage limits ---------------------------------------------------------------
+
+export type UsageWindowKind = "5h" | "week";
+
+/** Global limits (micro-dollars; 1 USD = 1 000 000). null: no limit for that window. */
+export interface LimitPolicy {
+  enabled: boolean;
+  fiveHourMicros: number | null;
+  weeklyMicros: number | null;
+  updatedAt: number;
+}
+
+export interface UsageWindowView {
+  kind: UsageWindowKind;
+  /** Spent in the current window (0 for users: they see percentages only). */
+  usedMicros: number;
+  /** null: no limit (or hidden from users). */
+  limitMicros: number | null;
+  /** Unset: no window is open (no requests since the last one ended). */
+  startedAt?: number;
+  resetsAt?: number;
+  /** Share of the limit used, 0–100; null without a limit. */
+  percent: number | null;
+  limited: boolean;
+}
+
+export interface UserUsage {
+  userId: string;
+  /** No limit applies in either window. */
+  unlimited: boolean;
+  fiveHour: UsageWindowView;
+  weekly: UsageWindowView;
+  /** Over a limit right now: their environments' requests are refused. */
+  limited: boolean;
+  /** Spend per environment over the last 7 days (micros hidden from users). */
+  envs: { env: string; micros: number; share: number }[];
+}
+
+/** GET /api/users/usage */
+export interface UsersUsage {
+  users: UserUsage[];
+  policy: LimitPolicy;
+  /** Models used in the last 7 days with no price: they count as $0 toward limits. */
+  unpricedModels: string[];
+  meter: MeterStatus;
+}
+
+export interface MeterStatus {
+  /** Last time the meter read the proxy's usage feed successfully. */
+  lastRunAt?: number;
+  error?: string;
+  /** Blocks currently pushed to the proxy. */
+  blocked: number;
+  blockError?: string;
+}
+
+/** GET /api/setup/usage-guide: recent spend per environment, to pick limits. */
+export interface UsageGuide {
+  envs: { env: string; last7dMicros: number; last5hMicros: number }[];
+  error?: string;
+}

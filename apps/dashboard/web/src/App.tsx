@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
@@ -9,6 +9,7 @@ import { buildHash, pendingNavigationBlock, splitHash, useDocumentTitle, useHash
 import { MeContext } from "./lib/session";
 import { AccountsPage } from "./pages/Accounts";
 import { EnvironmentsPage } from "./pages/Environments";
+import { MyUsagePage } from "./pages/MyUsage";
 import { SettingsPage } from "./pages/Settings";
 import { SetupWizard } from "./pages/Setup";
 import { ChangePasswordScreen, DatabaseUnavailable, Login, PasswordForm } from "./pages/SignIn";
@@ -16,9 +17,11 @@ import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
 
-type Page = "envs" | "accounts" | "usage" | "skills" | "users" | "settings";
-const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean }[] = [
+type Page = "envs" | "my-usage" | "accounts" | "usage" | "skills" | "users" | "settings";
+const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
+  // Admins see everyone's limits on the Users page.
+  { id: "my-usage", label: "My usage", short: "Usage", icon: <Gauge className="size-4" />, userOnly: true },
   { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" />, admin: true },
   { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" />, admin: true },
   { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" />, admin: true },
@@ -32,7 +35,8 @@ function userIdOf(s: SessionInfo | undefined): string | null | undefined {
 }
 
 function navFor(user: PublicUser) {
-  return NAV.filter((n) => !n.admin || user.role === "admin");
+  const admin = user.role === "admin";
+  return NAV.filter((n) => (n.admin ? admin : n.userOnly ? !admin : true));
 }
 
 function readHash(): Page {
@@ -253,6 +257,7 @@ export function App() {
       <main id="main" tabIndex={-1} className="outline-none mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
         <MeContext.Provider value={me}>
           {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
+          {current === "my-usage" && <MyUsagePage />}
           {current === "accounts" && <AccountsPage />}
           {current === "usage" && <UsageWithEnv />}
           {current === "skills" && <SkillsPage />}

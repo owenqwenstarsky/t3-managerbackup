@@ -14,10 +14,13 @@
  *   never forwards anything upstream, so the pool's tokens stay in the proxy.
  * - Environments may redeem a pool account's banked Codex reset and clear its
  *   cooldown, as the dashboard's Accounts page can.
+ * - When the environment's owner has T3 Manager usage limits, a first entry,
+ *   "T3 Manager plan", shows their own 5-hour and weekly use, in the same
+ *   shape as a Claude account's usage.
  */
 import { timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
-import type { Account, AccountLimits, LimitWindow, LimitsResponse } from "./shared/types.js";
+import type { Account, AccountLimits, LimitWindow, LimitsResponse, UserUsage } from "./shared/types.js";
 
 export interface EnvLimitsDeps {
   /** Every environment's proxy client key. */
@@ -26,6 +29,8 @@ export interface EnvLimitsDeps {
   accounts(): Promise<Account[]>;
   consumeResetCredit(authId: string): Promise<AccountLimits>;
   resetCooldown(authIndex: string): Promise<void>;
+  /** The environment owner's own limits, if they have any. */
+  planFor?(env: string): Promise<UserUsage | null>;
   /** How long one joined snapshot is reused. Default 15 s. */
   cacheMs?: number;
   now?: () => number;
@@ -42,6 +47,34 @@ export const CODEX_CONSUME_URL = `${CODEX_CREDITS_URL}/consume`;
 const PROVIDERS = new Set(["claude", "codex"]);
 /** Banked resets reported only as a count get a placeholder expiry this far out. */
 const SYNTHETIC_CREDIT_MS = 30 * 24 * 3600_000;
+
+/** The owner's own T3 Manager limits appear as this account. */
+export const PLAN_INDEX = "t3m-plan";
+export const PLAN_ID = "t3m-plan";
+export const PLAN_LABEL = "T3 Manager plan";
+
+/** A user's T3 Manager windows as the proxy reports an account's limits. */
+export function planLimits(u: UserUsage): AccountLimits {
+  const win = (w: UserUsage["fiveHour"], id: string, label: string, seconds: number): LimitWindow => ({
+    id,
+    label,
+    used_percent: w.percent ?? 0,
+    resets_at: w.resetsAt ? new Date(w.resetsAt).toISOString() : undefined,
+    window_seconds: seconds,
+  });
+  const windows: LimitWindow[] = [];
+  if (u.fiveHour.percent !== null) windows.push(win(u.fiveHour, "5h", "5-hour", 5 * 3600));
+  if (u.weekly.percent !== null) windows.push(win(u.weekly, "7d", "weekly", 7 * 86400));
+  return {
+    auth_id: PLAN_ID,
+    auth_index: PLAN_INDEX,
+    provider: "claude",
+    source: "live",
+    observed_at: new Date().toISOString(),
+    limit_reached: u.limited,
+    windows,
+  };
+}
 
 interface PoolAccount {
   limits: AccountLimits;
@@ -184,17 +217,26 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
     await next();
   });
 
+  const plan = async (c: Context<Env>): Promise<AccountLimits | null> => {
+    if (!deps.planFor) return null;
+    const u = await deps.planFor(c.get("env")).catch(() => null);
+    return u ? planLimits(u) : null;
+  };
+
   api.get("/v0/management/auth-files", async (c) => {
-    const { accounts } = await load();
+    const [{ accounts }, mine] = await Promise.all([load(), plan(c)]);
     return c.json({
-      files: accounts.map(({ limits: l, account: a, index }) => ({
+      files: [
+        ...(mine ? [{ id: PLAN_ID, auth_index: PLAN_INDEX, provider: "claude", email: PLAN_LABEL, label: PLAN_LABEL, disabled: false }] : []),
+        ...accounts.map(({ limits: l, account: a, index }) => ({
         id: l.auth_id,
         auth_index: index,
         provider: l.provider.toLowerCase(),
         ...(a?.email ? { email: a.email } : {}),
         disabled: !!a?.disabled,
         ...(l.plan ? { id_token: { chatgpt_plan_type: l.plan } } : {}),
-      })),
+        })),
+      ],
     });
   });
 
@@ -208,6 +250,12 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
     const known = [CLAUDE_USAGE_URL, CODEX_USAGE_URL, CODEX_CREDITS_URL, CODEX_CONSUME_URL];
     if (!known.includes(url)) return reply(c, 404, { error: "not available through T3 Manager" });
 
+    if (req.auth_index === PLAN_INDEX) {
+      const mine = await plan(c);
+      if (!mine) return reply(c, 404, { error: "unknown account" });
+      if (url !== CLAUDE_USAGE_URL || method !== "GET") return reply(c, 404, { error: "not available for the T3 Manager plan" });
+      return reply(c, 200, claudeUsageBody(mine));
+    }
     const acct = await find(req.auth_index);
     if (!acct) return reply(c, 404, { error: "unknown account" });
     const l = acct.limits;

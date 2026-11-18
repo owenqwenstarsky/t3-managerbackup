@@ -10,9 +10,12 @@ import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accou
 import { apiKeys } from "./apikeys.js";
 import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
-import { connectDb, dbState, onDbReady } from "./db.js";
+import { connectDb, db, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
 import { directory, owners, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
+import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
+import { Meter, recentUnpricedModels } from "./meter.js";
+import { Pricer } from "./pricing.js";
 import { createDevApi } from "./devapi.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -31,9 +34,38 @@ import { SKILL_LIMITS } from "./skills.js";
 import { threads } from "./threads.js";
 import { StreamRegistry } from "./threadstream.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
-import type { AgentSyncResult, CreatedUser, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PanelServer, PteroTestResult, SandboxSyncResult, SessionInfo, UsageDim } from "./shared/types.js";
+import type {
+  AgentSyncResult,
+  CreatedUser,
+  GiteaSyncResult,
+  GitSyncResult,
+  McpHubSyncResult,
+  PanelServer,
+  PteroTestResult,
+  SandboxSyncResult,
+  SessionInfo,
+  UsageDim,
+  UsageGuide,
+  UsersUsage,
+} from "./shared/types.js";
 
 const app = new Hono();
+
+/** Charges usage to users and keeps the proxy's block list current (see meter.ts). */
+const meter = new Meter({
+  feed: (after, limit) => proxy.feed(after, limit),
+  putBlocks: (blocks) => proxy.putBlocks(blocks),
+  envKeys,
+  ownerOf: (env) => directory.ownerOf(env)?.id,
+  disabledUsers: () => new Set(directory.users().filter((u) => u.disabled).map((u) => u.id)),
+  pricing: () => settings.raw.pricing,
+});
+/** After any change that can block or unblock someone. */
+function refreshBlocks(): void {
+  if (!config.proxyManagementKey || dbState().state !== "ready") return;
+  meter.pushBlocks().catch((e) => console.warn(`Usage limits not pushed to the proxy: ${(e as Error).message}`));
+}
+directory.onChange(refreshBlocks);
 
 app.onError((err, c) => {
   const code = (err as NodeJS.ErrnoException).code;
@@ -184,6 +216,35 @@ async function existingEnvs() {
   );
 }
 setupApi.get("/info", async (c) => c.json(await existingEnvs()));
+/** Recent spend per environment, to help pick limits. */
+setupApi.get("/usage-guide", async (c) => c.json(await usageGuide()));
+async function usageGuide(): Promise<UsageGuide> {
+  if (!config.proxyManagementKey) return { envs: [], error: "The model proxy isn't configured" };
+  const now = Date.now();
+  const byFp = new Map(envKeys().map(({ env, key }) => [keyFingerprint(key), env]));
+  const pricer = new Pricer(settings.raw.pricing);
+  type Raw = { series: { group: Record<string, string>; total: { input: number; output: number; cache_read: number; cache_creation: number } }[] };
+  const spend = async (from: number) => {
+    const raw = await proxy.usage<Raw>("timeseries", { from: String(from), to: String(now), group: "key,model", limit: "1000", step: "day" });
+    const out = new Map<string, number>();
+    for (const s of raw.series) {
+      const env = byFp.get(s.group.key ?? "");
+      if (!env) continue;
+      const cost = pricer.cost(s.group.model ?? "", s.total) ?? 0;
+      out.set(env, (out.get(env) ?? 0) + Math.round(cost * 1e6));
+    }
+    return out;
+  };
+  try {
+    const [week, fiveHours] = await Promise.all([spend(now - 7 * 86400_000), spend(now - 5 * 3600_000)]);
+    const envs = [...byFp.values()].map((env) => ({ env, last7dMicros: week.get(env) ?? 0, last5hMicros: fiveHours.get(env) ?? 0 }));
+    return { envs: envs.sort((a, b) => b.last7dMicros - a.last7dMicros) };
+  } catch (e) {
+    return { envs: [], error: (e as Error).message };
+  }
+}
+const usdLimit = z.number().min(0).max(1e6).nullable();
+const toMicros = (usd: number | null) => (usd === null ? null : Math.round(usd * 1e6));
 const setupAccount = z.object({ username: z.string().max(100), displayName: z.string().max(200), password: z.string().max(500) });
 const setupSchema = z.object({
   admin: setupAccount,
@@ -198,13 +259,17 @@ const setupSchema = z.object({
       }),
     )
     .max(1000),
+  limits: z.object({ enabled: z.boolean(), fiveHourUsd: usdLimit, weeklyUsd: usdLimit }).optional(),
 });
 setupApi.post("/complete", async (c) => {
   const input = await body(c, setupSchema);
   const known = new Set((await existingEnvs()).envs.map((e) => e.name));
   const unknown = input.assignments.filter((a) => !known.has(a.env)).map((a) => a.env);
   if (unknown.length) throw new HttpError(400, `Unknown environments: ${unknown.join(", ")}`);
-  const result = await completeSetup(input);
+  const limits = input.limits;
+  const result = await completeSetup(input, async (q, admin) => {
+    if (limits) await setPolicy(q, { enabled: limits.enabled, fiveHourMicros: toMicros(limits.fiveHourUsd), weeklyMicros: toMicros(limits.weeklyUsd) }, admin.id);
+  });
   clearSetupCookie(c);
   const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"));
   setSessionCookie(c, token);
@@ -238,6 +303,12 @@ app.route(
     accounts: () => proxy.accounts(),
     consumeResetCredit: (id) => proxy.consumeResetCredit(id),
     resetCooldown: (index) => proxy.resetCooldown(index),
+    planFor: async (env) => {
+      const owner = dbState().state === "ready" ? directory.ownerOf(env) : undefined;
+      if (!owner) return null;
+      const [u] = await usageFor([owner.id]);
+      return u && !u.unlimited ? u : null;
+    },
   }),
 );
 
@@ -290,6 +361,39 @@ api.post("/me/password", async (c) => {
   if (await verifyPassword(input.password, u.row.password_hash)) throw new HttpError(400, "Choose a password that differs from the current one");
   await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId });
   return c.json(await sessionInfoFor(u.id));
+});
+
+/** Your own limits: percentages and reset times (admins also see dollars). */
+api.get("/me/usage", async (c) => {
+  const u = c.get("user");
+  const [mine] = await usageFor([u.id]);
+  return c.json(u.role === "admin" ? mine : withoutMoney(mine));
+});
+
+// --- usage limits (admin) ---------------------------------------------------------
+api.get("/limits", async (c) => c.json(await getPolicy()));
+api.put("/limits", async (c) => {
+  const input = await body(c, z.object({ enabled: z.boolean(), fiveHourMicros: z.number().int().min(0).max(1e12).nullable(), weeklyMicros: z.number().int().min(0).max(1e12).nullable() }));
+  const policy = await setPolicy(db(), input, c.get("user").id);
+  refreshBlocks();
+  return c.json(policy);
+});
+api.get("/users/usage", async (c) => {
+  const [list, policy, unpricedModels] = await Promise.all([usageFor("all"), getPolicy(), recentUnpricedModels()]);
+  return c.json({ users: list, policy, unpricedModels, meter: meter.state() } satisfies UsersUsage);
+});
+api.get("/users/:id/usage", async (c) => {
+  const [one] = await usageFor([(await users.get(c.req.param("id"))).id]);
+  return c.json(one);
+});
+/** Closes a user's windows; their next request opens fresh ones. */
+api.post("/users/:id/reset", async (c) => {
+  const { windows } = await body(c, z.object({ windows: z.array(z.enum(["5h", "week"])).min(1).max(2) }));
+  const id = c.req.param("id");
+  await resetWindows(id, windows, c.get("user").id);
+  await meter.pushBlocks().catch((e) => console.warn(`Usage limits not pushed to the proxy: ${(e as Error).message}`));
+  const [one] = await usageFor([id]);
+  return c.json(one);
 });
 
 // --- users (admin) -------------------------------------------------------------
@@ -954,6 +1058,7 @@ if (!process.env.VITEST) start();
 function start(): void {
   void connectDb(config.databaseUrl);
   onDbReady(() => {
+    if (config.proxyManagementKey) meter.start();
     directory
       .refresh()
       .then(() => {

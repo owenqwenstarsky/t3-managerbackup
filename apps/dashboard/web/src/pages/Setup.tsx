@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, KeyRound, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Gauge, KeyRound, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { CreatedUser, SessionInfo, SetupInfo } from "../../../server/shared/types";
+import type { CreatedUser, SessionInfo, SetupInfo, UsageGuide } from "../../../server/shared/types";
 import { errorMessage } from "../components/feedback";
-import { Button, CopyButton, Field, Notice, Segmented, Skeleton, cx, inputClass } from "../components/ui";
+import { Button, CopyButton, Field, Notice, Segmented, Skeleton, Toggle, cx, inputClass } from "../components/ui";
 import { api, ApiError } from "../lib/api";
+import { usd } from "../lib/format";
 import { useDocumentTitle } from "../lib/hooks";
 import { AuthShell } from "./SignIn";
 
@@ -15,7 +16,7 @@ import { AuthShell } from "./SignIn";
  * passwords) are kept in this tab so a reload picks up where it left off.
  */
 
-type StepId = "verify" | "admin" | "envs" | "review" | "done";
+type StepId = "verify" | "admin" | "envs" | "limits" | "review" | "done";
 
 export interface OwnerGroup {
   /** The old free-text owner ("" for none). */
@@ -29,6 +30,17 @@ export interface OwnerGroup {
 interface Draft {
   admin: { username: string; displayName: string };
   groups: OwnerGroup[];
+  /** Dollars as typed; "" = no limit for that window. */
+  limits?: { enabled: boolean; fiveHour: string; weekly: string };
+}
+
+const NO_LIMITS = { enabled: false, fiveHour: "", weekly: "" };
+/** "" → null; a bad number → undefined. */
+function dollars(v: string): number | null | undefined {
+  const t = v.trim().replace(/^\$/, "");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 1e6 ? n : undefined;
 }
 
 const DRAFT_KEY = "t3m-setup-draft";
@@ -116,6 +128,7 @@ export function SetupWizard({
     { id: "verify", label: "Verify" },
     { id: "admin", label: "Your account" },
     ...(hasEnvs ? [{ id: "envs" as const, label: "Environments" }] : []),
+    { id: "limits", label: "Usage limits" },
     { id: "review", label: "Review" },
     { id: "done", label: "Done" },
   ];
@@ -175,6 +188,8 @@ export function SetupWizard({
       )}
 
       {step === "envs" && draft && <EnvsStep draft={draft} setDraft={setDraft} onBack={back} onNext={next} />}
+
+      {step === "limits" && draft && <LimitsStep draft={draft} setDraft={setDraft} onBack={back} onNext={next} />}
 
       {step === "review" && draft && (
         <ReviewStep
@@ -403,6 +418,93 @@ function EnvsStep({ draft, setDraft, onBack, onNext }: { draft: Draft; setDraft:
   );
 }
 
+function limitsSummary(l: NonNullable<Draft["limits"]>): string {
+  if (!l.enabled) return "None yet (set them later on the Users page)";
+  const f = dollars(l.fiveHour);
+  const w = dollars(l.weekly);
+  const part = (v: number | null | undefined, name: string) => (v === null || v === undefined ? `no ${name} limit` : `${usd(v)} per ${name === "5-hour" ? "5 hours" : "week"}`);
+  return `${part(f, "5-hour")}, ${part(w, "weekly")}`;
+}
+
+function LimitsStep({ draft, setDraft, onBack, onNext }: { draft: Draft; setDraft: (d: Draft) => void; onBack: () => void; onNext: () => void }) {
+  const l = draft.limits ?? NO_LIMITS;
+  const set = (patch: Partial<typeof l>) => setDraft({ ...draft, limits: { ...l, ...patch } });
+  const guide = useQuery({ queryKey: ["setup-usage-guide"], queryFn: () => api<UsageGuide>("/setup/usage-guide"), staleTime: 60_000 });
+  // Spend per proposed user (environments grouped the way step 3 assigns them).
+  const perUser = new Map<string, { name: string; week: number; fiveHours: number }>();
+  for (const g of draft.groups) {
+    const key = g.to === "admin" ? `admin:${draft.admin.username}` : g.username;
+    const name = g.to === "admin" ? `${draft.admin.displayName || "You"} (admin, not limited)` : g.displayName || g.username;
+    const row = perUser.get(key) ?? { name, week: 0, fiveHours: 0 };
+    for (const env of g.envs) {
+      const e = guide.data?.envs.find((x) => x.env === env);
+      row.week += e?.last7dMicros ?? 0;
+      row.fiveHours += e?.last5hMicros ?? 0;
+    }
+    perUser.set(key, row);
+  }
+  const bad = l.enabled && (dollars(l.fiveHour) === undefined || dollars(l.weekly) === undefined);
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start gap-3 rounded-lg bg-surface-2 p-3 text-[13px]">
+        <Gauge className="size-5 shrink-0 text-accent" />
+        <div>
+          Like a Claude or ChatGPT subscription: each user gets a <strong>5-hour session</strong> and a <strong>weekly</strong> budget, both starting at their first
+          request. When either runs out, their environments pause until it resets. Users see a percentage; you set dollars, priced with Settings → Pricing. Admins can
+          reset anyone's limits, or give someone different ones.
+        </div>
+      </div>
+      <Toggle checked={l.enabled} onChange={(enabled) => set({ enabled })} label="Limit users' usage" />
+      {l.enabled && (
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="5-hour limit (USD)" hint="Empty: no 5-hour limit.">
+            <input inputMode="decimal" className={inputClass} value={l.fiveHour} onChange={(e) => set({ fiveHour: e.target.value })} placeholder="e.g. 20" />
+          </Field>
+          <Field label="Weekly limit (USD)" hint="Empty: no weekly limit.">
+            <input inputMode="decimal" className={inputClass} value={l.weekly} onChange={(e) => set({ weekly: e.target.value })} placeholder="e.g. 150" />
+          </Field>
+        </div>
+      )}
+      {bad && <Notice tone="warning">Enter amounts in dollars, like 20 or 12.50.</Notice>}
+      <div>
+        <h2 className="text-[13px] font-medium mb-2">What people spent recently</h2>
+        {guide.isLoading ? (
+          <Skeleton className="h-16" />
+        ) : guide.data?.error ? (
+          <p className="text-xs text-ink-3">Not available: {guide.data.error}</p>
+        ) : (
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr className="text-left text-xs text-ink-3">
+                <th className="py-1 font-medium">User</th>
+                <th className="py-1 font-medium text-right">Last 5 hours</th>
+                <th className="py-1 font-medium text-right">Last 7 days</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {[...perUser.values()].map((r) => (
+                <tr key={r.name}>
+                  <td className="py-1.5">{r.name}</td>
+                  <td className="py-1.5 text-right tabular">{usd(r.fiveHours / 1e6)}</td>
+                  <td className="py-1.5 text-right tabular">{usd(r.week / 1e6)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      <StepNav
+        onBack={onBack}
+        next={
+          <Button variant="primary" disabled={bad} icon={<ArrowRight className="size-4" />} onClick={onNext}>
+            Continue
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
 function ReviewStep({
   draft,
   password,
@@ -451,6 +553,10 @@ function ReviewStep({
             {mine.length > 0 && <div className="text-xs text-ink-3 font-mono mt-0.5">{mine.join(", ")}</div>}
           </dd>
         </div>
+        <div className="flex gap-3 p-3">
+          <dt className="w-32 shrink-0 text-ink-3">Usage limits</dt>
+          <dd>{limitsSummary(draft.limits ?? NO_LIMITS)}</dd>
+        </div>
         {newUsers.map(([username, u]) => (
           <div key={username} className="flex gap-3 p-3">
             <dt className="w-32 shrink-0 text-ink-3">New user</dt>
@@ -481,6 +587,10 @@ function ReviewStep({
                     assignments: draft.groups.flatMap((g) =>
                       g.envs.map((env) => ({ env, to: g.to === "admin" ? { kind: "admin" } : { kind: "new", username: g.username, displayName: g.displayName.trim() } })),
                     ),
+                    limits: (() => {
+                      const l = draft.limits ?? NO_LIMITS;
+                      return { enabled: l.enabled, fiveHourUsd: l.enabled ? (dollars(l.fiveHour) ?? null) : null, weeklyUsd: l.enabled ? (dollars(l.weekly) ?? null) : null };
+                    })(),
                   },
                 });
                 onDone(r);

@@ -60,6 +60,7 @@ func SharedStore() (*Store, error) {
 			log.WithError(storeErr).Error("t3ext: usage store unavailable")
 			return
 		}
+		loadBlocks(store)
 		go pruneLoop(store)
 		log.Infof("t3ext: usage analytics stored in %s", DataDir())
 	})
