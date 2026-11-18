@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck,
 import { config } from "./config.js";
 import { connectDb, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
-import { directory, owners, publicUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
+import { directory, owners, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
 import { createDevApi } from "./devapi.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -72,7 +73,7 @@ async function sessionInfo(c: Context): Promise<SessionInfo> {
   if (needsSetup()) return { state: "setup", kind: setupKind(), verified: setupVerified(c) };
   const user = await currentUser(c);
   if (!user) return { state: "signed-out" };
-  return { state: "signed-in", user: publicUser(user.row, directory.envsOf(user.id)) };
+  return { state: "signed-in", user: selfUser(user.row, directory.envsOf(user.id)) };
 }
 let lastDirectoryRefresh = 0;
 async function refreshDirectorySoon(): Promise<void> {
@@ -83,9 +84,23 @@ async function refreshDirectorySoon(): Promise<void> {
 app.get("/api/session", async (c) => c.json(await sessionInfo(c)));
 
 const throttle = new LoginThrottle();
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+/**
+ * The client's address for throttling. Forwarding headers are only believed
+ * from loopback (Tailscale Serve inside the container); anyone else could
+ * rotate them to dodge the per-address limit.
+ */
 function clientIp(c: Context): string {
-  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "direct";
+  let peer = "";
+  try {
+    peer = getConnInfo(c).remote.address ?? "";
+  } catch {
+    // No socket (app.request in tests).
+  }
+  if (peer && !LOOPBACK.has(peer)) return peer;
+  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || peer || "direct";
 }
+const BUSY = "Another sign-in attempt is still running. Try again in a moment.";
 app.post("/api/login", async (c) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
@@ -99,19 +114,24 @@ app.post("/api/login", async (c) => {
     c.header("Retry-After", String(Math.ceil(wait / 1000)));
     return c.json({ error: `Too many attempts. Try again in ${Math.ceil(wait / 1000)} s.` }, 429);
   }
-  const user = await users.authenticate(username, password);
-  if (!user) {
-    throttle.fail(keys);
-    await new Promise((r) => setTimeout(r, 600));
-    return c.json({ error: "Wrong username or password" }, 401);
+  if (!throttle.begin(keys)) return c.json({ error: BUSY }, 429);
+  try {
+    const user = await users.authenticate(username, password);
+    if (!user) {
+      throttle.fail(keys);
+      await new Promise((r) => setTimeout(r, 600));
+      return c.json({ error: "Wrong username or password" }, 401);
+    }
+    throttle.succeed(keys);
+    const { token } = await sessions.create(user.id, c.req.header("user-agent"), user.password_hash);
+    setSessionCookie(c, token);
+    return c.json(await sessionInfoFor(user.id));
+  } finally {
+    throttle.end(keys);
   }
-  throttle.succeed(keys);
-  const { token } = await sessions.create(user.id, c.req.header("user-agent"));
-  setSessionCookie(c, token);
-  return c.json(await sessionInfoFor(user.id));
 });
 async function sessionInfoFor(userId: string): Promise<SessionInfo> {
-  return { state: "signed-in", user: publicUser(await users.get(userId), directory.envsOf(userId)) };
+  return { state: "signed-in", user: selfUser(await users.get(userId), directory.envsOf(userId)) };
 }
 app.post("/api/logout", async (c) => {
   const token = sessionToken(c);
@@ -135,10 +155,15 @@ setupApi.post("/verify", async (c) => {
   const keys = { user: "(setup)", ip: clientIp(c) };
   const wait = throttle.wait(keys);
   if (wait > 0) return c.json({ error: `Too many attempts. Try again in ${Math.ceil(wait / 1000)} s.` }, 429);
-  if (!checkSetupSecret(secret)) {
-    throttle.fail(keys);
-    await new Promise((r) => setTimeout(r, 600));
-    return c.json({ error: setupKind() === "upgrade" ? "That isn't the current admin password or the setup code" : "That isn't the setup code" }, 401);
+  if (!throttle.begin(keys)) return c.json({ error: BUSY }, 429);
+  try {
+    if (!checkSetupSecret(secret)) {
+      throttle.fail(keys);
+      await new Promise((r) => setTimeout(r, 600));
+      return c.json({ error: setupKind() === "upgrade" ? "That isn't the current admin password or the setup code" : "That isn't the setup code" }, 401);
+    }
+  } finally {
+    throttle.end(keys);
   }
   throttle.succeed(keys);
   issueSetupCookie(c);
@@ -251,7 +276,7 @@ function envParam(c: Context<AuthEnv>): string {
 // --- me ----------------------------------------------------------------------
 api.get("/me", (c) => {
   const u = c.get("user");
-  return c.json(publicUser(u.row, directory.envsOf(u.id)));
+  return c.json(selfUser(u.row, directory.envsOf(u.id)));
 });
 api.post("/me/password", async (c) => {
   const u = c.get("user");
@@ -261,7 +286,8 @@ api.post("/me/password", async (c) => {
     await new Promise((r) => setTimeout(r, 600));
     throw new HttpError(400, "The current password is wrong");
   }
-  if (input.current !== undefined && input.current === input.password) throw new HttpError(400, "Choose a password that differs from the current one");
+  // Also covers the forced change, where the form doesn't send the temporary password.
+  if (await verifyPassword(input.password, u.row.password_hash)) throw new HttpError(400, "Choose a password that differs from the current one");
   await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId });
   return c.json(await sessionInfoFor(u.id));
 });

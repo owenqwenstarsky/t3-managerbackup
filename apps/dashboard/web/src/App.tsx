@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, Boxes, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
 import { Button, Card, IconButton, Menu, Modal, Skeleton, Spinner, cx } from "./components/ui";
@@ -25,6 +25,11 @@ const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: bo
   { id: "users", label: "Users", short: "Users", icon: <UsersIcon className="size-4" />, admin: true },
   { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" />, admin: true },
 ];
+
+function userIdOf(s: SessionInfo | undefined): string | null | undefined {
+  if (!s) return undefined;
+  return s.state === "signed-in" ? s.user.id : null;
+}
 
 function navFor(user: PublicUser) {
   return NAV.filter((n) => !n.admin || user.role === "admin");
@@ -69,12 +74,15 @@ export function App() {
   const [page, setPage] = useState<Page>(readHash);
   const [signingOut, setSigningOut] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  /** Set once setup is finished, so the one-time passwords stay up until dismissed even though the session is now signed in. */
+  const [finishedSetup, setFinishedSetup] = useState<Extract<SessionInfo, { state: "setup" }> | null>(null);
   /** Takes a fresh session (after sign-in, setup or a password change) and reloads everything else. */
   const adopt = (s: SessionInfo) => {
     qc.setQueryData(["session"], s);
     void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "session" });
   };
   const theme = useTheme();
+  const sessionUser = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     const onHash = () => setPage(readHash());
@@ -110,6 +118,16 @@ export function App() {
     }
   };
 
+  if (sessionUser.current !== userIdOf(session.data)) {
+    // Signed out, or someone else signed in (maybe in another tab): nothing cached for the previous user may show.
+    if (sessionUser.current) {
+      const others = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== "session" };
+      void qc.cancelQueries(others);
+      qc.removeQueries(others);
+    }
+    sessionUser.current = userIdOf(session.data);
+  }
+
   if (session.isLoading) {
     return (
       <div className="min-h-screen grid place-items-center">
@@ -133,16 +151,30 @@ export function App() {
   }
   const s = session.data;
   if (!s) return null;
+  const setupSession = finishedSetup ?? (s.state === "setup" ? s : null);
+  if (setupSession) {
+    return (
+      <SetupWizard
+        session={setupSession}
+        onFinished={() => setFinishedSetup(setupSession)}
+        onDone={(next) => {
+          setFinishedSetup(null);
+          adopt(next);
+        }}
+      />
+    );
+  }
   if (s.state === "db-unavailable") return <DatabaseUnavailable error={s.error} retrying={session.isFetching} onRetry={() => session.refetch()} />;
-  if (s.state === "setup") return <SetupWizard session={s} onDone={adopt} />;
   if (s.state === "signed-out") return <Login onDone={adopt} />;
+  if (s.state !== "signed-in") return null; // setup is handled above
   const me = s.user;
   if (me.mustChangePassword) return <ChangePasswordScreen user={me} onDone={adopt} onSignOut={signOut} />;
   const nav = navFor(me);
   const current = nav.some((n) => n.id === page) ? page : "envs";
 
   return (
-    <div className="min-h-screen">
+    // Keyed by user, so nothing open (a pairing token, a form) carries over to someone else.
+    <div className="min-h-screen" key={me.id}>
       <a
         href="#main"
         onClick={(e) => {

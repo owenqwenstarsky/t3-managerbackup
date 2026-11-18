@@ -105,6 +105,33 @@ describe("users and sessions", () => {
     expect(await U.users.authenticate("bob", "password-2")).toBeNull();
   });
 
+  it("won't start a session if the password changed while it was being checked", async () => {
+    const u = await U.users.create({ username: "erin", displayName: "Erin", password: "password-1", role: "user" }, null);
+    const checked = await U.users.authenticate("erin", "password-1");
+    expect(checked).not.toBeNull();
+    await U.users.setPassword(u.id, "temporary-2", { temporary: true, actor: null });
+    await expect(U.sessions.create(u.id, undefined, checked!.password_hash)).rejects.toThrow(/Wrong username/);
+    const fresh = (await U.users.authenticate("erin", "temporary-2"))!;
+    await expect(U.sessions.create(u.id, undefined, fresh.password_hash)).resolves.toMatchObject({ token: expect.any(String) });
+  });
+
+  it("makes a forced password change pick a new password", async () => {
+    await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    await U.users.create({ username: "fay", displayName: "Fay", password: "temporary-1", role: "user", mustChangePassword: true }, null);
+    const cookie = await signIn("fay", "temporary-1");
+    expect((await req("GET", "/api/envs", { cookie })).status).toBe(403);
+    const same = await req("POST", "/api/me/password", { cookie, body: { password: "temporary-1" } });
+    expect(same.status).toBe(400);
+    expect((await req("POST", "/api/me/password", { cookie, body: { password: "brand-new-1" } })).status).toBe(200);
+    expect(await (await req("GET", "/api/me", { cookie })).json()).toMatchObject({ mustChangePassword: false });
+
+    // Users see their limits as percentages only: no dollar amounts about themselves either.
+    const fay = (await U.users.list()).find((x) => x.username === "fay")!;
+    await U.users.update(fay.id, { limits: { unlimited: false, fiveHourMicros: 5_000_000, weeklyMicros: 20_000_000 } }, fay.id);
+    expect(await (await req("GET", "/api/me", { cookie })).json()).toMatchObject({ limits: { unlimited: false, fiveHourMicros: null, weeklyMicros: null } });
+    expect(await (await req("GET", "/api/session", { cookie })).json()).toMatchObject({ user: { limits: { fiveHourMicros: null, weeklyMicros: null } } });
+  });
+
   it("keeps at least one active admin", async () => {
     const admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
     await expect(U.users.update(admin.id, { role: "user" }, admin.id)).rejects.toThrow(/last admin/);
@@ -146,6 +173,16 @@ describe("login throttle", () => {
     th.succeed(k);
     th.fail(k);
     expect(th.wait(k)).toBe(0);
+  });
+
+  it("allows one attempt at a time per username", () => {
+    const th = new A.LoginThrottle();
+    const k = { user: "alice", ip: "1.2.3.4" };
+    expect(th.begin(k)).toBe(true);
+    expect(th.begin(k)).toBe(false);
+    expect(th.begin({ user: "bob", ip: "1.2.3.4" })).toBe(true);
+    th.end(k);
+    expect(th.begin(k)).toBe(true);
   });
 });
 

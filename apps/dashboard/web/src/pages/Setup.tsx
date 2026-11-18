@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { CreatedUser, SessionInfo, SetupInfo } from "../../../server/shared/types";
 import { errorMessage } from "../components/feedback";
 import { Button, CopyButton, Field, Notice, Segmented, Skeleton, cx, inputClass } from "../components/ui";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useDocumentTitle } from "../lib/hooks";
 import { AuthShell } from "./SignIn";
 
@@ -80,7 +80,16 @@ export function groupByOwner(envs: SetupInfo["envs"]): OwnerGroup[] {
 
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 
-export function SetupWizard({ session, onDone }: { session: Extract<SessionInfo, { state: "setup" }>; onDone: (s: SessionInfo) => void }) {
+export function SetupWizard({
+  session,
+  onFinished,
+  onDone,
+}: {
+  session: Extract<SessionInfo, { state: "setup" }>;
+  /** Setup is committed (the browser is now signed in); the passwords are still on screen. */
+  onFinished: () => void;
+  onDone: (s: SessionInfo) => void;
+}) {
   useDocumentTitle("Set up T3 Manager");
   const upgrade = session.kind === "upgrade";
   const [verified, setVerified] = useState(session.verified);
@@ -90,6 +99,8 @@ export function SetupWizard({ session, onDone }: { session: Extract<SessionInfo,
   const [password2, setPassword2] = useState("");
   const [step, setStep] = useState<StepId>(verified ? "admin" : "verify");
   const [result, setResult] = useState<{ session: SessionInfo; created: CreatedUser[] } | null>(null);
+  /** Where to continue after verifying again (the setup cookie lasts two hours). */
+  const [resume, setResume] = useState<StepId | null>(null);
 
   // Start a draft from the instance once we can read it.
   useEffect(() => {
@@ -134,9 +145,11 @@ export function SetupWizard({ session, onDone }: { session: Extract<SessionInfo,
       {step === "verify" && (
         <VerifyStep
           upgrade={upgrade}
+          expired={resume !== null}
           onVerified={() => {
             setVerified(true);
-            setStep("admin");
+            setStep(resume ?? "admin");
+            setResume(null);
           }}
         />
       )}
@@ -170,10 +183,16 @@ export function SetupWizard({ session, onDone }: { session: Extract<SessionInfo,
           legacyPassword={!!info.data?.legacyPassword}
           onBack={back}
           onEditAccount={() => setStep("admin")}
+          onUnverified={() => {
+            setVerified(false);
+            setResume("review");
+            setStep("verify");
+          }}
           onDone={(r) => {
             saveDraft(null);
             setResult(r);
             setStep("done");
+            onFinished();
           }}
         />
       )}
@@ -198,7 +217,7 @@ function StepNav({ onBack, next }: { onBack?: () => void; next: ReactNode }) {
   );
 }
 
-function VerifyStep({ upgrade, onVerified }: { upgrade: boolean; onVerified: () => void }) {
+function VerifyStep({ upgrade, expired, onVerified }: { upgrade: boolean; expired: boolean; onVerified: () => void }) {
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -219,6 +238,7 @@ function VerifyStep({ upgrade, onVerified }: { upgrade: boolean; onVerified: () 
         }
       }}
     >
+      {expired && <Notice tone="info">Setup was left open for a while, so enter this again to finish. Your answers so far are kept.</Notice>}
       <div className="flex items-start gap-3 rounded-lg bg-surface-2 p-3 text-[13px]">
         <ShieldCheck className="size-5 shrink-0 text-accent" />
         <div>
@@ -389,6 +409,7 @@ function ReviewStep({
   legacyPassword,
   onBack,
   onEditAccount,
+  onUnverified,
   onDone,
 }: {
   draft: Draft;
@@ -396,6 +417,7 @@ function ReviewStep({
   legacyPassword: boolean;
   onBack: () => void;
   onEditAccount: () => void;
+  onUnverified: () => void;
   onDone: (r: { session: SessionInfo; created: CreatedUser[] }) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -463,6 +485,7 @@ function ReviewStep({
                 });
                 onDone(r);
               } catch (err) {
+                if (err instanceof ApiError && err.code === "setup_unverified") return onUnverified();
                 setError(errorMessage(err));
               } finally {
                 setBusy(false);

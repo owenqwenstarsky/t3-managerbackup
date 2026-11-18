@@ -75,8 +75,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      # An external Postgres works too: set DATABASE_URL in .env.
-      DATABASE_URL: ${DATABASE_URL:-postgres://t3m:${POSTGRES_PASSWORD}@postgres:5432/t3m}
+      # The bundled database (the dashboard percent-encodes the password into a
+      # URL). DATABASE_URL in .env points it at an external Postgres instead.
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       # Only unlocks the one-time setup wizard after upgrading; unused afterwards.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PROXY_URL: http://proxy:8317

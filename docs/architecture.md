@@ -316,7 +316,11 @@ each environment's infrastructure record) stays in `settings.json`.
 - **Database.** Compose runs `postgres:17-alpine` on its own `internal`
   network, `t3-db`. Only the dashboard joins it; environments, which have
   `sudo`, are on `t3-net` and can't reach it.
-  - `DATABASE_URL` can point at an external server instead.
+  - `DATABASE_URL` can point at an external server instead. The bundled
+    container still starts, since the dashboard waits for it to be healthy.
+  - Without `DATABASE_URL`, the dashboard builds the URL from
+    `POSTGRES_HOST` and `POSTGRES_PASSWORD`, percent-encoding the password,
+    so any characters work.
   - Migrations run at startup in one transaction under an advisory lock.
   - Start-up retries the connection for a minute, then keeps retrying in the
     background. Meanwhile `/api/session` reports `db-unavailable` and the UI

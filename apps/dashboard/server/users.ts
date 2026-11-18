@@ -123,6 +123,12 @@ export function publicUser(u: UserRow, envs: string[] = []): PublicUser {
   };
 }
 
+/** A user as they see themselves: limits are shown as percentages, so no dollar amounts unless they're an admin. */
+export function selfUser(u: UserRow, envs: string[] = []): PublicUser {
+  const p = publicUser(u, envs);
+  return u.role === "admin" ? p : { ...p, limits: { ...p.limits, fiveHourMicros: null, weeklyMicros: null } };
+}
+
 export async function audit(q: Queryable, actor: string | null, action: string, target: string | null, detail?: unknown): Promise<void> {
   await q.query("INSERT INTO audit_log (at, actor, action, target, detail) VALUES ($1, $2, $3, $4, $5)", [
     Date.now(),
@@ -147,18 +153,27 @@ let dirUsers = new Map<string, DirUser>();
 let dirOwners = new Map<string, string>();
 let dirLoaded = false;
 const changeListeners: (() => void)[] = [];
+// Refreshes run one at a time, so a slow one that read older rows can never
+// publish after (and overwrite) a newer one, e.g. after an owner change.
+let refreshChain: Promise<void> = Promise.resolve();
+
+async function loadDirectory(q: Queryable): Promise<void> {
+  const [users, owners] = await Promise.all([
+    q.query<{ id: string; username: string; display_name: string; role: UserRole; disabled: boolean }>("SELECT id, username, display_name, role, disabled FROM users"),
+    q.query<{ env_name: string; user_id: string }>("SELECT env_name, user_id FROM env_owners"),
+  ]);
+  dirUsers = new Map(users.map((u) => [u.id, { id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: u.disabled }]));
+  dirOwners = new Map(owners.map((o) => [o.env_name, o.user_id]));
+  dirLoaded = true;
+  for (const l of changeListeners) l();
+}
 
 export const directory = {
   /** Reloads users and owners from the database. Call after every change. */
   async refresh(q: Queryable = db()): Promise<void> {
-    const [users, owners] = await Promise.all([
-      q.query<{ id: string; username: string; display_name: string; role: UserRole; disabled: boolean }>("SELECT id, username, display_name, role, disabled FROM users"),
-      q.query<{ env_name: string; user_id: string }>("SELECT env_name, user_id FROM env_owners"),
-    ]);
-    dirUsers = new Map(users.map((u) => [u.id, { id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: u.disabled }]));
-    dirOwners = new Map(owners.map((o) => [o.env_name, o.user_id]));
-    dirLoaded = true;
-    for (const l of changeListeners) l();
+    const run = refreshChain.then(() => loadDirectory(q));
+    refreshChain = run.catch(() => undefined);
+    return run;
   },
   /** Loads the directory if it hasn't been yet (so "no admin" never means "not loaded"). */
   async ensureLoaded(): Promise<void> {
@@ -220,7 +235,12 @@ export async function insertUser(q: Queryable, input: NewUser, actor: string | n
   return row;
 }
 
+/**
+ * Active admins other than `exceptId`. Takes a transaction lock first, so two
+ * admins demoting each other at once can't both see the other as remaining.
+ */
 async function activeAdmins(q: Queryable, exceptId?: string): Promise<number> {
+  await q.query("SELECT pg_advisory_xact_lock(731402)");
   const rows = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM users WHERE role = 'admin' AND NOT disabled AND id <> $1", [
     exceptId ?? "00000000-0000-0000-0000-000000000000",
   ]);
@@ -346,17 +366,29 @@ export function hashToken(token: string): string {
 }
 
 export const sessions = {
-  async create(userId: string, userAgent?: string): Promise<{ token: string; expiresAt: number }> {
+  /**
+   * Starts a session. `passwordHash`: the hash the password was checked
+   * against; if it changed in the meantime (a reset, which also ends
+   * sessions) or the user was disabled, no session is created.
+   */
+  async create(userId: string, userAgent?: string, passwordHash?: string): Promise<{ token: string; expiresAt: number }> {
     const token = randomBytes(32).toString("base64url");
     const now = Date.now();
     const expiresAt = now + SESSION_TTL_MS;
-    await db().query("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, user_agent) VALUES ($1, $2, $3, $4, $3, $5)", [
-      hashToken(token),
-      userId,
-      now,
-      expiresAt,
-      userAgent?.slice(0, 300) ?? null,
-    ]);
+    await db().tx(async (q) => {
+      if (passwordHash !== undefined) {
+        // FOR SHARE waits for a password change in flight, whose session cleanup then runs after this commits.
+        const [u] = await q.query<{ password_hash: string; disabled: boolean }>("SELECT password_hash, disabled FROM users WHERE id = $1 FOR SHARE", [userId]);
+        if (!u || u.disabled || u.password_hash !== passwordHash) throw new HttpError(401, "Wrong username or password");
+      }
+      await q.query("INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, user_agent) VALUES ($1, $2, $3, $4, $3, $5)", [
+        hashToken(token),
+        userId,
+        now,
+        expiresAt,
+        userAgent?.slice(0, 300) ?? null,
+      ]);
+    });
     // Opportunistic cleanup.
     await db().query("DELETE FROM sessions WHERE expires_at < $1", [now]).catch(() => undefined);
     return { token, expiresAt };

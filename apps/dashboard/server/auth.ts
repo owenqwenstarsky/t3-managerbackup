@@ -116,7 +116,29 @@ interface Strikes {
  */
 export class LoginThrottle {
   private readonly strikes = new Map<string, Strikes>();
+  private readonly inflight = new Map<string, number>();
   constructor(private readonly now: () => number = Date.now) {}
+
+  /**
+   * Claims a slot for one attempt, so a burst of parallel guesses can't all
+   * pass `wait()` before the first failure is counted: one at a time per
+   * username, a few per address. Call `end()` when the attempt is over.
+   */
+  begin(keys: { user: string; ip: string }): boolean {
+    const u = `u:${keys.user}`;
+    const ip = `ip:${keys.ip}`;
+    if ((this.inflight.get(u) ?? 0) >= 1 || (this.inflight.get(ip) ?? 0) >= 8) return false;
+    for (const k of [u, ip]) this.inflight.set(k, (this.inflight.get(k) ?? 0) + 1);
+    return true;
+  }
+
+  end(keys: { user: string; ip: string }): void {
+    for (const k of [`u:${keys.user}`, `ip:${keys.ip}`]) {
+      const n = (this.inflight.get(k) ?? 1) - 1;
+      if (n > 0) this.inflight.set(k, n);
+      else this.inflight.delete(k);
+    }
+  }
 
   /** Milliseconds to wait before another attempt with these keys, 0 if none. */
   wait(keys: { user: string; ip: string }): number {

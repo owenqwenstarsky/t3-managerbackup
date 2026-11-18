@@ -107,6 +107,8 @@ export interface SetupResult {
  */
 export async function completeSetup(input: SetupInput, extra?: (q: Queryable, admin: UserRow) => Promise<void>): Promise<SetupResult> {
   const result = await db().tx(async (q) => {
+    // Two browsers finishing at once: the second waits here, then sees the first's admin.
+    await q.query("SELECT pg_advisory_xact_lock(731401)");
     const [{ n }] = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM users WHERE role = 'admin' AND NOT disabled");
     if (Number(n) > 0) throw new HttpError(409, "T3 Manager is already set up");
     const admin = await insertUser(q, { ...input.admin, role: "admin" }, null);
