@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -235,6 +235,21 @@ describe("configure-agents.sh registers the pool with T3 Code", () => {
       t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: "http://dashboard:8080/api/env/cliproxy/", managementKey: "t3m-dev-abc", enabled: true },
     });
     expect(statSync(settings).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps a settings.json that isn't valid JSON and warns", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "t3m-limits-"));
+    const t3home = path.join(home, ".t3");
+    const settings = path.join(t3home, "userdata/settings.json");
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(settings, '{}\n "favorites": []\n}\n');
+    const r = spawnSync("bash", [SCRIPT], {
+      env: { ...process.env, HOME: home, PROXY_URL: "http://proxy:8317", PROXY_KEY: "t3m-dev-abc", T3M_DASHBOARD_URL: "http://dashboard:8080", T3CODE_HOME: t3home },
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain("is not valid JSON");
+    expect(readFileSync(settings, "utf8")).toBe('{}\n "favorites": []\n}\n');
   });
 
   it("leaves T3 Code alone without a dashboard URL", () => {
