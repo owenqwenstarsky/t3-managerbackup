@@ -142,7 +142,14 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    *Starting → Joining tailnet → Ready*. Users see only their own
    environments: they can start, stop, update and pair them, but not create or
    delete them.
-3. **Get pair link.** The person scans the QR code with the T3 Code app, or opens
+3. **Users → Default usage limits** (optional). Give everyone a 5-hour and a
+   weekly budget, in dollars of API-equivalent usage, like a Claude or ChatGPT
+   subscription. Each window starts at a user's first request. Users see their
+   use as a percentage on **My usage**, and in T3 Code under Usage → Limits.
+   When either window runs out, their environments' requests are refused until
+   it resets. Admins can reset a user's windows (**⋯ → Reset**) or give
+   someone different limits (**⋯ → Edit**).
+4. **Get pair link.** The person scans the QR code with the T3 Code app, or opens
    the link. Each link works once and expires (15 minutes by default). Revoke
    devices under **⋯ → Paired devices**.
    Each account shows how much of its **5-hour and weekly limits** is left and
@@ -150,7 +157,7 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    provider reports them). The proxy asks Anthropic/OpenAI at most every 5
    minutes per account and updates the numbers from every request in between.
    **⋯ → Check limits now** forces a fresh check.
-4. **Settings → Git** (optional).
+5. **Settings → Git** (optional).
    - **Credentials:** add an HTTPS token for each git server (github.com,
      gitlab.com, your own host). There's one token per server. After saving
      you can only replace or remove it, not view it. For a server without
@@ -185,7 +192,7 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    bots and CI can start threads in environments, read them, send messages and
    follow them live over SSE at `/api/v1`. See
    [`docs/developer-api.md`](docs/developer-api.md).
-5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
+6. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
 
@@ -288,7 +295,8 @@ Chromium. There is **no Docker** inside environments.
   can read them (they have `sudo`). Use tokens limited to the repositories and
   permissions people should have.
 - Environments share the model accounts. Anyone with an environment can spend
-  from them; the Usage page shows who did.
+  from them; the Usage page shows who did, and usage limits (Users page) cap
+  each person's share.
 - The sandbox API key (Settings → Cloud sandboxes) is readable inside every
   environment, because people have `sudo`. Sandbox labels keep agents in one
   environment away from another's sandboxes, but they're cooperation, not a

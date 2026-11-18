@@ -576,6 +576,13 @@ func realtimeAuthMiddleware(manager *sdkaccess.Manager, handler *codexlive.Handl
 			}})
 			return
 		}
+		if RealtimeIssuerGuard != nil && authorization.IssuerPrincipal != "" { // T3 Manager (see T3_PATCHES.md)
+			if status, message := RealtimeIssuerGuard(authorization.IssuerPrincipal); message != "" {
+				closeUnconsumedRequestOnAbort(c)
+				c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"message": message, "type": "rate_limit_error", "param": nil, "code": "usage_limit_reached"}})
+				return
+			}
+		}
 		principal := authorization.IssuerPrincipal
 		if principal == "" {
 			principal = authorization.Principal

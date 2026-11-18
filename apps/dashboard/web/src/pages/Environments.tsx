@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, Settings } from "../../../server/shared/types";
+import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, Settings, UserUsage } from "../../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import {
   Button,
@@ -97,6 +97,8 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
   // System status, settings and usage by environment are for admins.
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000, enabled: isAdmin });
   const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings"), enabled: isAdmin });
+  // Users: say so when their limit has paused their environments.
+  const myUsage = useQuery({ queryKey: ["me-usage"], queryFn: () => api<UserUsage>("/me/usage"), enabled: !isAdmin, refetchInterval: 30_000 });
   const ptero = settingsQ.data?.ptero;
   const pteroEnabled = !!ptero?.enabled;
   const usage = useQuery({
@@ -246,6 +248,15 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
         }
       />
 
+      {myUsage.data?.limited && (
+        <Notice tone="critical" title="You've reached your usage limit">
+          Agents in your environments can't reach their models until it resets. See{" "}
+          <a href="#/my-usage" className="text-accent hover:underline">
+            My usage
+          </a>
+          .
+        </Notice>
+      )}
       {st && !st.docker && <Notice tone="critical" title="Docker is not reachable">The dashboard needs /var/run/docker.sock mounted.</Notice>}
       {st && st.docker && !st.image.built && (
         <Notice tone="warning" title={`Image ${st.image.name} is not built`}>

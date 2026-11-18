@@ -43,6 +43,26 @@ async function call<T>(method: string, path: string, body?: unknown, query?: Rec
 
 const M = "/v8/management";
 
+export interface FeedEvent {
+  seq: number;
+  ts: number;
+  id: string;
+  key?: string;
+  model?: string;
+  input: number;
+  output: number;
+  cache_read?: number;
+  cache_creation?: number;
+  total: number;
+  failed?: boolean;
+}
+export interface FeedPage {
+  events: FeedEvent[];
+  /** Opaque cursor: "<store id>.<sequence>". */
+  next: string | number;
+  more?: boolean;
+}
+
 // Key-list edits are read-modify-write; run them one at a time.
 let keyLock: Promise<unknown> = Promise.resolve();
 function withKeyLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -211,6 +231,14 @@ export const proxy = {
     const url = new URL("/t3/v1/usage/export.csv", config.proxyUrl);
     for (const [k, v] of Object.entries(query)) if (v) url.searchParams.set(k, v);
     return fetch(url, { headers: { Authorization: `Bearer ${config.proxyManagementKey}` } });
+  },
+  /** Usage events in the order the proxy wrote them, after a cursor ("now": just the current head). */
+  async feed(after: string, limit = 1000): Promise<FeedPage> {
+    return call<FeedPage>("GET", "/t3/v1/usage/feed", undefined, { after, limit: String(limit) });
+  },
+  /** Replaces the proxy's usage-limit block list (key fingerprints). */
+  async putBlocks(blocks: { key: string; message: string; until: number | null }[]): Promise<void> {
+    await call("PUT", "/t3/v1/blocks", { blocks });
   },
   async keyLabels(): Promise<{ key: string; label: string; env?: string }[]> {
     const data = await call<{ keys: { key: string; label: string; env?: string }[] }>("GET", "/t3/v1/keys");

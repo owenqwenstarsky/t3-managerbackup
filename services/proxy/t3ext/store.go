@@ -5,13 +5,16 @@ package t3ext
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,16 @@ var (
 	bucketEvents = []byte("events")
 	bucketHourly = []byte("hourly")
 	bucketKeys   = []byte("keys")
+	// bucketFeed maps an insertion sequence (big-endian uint64) to an event
+	// key. Events are keyed by request start, so a long request lands after
+	// newer ones; the feed lists them in the order they were written.
+	bucketFeed = []byte("feed")
+	// bucketBlocks holds the usage-limit block list pushed by the dashboard.
+	bucketBlocks = []byte("blocks")
+	// bucketMeta holds the store's random ID (key "id"). Feed cursors carry
+	// it, so a reader notices when the database was recreated and its
+	// sequence started over.
+	bucketMeta = []byte("meta")
 )
 
 // Dimensions an event can be grouped or filtered by.
@@ -222,6 +235,9 @@ type Store struct {
 
 	labelsMu sync.RWMutex
 	labels   map[string]KeyLabel
+
+	// id is this database's random ID (see bucketMeta).
+	id string
 }
 
 // OpenStore opens (or creates) the usage database under dir.
@@ -234,7 +250,7 @@ func OpenStore(dir string, retention Retention) (*Store, error) {
 		return nil, fmt.Errorf("t3ext: open usage db: %w", err)
 	}
 	if err = db.Update(func(tx *bbolt.Tx) error {
-		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys} {
+		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys, bucketFeed, bucketBlocks, bucketMeta} {
 			if _, errCreate := tx.CreateBucketIfNotExists(b); errCreate != nil {
 				return errCreate
 			}
@@ -244,7 +260,12 @@ func OpenStore(dir string, retention Retention) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("t3ext: init buckets: %w", err)
 	}
-	s := &Store{db: db, retention: retention, now: time.Now, labels: map[string]KeyLabel{}}
+	id, err := storeID(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("t3ext: store id: %w", err)
+	}
+	s := &Store{db: db, retention: retention, now: time.Now, labels: map[string]KeyLabel{}, id: id}
 	if err = s.loadLabels(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -342,8 +363,16 @@ func (s *Store) RecordBatch(events []Event) error {
 	}
 	return s.db.Update(func(tx *bbolt.Tx) error {
 		eb := tx.Bucket(bucketEvents)
+		fb := tx.Bucket(bucketFeed)
 		for i := range raws {
 			if err := eb.Put(keys[i], raws[i]); err != nil {
+				return err
+			}
+			seq, err := fb.NextSequence()
+			if err != nil {
+				return err
+			}
+			if err = fb.Put(seqKey(seq), keys[i]); err != nil {
 				return err
 			}
 		}
@@ -470,6 +499,14 @@ func (s *Store) Prune() (events, rollups int, err error) {
 				}
 				events++
 			}
+			// Feed entries go with their events (they're written in roughly
+			// time order, so stop at the first one that's still kept).
+			fc := tx.Bucket(bucketFeed).Cursor()
+			for _, v := fc.First(); v != nil && bytes.Compare(v, cutoff) < 0; _, v = fc.Next() {
+				if errDel := fc.Delete(); errDel != nil {
+					return errDel
+				}
+			}
 		}
 		if s.retention.Hourly > 0 {
 			var cutoff [8]byte
@@ -552,4 +589,142 @@ func (s *Store) DeleteLabel(key string) error {
 	delete(s.labels, key)
 	s.labelsMu.Unlock()
 	return nil
+}
+
+// storeID returns the database's random ID, creating it on first open.
+func storeID(db *bbolt.DB) (string, error) {
+	var id string
+	err := db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(bucketMeta)
+		if v := b.Get([]byte("id")); len(v) > 0 {
+			id = string(v)
+			return nil
+		}
+		var raw [8]byte
+		if _, errRand := rand.Read(raw[:]); errRand != nil {
+			return errRand
+		}
+		id = hex.EncodeToString(raw[:])
+		return b.Put([]byte("id"), []byte(id))
+	})
+	return id, err
+}
+
+// FeedCursor is the cursor a reader keeps: "<store id>.<sequence>".
+func (s *Store) FeedCursor(seq uint64) string {
+	return s.id + "." + strconv.FormatUint(seq, 10)
+}
+
+// ParseFeedCursor reads a cursor from FeedCursor (or a bare sequence, taken
+// as this store's). A cursor from another store, i.e. before the database
+// was recreated, reads from the start: every event here is newer than it.
+func (s *Store) ParseFeedCursor(raw string) (uint64, error) {
+	id, seq, found := strings.Cut(raw, ".")
+	if !found {
+		seq, id = raw, s.id
+	}
+	n, err := strconv.ParseUint(seq, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	// Another store's cursor, or one ahead of this store (restored from an
+	// older copy): read from the start. The meter skips events it already
+	// charged.
+	if id != s.id || n > s.FeedHead() {
+		return 0, nil
+	}
+	return n, nil
+}
+
+func seqKey(seq uint64) []byte {
+	var k [8]byte
+	binary.BigEndian.PutUint64(k[:], seq)
+	return k[:]
+}
+
+// FeedEvent is one event in the order it was written, for the dashboard's
+// usage meter.
+type FeedEvent struct {
+	Seq uint64 `json:"seq"`
+	Event
+}
+
+// FeedResult is a page of the feed. Next is the cursor for the following page.
+type FeedResult struct {
+	Events []FeedEvent `json:"events"`
+	Next   uint64      `json:"next"`
+	More   bool        `json:"more"`
+}
+
+// FeedHead is the cursor just past the newest event: reading from it returns
+// only events written later.
+func (s *Store) FeedHead() uint64 {
+	var head uint64
+	_ = s.db.View(func(tx *bbolt.Tx) error {
+		head = tx.Bucket(bucketFeed).Sequence()
+		return nil
+	})
+	return head
+}
+
+// Feed returns up to limit events written after the cursor `after`, oldest
+// first. Pruned events are skipped.
+func (s *Store) Feed(after uint64, limit int) (*FeedResult, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 1000
+	}
+	res := &FeedResult{Events: []FeedEvent{}, Next: after}
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		eb := tx.Bucket(bucketEvents)
+		c := tx.Bucket(bucketFeed).Cursor()
+		for k, v := c.Seek(seqKey(after + 1)); k != nil; k, v = c.Next() {
+			if len(res.Events) >= limit {
+				res.More = true
+				break
+			}
+			seq := binary.BigEndian.Uint64(k)
+			res.Next = seq
+			raw := eb.Get(v)
+			if raw == nil {
+				continue
+			}
+			var e Event
+			if err := json.Unmarshal(raw, &e); err != nil {
+				continue
+			}
+			res.Events = append(res.Events, FeedEvent{Seq: seq, Event: e})
+		}
+		return nil
+	})
+	return res, err
+}
+
+// Block stops one client key until a time (or until lifted).
+type Block struct {
+	Key     string `json:"key"` // fingerprint
+	Message string `json:"message"`
+	// Until is unix milliseconds; nil blocks until the dashboard lifts it.
+	Until *int64 `json:"until"`
+}
+
+// SaveBlocks replaces the stored block list.
+func (s *Store) SaveBlocks(list []Block) error {
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketBlocks).Put([]byte("list"), raw) })
+}
+
+// LoadBlocks returns the stored block list.
+func (s *Store) LoadBlocks() ([]Block, error) {
+	var list []Block
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		raw := tx.Bucket(bucketBlocks).Get([]byte("list"))
+		if raw == nil {
+			return nil
+		}
+		return json.Unmarshal(raw, &list)
+	})
+	return list, err
 }
