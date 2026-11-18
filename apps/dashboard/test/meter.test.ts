@@ -50,9 +50,10 @@ function fakeProxy() {
       events.push({ ...e, seq, id: e.id ?? `r${seq}`, total: (e.input ?? 0) + (e.output ?? 0) } as FeedEvent);
     },
     async feed(after: string, limit = 1000) {
-      const from = after === "now" ? events.length : Number(after);
+      // Cursors look like the proxy's: "<store id>.<sequence>".
+      const from = after === "now" ? events.length : Number(after.split(".").at(-1));
       const page = events.slice(from, from + limit);
-      return { events: page, next: from + page.length, more: from + page.length < events.length };
+      return { events: page, next: `store1.${from + page.length}`, more: from + page.length < events.length };
     },
     async putBlocks(b: { key: string; message: string; until: number | null }[]) {
       state.blocks = b;
@@ -113,11 +114,23 @@ describe("limits", () => {
 
   it("opens a window at the first charge and a new one after it ends", () => {
     let w = L.chargeWindow(undefined, "5h", T0, 5);
-    expect(w).toEqual({ started_at: T0, resets_at: T0 + 5 * HOUR, used_micros: 5 });
+    expect(w).toEqual({ started_at: T0, resets_at: T0 + 5 * HOUR, used_micros: 5, floor_at: 0 });
     w = L.chargeWindow(w, "5h", T0 + HOUR, 3);
-    expect(w).toEqual({ started_at: T0, resets_at: T0 + 5 * HOUR, used_micros: 8 });
+    expect(w).toEqual({ started_at: T0, resets_at: T0 + 5 * HOUR, used_micros: 8, floor_at: 0 });
     w = L.chargeWindow(w, "5h", T0 + 5 * HOUR, 2);
-    expect(w).toEqual({ started_at: T0 + 5 * HOUR, resets_at: T0 + 10 * HOUR, used_micros: 2 });
+    expect(w).toEqual({ started_at: T0 + 5 * HOUR, resets_at: T0 + 10 * HOUR, used_micros: 2, floor_at: T0 + 5 * HOUR });
+  });
+
+  it("places requests that started before the window opened", () => {
+    // A long request (started at T0) finishes after a short one opened the window at T0+1m: it was the first.
+    let w = L.chargeWindow(undefined, "5h", T0 + 60_000, 1);
+    w = L.chargeWindow(w, "5h", T0, 4);
+    expect(w).toEqual({ started_at: T0, resets_at: T0 + 5 * HOUR, used_micros: 5, floor_at: 0 });
+    // The next window: a straggler from the previous one doesn't count here.
+    w = L.chargeWindow(w, "5h", T0 + 6 * HOUR, 2);
+    expect(L.chargeWindow(w, "5h", T0 + 4 * HOUR, 9)).toEqual(w);
+    // After the previous window ended but before this one opened: the window moves back to it.
+    expect(L.chargeWindow(w, "5h", T0 + 5.5 * HOUR, 1)).toEqual({ started_at: T0 + 5.5 * HOUR, resets_at: T0 + 10.5 * HOUR, used_micros: 3, floor_at: T0 + 5 * HOUR });
   });
 
   it("shows an ended window as empty", () => {
@@ -179,12 +192,40 @@ describe("meter", () => {
     expect(u.limited).toBe(true);
     expect(t.proxy.state.blocks).toEqual([{ key: t.fp("alice-env"), message: expect.stringContaining("(5-hour)"), until: T0 + 5 * HOUR }]);
 
-    await L.resetWindows(t.alice.id, ["5h"], t.admin.id);
+    t.setNow(T0 + HOUR);
+    await L.resetWindows(t.alice.id, ["5h"], t.admin.id, T0 + HOUR);
     await t.meter.pushBlocks();
     expect(t.proxy.state.blocks).toEqual([]);
     expect(await usage(t.alice.id, T0 + HOUR)).toMatchObject({ limited: false, fiveHour: { usedMicros: 0, resetsAt: undefined }, weekly: { usedMicros: 5_500_000 } });
     const log = await db.query<{ action: string }>("SELECT action FROM audit_log WHERE action = 'limits.reset'");
     expect(log).toHaveLength(1);
+
+    // A request from before the reset, counted only now, doesn't undo it.
+    t.spend("alice-env", T0 + 30 * 60_000, 4);
+    await t.meter.tick();
+    expect(t.proxy.state.blocks).toEqual([]);
+    expect((await usage(t.alice.id, T0 + HOUR)).fiveHour).toMatchObject({ usedMicros: 0, resetsAt: undefined });
+    // The next one opens a fresh window.
+    t.spend("alice-env", T0 + 2 * HOUR, 1);
+    await t.meter.tick();
+    expect((await usage(t.alice.id, T0 + 2 * HOUR)).fiveHour).toMatchObject({ usedMicros: 1_000_000, startedAt: T0 + 2 * HOUR });
+  });
+
+  it("blocks a zero limit even with no window open", async () => {
+    const t = await setup();
+    await U.users.update(t.alice.id, { limits: { unlimited: false, fiveHourMicros: 0, weeklyMicros: null } }, t.admin.id);
+    const blocks = await t.meter.pushBlocks();
+    expect(blocks).toEqual([{ key: t.fp("alice-env"), message: expect.stringContaining("zero"), until: null }]);
+  });
+
+  it("splits a user's spend by environment within their weekly window only", async () => {
+    const t = await setup();
+    await t.meter.tick();
+    t.spend("alice-env", T0, 2);
+    await t.meter.tick();
+    expect((await usage(t.alice.id, T0 + HOUR)).envs).toEqual([{ env: "alice-env", micros: 2_000_000, share: 1 }]);
+    await L.resetWindows(t.alice.id, ["week"], t.admin.id, T0 + HOUR);
+    expect((await usage(t.alice.id, T0 + HOUR)).envs).toEqual([]);
   });
 
   it("uses the later reset when both windows are over, and overrides and unlimited apply", async () => {

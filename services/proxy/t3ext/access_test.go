@@ -46,6 +46,72 @@ func TestLimitProviderBlocksUntilExpiry(t *testing.T) {
 	}
 }
 
+func TestLimitProviderAloneKeepsUpstreamOpenAccess(t *testing.T) {
+	list := NewBlockList(time.Now)
+	until := time.Now().Add(time.Hour).UnixMilli()
+	list.Set([]Block{{Key: Fingerprint("blocked"), Message: "limit reached", Until: &until}})
+	p := limitProvider{blocks: list, alone: func() bool { return true }}
+	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	if res, err := p.Authenticate(context.Background(), r); res != nil || err != nil {
+		t.Fatalf("with no api-keys configured, requests pass as upstream: got %+v %+v", res, err)
+	}
+	r.Header.Set("Authorization", "Bearer blocked")
+	if _, err := p.Authenticate(context.Background(), r); err == nil || err.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a blocked key is still refused: got %+v", err)
+	}
+}
+
+func TestRealtimeIssuerGuard(t *testing.T) {
+	until := time.Now().Add(time.Hour).UnixMilli()
+	Blocks.Set([]Block{{Key: Fingerprint("issuer-key"), Message: "limit reached (5-hour)", Until: &until}})
+	defer Blocks.Set(nil)
+	if status, msg := realtimeIssuerGuard("issuer-key"); status != http.StatusTooManyRequests || msg != "limit reached (5-hour)" {
+		t.Fatalf("blocked issuer: %d %q", status, msg)
+	}
+	if _, msg := realtimeIssuerGuard("other-key"); msg != "" {
+		t.Fatalf("other issuer refused: %q", msg)
+	}
+}
+
+func TestFeedCursorCarriesStoreID(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir, Retention{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if err = s.RecordBatch([]Event{{TS: now, ID: "a", Key: "k"}, {TS: now, ID: "b", Key: "k"}}); err != nil {
+		t.Fatal(err)
+	}
+	cur := s.FeedCursor(s.FeedHead())
+	if n, errParse := s.ParseFeedCursor(cur); errParse != nil || n != 2 {
+		t.Fatalf("own cursor: %d %v", n, errParse)
+	}
+	if n, _ := s.ParseFeedCursor("2"); n != 2 {
+		t.Fatalf("bare sequence: %d", n)
+	}
+	// A cursor from before the database was recreated, or ahead of it, reads from the start.
+	if n, _ := s.ParseFeedCursor("0123456789abcdef.100000"); n != 0 {
+		t.Fatalf("other store's cursor: %d", n)
+	}
+	if n, _ := s.ParseFeedCursor(s.FeedCursor(99)); n != 0 {
+		t.Fatalf("cursor ahead of head: %d", n)
+	}
+	if _, errParse := s.ParseFeedCursor("x.y"); errParse == nil {
+		t.Fatal("garbage accepted")
+	}
+	// The ID survives reopening.
+	_ = s.Close()
+	again, err := OpenStore(dir, Retention{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Close() }()
+	if n, _ := again.ParseFeedCursor(cur); n != 2 {
+		t.Fatalf("cursor after reopen: %d", n)
+	}
+}
+
 func TestBlockListDropsBadEntriesAndKeepsIndefinite(t *testing.T) {
 	now := time.Now()
 	list := NewBlockList(func() time.Time { return now })

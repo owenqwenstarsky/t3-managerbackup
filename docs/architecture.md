@@ -392,15 +392,23 @@ Each user has two limits, the way Claude and ChatGPT subscriptions do:
   default. A per-user override replaces it for one or both windows, or makes
   the user unlimited. Admins aren't limited by the default, only by their own
   override.
-- **Manual reset.** An admin can reset either window or both. Resetting
-  deletes the window, so the next request opens a new one.
+- **Manual reset.** An admin can reset either window or both. The window
+  ends now, so the next request opens a new one. Requests that started
+  before the reset but haven't been counted yet don't count.
+- **Which window a request counts in.** The one it started in. A long
+  request that started before the current window opened, but after the
+  previous one ended, was really the first, so the window moves back to it.
+  One that started in an earlier window (or before a reset) doesn't count:
+  each window keeps a `floor_at` for this.
+- **A zero limit** blocks the user until it's raised.
 
 **Metering.** Every 10 s the dashboard's meter does the following:
 
 1. Reads the proxy's usage feed (`GET /t3/v1/usage/feed`) from the cursor in
    `meter_state`. The feed lists events in the order they were written. Event
    keys are request start times, so a long request lands after newer ones; a
-   time cursor would skip it.
+   time cursor would skip it. The cursor carries the proxy database's ID: if
+   that database is recreated, the meter reads the new one from the start.
 2. Maps each key fingerprint to an environment, then to its owner.
 3. Prices each request.
 4. In one transaction per page:
@@ -422,10 +430,11 @@ Notes:
   change to users, owners or limits, and every minute anyway, the dashboard
   computes the block list:
   - every proxy key of a user over a limit, until that window resets (the
-    later reset if both are over)
+    later reset if both are over; with no end for a zero limit)
   - every proxy key of a disabled user, with no end
 
-  It sends the whole list with `PUT /t3/v1/blocks`.
+  It sends the whole list with `PUT /t3/v1/blocks`, one push at a time, so
+  an older list never overwrites a newer one.
 - **The proxy side.** t3ext registers an `sdk/access` provider that runs
   before the config key check. A blocked key gets
   `429 {"error": "T3 Manager usage limit reached (weekly). Resets …"}`;
@@ -434,6 +443,9 @@ Notes:
   if the dashboard is down.
 - **Codex WebSocket.** Its turns re-authenticate, so a block applies on the
   next turn.
+- **Realtime client secrets.** Requests with one skip the access manager,
+  so a one-line hook in upstream's realtime middleware checks the key that
+  minted the secret.
 - **Not exact.** A request that's already running finishes. Usage is counted
   a few seconds after a request ends, so a user can go a little over a limit,
   much as with the real subscriptions.

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/api"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	log "github.com/sirupsen/logrus"
 )
@@ -99,20 +100,45 @@ func loadBlocks(s *Store) {
 // upstream registers the config key provider, so it runs first.
 type limitProvider struct {
 	blocks *BlockList
+	// alone reports whether no other access provider is registered.
+	alone func() bool
 }
 
 func (p limitProvider) Identifier() string { return AccessProviderType }
 
 func (p limitProvider) Authenticate(_ context.Context, r *http.Request) (*sdkaccess.Result, *sdkaccess.AuthError) {
-	if p.blocks.empty() {
-		return nil, sdkaccess.NewNotHandledError()
-	}
-	for _, key := range requestKeys(r) {
-		if bl, ok := p.blocks.Active(Fingerprint(key)); ok {
-			return nil, sdkaccess.NewDeniedError(bl.Message, http.StatusTooManyRequests)
+	if !p.blocks.empty() {
+		for _, key := range requestKeys(r) {
+			if bl, ok := p.blocks.Active(Fingerprint(key)); ok {
+				return nil, sdkaccess.NewDeniedError(bl.Message, http.StatusTooManyRequests)
+			}
 		}
 	}
+	// Upstream lets every request through when no provider is registered
+	// (no api-keys configured). Being registered mustn't change that.
+	if p.alone != nil && p.alone() {
+		return nil, nil
+	}
 	return nil, sdkaccess.NewNotHandledError()
+}
+
+// onlyProvider reports whether this is the only registered access provider.
+func onlyProvider() bool {
+	for _, p := range sdkaccess.RegisteredProviders() {
+		if p.Identifier() != AccessProviderType {
+			return false
+		}
+	}
+	return true
+}
+
+// realtimeIssuerGuard refuses a realtime client secret minted by a key
+// that's now blocked. Requests with those secrets skip the access manager.
+func realtimeIssuerGuard(issuer string) (int, string) {
+	if bl, ok := Blocks.Active(Fingerprint(issuer)); ok {
+		return http.StatusTooManyRequests, bl.Message
+	}
+	return 0, ""
 }
 
 // requestKeys returns every client key a request carries, the places
@@ -142,6 +168,7 @@ func requestKeys(r *http.Request) []string {
 
 func init() {
 	if Enabled() {
-		sdkaccess.RegisterProvider(AccessProviderType, limitProvider{blocks: Blocks})
+		sdkaccess.RegisterProvider(AccessProviderType, limitProvider{blocks: Blocks, alone: onlyProvider})
+		api.RealtimeIssuerGuard = realtimeIssuerGuard
 	}
 }

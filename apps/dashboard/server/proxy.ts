@@ -58,7 +58,8 @@ export interface FeedEvent {
 }
 export interface FeedPage {
   events: FeedEvent[];
-  next: number;
+  /** Opaque cursor: "<store id>.<sequence>". */
+  next: string | number;
   more?: boolean;
 }
 

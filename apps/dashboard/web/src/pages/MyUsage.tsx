@@ -52,7 +52,7 @@ export function MyUsagePage() {
           {u.envs.length > 0 && (
             <Card className="p-5">
               <h2 className="text-[15px] font-semibold">By environment</h2>
-              <p className="text-[13px] text-ink-3 mt-0.5 mb-4">Share of your usage over the last 7 days.</p>
+              <p className="text-[13px] text-ink-3 mt-0.5 mb-4">Share of your usage in this weekly window.</p>
               <ul className="space-y-3">
                 {u.envs.map((e) => (
                   <li key={e.env}>

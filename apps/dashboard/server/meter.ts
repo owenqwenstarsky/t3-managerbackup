@@ -85,19 +85,19 @@ export async function applyCharges(q: Queryable, charges: Charge[]): Promise<num
     byUser.set(c.userId, list);
   }
   for (const [userId, list] of byUser) {
-    // Users deleted meanwhile have no row to charge.
-    const [exists] = await q.query("SELECT 1 FROM users WHERE id = $1", [userId]);
+    // Users deleted meanwhile have no row to charge. The lock orders this with resets (limits.ts).
+    const [exists] = await q.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
     if (!exists) continue;
     const current = await q.query<WindowRow>("SELECT * FROM usage_windows WHERE user_id = $1 FOR UPDATE", [userId]);
     for (const kind of WINDOW_KINDS) {
-      let win: Pick<WindowRow, "started_at" | "resets_at" | "used_micros"> | undefined = current.find((w) => w.kind === kind);
+      let win: Parameters<typeof chargeWindow>[0] = current.find((w) => w.kind === kind);
       // Oldest first, so the request that opened a window starts it.
       for (const c of [...list].sort((a, b) => a.ts - b.ts)) win = chargeWindow(win, kind as UsageWindowKind, c.ts, c.micros);
       if (!win) continue;
       await q.query(
-        `INSERT INTO usage_windows (user_id, kind, started_at, resets_at, used_micros) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (user_id, kind) DO UPDATE SET started_at = EXCLUDED.started_at, resets_at = EXCLUDED.resets_at, used_micros = EXCLUDED.used_micros`,
-        [userId, kind, win.started_at, win.resets_at, win.used_micros],
+        `INSERT INTO usage_windows (user_id, kind, started_at, resets_at, used_micros, floor_at) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (user_id, kind) DO UPDATE SET started_at = EXCLUDED.started_at, resets_at = EXCLUDED.resets_at, used_micros = EXCLUDED.used_micros, floor_at = EXCLUDED.floor_at`,
+        [userId, kind, win.started_at, win.resets_at, win.used_micros, win.floor_at],
       );
     }
   }
@@ -112,6 +112,7 @@ export class Meter {
   private lastPrune = 0;
   private status: MeterStatus = { blocked: 0 };
   private loggedError: string | undefined;
+  private pushing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: MeterDeps) {}
 
@@ -203,8 +204,18 @@ export class Meter {
     return changed;
   }
 
-  /** Computes the block list and sends it to the proxy if it changed (or `force`). */
-  async pushBlocks(opts: { force?: boolean } = {}): Promise<Block[]> {
+  /**
+   * Computes the block list and sends it to the proxy if it changed (or
+   * `force`). One at a time, each computed after the previous was sent, so an
+   * older list can never arrive after a newer one.
+   */
+  pushBlocks(opts: { force?: boolean } = {}): Promise<Block[]> {
+    const run = this.pushing.then(() => this.pushBlocksNow(opts));
+    this.pushing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async pushBlocksNow(opts: { force?: boolean }): Promise<Block[]> {
     const now = this.now();
     const users = await usageFor("all", now);
     const blocks = computeBlocks({ users, disabled: this.deps.disabledUsers(), envKeys: this.deps.envKeys(), ownerOf: (env) => this.deps.ownerOf(env) });

@@ -385,8 +385,9 @@ export function inputToMicros(v: string): number | null | undefined {
   const n = Number(t);
   return Number.isFinite(n) && n >= 0 && n <= 1e6 ? Math.round(n * 1e6) : undefined;
 }
+/** Keeps every digit the input accepts (micro-dollars), so saving an untouched value never changes it. */
 export function microsToInput(m: number | null): string {
-  return m === null ? "" : String(Math.round(m / 10_000) / 100);
+  return m === null ? "" : (m / 1e6).toFixed(6).replace(/\.?0+$/, "");
 }
 
 export function DollarInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
@@ -429,7 +430,7 @@ function LimitsCard({ policy, usage, unpriced, onSaved }: { policy: LimitPolicy;
     },
     onError: (e) => toast.error("Could not save the limits", errorMessage(e)),
   });
-  const weekSpend = usage.map((u) => u.envs.reduce((s, e) => s + e.micros, 0)).filter((m) => m > 0).sort((a, b) => a - b);
+  const weekSpend = usage.map((u) => u.weekly.usedMicros).filter((m) => m > 0).sort((a, b) => a - b);
   const median = weekSpend.length ? weekSpend[Math.floor(weekSpend.length / 2)] : 0;
   const top = weekSpend.at(-1) ?? 0;
   return (
@@ -456,8 +457,8 @@ function LimitsCard({ policy, usage, unpriced, onSaved }: { policy: LimitPolicy;
       </div>
       <p className="mt-3 text-xs text-ink-3">
         {weekSpend.length
-          ? `Over the last 7 days, users spent ${usd(median / 1e6)} (median) and up to ${usd(top / 1e6)} each.`
-          : "No metered usage in the last 7 days yet."}{" "}
+          ? `In their current weekly windows, users have spent ${usd(median / 1e6)} (median) and up to ${usd(top / 1e6)} each.`
+          : "No metered usage this week yet."}{" "}
         Admins aren't limited unless you give one an override. Per-user overrides: ⋯ → Edit.
       </p>
       {unpriced.length > 0 && (

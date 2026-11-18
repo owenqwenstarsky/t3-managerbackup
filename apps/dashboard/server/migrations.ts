@@ -84,6 +84,9 @@ CREATE TABLE usage_windows (
   started_at bigint NOT NULL,
   resets_at bigint NOT NULL,
   used_micros bigint NOT NULL DEFAULT 0,
+  -- Requests that started before this belong to an earlier window or came
+  -- before a reset, so they don't count here (see limits.ts, chargeWindow).
+  floor_at bigint NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, kind)
 );
 

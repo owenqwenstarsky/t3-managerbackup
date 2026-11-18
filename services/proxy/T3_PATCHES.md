@@ -10,15 +10,18 @@ Keep this list current. Everything here is designed to survive
 | File | Change |
 | --- | --- |
 | `cmd/server/main.go` | One line after `serverOptions := []api.ServerOption(nil)`: `serverOptions = append(serverOptions, t3extServerOptions()...)`. |
+| `internal/api/server_middleware.go` | In `realtimeAuthMiddleware`, before `principal := authorization.IssuerPrincipal`: a block (marked `T3 Manager`) that asks `RealtimeIssuerGuard` about the issuing key and answers its status and message if it refuses. Requests with a realtime client secret skip the access manager, so usage-limit blocks need this. |
 
-If an upstream update conflicts here, re-add that line wherever `serverOptions`
-is built before the service starts.
+If an upstream update conflicts here, re-add those lines: the `serverOptions`
+line wherever `serverOptions` is built before the service starts, and the
+guard wherever a realtime client secret is accepted.
 
 ## New files (no upstream equivalent)
 
 | Path | Purpose |
 | --- | --- |
 | `cmd/server/t3ext_hook.go` | Bridges `main` to `t3ext.ServerOptions()`. |
+| `internal/api/t3_realtime_guard.go` | Declares `RealtimeIssuerGuard`, which `t3ext` sets in `init()`. |
 | `sdk/auth/t3_codex_device.go` | Exposes the existing Codex device-code flow in two steps (`RequestCodexDeviceCode`, `CompleteCodexDeviceLogin`) plus `SaveLoginRecord`. It only calls unexported helpers from `codex_device.go`; if upstream renames them, fix the calls here. |
 | `t3ext/` | Usage analytics store, subscription limits, usage-limit blocks and the `/t3/v1` API (see below). |
 | `t3ext/docker-entrypoint.sh`, `Dockerfile.t3` | Container image used by `deploy/docker-compose.yml`. |
@@ -59,8 +62,14 @@ is built before the service starts.
     `NewDeniedError(message, 429)`; anything else gets `NotHandled`, so the
     normal key check still decides.
   - **Where it applies.** It covers every route group that uses the access
-    manager, including each Codex WebSocket turn.
-  - **Storage.** The list lives in memory and in the `blocks` bucket.
+    manager, including each Codex WebSocket turn. Realtime client secrets
+    skip the access manager, so the realtime middleware asks
+    `RealtimeIssuerGuard` about the key that minted the secret.
+  - **No api-keys configured.** Upstream lets every request through when no
+    access provider is registered. While it's the only provider, this one
+    allows requests that aren't blocked, so that doesn't change.
+  - **Storage.** The list lives in memory and in the `blocks` bucket. A
+    `PUT` updates both under one lock.
   - **Expiry.** Entries expire at their `until` by themselves.
   - **What to check after an upstream pull.** The provider relies on
     `sdkaccess.RegisterProvider`, the provider order in
@@ -69,7 +78,10 @@ is built before the service starts.
 - **Feed.** Events are keyed by request start, so a long request is stored
   after newer ones. The `feed` bucket maps an insertion sequence to each
   event's key. That lets the dashboard's meter read every event exactly once,
-  in write order. Feed entries are pruned with their events.
+  in write order. Feed entries are pruned with their events. Cursors are
+  `<store id>.<sequence>`; the random ID lives in the `meta` bucket. A
+  cursor from another store (the database was recreated) or past the head
+  reads from the start.
 - **API.** All routes require `Authorization: Bearer $MANAGEMENT_PASSWORD`, except `health`.
   - `GET /t3/v1/health`
   - `GET /t3/v1/usage/summary?from&to&<dim>=<value>`: totals, previous-period comparison, and breakdowns by key, account, model and provider
@@ -78,7 +90,7 @@ is built before the service starts.
   - `GET /t3/v1/usage/events?before&limit&failed&<dim>=<value>`: request log, newest first
   - `GET /t3/v1/usage/live`: the last 60 minutes per minute
   - `GET /t3/v1/usage/export.csv`
-  - `GET /t3/v1/usage/feed?after=<seq|now>&limit`: events in write order after a cursor, plus `next` (the cursor to send next time) and `more`. `after=now` returns only the current head.
+  - `GET /t3/v1/usage/feed?after=<cursor|now>&limit`: events in write order after a cursor, plus `next` (the cursor to send next time, `<store id>.<sequence>`) and `more`. `after=now` returns only the current head.
   - `GET|PUT /t3/v1/blocks`: the usage-limit block list. `PUT` takes `{"blocks": [{"key": "<fingerprint>", "message": "...", "until": <unix ms>|null}]}` and replaces the whole list. Expired or malformed entries are dropped.
   - `GET|PUT|DELETE /t3/v1/keys/:fingerprint`: labels keys with the T3 environment name. `PUT` accepts `{"api_key": "..."}` to fingerprint server-side.
   - `GET /t3/v1/limits?refresh=1&id=<auth id>`: subscription limits per account. `refresh=1` bypasses the cache, but at most once every 30 seconds per account.
@@ -91,5 +103,5 @@ is built before the service starts.
 
 ```bash
 git subtree pull --prefix services/proxy https://github.com/router-for-me/CLIProxyAPI.git main --squash
-cd services/proxy && go build ./cmd/server && go test ./t3ext/ ./sdk/auth/
+cd services/proxy && go build ./cmd/server && go test ./t3ext/ ./sdk/auth/ ./internal/api/
 ```

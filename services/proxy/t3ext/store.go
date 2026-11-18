@@ -5,13 +5,16 @@ package t3ext
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +33,10 @@ var (
 	bucketFeed = []byte("feed")
 	// bucketBlocks holds the usage-limit block list pushed by the dashboard.
 	bucketBlocks = []byte("blocks")
+	// bucketMeta holds the store's random ID (key "id"). Feed cursors carry
+	// it, so a reader notices when the database was recreated and its
+	// sequence started over.
+	bucketMeta = []byte("meta")
 )
 
 // Dimensions an event can be grouped or filtered by.
@@ -228,6 +235,9 @@ type Store struct {
 
 	labelsMu sync.RWMutex
 	labels   map[string]KeyLabel
+
+	// id is this database's random ID (see bucketMeta).
+	id string
 }
 
 // OpenStore opens (or creates) the usage database under dir.
@@ -240,7 +250,7 @@ func OpenStore(dir string, retention Retention) (*Store, error) {
 		return nil, fmt.Errorf("t3ext: open usage db: %w", err)
 	}
 	if err = db.Update(func(tx *bbolt.Tx) error {
-		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys, bucketFeed, bucketBlocks} {
+		for _, b := range [][]byte{bucketEvents, bucketHourly, bucketKeys, bucketFeed, bucketBlocks, bucketMeta} {
 			if _, errCreate := tx.CreateBucketIfNotExists(b); errCreate != nil {
 				return errCreate
 			}
@@ -250,7 +260,12 @@ func OpenStore(dir string, retention Retention) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("t3ext: init buckets: %w", err)
 	}
-	s := &Store{db: db, retention: retention, now: time.Now, labels: map[string]KeyLabel{}}
+	id, err := storeID(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("t3ext: store id: %w", err)
+	}
+	s := &Store{db: db, retention: retention, now: time.Now, labels: map[string]KeyLabel{}, id: id}
 	if err = s.loadLabels(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -574,6 +589,51 @@ func (s *Store) DeleteLabel(key string) error {
 	delete(s.labels, key)
 	s.labelsMu.Unlock()
 	return nil
+}
+
+// storeID returns the database's random ID, creating it on first open.
+func storeID(db *bbolt.DB) (string, error) {
+	var id string
+	err := db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(bucketMeta)
+		if v := b.Get([]byte("id")); len(v) > 0 {
+			id = string(v)
+			return nil
+		}
+		var raw [8]byte
+		if _, errRand := rand.Read(raw[:]); errRand != nil {
+			return errRand
+		}
+		id = hex.EncodeToString(raw[:])
+		return b.Put([]byte("id"), []byte(id))
+	})
+	return id, err
+}
+
+// FeedCursor is the cursor a reader keeps: "<store id>.<sequence>".
+func (s *Store) FeedCursor(seq uint64) string {
+	return s.id + "." + strconv.FormatUint(seq, 10)
+}
+
+// ParseFeedCursor reads a cursor from FeedCursor (or a bare sequence, taken
+// as this store's). A cursor from another store, i.e. before the database
+// was recreated, reads from the start: every event here is newer than it.
+func (s *Store) ParseFeedCursor(raw string) (uint64, error) {
+	id, seq, found := strings.Cut(raw, ".")
+	if !found {
+		seq, id = raw, s.id
+	}
+	n, err := strconv.ParseUint(seq, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	// Another store's cursor, or one ahead of this store (restored from an
+	// older copy): read from the start. The meter skips events it already
+	// charged.
+	if id != s.id || n > s.FeedHead() {
+		return 0, nil
+	}
+	return n, nil
 }
 
 func seqKey(seq uint64) []byte {

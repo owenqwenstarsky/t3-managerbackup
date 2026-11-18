@@ -298,10 +298,10 @@ func (h *handler) feed(c *gin.Context) {
 	}
 	raw := strings.TrimSpace(c.Query("after"))
 	if raw == "" || raw == "now" {
-		c.JSON(http.StatusOK, FeedResult{Events: []FeedEvent{}, Next: s.FeedHead()})
+		c.JSON(http.StatusOK, gin.H{"events": []FeedEvent{}, "next": s.FeedCursor(s.FeedHead()), "more": false})
 		return
 	}
-	after, err := strconv.ParseUint(raw, 10, 64)
+	after, err := s.ParseFeedCursor(raw)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "after must be a feed cursor or now"})
 		return
@@ -312,8 +312,10 @@ func (h *handler) feed(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, res)
+	c.JSON(http.StatusOK, gin.H{"events": res.Events, "next": s.FeedCursor(res.Next), "more": res.More})
 }
+
+var blocksPutMu sync.Mutex
 
 func (h *handler) listBlocks(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"blocks": Blocks.List()})
@@ -336,6 +338,9 @@ func (h *handler) putBlocks(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "too many blocks"})
 		return
 	}
+	// One replacement at a time, so memory and disk always hold the same list.
+	blocksPutMu.Lock()
+	defer blocksPutMu.Unlock()
 	kept := Blocks.Set(body.Blocks)
 	if err := s.SaveBlocks(kept); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
