@@ -2,12 +2,20 @@ import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
 
 /**
  * Default price table (USD per million tokens) at Anthropic API list prices,
- * cached 2026-10-06. Cache read/write follow the published per-model rates or
+ * cached 2026-11-18. Cache read/write follow the published per-model rates or
  * the standard 0.1x / 1.25x of input. Subscription accounts are not billed per
  * token: these numbers estimate API-equivalent value. Everything is editable in
- * Settings. OpenAI/Codex models ship unpriced so no number is invented.
+ * Settings.
+ *
+ * OpenAI GPT-6.x and GPT-5.6 rows use OpenAI API Standard short-context
+ * (<=272K input) list prices, cached 2026-11-18; cache write is the default
+ * 30-minute retention rate. Long-context, Fast/Ultrafast and regional uplifts
+ * aren't modelled. Older and specialized GPT models (cyber, rosalind) stay
+ * unpriced. Rules are first-match, so keep specific patterns above broad ones.
  */
 export const DEFAULT_PRICING: PriceRule[] = [
+  { match: "claude-fable-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
+  { match: "claude-mythos-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
   { match: "claude-fable-5-1*", input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { match: "claude-mythos-5-1*", input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   { match: "claude-fable-5*", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
@@ -17,10 +25,21 @@ export const DEFAULT_PRICING: PriceRule[] = [
   { match: "claude-opus-4-1*", input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   { match: "claude-opus-4-2025*", input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
   { match: "claude-opus-4*", input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  { match: "claude-sonnet-5-5*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   { match: "claude-sonnet-5*", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   { match: "claude-sonnet-4*", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
   { match: "claude-haiku-5*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   { match: "claude-haiku-4*", input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+  { match: "gpt-6.2-astra*", input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+  { match: "gpt-6.2-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  { match: "gpt-6.1-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  { match: "gpt-6.1-terra*", input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
+  { match: "gpt-6-astra*", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  { match: "gpt-6-sol*", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  { match: "gpt-6-luna*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  { match: "gpt-5.6-sol*", input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
+  { match: "gpt-5.6-terra*", input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 },
+  { match: "gpt-5.6-luna*", input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 },
 ];
 
 function globToRegExp(glob: string): RegExp {

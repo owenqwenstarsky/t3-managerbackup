@@ -111,7 +111,18 @@ describe("pricing", () => {
     expect(pricer.ruleFor("claude-opus-4-8")?.input).toBe(5);
     expect(pricer.ruleFor("claude-fable-5-1")?.cacheRead).toBe(0.25);
     expect(pricer.ruleFor("anthropic/claude-sonnet-5-5")?.input).toBe(2);
-    expect(pricer.ruleFor("gpt-6-astra")).toBeNull();
+    expect(pricer.ruleFor("claude-sonnet-5-5")?.cacheRead).toBe(0.1);
+    expect(pricer.ruleFor("claude-sonnet-5")?.cacheRead).toBe(0.2);
+    expect(pricer.ruleFor("claude-fable-5-2")?.input).toBe(8);
+    expect(pricer.ruleFor("claude-mythos-5-2")?.cacheRead).toBe(0.2);
+    expect(pricer.ruleFor("claude-fable-5")?.cacheRead).toBe(1);
+    expect(pricer.ruleFor("gpt-6-astra")?.input).toBe(10);
+    expect(pricer.ruleFor("gpt-6.2-astra")?.input).toBe(8);
+    expect(pricer.ruleFor("gpt-6.1-sol")?.cacheRead).toBe(0.1);
+    expect(pricer.ruleFor("gpt-6-sol")?.cacheRead).toBe(0.2);
+    expect(pricer.ruleFor("codex/gpt-5.6-terra-2026-05-13")?.output).toBe(12);
+    expect(pricer.ruleFor("gpt-5.4")).toBeNull();
+    expect(pricer.ruleFor("gpt-6-cyber")).toBeNull();
   });
   it("computes cost from normalized tokens", () => {
     // 1M uncached input + 1M output + 10M cache reads + 0.1M cache writes on Opus 5.5
