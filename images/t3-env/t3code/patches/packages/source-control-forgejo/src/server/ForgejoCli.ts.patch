@@ -1,6 +1,6 @@
 # Adds Gitea's official CLI (gt) as the preferred Forgejo/Gitea CLI, ahead of fj and tea: logins, repository resolution and API calls. t3-env ships only gt.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoCli.ts b/packages/source-control-forgejo/src/server/ForgejoCli.ts
-index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e6b34ec16 100644
+index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d5c535f93 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoCli.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoCli.ts
 @@ -20,8 +20,10 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
@@ -104,7 +104,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
        readonly remoteUrl?: string;
      }) => Effect.Effect<ReturnType<typeof parseForgejoLogins>, ForgejoCliError>;
      readonly getAccount?: (input: {
-@@ -216,6 +272,47 @@ const ForgejoKeysConfig = Config.all({
+@@ -223,6 +279,51 @@ const ForgejoKeysConfig = Config.all({
    appData: Config.String("APPDATA").pipe(Config.option),
  });
  
@@ -116,6 +116,8 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
 +  readonly status: number | undefined;
 +  readonly authentication: boolean;
 +  readonly message?: string;
++  // The response body, kept in the detail so Gitea's reason survives (tea only).
++  readonly body?: string;
 +}) {
 +  const { status } = input;
 +  const reason =
@@ -142,7 +144,9 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
 +          : reason === "rate-limit"
 +            ? "Forgejo API rate limit exceeded."
 +            : status
-+              ? `Forgejo API request failed (HTTP ${status}).`
++              ? input.body
++                ? `Forgejo API request failed (HTTP ${status}): ${input.body}`
++                : `Forgejo API request failed (HTTP ${status}).`
 +              : input.message
 +                ? `Gitea CLI failed: ${input.message}`
 +                : "Forgejo API request failed without an HTTP status.",
@@ -152,7 +156,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
  export const make = Effect.gen(function* () {
    // Optional strings cannot fail to decode.
    const { dataHome, appData } = yield* Effect.suspend(() => ForgejoKeysConfig).pipe(Effect.orDie);
-@@ -230,6 +327,14 @@ export const make = Effect.gen(function* () {
+@@ -237,6 +338,14 @@ export const make = Effect.gen(function* () {
          ...input,
          operation: "ForgejoCli.execute",
          command: input.command ?? "tea",
@@ -167,7 +171,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
          timeoutMs: input.timeoutMs ?? 30_000,
        })
        .pipe(
-@@ -246,9 +351,11 @@ export const make = Effect.gen(function* () {
+@@ -253,9 +362,11 @@ export const make = Effect.gen(function* () {
                    : {}),
                detail:
                  cause._tag === "VcsProcessSpawnError"
@@ -181,7 +185,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
                      : "Forgejo CLI command failed.",
              }),
          ),
-@@ -320,9 +427,49 @@ export const make = Effect.gen(function* () {
+@@ -327,9 +438,49 @@ export const make = Effect.gen(function* () {
      });
    };
  
@@ -231,7 +235,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
      if (input.command === "fj") {
        const keys = yield* readKeys(input.cwd).pipe(Effect.result);
        if (Result.isFailure(keys)) {
-@@ -561,12 +708,6 @@ export const make = Effect.gen(function* () {
+@@ -589,12 +740,6 @@ export const make = Effect.gen(function* () {
          ssh: false,
          path: remote?.path ?? "",
        };
@@ -244,7 +248,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
      const requestedHost = input.host ?? input.context?.requestedHost;
      const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
      const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
-@@ -574,47 +715,79 @@ export const make = Effect.gen(function* () {
+@@ -602,47 +747,79 @@ export const make = Effect.gen(function* () {
          ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
          : (logins.find((item) => item.default === "true") ??
            (new Set(logins.map((item) => item.name)).size === 1 ? logins[0] : undefined));
@@ -350,14 +354,14 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
          cwd: input.cwd,
          reason: "authentication",
          detail:
--          "No matching Forgejo login. Use `fj auth login`, `fj auth add-token`, or `tea login add` for this server; choose a default when multiple tea accounts match.",
-+          "No matching Forgejo or Gitea login. Use `gt auth login --host <server-url>`, `fj auth add-token`, or `tea login add` for this server; when several accounts match, make one active with `gt auth switch` or `tea login default`.",
+-          "No matching Forgejo login. Use `fj auth login`, `fj auth add-token`, or `tea login add` for this server. For a server under a URL subpath, use `tea login add`. Choose a default when multiple tea accounts match.",
++          "No matching Forgejo or Gitea login. Use `gt auth login --host <server-url>`, `fj auth add-token`, or `tea login add` for this server. For a server under a URL subpath, use `gt` or `tea`. When several accounts match, make one active with `gt auth switch` or `tea login default`.",
        });
 +    }
      if (hostOnly)
        return { command, login: login.name, repository: "", baseUrl: login.url.replace(/\/+$/, "") };
      const path =
-@@ -632,6 +805,15 @@ export const make = Effect.gen(function* () {
+@@ -660,6 +837,15 @@ export const make = Effect.gen(function* () {
      if (command === "fj" && !repositoryPath.includes("/")) {
        login = { ...login, user: yield* getAccount({ cwd: input.cwd, baseUrl: login.url }) };
      }
@@ -373,7 +377,7 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
      const repository = repositoryPath.includes("/")
        ? repositoryPath
        : `${login.user}/${repositoryPath}`;
-@@ -689,6 +871,34 @@ export const make = Effect.gen(function* () {
+@@ -717,6 +903,34 @@ export const make = Effect.gen(function* () {
          ...(stdin === undefined ? {} : { body: stdin }),
        });
      }
@@ -408,16 +412,19 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
      const result = yield* execute({
        cwd: input.cwd,
        args: [
-@@ -705,30 +915,9 @@ export const make = Effect.gen(function* () {
+@@ -733,36 +947,15 @@ export const make = Effect.gen(function* () {
        ...(stdin === undefined ? {} : { stdin }),
      });
      // tea reports HTTP failures with exit code zero; use its response status.
 -    const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
-+    const status = responseStatus(result.stderr);
-     if (!status || status >= 400)
+-    if (!status || status >= 400) {
+-      const body = result.stdout.trim();
 -      return yield* new ForgejoCliError({
--        command: "tea",
--        cwd: input.cwd,
++    const status = responseStatus(result.stderr);
++    if (!status || status >= 400)
++      return yield* apiError({
+         command: "tea",
+         cwd: input.cwd,
 -        ...(status ? { httpStatus: status } : {}),
 -        ...(status === 401
 -          ? { reason: "authentication" as const }
@@ -435,9 +442,16 @@ index 4ae39f3ae962685b4e09b5a80301b72a0dd28159..8fc98a138d3bb28b3c400597f1b0f63e
 -              ? "Forgejo repository or pull request was not found."
 -              : status === 429
 -                ? "Forgejo API rate limit exceeded."
--                : `Forgejo API request failed${status ? ` (HTTP ${status})` : " without an HTTP status"}.`,
--      });
-+      return yield* apiError({ command: "tea", cwd: input.cwd, status, authentication: false });
+-                : !status
+-                  ? "Forgejo API request failed without an HTTP status."
+-                  : body
+-                    ? `Forgejo API request failed (HTTP ${status}): ${body}`
+-                    : `Forgejo API request failed (HTTP ${status}).`,
++        status,
++        authentication: false,
++        body: result.stdout.trim(),
+       });
+-    }
      return result;
    });
    return ForgejoCli.of({ execute, listLogins, getAccount, resolveRepository, api });

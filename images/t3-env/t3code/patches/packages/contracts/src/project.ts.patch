@@ -1,6 +1,6 @@
 # Multi-repo projects: projects carry repositories; create takes repository inputs; update adds/removes repositories.
 diff --git a/packages/contracts/src/project.ts b/packages/contracts/src/project.ts
-index b987d073cdfdcc510996baf4c42af92d354e9b0a..edcce31b6e857bf783ef44af49f7b30854d532a2 100644
+index 80848ba81f55784bce94210b40d475ce60b80f21..3ced7eafabab2f561a5e6ef6ac7cc675a8d74b46 100644
 --- a/packages/contracts/src/project.ts
 +++ b/packages/contracts/src/project.ts
 @@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
@@ -11,7 +11,7 @@ index b987d073cdfdcc510996baf4c42af92d354e9b0a..edcce31b6e857bf783ef44af49f7b308
  import {
    CommandId,
    ForwardCompatibleUnion,
-@@ -155,6 +156,8 @@ export const Project = Schema.Struct({
+@@ -156,6 +157,8 @@ export const Project = Schema.Struct({
    title: TrimmedNonEmptyString,
    workspaceRoot: TrimmedNonEmptyString,
    repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
@@ -20,7 +20,7 @@ index b987d073cdfdcc510996baf4c42af92d354e9b0a..edcce31b6e857bf783ef44af49f7b308
    faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
    projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
    defaultModelSelection: Schema.NullOr(ModelSelection),
-@@ -182,6 +185,11 @@ export const ProjectCreatePayload = Schema.Struct({
+@@ -183,6 +186,11 @@ export const ProjectCreatePayload = Schema.Struct({
    createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
    defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
    scripts: Schema.optional(Schema.Array(ProjectScript)),
@@ -32,7 +32,7 @@ index b987d073cdfdcc510996baf4c42af92d354e9b0a..edcce31b6e857bf783ef44af49f7b308
  });
  export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
  
-@@ -195,6 +203,10 @@ export const ProjectUpdatePayload = Schema.Struct({
+@@ -196,6 +204,10 @@ export const ProjectUpdatePayload = Schema.Struct({
    defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
    scripts: Schema.optional(Schema.Array(ProjectScript)),
    pinned: Schema.optional(Schema.Boolean),

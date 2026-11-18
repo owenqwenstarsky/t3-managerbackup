@@ -1,9 +1,9 @@
 # T3 Manager desktop identity (see PATCHING.md → Desktop builds): app id com.bloxblast.t3manager, artifact/executable names, deb package name and metainfo. The t3code:// scheme is kept on purpose: servers only accept the t3code://app origin.
 diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
-index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a2619a3be 100644
+index 9d34e2412b327f03f20f88385ee835209ffa3b6b..7e0c7bb30a895a824697e28a1c92100bdd9b8133 100644
 --- a/scripts/build-desktop-artifact.ts
 +++ b/scripts/build-desktop-artifact.ts
-@@ -62,7 +62,7 @@ import { Command, Flag } from "effect/cli";
+@@ -63,7 +63,7 @@ import { Command, Flag } from "effect/cli";
  import { ChildProcess, ChildProcessSpawner } from "effect/process";
  
  const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
@@ -12,7 +12,7 @@ index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a
  const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
  
  const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
-@@ -2783,7 +2783,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2791,7 +2791,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
      appId: DESKTOP_APP_ID,
      productName: resolveDesktopProductName(version),
@@ -21,7 +21,7 @@ index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a
      electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
      files: [
        ...DESKTOP_FILE_EXCLUSIONS,
-@@ -2862,7 +2862,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2870,7 +2870,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
        },
        protocols: [
          {
@@ -30,7 +30,7 @@ index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a
            schemes: ["t3code", "t3code-dev"],
          },
          {
-@@ -2908,28 +2908,28 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2916,21 +2916,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
      buildConfig.linux = {
        target: target === "AppImage" ? [target, "deb"] : [target],
@@ -49,11 +49,13 @@ index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a
        ],
        desktop: {
          entry: {
--          StartupWMClass: "t3code",
-+          StartupWMClass: "t3manager",
+           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
+-          StartupWMClass: "com.t3tools.T3Code",
++          StartupWMClass: "com.bloxblast.T3Manager",
          },
        },
      };
+@@ -2944,8 +2944,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      buildConfig.deb = {
        // FPM runs outside the staged app directory, so source paths must be absolute.
        fpm: [
@@ -64,7 +66,7 @@ index 2fff4919c40d35d1e9d566002bee6681f3bfaf83..7c73df1d2a2146130d6ef1cb17b6f33a
        ],
        // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
        depends: [
-@@ -3869,7 +3869,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+@@ -3914,7 +3914,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
        ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
        : undefined;
    const stagePackageJson: StagePackageJson = {

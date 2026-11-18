@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
-index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd494fd57496 100644
+index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363a4796ae2 100644
 --- a/apps/web/src/components/chat/chatViewSend.ts
 +++ b/apps/web/src/components/chat/chatViewSend.ts
 @@ -2,6 +2,7 @@ import {
@@ -11,7 +11,7 @@ index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd49
    type ScopedThreadRef,
    type ThreadId,
    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-@@ -35,6 +36,7 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
+@@ -39,6 +40,7 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
  import {
    formatOutgoingPrompt,
    getAntigravitySendBlockReason,
@@ -19,7 +19,7 @@ index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd49
    cloneComposerImageForRetry,
    type ComposerSendSnapshot,
    readFileAsDataUrl,
-@@ -274,6 +276,7 @@ export function restoreComposerDraft(
+@@ -284,6 +286,7 @@ export function restoreComposerDraft(
  export interface MultipleModelTarget {
    readonly selection: ModelSelection;
    readonly text: string;
@@ -27,7 +27,7 @@ index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd49
  }
  
  /**
-@@ -284,8 +287,10 @@ export function resolveMultipleModelTargets(input: {
+@@ -294,8 +297,10 @@ export function resolveMultipleModelTargets(input: {
    readonly selections: ReadonlyArray<ModelSelection>;
    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
    readonly messageText: string;
@@ -39,7 +39,7 @@ index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd49
    return input.selections.map((selection) => {
      const provider = input.providerInstanceEntries.find(
        (entry) => entry.instanceId === selection.instanceId,
-@@ -301,6 +306,7 @@ export function resolveMultipleModelTargets(input: {
+@@ -311,6 +316,7 @@ export function resolveMultipleModelTargets(input: {
        models: provider.models,
        modelOptions: selection.options,
        promptInjectionState: getComposerPromptInjectionState(messageText),
@@ -47,7 +47,7 @@ index 3f87efa5ae6345e0e403fcc54e222c57918db39f..1da6b6fc297c75a0c9447e89a404fd49
      });
      return {
        selection: createModelSelection(
-@@ -315,6 +321,11 @@ export function resolveMultipleModelTargets(input: {
+@@ -325,6 +331,11 @@ export function resolveMultipleModelTargets(input: {
          effort: providerState.promptEffort,
          text: messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
        }),

@@ -1,9 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index 3dc9566e8981da17a35ef5c929872c7cd9361430..ba2f18fb0d0073036132672832c0d77aaa63f316 100644
+index 633e18a567b2faca7362837856164a108444ad28..6ba13f8421996f6b872dc2d1700d2b05511eeae7 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -540,6 +540,9 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -544,6 +544,9 @@ export function useSettingsRestore(onRestored?: () => void) {
      ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
        ? ["Tool calls in chat"]
        : []),
@@ -13,15 +13,15 @@ index 3dc9566e8981da17a35ef5c929872c7cd9361430..ba2f18fb0d0073036132672832c0d77a
      ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
        ? ["Screen reader announcements"]
        : []),
-@@ -658,6 +661,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -669,6 +672,7 @@ export function useSettingsRestore(onRestored?: () => void) {
        sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
        followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
        toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
 +      contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
        screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
+       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
        environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
-@@ -1926,7 +1930,9 @@ export function ThreadsSettingsPanel() {
+@@ -2064,7 +2068,9 @@ export function ThreadsSettingsPanel() {
                      model={textGenModel}
                      modelOptions={textGenModelOptions}
                      allowPromptInjectedEffort={false}

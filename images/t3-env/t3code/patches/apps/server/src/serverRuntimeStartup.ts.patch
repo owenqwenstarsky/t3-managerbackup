@@ -1,9 +1,9 @@
 # Multi-repo projects: startup auto-pull pulls each repository, never the plain folder.
 diff --git a/apps/server/src/serverRuntimeStartup.ts b/apps/server/src/serverRuntimeStartup.ts
-index 26f91f59affc95d1304ec150f4b8746f4538d58d..3d1478c740c56d19f33dda01b01054d4a3d7a15e 100644
+index 0d84e99169e1b2367afefcb6a21f787baa9e8e9c..07f510157d400981e58f48e553192a3dd9b17254 100644
 --- a/apps/server/src/serverRuntimeStartup.ts
 +++ b/apps/server/src/serverRuntimeStartup.ts
-@@ -190,7 +190,7 @@ interface AutoBootstrapWelcomeTargets {
+@@ -186,7 +186,7 @@ interface AutoBootstrapWelcomeTargets {
  }
  
  export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
@@ -12,7 +12,7 @@ index 26f91f59affc95d1304ec150f4b8746f4538d58d..3d1478c740c56d19f33dda01b01054d4
    settings = DEFAULT_SERVER_SETTINGS,
  ) {
    const git = yield* GitVcsDriver.GitVcsDriver;
-@@ -198,7 +198,12 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
+@@ -194,7 +194,12 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
      ...new Set(
        projects
          .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)

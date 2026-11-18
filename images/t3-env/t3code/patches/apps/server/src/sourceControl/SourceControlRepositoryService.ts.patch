@@ -1,9 +1,9 @@
 # Multi-repo projects: publishing refuses an aggregate project folder before creating the remote repository.
 diff --git a/apps/server/src/sourceControl/SourceControlRepositoryService.ts b/apps/server/src/sourceControl/SourceControlRepositoryService.ts
-index 07c7b28d82ff22723288cad55df6e5f1d936800f..8121091b93978f5331fa77ee0612e5639616e1c3 100644
+index b4b2dc0e92fe5a46bcbaa153e8efadd707b0c223..8930b45f85abd1af4c21415444dd7b6362f8cff5 100644
 --- a/apps/server/src/sourceControl/SourceControlRepositoryService.ts
 +++ b/apps/server/src/sourceControl/SourceControlRepositoryService.ts
-@@ -34,6 +34,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
+@@ -35,6 +35,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
  import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
@@ -11,7 +11,7 @@ index 07c7b28d82ff22723288cad55df6e5f1d936800f..8121091b93978f5331fa77ee0612e563
  const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
  const isSourceControlProviderError = Schema.is(SourceControlProviderError);
  const isGitCommandError = Schema.is(GitCommandError);
-@@ -134,7 +135,7 @@ const URL_WITH_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
+@@ -135,7 +136,7 @@ const URL_WITH_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
  const QUOTED_URL_QUERY = /(['"])([a-z][a-z0-9+.-]*:\/\/[^\s?]*)\?.*\1(?=[\s:]|$)/gi;
  const URL_QUERY = /\b([a-z][a-z0-9+.-]*:\/\/[^\s?]*)\?[^\s]*/gi;
  
@@ -20,7 +20,7 @@ index 07c7b28d82ff22723288cad55df6e5f1d936800f..8121091b93978f5331fa77ee0612e563
    return text
      .replace(QUOTED_URL_QUERY, "$1$2$1")
      .replace(URL_QUERY, "$1")
-@@ -201,6 +202,7 @@ export const make = Effect.gen(function* () {
+@@ -202,6 +203,7 @@ export const make = Effect.gen(function* () {
    const git = yield* GitVcsDriver.GitVcsDriver;
    const path = yield* Path.Path;
    const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
@@ -28,7 +28,7 @@ index 07c7b28d82ff22723288cad55df6e5f1d936800f..8121091b93978f5331fa77ee0612e563
  
    const ensureConcreteProvider = (input: {
      readonly operation: string;
-@@ -467,6 +469,16 @@ export const make = Effect.gen(function* () {
+@@ -488,6 +490,16 @@ export const make = Effect.gen(function* () {
          operation: "publishRepository",
          provider: input.provider,
        });

@@ -1,0 +1,41 @@
+# Multi-repo projects: a repository missing from a multi-repo worktree folder is recreated, on turn start and terminal launch.
+diff --git a/apps/server/src/workspace/restoreMissingWorktree.ts b/apps/server/src/workspace/restoreMissingWorktree.ts
+index dee23025dbf4140fd7b6ec5d6135bc89f2d31ca4..f3bd56a77ed52e2dc8df1bff69b3fc44238110e7 100644
+--- a/apps/server/src/workspace/restoreMissingWorktree.ts
++++ b/apps/server/src/workspace/restoreMissingWorktree.ts
+@@ -11,6 +11,7 @@ import * as ServerConfig from "../config.ts";
+ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+ import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
++import { AggregateRoots } from "../project/ProjectRepositories.ts";
+ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+ import { isWithinRoot } from "./KnownWorkspaces.ts";
+ import { withWorkspaceLease } from "./workspaceLease.ts";
+@@ -55,6 +56,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
+   const projects = yield* ProjectService.ProjectService;
+   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+   const serverConfig = yield* ServerConfig.ServerConfig;
++  const aggregateRoots = yield* Effect.serviceOption(AggregateRoots);
+ 
+   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
+   // An empty folder, only directly inside the No project's own root, lets the thread run again.
+@@ -171,7 +173,18 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
+     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
+-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
++    // Multi-repository projects (T3 Manager): a repository missing from the folder counts too.
++    const aggregate = Option.isSome(aggregateRoots)
++      ? yield* aggregateRoots.value.workspace(worktreePath)
++      : null;
++    const membersMissing =
++      exists &&
++      aggregate?.worktreeContainer != null &&
++      (yield* Effect.forEach(aggregate.expected, (member) =>
++        fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => true)),
++      )).some((present) => !present);
++    if ((exists && !leftover && !membersMissing) || !(yield* isManagedWorktreePath(worktreePath)))
++      return;
+     const project = yield* projects.getById(thread.projectId).pipe(
+       Effect.map(Option.getOrUndefined),
+       Effect.orElseSucceed(() => undefined),

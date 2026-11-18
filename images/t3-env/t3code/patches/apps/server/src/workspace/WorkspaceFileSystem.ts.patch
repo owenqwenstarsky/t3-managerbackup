@@ -1,9 +1,9 @@
 # Multi-repo projects: reads and writes may reach repositories linked into an aggregate folder.
 diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
-index 489fedc2dce09fac2efa7a856b63a26b8252e439..794b374e7a6bcdaaeebbd5b60ed800a6bff9765a 100644
+index 494472e4ce68d1ee10e0dae1b3693f2c2e12f29a..f6d845269be8ccde3b63c852b14e0d6df504e008 100644
 --- a/apps/server/src/workspace/WorkspaceFileSystem.ts
 +++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
-@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
+@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
  
  import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
  import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -11,7 +11,7 @@ index 489fedc2dce09fac2efa7a856b63a26b8252e439..794b374e7a6bcdaaeebbd5b60ed800a6
  import * as WorkspaceEntries from "./WorkspaceEntries.ts";
  import * as WorkspacePaths from "./WorkspacePaths.ts";
  import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
-@@ -139,6 +140,8 @@ export const make = Effect.gen(function* () {
+@@ -162,6 +163,8 @@ export const make = Effect.gen(function* () {
    const path = yield* Path.Path;
    const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
    const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
@@ -19,8 +19,8 @@ index 489fedc2dce09fac2efa7a856b63a26b8252e439..794b374e7a6bcdaaeebbd5b60ed800a6
 +  const memberRealPaths = yield* makeAggregateMemberRealPaths;
    const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
    const isServerInternalPath = yield* makeIsServerInternalPath;
- 
-@@ -322,7 +325,12 @@ export const make = Effect.gen(function* () {
+   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+@@ -356,7 +359,12 @@ export const make = Effect.gen(function* () {
            cause,
          }),
      });
@@ -34,7 +34,7 @@ index 489fedc2dce09fac2efa7a856b63a26b8252e439..794b374e7a6bcdaaeebbd5b60ed800a6
        return yield* new WorkspaceFilePathEscapeError({
          workspaceRoot: input.cwd,
          relativePath: input.relativePath,
-@@ -526,7 +534,10 @@ export const make = Effect.gen(function* () {
+@@ -560,7 +568,10 @@ export const make = Effect.gen(function* () {
        }),
      );
      if (

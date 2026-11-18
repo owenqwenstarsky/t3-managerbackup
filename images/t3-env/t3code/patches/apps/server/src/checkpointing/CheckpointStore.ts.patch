@@ -1,6 +1,6 @@
 # Multi-repo projects: the store layer wraps itself with AggregateCheckpointStore.
 diff --git a/apps/server/src/checkpointing/CheckpointStore.ts b/apps/server/src/checkpointing/CheckpointStore.ts
-index 3d180e9c66c4e177abb064224adf15dbfc78857f..69be780ab5d9e607e44512e08abdfb61c2254758 100644
+index 8eadf2b5342afd01d6500b636266bdbad16a6be5..d5796d8b4bf541c0779dd49b5d8256ce344b8c2b 100644
 --- a/apps/server/src/checkpointing/CheckpointStore.ts
 +++ b/apps/server/src/checkpointing/CheckpointStore.ts
 @@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
@@ -11,7 +11,7 @@ index 3d180e9c66c4e177abb064224adf15dbfc78857f..69be780ab5d9e607e44512e08abdfb61
  
  export interface CaptureCheckpointInput {
    readonly cwd: string;
-@@ -143,4 +144,8 @@ export const make = Effect.gen(function* () {
+@@ -149,4 +150,8 @@ export const make = Effect.gen(function* () {
    });
  });
  

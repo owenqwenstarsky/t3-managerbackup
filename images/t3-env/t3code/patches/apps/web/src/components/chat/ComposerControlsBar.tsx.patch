@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
-index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20f314401b 100644
+index 302330f29156b6be2a36fe78bf477d593dc93b29..a3e1081470c66ece15c6b8a680f0926c58a8dcfb 100644
 --- a/apps/web/src/components/chat/ComposerControlsBar.tsx
 +++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
 @@ -15,6 +15,7 @@ import {
@@ -11,7 +11,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
    type RuntimeMode,
    type ServerProvider,
  } from "@t3tools/contracts";
-@@ -52,12 +53,16 @@ export function ComposerControlsBar(props: {
+@@ -53,12 +54,16 @@ export function ComposerControlsBar(props: {
    reportedModelSelection: ChatComposerProps["reportedModelSelection"];
    promptUltrathink: PromptUltrathink;
    onPromptEdit: (edit: (prompt: string) => string) => void;
@@ -28,7 +28,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
    handleRuntimeModeChange: (mode: RuntimeMode) => void;
    composerControlsCollapsed: boolean;
    composerControlsHidden: boolean;
-@@ -99,9 +104,13 @@ export function ComposerControlsBar(props: {
+@@ -100,9 +105,13 @@ export function ComposerControlsBar(props: {
      reportedModelSelection,
      promptUltrathink,
      onPromptEdit,
@@ -42,7 +42,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
      handleRuntimeModeChange,
      composerControlsCollapsed,
      composerControlsHidden,
-@@ -140,6 +149,7 @@ export function ComposerControlsBar(props: {
+@@ -141,6 +150,7 @@ export function ComposerControlsBar(props: {
      pickerOwnsModeShortcut,
    } = resolveComposerControlsOwnership({
      matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
@@ -50,7 +50,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
      collapsed: composerControlsCollapsed,
      measuredHiddenBlockCount,
    });
-@@ -159,6 +169,7 @@ export function ComposerControlsBar(props: {
+@@ -160,6 +170,7 @@ export function ComposerControlsBar(props: {
      reportedModelSelection,
      promptUltrathink,
      onPromptEdit,
@@ -58,7 +58,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
    });
    const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize);
    const restingBlockDefs = showModeBlock
-@@ -167,12 +178,15 @@ export function ComposerControlsBar(props: {
+@@ -168,12 +179,15 @@ export function ComposerControlsBar(props: {
            id: "mode",
            content: (
              <ComposerFooterModeControls
@@ -74,7 +74,7 @@ index f1468200dc16cfed404739d6d2d330acd2cfecc5..e0f5b8ce9081549d1e37b23b544f7b20
                onRuntimeModeChange={handleRuntimeModeChange}
              />
            ),
-@@ -295,12 +309,15 @@ export function ComposerControlsBar(props: {
+@@ -297,12 +311,15 @@ export function ComposerControlsBar(props: {
            )}
          >
            <CompactComposerControlsMenu

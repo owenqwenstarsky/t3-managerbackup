@@ -1,9 +1,9 @@
 # Covers the usageLimits.ts patch: a failed native probe gives way to a source covering its driver.
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index e9d5f6e604f3164a7265faae1a457e490155cd2c..d8a793c084d29cc63c80db1c89091ee7cefd57b5 100644
+index b66001ca192448735f138cd9547e7f9dd6f24847..3c5075abd5b445802a19df2d8cfa31e7b074a38d 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
-@@ -1378,7 +1378,7 @@ describe("/usage-limits", () => {
+@@ -1642,7 +1642,7 @@ describe("/usage-limits", () => {
      ).toEqual(["workspace-a-fresh", "codex", "workspace-b"]);
    });
  
@@ -12,7 +12,7 @@ index e9d5f6e604f3164a7265faae1a457e490155cd2c..d8a793c084d29cc63c80db1c89091ee7
      expect(
        collectProviderUsageLimits(selected.instanceId, [provider({})], sources, now)?.accounts.map(
          (account) => account.id,
-@@ -1389,7 +1389,21 @@ describe("/usage-limits", () => {
+@@ -1653,7 +1653,21 @@ describe("/usage-limits", () => {
        collectProviderUsageLimits(selected.instanceId, [failed], sources, now)?.accounts.map(
          (account) => account.id,
        ),

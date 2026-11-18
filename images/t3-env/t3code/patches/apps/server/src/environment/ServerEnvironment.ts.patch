@@ -1,7 +1,7 @@
 # Multi-repo projects: advertise the multiRepositoryProjects capability.
 # Build stamp: advertise t3mBuild from the build-time defines.
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index 9e29b0fdedc953bad66bc01d37fc34383f95fe0c..2f320c6b9e488fa6019e7ac1cdfe5809bf5a5996 100644
+index 813efbe53ea3046cd4667f4e98f3397bc42e37a3..5aa9bf30372d5a5778afc9702bf437765f9dedc9 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
 @@ -26,6 +26,18 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -23,7 +23,7 @@ index 9e29b0fdedc953bad66bc01d37fc34383f95fe0c..2f320c6b9e488fa6019e7ac1cdfe5809
  export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
    "ServerEnvironmentIdPersistenceError",
    {
-@@ -218,6 +230,7 @@ export const make = Effect.gen(function* () {
+@@ -219,6 +231,7 @@ export const make = Effect.gen(function* () {
      serverVersion: packageJson.version,
      orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
      ...(databaseMigration === undefined ? {} : { databaseMigration }),
@@ -31,7 +31,7 @@ index 9e29b0fdedc953bad66bc01d37fc34383f95fe0c..2f320c6b9e488fa6019e7ac1cdfe5809
      capabilities: {
        repositoryIdentity: true,
        connectionProbe: true,
-@@ -233,6 +246,7 @@ export const make = Effect.gen(function* () {
+@@ -235,6 +248,7 @@ export const make = Effect.gen(function* () {
        threadSettlement: true,
        threadAutoSettlement: true,
        storageCleanup: true,

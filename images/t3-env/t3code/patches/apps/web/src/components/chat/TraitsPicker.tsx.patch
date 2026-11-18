@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
-index 5154072a8d12d938fdfacbb2386ac62587823af0..6e17a3b069acbf8c37a9adb7b26b84534c6a26a1 100644
+index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f83923c558 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
 +++ b/apps/web/src/components/chat/TraitsPicker.tsx
 @@ -118,15 +118,15 @@ function getSelectedTraits(
@@ -13,7 +13,7 @@ index 5154072a8d12d938fdfacbb2386ac62587823af0..6e17a3b069acbf8c37a9adb7b26b8453
 -  const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
 +  const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
    const modelIsUnavailable =
-     provider === "opencode" &&
+     keepsUnavailableModelOptions(provider, model) &&
      !models.some((candidate) => candidate.slug === normalizeModelSlug(model, provider));
    const descriptors = modelIsUnavailable
      ? buildUnavailableModelOptionDescriptors(

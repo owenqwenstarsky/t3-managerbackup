@@ -1,9 +1,9 @@
 # Multi-repo projects: ProjectService gets AggregateWorkspaces to lay out new aggregate folders.
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.ts b/apps/server/src/orchestration-v2/runtimeLayer.ts
-index ba1dadad1864cc04a85d0f9cdf3b509e1f15d023..b51d0556be48ea4dfd2debcba0ce74e130c20937 100644
+index 4f834535cc2d2c611fd6d575ab3838d09ead51a1..28c380054949ce8d2882c35a1812677bdafbfcc7 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.ts
-@@ -57,6 +57,8 @@ import * as ThreadForkService from "./ThreadForkService.ts";
+@@ -59,6 +59,8 @@ import * as ThreadForkService from "./ThreadForkService.ts";
  import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
  import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
  import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -12,7 +12,7 @@ index ba1dadad1864cc04a85d0f9cdf3b509e1f15d023..b51d0556be48ea4dfd2debcba0ce74e1
  
  export const layerEventInfrastructure = Layer.mergeAll(
    OrchestrationEventStore.layer,
-@@ -100,6 +102,8 @@ export const layerProjectService = ProjectService.layer.pipe(
+@@ -102,6 +104,8 @@ export const layerProjectService = ProjectService.layer.pipe(
        layerEventSink,
        IdAllocator.layer,
        layerLegacyV1ThreadImporterProvided,

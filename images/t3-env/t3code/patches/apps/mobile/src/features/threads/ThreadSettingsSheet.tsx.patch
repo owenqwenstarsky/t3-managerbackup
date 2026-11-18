@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadSettingsSheet.tsx b/apps/mobile/src/features/threads/ThreadSettingsSheet.tsx
-index 643f10e90fe68cbc889eaf68e5544cd7c3f803da..47b65bef1a99ae86d004d0b97bc444fe226c179a 100644
+index 07eebd9e891c4480596536e49056ddbbdd885b47..2f1e8c8e0a08590f3661bafde76e60e7133e02e5 100644
 --- a/apps/mobile/src/features/threads/ThreadSettingsSheet.tsx
 +++ b/apps/mobile/src/features/threads/ThreadSettingsSheet.tsx
-@@ -1351,7 +1351,7 @@ export function ExistingThreadSettingsRouteScreen({
+@@ -1396,7 +1396,7 @@ export function ExistingThreadSettingsRouteScreen({
          option.selection.model === modelSelection.model,
      ) ?? null;
    const updateModelSelection = (selection: ModelSelection) =>

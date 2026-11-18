@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/providers-opencode.md b/docs/user/providers-opencode.md
-index ccf522d93fcbef55249449db44415565a97a9c37..9166469791d9f130bb5838ecd02174bf94bd24ce 100644
+index c686fe10a7c8d47c3b10891327bb74dbc1e8e7d5..9b98faf5d10f4265d790dc45437bed37ef55965c 100644
 --- a/docs/user/providers-opencode.md
 +++ b/docs/user/providers-opencode.md
 @@ -20,6 +20,8 @@ OpenCode 2 converts the shared OpenCode database to its own format the first tim

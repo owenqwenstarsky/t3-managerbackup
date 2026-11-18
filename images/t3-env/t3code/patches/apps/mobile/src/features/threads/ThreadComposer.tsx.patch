@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index e36900736e8e23ef3b877618aa52f0460e130b23..b6e83a09eee9c65741d89e9a0ab816557f186631 100644
+index 3894ab61a4af30df0b109c0bd473bb962e08b2a3..584c9ff529a48f11825255be78123670bee3c9d2 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -21,6 +21,7 @@ import {
+@@ -22,6 +22,7 @@ import {
    type EnvironmentId,
    type MessageId,
    type ModelSelection,
@@ -11,7 +11,7 @@ index e36900736e8e23ef3b877618aa52f0460e130b23..b6e83a09eee9c65741d89e9a0ab81655
    type ServerConfig as T3ServerConfig,
    type UsageLimitsReport,
  } from "@t3tools/contracts";
-@@ -252,6 +253,7 @@ export interface ThreadComposerProps {
+@@ -306,6 +307,7 @@ export interface ThreadComposerProps {
    ) => Promise<MessageId | null>;
    readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
    readonly canSwitchProvider: boolean;
@@ -19,7 +19,7 @@ index e36900736e8e23ef3b877618aa52f0460e130b23..b6e83a09eee9c65741d89e9a0ab81655
    readonly onHeightChange?: (height: number) => void;
    readonly onEditorFocusChange?: (focused: boolean) => void;
  }
-@@ -563,6 +565,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -635,6 +637,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
      hasThread: !props.isDraft,
      hasCompactableConversation: props.hasCompactableConversation,
      onChangeDraftMessage: props.onChangeDraftMessage,

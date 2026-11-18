@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerResume.ts b/apps/web/src/components/chat/useComposerResume.ts
-index 73e1fb6fca115f6786f01a870225b75b1fbc3485..f81dce9517c961287f62968e61203cd0d9435db5 100644
+index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee39864b4de 100644
 --- a/apps/web/src/components/chat/useComposerResume.ts
 +++ b/apps/web/src/components/chat/useComposerResume.ts
 @@ -13,7 +13,6 @@ import {
@@ -11,7 +11,7 @@ index 73e1fb6fca115f6786f01a870225b75b1fbc3485..f81dce9517c961287f62968e61203cd0
  import { threadEnvironment } from "../../state/threads";
  import { useOrchestrationCommand } from "../../state/use-orchestration-command";
  import type { makeThreadErrorSetter } from "../ChatView.logic";
-@@ -33,6 +32,7 @@ interface ComposerResumeInput {
+@@ -34,6 +33,7 @@ interface ComposerResumeInput {
    readonly threadDetailLoading: boolean;
    readonly activeEnvironmentUnavailable: boolean;
    readonly runtimeMode: RuntimeMode;
@@ -19,7 +19,7 @@ index 73e1fb6fca115f6786f01a870225b75b1fbc3485..f81dce9517c961287f62968e61203cd0
    readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
    readonly composerRef: ComposerHandleRef;
    readonly persistThreadSettingsForNextTurn: (input: {
-@@ -64,6 +64,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -66,6 +66,7 @@ export function useComposerResume(input: ComposerResumeInput) {
      threadDetailLoading,
      activeEnvironmentUnavailable,
      runtimeMode,
@@ -27,7 +27,7 @@ index 73e1fb6fca115f6786f01a870225b75b1fbc3485..f81dce9517c961287f62968e61203cd0
      localCheckoutBranchMismatch,
      composerRef,
      persistThreadSettingsForNextTurn,
-@@ -116,7 +117,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -118,7 +119,7 @@ export function useComposerResume(input: ComposerResumeInput) {
            ? { branch: localCheckoutBranchMismatch.currentBranch }
            : {}),
          runtimeMode,
@@ -36,7 +36,7 @@ index 73e1fb6fca115f6786f01a870225b75b1fbc3485..f81dce9517c961287f62968e61203cd0
        });
        if (settingsResult._tag === "Failure") return settingsResult;
        const turnResult = await startThreadTurn({
-@@ -132,7 +133,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -134,7 +135,7 @@ export function useComposerResume(input: ComposerResumeInput) {
              attachments: [],
            },
            runtimeMode,

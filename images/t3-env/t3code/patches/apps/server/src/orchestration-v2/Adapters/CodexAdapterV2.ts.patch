@@ -1,9 +1,9 @@
 # Multi-repo projects: external repositories linked into the project folder become Codex workspace-write roots.
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-index 6953636a8dcf57bbcac3d9c3aa8c8d87008703e0..3e0cd9198412e2578d798670d72359a5175c591d 100644
+index d1ddd569e60d5a7ee8afa6b9b24a9ef0abbe75d1..27f2ee427953cbad3eb4d15bb378c0784075c5b3 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-@@ -778,10 +778,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
+@@ -818,10 +818,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
        input.runtimePolicy.approvalPolicy === undefined
          ? runtimeModeDefaults.approvalPolicy
          : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);

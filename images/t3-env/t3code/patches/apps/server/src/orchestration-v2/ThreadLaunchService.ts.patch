@@ -1,6 +1,6 @@
 # Multi-repo projects: worktree launches provision one worktree per selected repository via AggregateWorktrees.
 diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
-index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc07252875ee01a26 100644
+index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f664b5db66 100644
 --- a/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 @@ -6,6 +6,8 @@ import {
@@ -12,16 +12,16 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
    type ModelSelection,
    type OrchestrationV2Actor,
    type OrchestrationV2CreationSource,
-@@ -53,6 +55,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+@@ -59,6 +61,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
  import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
  import { DispatchModeLimit } from "./DispatchModeLimit.ts";
  import * as ThreadManagement from "./ThreadManagementService.ts";
 +import * as AggregateWorktrees from "../project/AggregateWorktrees.ts";
 +import { AggregateRoots } from "../project/ProjectRepositories.ts";
  
- export type ThreadLaunchWorkspaceStrategy =
-   | { readonly type: "root"; readonly branch?: string | undefined }
-@@ -66,6 +70,9 @@ export type ThreadLaunchWorkspaceStrategy =
+ // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
+ const BRANCH_NAME_TIMEOUT = "20 seconds";
+@@ -75,6 +79,9 @@ export type ThreadLaunchWorkspaceStrategy =
        readonly baseRef: string;
        readonly branch?: string | undefined;
        readonly startFromOrigin?: boolean | undefined;
@@ -31,31 +31,32 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
      };
  
  export interface ThreadLaunchInitialMessage {
-@@ -207,6 +214,9 @@ const make = Effect.gen(function* () {
-   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+@@ -253,6 +260,9 @@ const make = Effect.gen(function* () {
    const terminals = yield* TerminalManager.TerminalManager;
    const git = yield* GitWorkflow.GitWorkflowService;
+   const checkpointStore = yield* CheckpointStore.CheckpointStore;
 +  // Multi-repository projects (T3 Manager).
 +  const aggregateWorktrees = yield* Effect.serviceOption(AggregateWorktrees.AggregateWorktrees);
 +  const aggregateRoots = yield* Effect.serviceOption(AggregateRoots);
    const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
    const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
    const serverSettings = yield* ServerSettings.ServerSettingsService;
-@@ -269,6 +279,8 @@ const make = Effect.gen(function* () {
-     const unresolved = yield* Effect.gen(function* () {
-       const project = Option.getOrUndefined(yield* projects.getById(input.projectId));
-       if (project === undefined) return undefined;
-+      // Multi-repository projects (T3 Manager): bases are per repository; launch checks each.
-+      if (project.repositories !== undefined) return undefined;
-       const cwd = project.workspaceRoot;
-       // `git worktree add` reads `-` as the previous checkout.
-       if (yield* git.hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef }))
-@@ -396,74 +408,149 @@ const make = Effect.gen(function* () {
+@@ -372,6 +382,8 @@ const make = Effect.gen(function* () {
+     if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+     const project = Option.getOrUndefined(projectOption);
+     if (project === undefined) return;
++    // Multi-repository projects (T3 Manager): bases are per repository; launch checks each.
++    if (project.repositories !== undefined) return;
+     const cwd = project.workspaceRoot;
+     const { baseRef, branch } = strategy;
+     const checksBranch = branch !== undefined && !isTemporaryWorktreeBranch(branch);
+@@ -628,174 +640,256 @@ const make = Effect.gen(function* () {
              })
              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
          }
--        let startRef = input.workspaceStrategy.baseRef;
--        let baseRefName = input.workspaceStrategy.baseRef;
+-        const requestedBaseRef = input.workspaceStrategy.baseRef;
+-        let startRef = requestedBaseRef;
+-        let baseRefName = requestedBaseRef;
 -        const remote =
 -          input.workspaceStrategy.startFromOrigin === true
 -            ? yield* git
@@ -67,6 +68,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 -            : null;
 -        const shouldFetch = remote !== null;
 -        yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
+-        let fetchedBase = false;
 -        if (remote !== null) {
 -          const remoteBase = yield* git
 -            .fetchWorktreeBaseCommit({
@@ -100,17 +102,23 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 +              `Choose at least ${MIN_PROJECT_REPOSITORIES} repositories for a multi-repository worktree.`,
 +            );
 +          }
-+          if (
-+            branch !== null &&
-+            isTemporaryWorktreeBranch(branch) &&
-+            (yield* git
-+              .hasCommit({
-+                cwd: project.workspaceRoot,
-+                refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
-+              })
-+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
-+          ) {
-+            branch = flattenTemporaryWorktreeBranchName(branch);
++          if (branch !== null && (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))) {
++            const parts = branch.split("/");
++            for (let depth = 1; depth < parts.length; depth++) {
++              if (
++                yield* git
++                  .hasCommit({
++                    cwd: project.workspaceRoot,
++                    refName: `refs/heads/${parts.slice(0, depth).join("/")}`,
++                  })
++                  .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
++              ) {
++                branch = generatedTemporaryBranch
++                  ? branch.replaceAll("/", "-")
++                  : flattenTemporaryWorktreeBranchName(branch);
++                break;
++              }
++            }
 +          }
 +          yield* setupTracker.stageStatus(
 +            threadId,
@@ -132,24 +140,152 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 -          if (remoteBase !== null) {
 -            startRef = remoteBase.commitSha;
 -            baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
+-            fetchedBase = true;
 +          if (strategy.startFromOrigin === true) {
 +            yield* setupTracker.stageStatus(threadId, "fetch", "done");
            }
 -        }
 -        if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
--        if (
--          branch !== null &&
--          isTemporaryWorktreeBranch(branch) &&
+-        // `:/text` bases are commit searches, not refs; `hasCommit` treats the appended
+-        // `^{commit}` as part of the pattern (same guard as checkWorktreeBase).
+-        const recordedBaseResolves =
+-          fetchedBase ||
+-          startRef.startsWith(":") ||
 -          (yield* git
 -            .hasCommit({
 -              cwd: project.workspaceRoot,
--              refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
+-              // `git worktree add` reads `-` as the previous checkout.
+-              refName: startRef === "-" ? "@{-1}" : startRef,
 -            })
--            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
--        ) {
--          branch = flattenTemporaryWorktreeBranchName(branch);
+-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+-        if (!recordedBaseResolves) {
+-          const remoteName =
+-            remote?.remoteName ??
++          worktreePath = provisioned.path;
++          branch = provisioned.branch;
++          createdWorktreePath = worktreePath;
++          createdBranch = branch;
++          yield* setupTracker.update(threadId, (snapshot) => ({
++            ...snapshot,
++            worktreePath,
++            branch,
++            stages: snapshot.stages.map((stage) =>
++              stage.id === "submodules" && stage.status === "pending"
++                ? { ...stage, status: "skipped", detail: "none" }
++                : stage,
++            ),
++          }));
++          yield* setupTracker.stageStatus(threadId, "checkout", "done");
++        } else {
++          const requestedBaseRef = input.workspaceStrategy.baseRef;
++          let startRef = requestedBaseRef;
++          let baseRefName = requestedBaseRef;
++          const remote =
++            input.workspaceStrategy.startFromOrigin === true
++              ? yield* git
++                  .resolveWorktreeBaseRemote({
++                    cwd: project.workspaceRoot,
++                    refName: input.workspaceStrategy.baseRef,
++                  })
++                  .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
++              : null;
++          const shouldFetch = remote !== null;
++          yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
++          let fetchedBase = false;
++          if (remote !== null) {
++            const remoteBase = yield* git
++              .fetchWorktreeBaseCommit({
++                cwd: project.workspaceRoot,
++                refName: input.workspaceStrategy.baseRef,
++                remote,
++              })
++              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
++            if (remoteBase !== null) {
++              startRef = remoteBase.commitSha;
++              baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
++              fetchedBase = true;
++            }
++          }
++          if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
++          // `:/text` bases are commit searches, not refs; `hasCommit` treats the appended
++          // `^{commit}` as part of the pattern (same guard as checkWorktreeBase).
++          const recordedBaseResolves =
++            fetchedBase ||
++            startRef.startsWith(":") ||
+             (yield* git
+-              .resolvePrimaryRemoteName(project.workspaceRoot)
+-              .pipe(Effect.orElseSucceed(() => null)));
+-          const fallback = yield* worktreeFallbackBase(project.workspaceRoot, remoteName).pipe(
+-            Effect.orElseSucceed(() => null),
+-          );
+-          if (fallback !== null) {
+-            startRef = fallback.startRef;
+-            baseRefName = fallback.baseRefName;
+-            yield* setupTracker.update(threadId, (snapshot) => ({
+-              ...snapshot,
+-              baseRef: fallback.baseRefName,
+-            }));
++              .hasCommit({
++                cwd: project.workspaceRoot,
++                // `git worktree add` reads `-` as the previous checkout.
++                refName: startRef === "-" ? "@{-1}" : startRef,
++              })
++              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
++          if (!recordedBaseResolves) {
++            const remoteName =
++              remote?.remoteName ??
++              (yield* git
++                .resolvePrimaryRemoteName(project.workspaceRoot)
++                .pipe(Effect.orElseSucceed(() => null)));
++            const fallback = yield* worktreeFallbackBase(project.workspaceRoot, remoteName).pipe(
++              Effect.orElseSucceed(() => null),
++            );
++            if (fallback !== null) {
++              startRef = fallback.startRef;
++              baseRefName = fallback.baseRefName;
++              yield* setupTracker.update(threadId, (snapshot) => ({
++                ...snapshot,
++                baseRef: fallback.baseRefName,
++              }));
++            }
+           }
+-        }
+-        if (branch !== null && (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))) {
+-          const parts = branch.split("/");
+-          for (let depth = 1; depth < parts.length; depth++) {
+-            if (
+-              yield* git
+-                .hasCommit({
+-                  cwd: project.workspaceRoot,
+-                  refName: `refs/heads/${parts.slice(0, depth).join("/")}`,
+-                })
+-                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
+-            ) {
+-              branch = generatedTemporaryBranch
+-                ? branch.replaceAll("/", "-")
+-                : flattenTemporaryWorktreeBranchName(branch);
+-              break;
++          if (branch !== null && (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))) {
++            const parts = branch.split("/");
++            for (let depth = 1; depth < parts.length; depth++) {
++              if (
++                yield* git
++                  .hasCommit({
++                    cwd: project.workspaceRoot,
++                    refName: `refs/heads/${parts.slice(0, depth).join("/")}`,
++                  })
++                  .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
++              ) {
++                branch = generatedTemporaryBranch
++                  ? branch.replaceAll("/", "-")
++                  : flattenTemporaryWorktreeBranchName(branch);
++                break;
++              }
+             }
+           }
 -        }
 -        yield* setupTracker.stageStatus(threadId, "checkout", "running");
+-        let submoduleProgressReportedAt = Number.NEGATIVE_INFINITY;
 -        const worktree = yield* git
 -          .createWorktree(
 -            {
@@ -168,57 +304,13 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 -                  }),
 -                onCheckoutProgress: (progress) =>
 -                  setupTracker.stage(threadId, "checkout", { percent: progress.percent }),
-+          worktreePath = provisioned.path;
-+          branch = provisioned.branch;
-+          createdWorktreePath = worktreePath;
-+          createdBranch = branch;
-+          yield* setupTracker.update(threadId, (snapshot) => ({
-+            ...snapshot,
-+            worktreePath,
-+            branch,
-+          }));
-+          yield* setupTracker.stageStatus(threadId, "checkout", "done");
-+        } else {
-+          let startRef = input.workspaceStrategy.baseRef;
-+          let baseRefName = input.workspaceStrategy.baseRef;
-+          const remote =
-+            input.workspaceStrategy.startFromOrigin === true
-+              ? yield* git
-+                  .resolveWorktreeBaseRemote({
-+                    cwd: project.workspaceRoot,
-+                    refName: input.workspaceStrategy.baseRef,
-+                  })
-+                  .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
-+              : null;
-+          const shouldFetch = remote !== null;
-+          yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
-+          if (remote !== null) {
-+            const remoteBase = yield* git
-+              .fetchWorktreeBaseCommit({
-+                cwd: project.workspaceRoot,
-+                refName: input.workspaceStrategy.baseRef,
-+                remote,
-+              })
-+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-+            if (remoteBase !== null) {
-+              startRef = remoteBase.commitSha;
-+              baseRefName = `refs/remotes/${remoteBase.remoteRefName}`;
-+            }
-+          }
-+          if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
-+          if (
-+            branch !== null &&
-+            isTemporaryWorktreeBranch(branch) &&
-+            (yield* git
-+              .hasCommit({
-+                cwd: project.workspaceRoot,
-+                refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
-+              })
-+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
-+          ) {
-+            branch = flattenTemporaryWorktreeBranchName(branch);
-+          }
+-                onSubmodulesStarted: () =>
+-                  setupTracker
+-                    .stageStatus(threadId, "checkout", "done")
+-                    .pipe(
+-                      Effect.andThen(setupTracker.stageStatus(threadId, "submodules", "running")),
 +          yield* setupTracker.stageStatus(threadId, "checkout", "running");
++          let submoduleProgressReportedAt = Number.NEGATIVE_INFINITY;
 +          const worktree = yield* git
 +            .createWorktree(
 +              {
@@ -227,16 +319,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 +                newRefName: branch!,
 +                baseRefName,
 +                path: null,
-               },
--            },
--          )
--          .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
--        worktreePath = worktree.worktree.path;
--        branch = worktree.worktree.refName;
--        createdWorktreePath = worktreePath;
--        createdBranch = branch;
--        yield* setupTracker.update(threadId, (snapshot) => ({ ...snapshot, worktreePath, branch }));
--        yield* setupTracker.stageStatus(threadId, "checkout", "done");
++              },
 +              {
 +                progress: {
 +                  onWorktreeClaimed: (path) =>
@@ -246,10 +329,104 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 +                    }),
 +                  onCheckoutProgress: (progress) =>
 +                    setupTracker.stage(threadId, "checkout", { percent: progress.percent }),
-+                },
-+              },
++                  onSubmodulesStarted: () =>
++                    setupTracker
++                      .stageStatus(threadId, "checkout", "done")
++                      .pipe(
++                        Effect.andThen(setupTracker.stageStatus(threadId, "submodules", "running")),
++                      ),
++                  onSubmodulesDisabled: ({ source }) =>
++                    setupTracker.stageStatus(
++                      threadId,
++                      "submodules",
++                      "skipped",
++                      `disabled in ${source}`,
+                     ),
+-                onSubmodulesDisabled: ({ source }) =>
+-                  setupTracker.stageStatus(
+-                    threadId,
+-                    "submodules",
+-                    "skipped",
+-                    `disabled in ${source}`,
+-                  ),
+-                onSubmoduleLine: (line) => {
+-                  // Paths may contain quotes; git closes the path with "': ".
+-                  const submodulePath = /^\s*Submodule path '(.+)': /.exec(line)?.[1];
+-                  if (submodulePath !== undefined) {
+-                    return setupTracker.stage(threadId, "submodules", { detail: submodulePath });
+-                  }
+-                  if (parseGitCloneProgressLine(line) === null) return Effect.void;
+-                  // Git redraws on every percent; hold the websocket to one update a second.
+-                  return Effect.flatMap(Clock.currentTimeMillis, (now) => {
+-                    if (now - submoduleProgressReportedAt < 1000) return Effect.void;
+-                    submoduleProgressReportedAt = now;
+-                    return setupTracker.stage(threadId, "submodules", {
+-                      detail: line.trim().replace(/\s+/g, " "),
++                  onSubmoduleLine: (line) => {
++                    // Paths may contain quotes; git closes the path with "': ".
++                    const submodulePath = /^\s*Submodule path '(.+)': /.exec(line)?.[1];
++                    if (submodulePath !== undefined) {
++                      return setupTracker.stage(threadId, "submodules", { detail: submodulePath });
++                    }
++                    if (parseGitCloneProgressLine(line) === null) return Effect.void;
++                    // Git redraws on every percent; hold the websocket to one update a second.
++                    return Effect.flatMap(Clock.currentTimeMillis, (now) => {
++                      if (now - submoduleProgressReportedAt < 1000) return Effect.void;
++                      submoduleProgressReportedAt = now;
++                      return setupTracker.stage(threadId, "submodules", {
++                        detail: line.trim().replace(/\s+/g, " "),
++                      });
+                     });
+-                  });
++                  },
++                  onSubmodulesFinished: ({ ok, detail }) =>
++                    setupTracker.stageStatus(
++                      threadId,
++                      "submodules",
++                      ok ? "done" : "warning",
++                      ok ? undefined : (detail ?? "submodule checkout failed"),
++                    ),
+                 },
+-                onSubmodulesFinished: ({ ok, detail }) =>
+-                  setupTracker.stageStatus(
+-                    threadId,
+-                    "submodules",
+-                    ok ? "done" : "warning",
+-                    ok ? undefined : (detail ?? "submodule checkout failed"),
+-                  ),
+               },
+-            },
+-          )
+-          .pipe(
+-            Effect.catchIf(
+-              (error) => error.reason === "ref_not_found",
+-              (cause) =>
+-                Effect.fail(
+-                  new ThreadLaunchBaseRefError({
+-                    projectId: project.id,
+-                    projectTitle: project.title,
+-                    workspaceRoot: project.workspaceRoot,
+-                    baseRef: requestedBaseRef,
+-                    cause,
+-                  }),
+-                ),
 +            )
-+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
++            .pipe(
++              Effect.catchIf(
++                (error) => error.reason === "ref_not_found",
++                (cause) =>
++                  Effect.fail(
++                    new ThreadLaunchBaseRefError({
++                      projectId: project.id,
++                      projectTitle: project.title,
++                      workspaceRoot: project.workspaceRoot,
++                      baseRef: requestedBaseRef,
++                      cause,
++                    }),
++                  ),
++              ),
++              Effect.mapError(mapError(input, "provision-worktree", threadId)),
++            );
 +          worktreePath = worktree.worktree.path;
 +          branch = worktree.worktree.refName;
 +          createdWorktreePath = worktreePath;
@@ -258,13 +435,35 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
 +            ...snapshot,
 +            worktreePath,
 +            branch,
++            stages: snapshot.stages.map((stage) =>
++              stage.id === "submodules" && stage.status === "pending"
++                ? { ...stage, status: "skipped", detail: "none" }
++                : stage,
+             ),
+-            Effect.mapError(mapError(input, "provision-worktree", threadId)),
+-          );
+-        worktreePath = worktree.worktree.path;
+-        branch = worktree.worktree.refName;
+-        createdWorktreePath = worktreePath;
+-        createdBranch = branch;
+-        yield* setupTracker.update(threadId, (snapshot) => ({
+-          ...snapshot,
+-          worktreePath,
+-          branch,
+-          stages: snapshot.stages.map((stage) =>
+-            stage.id === "submodules" && stage.status === "pending"
+-              ? { ...stage, status: "skipped", detail: "none" }
+-              : stage,
+-          ),
+-        }));
+-        yield* setupTracker.stageStatus(threadId, "checkout", "done");
 +          }));
 +          yield* setupTracker.stageStatus(threadId, "checkout", "done");
 +        }
        }
  
        // Do not rewrite reused worktrees; that could undo the original branch rename.
-@@ -695,41 +782,52 @@ const make = Effect.gen(function* () {
+@@ -1042,41 +1136,52 @@ const make = Effect.gen(function* () {
              if (branchRename !== null) yield* Fiber.interrupt(branchRename);
              const removedPath = createdWorktreePath;
              const removedBranch = createdBranch;
@@ -350,7 +549,7 @@ index 6397bfdb3bc72c910c4d5c67f3e70f6ef4322aa2..2de7ee1c451acad21923787dc0725287
            }
          }),
        ),
-@@ -855,6 +953,25 @@ const make = Effect.gen(function* () {
+@@ -1202,6 +1307,25 @@ const make = Effect.gen(function* () {
            }),
          ),
        );

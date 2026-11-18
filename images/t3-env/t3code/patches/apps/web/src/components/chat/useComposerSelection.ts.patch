@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerSelection.ts b/apps/web/src/components/chat/useComposerSelection.ts
-index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232e6f6758d 100644
+index 01562f0cf536d0f92a9e78537f8e0cf7819e19dc..f983a3dc90bf98b60ab008b2b4f24573219b2c87 100644
 --- a/apps/web/src/components/chat/useComposerSelection.ts
 +++ b/apps/web/src/components/chat/useComposerSelection.ts
 @@ -10,6 +10,7 @@ import {
@@ -11,7 +11,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
    RuntimeMode,
  } from "@t3tools/contracts";
  import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
-@@ -40,6 +41,8 @@ interface ComposerSelectionInput {
+@@ -48,6 +49,8 @@ interface ComposerSelectionInput {
    readonly supportsProviderSwitchingViaHandoff: boolean;
    readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
    readonly runtimeMode: RuntimeMode;
@@ -20,7 +20,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
    readonly isLocalDraftThread: boolean;
    readonly canOverrideServerThreadEnvMode: boolean;
    readonly setPendingServerThreadEnvModeEntry: Dispatch<
-@@ -52,7 +55,7 @@ interface ComposerSelectionInput {
+@@ -60,7 +63,7 @@ interface ComposerSelectionInput {
  }
  
  /**
@@ -29,7 +29,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
   * and where a new thread runs (local or a new worktree, from the remote's tip or not).
   */
  export function useComposerSelection(input: ComposerSelectionInput) {
-@@ -69,6 +72,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -77,6 +80,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
      supportsProviderSwitchingViaHandoff,
      multipleModelSelections,
      runtimeMode,
@@ -38,7 +38,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
      isLocalDraftThread,
      canOverrideServerThreadEnvMode,
      setPendingServerThreadEnvModeEntry,
-@@ -81,6 +86,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -89,6 +94,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
    );
    const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
    const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
@@ -48,7 +48,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
    const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
    const applyThreadModelPick = useApplyThreadModelPick();
  
-@@ -94,6 +102,21 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -102,6 +110,21 @@ export function useComposerSelection(input: ComposerSelectionInput) {
    };
    const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
  
@@ -70,7 +70,7 @@ index 1563c8c56b68c79dc6ae26527a6c0467397cd586..a753cbb6b81ffe580f5c14636dbd4232
    const openProviderSetup = (instanceId: ProviderInstanceId) => {
      void navigate({
        to: "/settings/providers",
-@@ -235,10 +258,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -276,10 +299,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
    };
    return {
      getModelDisabledReason,

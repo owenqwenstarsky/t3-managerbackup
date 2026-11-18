@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx b/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
-index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b8861cd2e 100644
+index bb03e19dd130b4368a4a13835c1f08376828e112..6df532afd074c3bae6139a2d959eae02a44b3712 100644
 --- a/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
 +++ b/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
 @@ -6,7 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
@@ -9,10 +9,10 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
  import { ComposerContextPermissions } from "../ComposerContextPermissions";
 -import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 +import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
  import {
    focusRequestedPermission,
-   markOpenToPermissions,
-@@ -17,8 +17,9 @@ import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
+@@ -19,8 +19,9 @@ import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
  
  const options = runtimeModeOptions.map((mode) => ({ mode, ...runtimeModeConfig[mode] }));
  
@@ -23,7 +23,7 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
    const [mode, setMode] = useState<RuntimeMode>("full-access");
    const composerMenuProps = useComposerMenuProps();
    const triggerRef = useRef<HTMLButtonElement>(null);
-@@ -27,6 +28,10 @@ function OverflowMenu() {
+@@ -29,6 +30,10 @@ function OverflowMenu() {
        <Menu onOpenChangeComplete={(open) => focusRequestedPermission(open, triggerRef.current)}>
          <MenuTrigger ref={triggerRef}>More</MenuTrigger>
          <MenuPopup {...composerMenuProps}>
@@ -34,7 +34,7 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
            <ComposerPermissionsSection
              runtimeMode={mode}
              runtimeModeOptions={options}
-@@ -39,12 +44,15 @@ function OverflowMenu() {
+@@ -41,12 +46,15 @@ function OverflowMenu() {
    );
  }
  
@@ -51,7 +51,7 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
    const supervised = page.getByRole("menuitemradio", { name: "Supervised" });
    await expect.element(supervised).toHaveFocus();
    await expect
-@@ -58,7 +66,10 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async
+@@ -60,7 +68,10 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async
    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
    await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).toHaveFocus();
  
@@ -63,7 +63,7 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
    await expect.element(screen.getByRole("status")).toHaveTextContent("auto-accept-edits");
    await expect
      .element(page.getByRole("menuitemradio", { name: "Supervised" }))
-@@ -89,8 +100,8 @@ it("returns focus to the editor after a pick", async () => {
+@@ -91,8 +102,8 @@ it("returns focus to the editor after a pick", async () => {
    await using screen = await render(ui, { router: false }); // no routes involved
    await userEvent.tab();
    await userEvent.keyboard("{ArrowDown}");
@@ -74,7 +74,7 @@ index 9dadb999da85e2f8a6bd3cc859bc0cc9e48d3ab5..0fe4cc14d386906531ddf00a45c2b75b
    await expect.element(screen.getByRole("status")).toHaveTextContent("approval-required");
    await vi.waitFor(() => expect(handle.focusAtEnd).toHaveBeenCalled());
  });
-@@ -118,9 +129,12 @@ function PermissionsChip() {
+@@ -163,9 +174,12 @@ function PermissionsChip() {
        </button>
        {mode === "full-access" ? null : (
          <ComposerFooterModeControls

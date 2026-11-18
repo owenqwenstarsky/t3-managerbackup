@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/new-task-flow-provider.tsx b/apps/mobile/src/features/threads/new-task-flow-provider.tsx
-index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95017d999d 100644
+index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5ff836422 100644
 --- a/apps/mobile/src/features/threads/new-task-flow-provider.tsx
 +++ b/apps/mobile/src/features/threads/new-task-flow-provider.tsx
 @@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
    ProviderOptionSelection,
    RuntimeMode,
    ServerProvider,
-@@ -82,6 +83,11 @@ import {
+@@ -84,6 +85,11 @@ import {
    type HomeProjectScope,
  } from "../home/homeThreadList";
  import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -23,7 +23,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
  import {
    resolveNewTaskDraftWorkspace,
    resolveNewTaskBranchWorktreePath,
-@@ -150,6 +156,8 @@ type NewTaskFlowContextValue = {
+@@ -155,6 +161,8 @@ type NewTaskFlowContextValue = {
    readonly availableBranches: ReadonlyArray<VcsRef>;
    readonly currentCheckoutBranchName: string | null;
    readonly runtimeMode: RuntimeMode;
@@ -32,7 +32,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
    readonly expandedProvider: string | null;
    readonly environments: ReadonlyArray<{
      readonly environmentId: EnvironmentId;
-@@ -201,6 +209,7 @@ type NewTaskFlowContextValue = {
+@@ -209,6 +217,7 @@ type NewTaskFlowContextValue = {
    readonly setSubmitting: (value: boolean) => void;
    readonly loadBranches: () => void;
    readonly setRuntimeMode: (value: RuntimeMode) => void;
@@ -40,7 +40,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
    readonly setSelectedModelOptions: (
      value: ReadonlyArray<ProviderOptionSelection> | undefined,
    ) => void;
-@@ -221,6 +230,7 @@ export function NewTaskFlowProvider(
+@@ -229,6 +238,7 @@ export function NewTaskFlowProvider(
    const threads = useThreadShells();
    const { savedConnectionsById } = useSavedRemoteConnections();
    const groupingSettings = useMobileProjectGroupingSettings();
@@ -48,7 +48,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
  
    const projectScopes = sortHomeProjectScopes({
      scopes: buildHomeProjectScopes({
-@@ -472,6 +482,11 @@ export function NewTaskFlowProvider(
+@@ -488,6 +498,11 @@ export function NewTaskFlowProvider(
      selectedEnvironmentServerConfig?.providers.find(
        (provider) => provider.instanceId === selectedModel?.instanceId,
      ) ?? null;
@@ -60,7 +60,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
    const setSelectedModelKey = (
      key: string | null,
      options?: ReadonlyArray<ProviderOptionSelection>,
-@@ -486,7 +501,15 @@ export function NewTaskFlowProvider(
+@@ -502,7 +517,15 @@ export function NewTaskFlowProvider(
      const selection = withRememberedModelOptions(
        options ? { ...option.selection, options } : option.selection,
      );
@@ -77,7 +77,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
      setStickyComposerModelSelection(selection);
    };
    const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
-@@ -686,6 +709,13 @@ export function NewTaskFlowProvider(
+@@ -729,6 +752,13 @@ export function NewTaskFlowProvider(
        updateComposerDraftSettings(selectedProjectDraftKey, { runtimeMode: value });
      }
    };
@@ -91,7 +91,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
  
    const buildPendingTaskMessage = (
      metadata: TurnCommandMetadata,
-@@ -731,7 +761,13 @@ export function NewTaskFlowProvider(
+@@ -774,7 +804,13 @@ export function NewTaskFlowProvider(
          defaultRuntimeMode,
          managedPolicy,
        ),
@@ -106,7 +106,7 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
        creation: {
          projectId: selectedProject.id,
          projectTitle: selectedProject.title,
-@@ -839,6 +875,8 @@ export function NewTaskFlowProvider(
+@@ -883,6 +919,8 @@ export function NewTaskFlowProvider(
      availableBranches,
      currentCheckoutBranchName,
      runtimeMode,
@@ -115,8 +115,8 @@ index 5b42c28adc518726422884b075c3965664de50db..3876fd2f83dbb3528c0436a6dcc2ea95
      expandedProvider,
      environments,
      selectedProject,
-@@ -869,6 +907,7 @@ export function NewTaskFlowProvider(
-     setSubmitting: (value: boolean) => updateFlow({ submitting: value }),
+@@ -923,6 +961,7 @@ export function NewTaskFlowProvider(
+     },
      loadBranches,
      setRuntimeMode,
 +    setInteractionMode,

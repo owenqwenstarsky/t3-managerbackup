@@ -1,9 +1,9 @@
 # Documents gt for Forgejo and Gitea servers and the gt > fj > tea precedence.
 diff --git a/docs/user/source-control.md b/docs/user/source-control.md
-index 8bbeb7e988cbef454dab17e19be14d56712d8133..4a532f47dedcaa65fc3d7f53f53b500828032724 100644
+index 2f068d88274943811c9767f341e6137d02b55df6..2c1b178976d513e9aac669fbf137e71796f06bf3 100644
 --- a/docs/user/source-control.md
 +++ b/docs/user/source-control.md
-@@ -46,22 +46,23 @@ custom server name as GitHub once it has a credential for that host.
+@@ -46,22 +46,24 @@ custom server name as GitHub once it has a credential for that host.
  
  ### Forgejo and Gitea
  
@@ -13,10 +13,6 @@ index 8bbeb7e988cbef454dab17e19be14d56712d8133..4a532f47dedcaa65fc3d7f53f53b5008
 -Repeat for each server you use, including Codeberg.
 -
 -T3 Code prefers a matching `fj` login and falls back to `tea` when `fj` is unavailable
--or has no login for that server. Once an account is selected, failed actions stay on that
--account. Settings shows the detected CLI. Forgejo and Gitea share one integration entry.
--Servers hosted under a URL subpath, such as `https://example.com/forgejo`, use `tea` because
--fj 0.6 does not preserve the subpath when checking its account.
 +Install [Gitea CLI (`gt`)](https://gitea.com/gitea/cli) 1.0 or later on your T3 Code server and
 +sign in with `gt auth login --host https://your-server`. [Forgejo CLI
 +(`fj`)](https://codeberg.org/forgejo-contrib/forgejo-cli) and the older [Gitea CLI
@@ -24,10 +20,13 @@ index 8bbeb7e988cbef454dab17e19be14d56712d8133..4a532f47dedcaa65fc3d7f53f53b5008
 +`fj --host https://your-server auth add-token` or `tea login add`. Repeat for each server you
 +use, including Codeberg.
 +
-+T3 Code prefers a matching `gt` login, then `fj`, then `tea`. Once an account is selected,
-+failed actions stay on that account. Settings shows the detected CLI. Forgejo and Gitea share
-+one integration entry. Servers hosted under a URL subpath, such as `https://example.com/forgejo`,
-+need `gt` or `tea`, because fj 0.6 does not preserve the subpath when checking its account.
++T3 Code prefers a matching `gt` login, then `fj`, then `tea`, and skips a CLI that is unavailable
+ or has no login for that server. Once an account is selected, failed actions stay on that
+ account. Settings shows the detected CLI. Forgejo and Gitea share one integration entry.
+-Servers hosted under a URL subpath, such as `https://example.com/forgejo`, use `tea` because
+-fj does not preserve the subpath when checking its account.
++Servers hosted under a URL subpath, such as `https://example.com/forgejo`, use `gt` or `tea`,
++because fj does not preserve the subpath when checking its account.
  
  When cloning or publishing, use a full repository URL to select a specific server.
 -You can use `owner/repo` when only one fj server is configured, or with your default `tea`

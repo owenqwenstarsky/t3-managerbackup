@@ -1,6 +1,6 @@
 # Multi-repo projects: repository picker in the branch toolbar; repository menu with default branches in new-worktree mode.
 diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
-index 93249bcf0c9f282cf4a6771519c816608f26d734..7f4100eed701c182ccc7d70f2e6a3a1c3d115304 100644
+index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab66661013b27727 100644
 --- a/apps/web/src/components/BranchToolbar.tsx
 +++ b/apps/web/src/components/BranchToolbar.tsx
 @@ -3,7 +3,11 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
@@ -28,7 +28,7 @@ index 93249bcf0c9f282cf4a6771519c816608f26d734..7f4100eed701c182ccc7d70f2e6a3a1c
  import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
  import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
  import {
-@@ -628,6 +637,36 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -620,6 +629,36 @@ export const BranchToolbar = memo(function BranchToolbar({
    const activeWorktreePath = forceNewWorktree ? null : worktreePath;
    const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
    const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
@@ -65,7 +65,7 @@ index 93249bcf0c9f282cf4a6771519c816608f26d734..7f4100eed701c182ccc7d70f2e6a3a1c
  
    const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
    const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-@@ -715,7 +754,9 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -707,7 +746,9 @@ export const BranchToolbar = memo(function BranchToolbar({
              onAddToMachine={onAddToMachine}
            />
          ) : null}
@@ -76,7 +76,7 @@ index 93249bcf0c9f282cf4a6771519c816608f26d734..7f4100eed701c182ccc7d70f2e6a3a1c
            <BranchToolbarBranchSelector
              displayMode="panel"
              className="w-full"
-@@ -809,7 +850,10 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -801,7 +842,10 @@ export const BranchToolbar = memo(function BranchToolbar({
          </div>
        ) : null}
  

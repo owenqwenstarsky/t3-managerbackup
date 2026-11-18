@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/modelSelection.test.ts b/apps/web/src/modelSelection.test.ts
-index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c3b209a71 100644
+index 7df4c4d339a9eecec06173e71e70ea6852f2d112..0c44134afa1592cabeb8e9d575cccbdf23f74b0b 100644
 --- a/apps/web/src/modelSelection.test.ts
 +++ b/apps/web/src/modelSelection.test.ts
-@@ -502,6 +502,7 @@ describe("instance-scoped model selection", () => {
+@@ -520,6 +520,7 @@ describe("instance-scoped model selection", () => {
        model: state.selectedModel,
        models: providers[0]!.models,
        modelOptions: state.modelOptions?.[instanceId],
@@ -11,7 +11,7 @@ index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c
      });
  
      expect(state.selectedModel).toBe("gpt-5.6-sol");
-@@ -705,6 +706,7 @@ describe("instance-scoped model selection", () => {
+@@ -548,6 +549,7 @@ describe("instance-scoped model selection", () => {
        model: state.selectedModel,
        models: providers[0]!.models,
        modelOptions: state.modelOptions?.[instanceId],
@@ -19,7 +19,23 @@ index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c
      });
  
      expect(
-@@ -742,6 +744,7 @@ describe("instance-scoped model selection", () => {
+@@ -751,6 +753,7 @@ describe("instance-scoped model selection", () => {
+       model: state.selectedModel,
+       models: providers[0]!.models,
+       modelOptions: state.modelOptions?.[instanceId],
++      planModeEnabled: false,
+     });
+ 
+     expect(
+@@ -805,6 +808,7 @@ describe("instance-scoped model selection", () => {
+         model: state.selectedModel,
+         models: providers[0]!.models,
+         modelOptions: state.modelOptions?.[instanceId],
++        planModeEnabled: false,
+       });
+       return createModelSelection(
+         instanceId,
+@@ -861,6 +865,7 @@ describe("instance-scoped model selection", () => {
        model: state.selectedModel,
        models: providers[1]!.models,
        modelOptions: state.modelOptions?.[instanceId],
@@ -27,7 +43,7 @@ index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c
      });
  
      expect(
-@@ -877,6 +880,7 @@ describe("resolveAppModelSelectionState with the opencode plan agent", () => {
+@@ -1113,6 +1118,7 @@ describe("resolveAppModelSelectionState with the opencode plan agent", () => {
    };
    const settings: UnifiedSettings = {
      ...DEFAULT_UNIFIED_SETTINGS,
@@ -35,7 +51,7 @@ index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c
      textGenerationModelSelection: createModelSelection(instanceId, model, [
        { id: "agent", value: "plan" },
      ]),
-@@ -944,6 +948,7 @@ describe("default model settings and new-thread composer parity", () => {
+@@ -1181,6 +1187,7 @@ describe("default model settings and new-thread composer parity", () => {
            model,
            models,
            modelOptions,
@@ -43,7 +59,7 @@ index 9cbc5b86aaf5087a9d20c2d1baf61faa3b56ee05..435854d54b393fd2d5bcc233aaa2f12c
          });
        const composerTraits = traits(composer.selectedModel, composer.modelOptions?.[instanceId]);
  
-@@ -1042,6 +1047,7 @@ describe("composer fallback to another instance of the same driver", () => {
+@@ -1280,6 +1287,7 @@ describe("composer fallback to another instance of the same driver", () => {
        model: state.selectedModel,
        models: selection.selectedProviderEntry!.models,
        modelOptions: state.modelOptions?.[selectedInstanceId],

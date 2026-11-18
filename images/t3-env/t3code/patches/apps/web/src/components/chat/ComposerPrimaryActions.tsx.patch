@@ -1,17 +1,17 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerPrimaryActions.tsx b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
-index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcca98f693a 100644
+index 41e5e3c77191f7de29d5b5be62db46c21e778a3e..b4dcd40433e6b6de406b6e988fba1b9d72ecf542 100644
 --- a/apps/web/src/components/chat/ComposerPrimaryActions.tsx
 +++ b/apps/web/src/components/chat/ComposerPrimaryActions.tsx
-@@ -1,6 +1,7 @@
- import { memo, type MouseEventHandler, type PointerEventHandler, type ReactNode } from "react";
+@@ -8,6 +8,7 @@ import {
+ } from "react";
  import {
    CheckIcon,
 +  ChevronDownIcon,
    ChevronLeftIcon,
    Minimize2Icon,
    PlayIcon,
-@@ -13,8 +14,10 @@ import { cn, isMacPlatform } from "~/lib/utils";
+@@ -20,8 +21,10 @@ import { cn, isMacPlatform } from "~/lib/utils";
  import { useShortcutModifierState } from "../../shortcutModifierState";
  import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
  import { Button } from "../ui/button";
@@ -22,7 +22,7 @@ index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcc
  import {
    alternateComposerDispatchAction,
    resolveComposerDispatchMode,
-@@ -39,6 +42,8 @@ interface ComposerPrimaryActionsProps {
+@@ -47,6 +50,8 @@ interface ComposerPrimaryActionsProps {
    followUpBehavior?: "queue" | "steer";
    canSteer?: boolean;
    alternateShortcutLabel?: string | null;
@@ -31,15 +31,15 @@ index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcc
    /** Dictation is running; Send finishes it and submits once the transcript lands. */
    voiceInputActive?: boolean;
    isSendBusy: boolean;
-@@ -53,6 +58,7 @@ interface ComposerPrimaryActionsProps {
+@@ -61,6 +66,7 @@ interface ComposerPrimaryActionsProps {
    onResume?: () => void;
    onPreviousPendingQuestion: () => void;
    onInterrupt: () => void;
 +  onImplementPlanInNewThread: () => void;
    compactBeforeSendTokens?: number | null;
+   hideCompactToggle?: boolean;
    keepFullHistory?: boolean;
-   onToggleKeepFullHistory?: () => void;
-@@ -93,6 +99,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+@@ -230,6 +236,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
    followUpBehavior = "steer",
    canSteer = true,
    alternateShortcutLabel = null,
@@ -48,15 +48,15 @@ index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcc
    voiceInputActive = false,
    isSendBusy,
    sendDisabledReason,
-@@ -106,6 +114,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+@@ -243,6 +251,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
    onResume,
    onPreviousPendingQuestion,
    onInterrupt,
 +  onImplementPlanInNewThread,
    compactBeforeSendTokens = null,
+   hideCompactToggle = false,
    keepFullHistory = false,
-   onToggleKeepFullHistory,
-@@ -209,6 +218,72 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+@@ -348,6 +357,72 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
      );
    }
  
@@ -126,6 +126,6 @@ index ec9ec10332b7ac26879c79348a568d9a9cf2cbf9..100e41955651edd7830f462817517dcc
 +    );
 +  }
 +
-   if (canInterrupt && !hasSendableContent && !isEditingQueuedMessage) {
-     return (
-       <>
+   if (
+     (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
+     !hasSendableContent &&

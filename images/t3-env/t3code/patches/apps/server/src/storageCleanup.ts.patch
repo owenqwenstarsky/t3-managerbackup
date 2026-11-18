@@ -1,9 +1,9 @@
 # Multi-repo projects: multi-repo worktree folders are kept with an explicit reason (no automatic cleanup yet).
 diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
-index a5f9cd7eefa1255e3e1efa0e95f94e2bb519fff6..4d4e6e8db5317a9bb1cda7c1609747b11ad59ff1 100644
+index 43ff8254daa6d6c1a41b317895f181c1769b4f17..356657dfb110f3fbc2bc791b85739d88200fc876 100644
 --- a/apps/server/src/storageCleanup.ts
 +++ b/apps/server/src/storageCleanup.ts
-@@ -846,6 +846,12 @@ const make = Effect.gen(function* () {
+@@ -1084,6 +1084,12 @@ const make = Effect.gen(function* () {
          return "worktree is a symbolic link";
        if (!roots.some((root) => inside(root, realPath)))
          return "outside the managed worktree folder";
@@ -13,6 +13,6 @@ index a5f9cd7eefa1255e3e1efa0e95f94e2bb519fff6..4d4e6e8db5317a9bb1cda7c1609747b1
 +      `.pipe(Effect.orElseSucceed(() => []));
 +      if (aggregate.length > 0)
 +        return "multi-repository worktrees aren't cleaned up automatically yet";
-       if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File")
-         return "not a linked worktree";
-       return null;
+       const linked = yield* isLinkedWorktree(worktreePath).pipe(
+         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+       );

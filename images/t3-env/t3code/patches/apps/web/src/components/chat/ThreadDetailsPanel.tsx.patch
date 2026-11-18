@@ -1,52 +1,45 @@
 # Multi-repo projects: Git section uses the selected repository (vcsCwd).
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 5c648016ff5029562475b1d8fabc6fd7796d43c8..6bb5e61f6fcbaffd563021289d4c0249d200fa50 100644
+index 4942080dbb2d24bffd4b986340e6fcc845bee755..507abb75080895fb602b0548cc32b8d01575f16f 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-@@ -61,6 +61,8 @@ interface ThreadDetailsPanelProps extends Pick<
-   showOpenInPicker: boolean;
+@@ -68,6 +68,8 @@ interface ThreadDetailsPanelProps extends Pick<
    openInShortcutEnabled: boolean;
    gitCwd: string | null;
+   workspaceMutationId: string | null;
 +  /** Where Git runs when it differs from `gitCwd`, as in multi-repository projects. */
 +  vcsCwd?: string | null;
    isGitRepo: boolean;
    envLocked: boolean;
    availableEnvironments: readonly EnvironmentOption[];
-@@ -94,6 +96,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -101,12 +103,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
      props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
    );
    const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
++  // Where Git runs: the selected repository in multi-repository projects.
 +  const vcsCwd = props.vcsCwd === undefined ? props.gitCwd : props.vcsCwd;
-   const branchToolbarProps = {
-     showGitControls: props.isGitRepo,
-     environmentId: props.environmentId,
-@@ -153,9 +156,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-           environment: density === "full" && visible.environment,
-           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-           scripts: visible.scripts && props.activeProjectScripts !== undefined,
--          branch: props.gitCwd !== null && props.isGitRepo && visible.branch,
-+          branch: vcsCwd !== null && props.isGitRepo && visible.branch,
-           git:
--            props.gitCwd !== null &&
-+            vcsCwd !== null &&
-             props.activeProjectName !== undefined &&
-             (visible.gitActions || (visible.changes && props.isGitRepo)),
-         };
-@@ -212,7 +215,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-                 </ThreadDetailsSection>
-               ) : null}
- 
--              {props.gitCwd && (show.branch || show.git) ? (
-+              {vcsCwd && (show.branch || show.git) ? (
-                 <ThreadDetailsSection
-                   headingId="thread-details-version-control-heading"
-                   title="Version Control"
-@@ -228,7 +231,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+   const serverConfig = useServerConfigs().get(props.environmentId);
+   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
+   // Until the config and project load, a No project thread looks like any other folder.
+   const offersGit =
+-    props.gitCwd !== null &&
++    vcsCwd !== null &&
+     serverConfig !== undefined &&
+     project !== null &&
+     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+@@ -248,12 +252,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                         composerTarget={props.composerDraftTarget}
+                       />
+                     ) : null}
+-                    {show.git && props.gitCwd ? (
++                    {show.git && vcsCwd ? (
+                       <GitActionsControl
                          compact={density !== "full"}
                          showActions={visible.gitActions}
                          showChanges={visible.changes}
 -                        gitCwd={props.gitCwd}
 +                        gitCwd={vcsCwd}
+                         workspaceMutationId={props.workspaceMutationId}
                          activeThreadRef={activeThreadRef}
                          {...(props.draftId ? { draftId: props.draftId } : {})}
-                         {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}

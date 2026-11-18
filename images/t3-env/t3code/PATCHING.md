@@ -204,7 +204,7 @@ and if upstream adds a new place that names the app or its folders, patch it too
 
 | Patch | Keeps separate |
 | --- | --- |
-| `scripts/build-desktop-artifact.ts` | App id `com.bloxblast.t3manager` (mac bundle id, Windows NSIS GUID and AppUserModelId), artifact names, Linux executable and `StartupWMClass` `t3manager`, deb package `t3manager` and its metainfo |
+| `scripts/build-desktop-artifact.ts` | App id `com.bloxblast.t3manager` (mac bundle id, Windows NSIS GUID and AppUserModelId), artifact names, Linux executable `t3manager` and `StartupWMClass` `com.bloxblast.T3Manager` (the window class Electron derives from the desktop entry name), deb package `t3manager` and its metainfo |
 | `apps/desktop/package.json` | Product name "T3 Manager" (exe, .app, DMG title, `/opt/T3 Manager`) |
 | `apps/desktop/src/app/DesktopEnvironment.ts` | Display name, and the Windows AppUserModelId (must equal the app id) |
 | `apps/desktop/src/app/DesktopStatePaths.ts` | T3 home `~/.t3manager`: the local backend's database, lock, logs, tokens and saved environments |

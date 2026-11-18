@@ -1,9 +1,9 @@
 # T3 Manager: hides a local provider's failed limits probe when a usage-limit source (the dashboard's account pool) reports that driver.
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b182ca73a 100644
+index 6fe6c70a89a4fe6d023989428c64ecf455f5f347..89dcca204e2a6c9cae0d202a11963a7cf28ebc8c 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -142,13 +142,22 @@ function cursorUsageWindowRank(id: string): number {
+@@ -161,13 +161,22 @@ function cursorUsageWindowRank(id: string): number {
    return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
  }
  
@@ -28,7 +28,7 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
    );
  }
  
-@@ -174,7 +183,10 @@ export function collectExternalUsageLinks(presentations: LimitPresentations) {
+@@ -193,7 +202,10 @@ export function collectExternalUsageLinks(presentations: LimitPresentations) {
      }
    >();
    for (const presentation of presentations.values()) {
@@ -40,7 +40,7 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
        const external = provider.usageLimits?.externalUsage;
        if (external && provider.auth.status === "authenticated") {
          const account = `${provider.displayName ?? provider.instanceId} on ${presentation.entry.target.label}`;
-@@ -338,7 +350,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
+@@ -371,7 +383,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
    );
    for (const [environmentId, presentation] of presentations) {
      const label = presentation.entry.target.label;
@@ -52,8 +52,8 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
        if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
        merge(resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`, {
          key: `${environmentId}:${provider.instanceId}`,
-@@ -396,7 +411,10 @@ export function collectLimitNotices(presentations: LimitPresentations): readonly
-   const notices: string[] = [];
+@@ -432,7 +447,10 @@ export function collectLimitNotices(presentations: LimitPresentations): readonly
+   const notices = new Set<string>();
    for (const presentation of presentations.values()) {
      const environmentLabel = presentation.entry.target.label;
 -    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
@@ -64,7 +64,7 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
        if (provider.usageLimits?.unavailable?.reason === "unsupported") continue;
        const notice = provider.usageLimits ? limitsNotice(provider.usageLimits) : null;
        const name = provider.displayName?.trim() || String(provider.driver);
-@@ -749,7 +767,7 @@ export function hasProviderUsageLimits(
+@@ -839,7 +857,7 @@ export function hasProviderUsageLimits(
    sources: UsageLimitSourceSnapshots,
  ): boolean {
    return (
@@ -73,7 +73,7 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
      sources.some(
        (source) =>
          source.accounts.some((account) => account.driver === driver) ||
-@@ -781,7 +799,7 @@ export function withUsageLimitsCommands(
+@@ -871,7 +889,7 @@ export function withUsageLimitsCommands(
    sources: UsageLimitSourceSnapshots,
  ): ServerProvider[] {
    const supportedDrivers = new Set([
@@ -82,7 +82,7 @@ index 24403fe8a6c5bee6193022e18fec84ff86b48714..73b2c85aba63069ea0d8532b3208a50b
      ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
    ]);
    const unreadableSource = sources.some(
-@@ -825,7 +843,7 @@ export function collectProviderUsageLimits(
+@@ -915,7 +933,7 @@ export function collectProviderUsageLimits(
      string,
      { usage: NativeSnapshot; credits: NativeSnapshot | null }
    >();

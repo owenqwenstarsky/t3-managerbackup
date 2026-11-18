@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index ed2d0b063c7678df171b430b6d0372e96ad070a5..972e530e6707ae1377ba122bb04f3ae9aad79242 100644
+index 7a26fc2b8d69402ec8c6216f6ababa45a74d2866..118ae1a126ac7d8d8cced1dcf8050cef90c986c1 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
-@@ -116,6 +116,7 @@ export interface Preferences {
+@@ -127,6 +127,7 @@ export interface Preferences {
    readonly microphones?: ReadonlyArray<MicrophoneEntry>;
    readonly projectGroupingEnabled?: boolean;
    readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -11,7 +11,7 @@ index ed2d0b063c7678df171b430b6d0372e96ad070a5..972e530e6707ae1377ba122bb04f3ae9
    readonly toolCallVisibility?: ToolCallVisibility;
    readonly workingShelfEnabled?: boolean;
    readonly useLastProjectForNewThreads?: boolean;
-@@ -200,6 +201,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -214,6 +215,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      microphones?: ReadonlyArray<MicrophoneEntry>;
      projectGroupingEnabled?: boolean;
      projectGroupingMode?: SidebarProjectGroupingMode;
@@ -19,7 +19,7 @@ index ed2d0b063c7678df171b430b6d0372e96ad070a5..972e530e6707ae1377ba122bb04f3ae9
      toolCallVisibility?: ToolCallVisibility;
      workingShelfEnabled?: boolean;
      useLastProjectForNewThreads?: boolean;
-@@ -324,6 +326,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -339,6 +341,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
    ) {
      preferences.projectGroupingMode = parsed.projectGroupingMode;
    }

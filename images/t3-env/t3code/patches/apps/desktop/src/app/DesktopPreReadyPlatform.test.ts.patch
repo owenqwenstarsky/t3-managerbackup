@@ -1,25 +1,28 @@
 # T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
 diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
-index 22bfc969c4088c0d27254f499f0531447c6d9cea..63bfd860a599f61ec792e06aec21436c9ef477bd 100644
+index 45887a928abb7f89b3c8f3c1425f814845658b27..40f17296fb6cd685f2deed1ae126e4804506b884 100644
 --- a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
 +++ b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
-@@ -130,13 +130,13 @@ describe("DesktopPreReadyPlatform", () => {
+@@ -134,7 +134,7 @@ describe("DesktopPreReadyPlatform", () => {
      let desktopEntry = previousEntry;
      let iconInstalled = false;
-     copyFileSyncMock.mockImplementation((_source: string, destination: string) => {
--      iconInstalled = destination === "/xdg/icons/com.t3tools.T3Code.desktop.png";
-+      iconInstalled = destination === "/xdg/icons/com.bloxblast.T3Manager.desktop.png";
-     });
-     setDesktopNameMock.mockImplementation((name: string) => {
+     const iconSource = "/tmp/.mount_T3/resources/app.asar/apps/desktop/prod-resources/icon.png";
+-    const iconPath = "/xdg/icons/com.t3tools.T3Code.desktop.png";
++    const iconPath = "/xdg/icons/com.bloxblast.T3Manager.desktop.png";
+     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+     readFileSyncMock.mockImplementation((path: string) => {
+       if (path === iconSource) return iconBytes;
+@@ -144,7 +144,8 @@ describe("DesktopPreReadyPlatform", () => {
        desktopName = name;
      });
-     writeFileSyncMock.mockImplementation((path: string, contents: string) => {
--      if (path === "/xdg/applications/com.t3tools.T3Code.desktop") desktopEntry = contents;
-+      if (path === "/xdg/applications/com.bloxblast.T3Manager.desktop") desktopEntry = contents;
+     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
+-      if (path === "/xdg/applications/com.t3tools.T3Code.desktop") desktopEntry = String(contents);
++      if (path === "/xdg/applications/com.bloxblast.T3Manager.desktop")
++        desktopEntry = String(contents);
+       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
      });
  
-     return Effect.scoped(
-@@ -158,13 +158,13 @@ describe("DesktopPreReadyPlatform", () => {
+@@ -167,13 +168,13 @@ describe("DesktopPreReadyPlatform", () => {
            ),
          );
          const identity = yield* Effect.promise(() => portalIdentity);
@@ -34,9 +37,18 @@ index 22bfc969c4088c0d27254f499f0531447c6d9cea..63bfd860a599f61ec792e06aec21436c
 -          "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",
 +          "Icon=/xdg/icons/com.bloxblast.T3Manager.desktop.png",
          );
-         assert.isTrue(identity.iconInstalled);
-       }),
-@@ -190,7 +190,7 @@ describe("DesktopPreReadyPlatform", () => {
+         assert.equal(
+           copyFileSyncMock.mock.calls.length,
+@@ -193,7 +194,7 @@ describe("DesktopPreReadyPlatform", () => {
+     ({ relaunchedByUpdater, restored }) => {
+       vi.stubEnv("VITE_DEV_SERVER_URL", "");
+       getSwitchValueMock.mockReturnValue("");
+-      const entryPath = "/xdg/applications/com.t3tools.T3Code.desktop";
++      const entryPath = "/xdg/applications/com.bloxblast.T3Manager.desktop";
+       const files = new Map([[entryPath, "Exec=/Applications/T3-Code-0.1.8-x86_64.AppImage %U\n"]]);
+       readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
+       writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
+@@ -245,7 +246,7 @@ describe("DesktopPreReadyPlatform", () => {
            ),
          );
          const entry = writeFileSyncMock.mock.calls.find(

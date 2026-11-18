@@ -1,6 +1,6 @@
 # Multi-repo projects: a member repository follows its project's auto-pull setting.
 diff --git a/apps/server/src/vcs/VcsStatusBroadcaster.ts b/apps/server/src/vcs/VcsStatusBroadcaster.ts
-index 1868d3418198dbd1a0154638e0b94dfe8cf01e3d..5f3386fcf644e5490427bedf5a106b1d68280075 100644
+index b691b9d2978a270720e5a824347577c388c596c9..aa043a2264f0b2e100670c71495a8f4b22924a66 100644
 --- a/apps/server/src/vcs/VcsStatusBroadcaster.ts
 +++ b/apps/server/src/vcs/VcsStatusBroadcaster.ts
 @@ -179,9 +179,16 @@ export const layerAutoPullPolicy = Layer.effect(

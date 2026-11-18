@@ -1,6 +1,6 @@
 # Multi-repo projects: mount the multi-repo project dialog host.
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index c2e15c4abab376551d6133dd6e0272265d2cc0d5..710d1011a6548bbf583fa1857d90ea2deab9d424 100644
+index 19c69c8c07088c2900fa9d4675419f403ef624cf..67302bdea99da9b93bc04c200af722a464498f4b 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -19,6 +19,7 @@ import { CommandPalette } from "../components/CommandPalette";
@@ -11,8 +11,8 @@ index c2e15c4abab376551d6133dd6e0272265d2cc0d5..710d1011a6548bbf583fa1857d90ea2d
  import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
  import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
  import { DevReplayHost } from "../components/DevReplayHost";
-@@ -193,6 +194,7 @@ function RootRouteBranch() {
-       <ProjectCloneToastCoordinator />
+@@ -196,6 +197,7 @@ function RootRouteBranch() {
+       <ConnectDeviceApprovalCoordinator />
        <AddProjectToMachineDialogHost />
        <UseInAnotherAppDialogHost />
 +      <MultiRepoProjectDialogHost />

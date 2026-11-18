@@ -1,0 +1,15 @@
+# Restored plan mode (removed upstream in pingdotgg/t3code#33131): the test's props include the plan follow-up props.
+diff --git a/apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx b/apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx
+index 7d66a8526d56e2bc2497eb7b9ccb119697895389..3ff48760e351aa3b5adc2c2486ba390d96486d39 100644
+--- a/apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx
++++ b/apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx
+@@ -32,6 +32,9 @@ function setup() {
+     onInterrupt: vi.fn(),
+     onResume: vi.fn(),
+     onSubmitMessage: vi.fn(),
++    showPlanFollowUpPrompt: false,
++    promptHasText: false,
++    onImplementPlanInNewThread: vi.fn(),
+   } satisfies ComponentProps<typeof ComposerPrimaryActions>;
+ }
+ 

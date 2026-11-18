@@ -1,6 +1,6 @@
 # Build stamp: a dismissible composer notice when the server runs a newer T3 Manager build (e.g. an old desktop app missing multi-repo support).
 diff --git a/apps/web/src/components/chat/useSystemComposerBanners.tsx b/apps/web/src/components/chat/useSystemComposerBanners.tsx
-index 1d29dfcb19ea13d4fabefd3c50879e36b494b1b3..1ec50e45fb6bc588dd43ef3afafaba9c549ac099 100644
+index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe8ca97e19 100644
 --- a/apps/web/src/components/chat/useSystemComposerBanners.tsx
 +++ b/apps/web/src/components/chat/useSystemComposerBanners.tsx
 @@ -8,7 +8,8 @@ import {
@@ -48,7 +48,7 @@ index 1d29dfcb19ea13d4fabefd3c50879e36b494b1b3..1ec50e45fb6bc588dd43ef3afafaba9c
    return (() => {
      const items: ComposerBannerStackItem[] = [];
      const updateRunning = serverUpdateState.status === "running";
-@@ -259,6 +274,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
+@@ -266,6 +281,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
            : {}),
        });
      }

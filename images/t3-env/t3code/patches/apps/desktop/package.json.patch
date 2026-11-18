@@ -1,9 +1,9 @@
 # T3 Manager desktop identity (see PATCHING.md → Desktop builds): product name "T3 Manager", so the exe, .app, DMG title and /opt folder differ from official T3 Code.
 diff --git a/apps/desktop/package.json b/apps/desktop/package.json
-index ab4e1ed382dabefe1790e5530bb37b2ba0b3f377..5d3f3cc161cfca560b97ae11607f1a5fb1c1ead0 100644
+index 97554fd82320524ccf43a751a45e035823782d2d..6bb17059a68c64c2ce209ecd9271ecc4e4be4d91 100644
 --- a/apps/desktop/package.json
 +++ b/apps/desktop/package.json
-@@ -40,5 +40,5 @@
+@@ -41,5 +41,5 @@
      "tailwindcss": "^4.0.0",
      "vite-plus": "catalog:"
    },

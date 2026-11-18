@@ -1,6 +1,6 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerFooterControls.tsx b/apps/web/src/components/chat/ComposerFooterControls.tsx
-index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb602ddbbd 100644
+index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721ba55850d5 100644
 --- a/apps/web/src/components/chat/ComposerFooterControls.tsx
 +++ b/apps/web/src/components/chat/ComposerFooterControls.tsx
 @@ -1,13 +1,21 @@
@@ -118,7 +118,7 @@ index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb
    isPreparingWorktree: boolean;
    pendingAction: {
      questionIndex: number;
-@@ -202,6 +265,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -203,6 +266,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
    followUpBehavior: "queue" | "steer";
    canSteer: boolean;
    alternateShortcutLabel: string | null;
@@ -127,7 +127,7 @@ index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb
    voiceInputActive?: boolean;
    isSendBusy: boolean;
    sendDisabledReason: string | null;
-@@ -214,12 +279,27 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -215,6 +280,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
    onResume: () => void;
    onPreviousPendingQuestion: () => void;
    onInterrupt: () => void;
@@ -136,8 +136,9 @@ index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb
 +  compactDisabled: boolean;
 +  compactDisabledReason: string | null;
    compactBeforeSendTokens: number | null;
+   hideCompactToggle: boolean;
    keepFullHistory: boolean;
-   onToggleKeepFullHistory: () => void;
+@@ -222,6 +291,17 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
  }) {
    return (
      <>
@@ -155,7 +156,7 @@ index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb
        <ComposerPrimaryActions
          compact={props.compact}
          canOperateThread={props.canOperateThread}
-@@ -229,6 +309,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -232,6 +312,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
          followUpBehavior={props.followUpBehavior}
          canSteer={props.canSteer}
          alternateShortcutLabel={props.alternateShortcutLabel}
@@ -164,11 +165,11 @@ index 2e2e9323b3eda410eeeab0ccbc7d0dfbce5209ec..03f11e8bbbf9f1f328d45770e6dc0bdb
          voiceInputActive={props.voiceInputActive ?? false}
          isSendBusy={props.isSendBusy}
          sendDisabledReason={props.sendDisabledReason}
-@@ -242,6 +324,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -245,6 +327,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
          onResume={props.onResume}
          onPreviousPendingQuestion={props.onPreviousPendingQuestion}
          onInterrupt={props.onInterrupt}
 +        onImplementPlanInNewThread={props.onImplementPlanInNewThread}
          compactBeforeSendTokens={props.compactBeforeSendTokens}
+         hideCompactToggle={props.hideCompactToggle}
          keepFullHistory={props.keepFullHistory}
-         onToggleKeepFullHistory={props.onToggleKeepFullHistory}
