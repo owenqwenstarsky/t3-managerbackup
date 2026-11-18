@@ -1,0 +1,14 @@
+# Exports providerSupportsManualCompaction for the restored composer context window indicator (removed upstream in pingdotgg/t3code#33131).
+diff --git a/apps/web/src/components/chat/compaction.logic.ts b/apps/web/src/components/chat/compaction.logic.ts
+index ff3edb8e66b93f981e1155341c867ef01c0bc297..776ba6890a0902ac67a66b9e0846a6a37add445a 100644
+--- a/apps/web/src/components/chat/compaction.logic.ts
++++ b/apps/web/src/components/chat/compaction.logic.ts
+@@ -4,7 +4,7 @@ import {
+   type ProviderInstanceEntry,
+ } from "../../providerInstances";
+ 
+-function providerSupportsManualCompaction(
++export function providerSupportsManualCompaction(
+   provider: ProviderInstanceEntry | null | undefined,
+ ): boolean {
+   return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;

@@ -1,0 +1,13 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx b/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
+index ab7d560d5c676a841a622618453a179335a19aa1..3d704b5209305ade5bb09b384e2f363b7d2d8041 100644
+--- a/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
++++ b/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
+@@ -70,6 +70,7 @@ function traitsInput(
+     models,
+     model: "fusion",
+     modelOptions,
++    planModeEnabled: false,
+     onModelOptionsChange,
+   };
+ }

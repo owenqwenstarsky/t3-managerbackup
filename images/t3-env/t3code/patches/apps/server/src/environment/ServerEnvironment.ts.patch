@@ -1,0 +1,41 @@
+# Multi-repo projects: advertise the multiRepositoryProjects capability.
+# Build stamp: advertise t3mBuild from the build-time defines.
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index 9e29b0fdedc953bad66bc01d37fc34383f95fe0c..2f320c6b9e488fa6019e7ac1cdfe5809bf5a5996 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -26,6 +26,18 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
+ import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
+ import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
+ 
++declare const __T3M_PATCHES_SHA256__: string | undefined;
++declare const __T3M_BUILT_AT__: string | undefined;
++
++/** Defined only in builds from images/t3-env/t3code; undefined in dev and tests. */
++const t3mBuild =
++  typeof __T3M_PATCHES_SHA256__ === "string" &&
++  __T3M_PATCHES_SHA256__ !== "" &&
++  typeof __T3M_BUILT_AT__ === "string" &&
++  __T3M_BUILT_AT__ !== ""
++    ? { patchesSha256: __T3M_PATCHES_SHA256__, builtAt: __T3M_BUILT_AT__ }
++    : undefined;
++
+ export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
+   "ServerEnvironmentIdPersistenceError",
+   {
+@@ -218,6 +230,7 @@ export const make = Effect.gen(function* () {
+     serverVersion: packageJson.version,
+     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+     ...(databaseMigration === undefined ? {} : { databaseMigration }),
++    ...(t3mBuild === undefined ? {} : { t3mBuild }),
+     capabilities: {
+       repositoryIdentity: true,
+       connectionProbe: true,
+@@ -233,6 +246,7 @@ export const make = Effect.gen(function* () {
+       threadSettlement: true,
+       threadAutoSettlement: true,
+       storageCleanup: true,
++      multiRepositoryProjects: true,
+       storageCleanupRun: true,
+       databaseStorage: true,
+       otlpEndpointCheck: true,

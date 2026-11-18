@@ -1,17 +1,22 @@
 import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
 
 /**
- * Default price table (USD per million tokens) at Anthropic API list prices,
- * cached 2026-11-18. Cache read/write follow the published per-model rates or
- * the standard 0.1x / 1.25x of input. Subscription accounts are not billed per
- * token: these numbers estimate API-equivalent value. Everything is editable in
- * Settings.
+ * Default price table (USD per million tokens) at API list prices. Subscription
+ * accounts are not billed per token: these numbers estimate API-equivalent
+ * value. Everything is editable in Settings. First match wins, so specific
+ * globs come before broader ones.
  *
- * OpenAI GPT-6.x and GPT-5.6 rows use OpenAI API Standard short-context
- * (<=272K input) list prices, cached 2026-11-18; cache write is the default
- * 30-minute retention rate. Long-context, Fast/Ultrafast and regional uplifts
- * aren't modelled. Older and specialized GPT models (cyber, rosalind) stay
- * unpriced. Rules are first-match, so keep specific patterns above broad ones.
+ * Anthropic: list prices cached 2026-11-18. Cache read/write follow the
+ * published per-model rates or the standard 0.1x / 1.25x of input.
+ *
+ * OpenAI: standard-tier list prices from developers.openai.com/api/docs/pricing,
+ * cached 2026-11-18. Rates are the short-context tier (<=272K input tokens);
+ * longer prompts cost more and are underestimated here. cacheWrite is the
+ * 30-minute write rate; models without a write charge bill writes as input.
+ * Models with no cached-input rate (the -pro models) bill cache reads as input.
+ * gpt-5.6-sol is on promotional pricing until 2026-11-30. Models with no
+ * published price (gpt-oss, codex-auto-review, gpt-6-chat-thinking) stay
+ * unpriced.
  */
 export const DEFAULT_PRICING: PriceRule[] = [
   { match: "claude-fable-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
@@ -30,16 +35,32 @@ export const DEFAULT_PRICING: PriceRule[] = [
   { match: "claude-sonnet-4*", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
   { match: "claude-haiku-5*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   { match: "claude-haiku-4*", input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+
   { match: "gpt-6.2-astra*", input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
   { match: "gpt-6.2-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-  { match: "gpt-6.1-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
-  { match: "gpt-6.1-terra*", input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
   { match: "gpt-6-astra*", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   { match: "gpt-6-sol*", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   { match: "gpt-6-luna*", input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  { match: "gpt-6.1-sol*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  { match: "gpt-6.1-terra*", input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
   { match: "gpt-5.6-sol*", input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
   { match: "gpt-5.6-terra*", input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 },
   { match: "gpt-5.6-luna*", input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 },
+  { match: "gpt-5.5-pro*", input: 30, output: 180, cacheRead: 30, cacheWrite: 30 },
+  { match: "gpt-5.5*", input: 5, output: 30, cacheRead: 0.5, cacheWrite: 5 },
+  { match: "gpt-5.4-pro*", input: 30, output: 180, cacheRead: 30, cacheWrite: 30 },
+  { match: "gpt-5.4-mini*", input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0.75 },
+  { match: "gpt-5.4-nano*", input: 0.2, output: 1.25, cacheRead: 0.02, cacheWrite: 0.2 },
+  { match: "gpt-5.4*", input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 2.5 },
+  { match: "gpt-5.3-codex*", input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 1.75 },
+  { match: "gpt-5.2-pro*", input: 21, output: 168, cacheRead: 21, cacheWrite: 21 },
+  { match: "gpt-5.2*", input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 1.75 },
+  { match: "gpt-5.1*", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
+  { match: "gpt-5-pro*", input: 15, output: 120, cacheRead: 15, cacheWrite: 15 },
+  { match: "gpt-5-mini*", input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: 0.25 },
+  { match: "gpt-5-nano*", input: 0.05, output: 0.4, cacheRead: 0.005, cacheWrite: 0.05 },
+  { match: "gpt-5", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
+  { match: "gpt-5-20*", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
 ];
 
 function globToRegExp(glob: string): RegExp {

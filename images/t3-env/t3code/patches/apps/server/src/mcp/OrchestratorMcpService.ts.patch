@@ -1,0 +1,67 @@
+# Multi-repo projects: isolated delegates start each repository from the parent's HEAD there.
+diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
+index 5211a9f7c516c34d5bfdfc64d6c9c52da186f9c2..d971d3ac000ab8bcd53fedbc7a8dab8de3be53e8 100644
+--- a/apps/server/src/mcp/OrchestratorMcpService.ts
++++ b/apps/server/src/mcp/OrchestratorMcpService.ts
+@@ -1,4 +1,5 @@
+ import {
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
+   CommandId,
+   type RunId,
+   isProviderAvailable,
+@@ -129,6 +130,7 @@ import { isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+ import * as SecretRequests from "../secrets/SecretRequests.ts";
+ import * as PeerForwarding from "../peer/PeerForwarding.ts";
+ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
++import { AggregateRoots } from "../project/ProjectRepositories.ts";
+ 
+ const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
+ const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
+@@ -1037,6 +1039,8 @@ const make = Effect.gen(function* () {
+   const projects = yield* ProjectService.ProjectService;
+   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
++  // Multi-repository projects (T3 Manager).
++  const aggregateRoots = yield* Effect.serviceOption(AggregateRoots);
+   const serverSettings = yield* ServerSettings.ServerSettingsService;
+   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+ 
+@@ -2425,7 +2429,37 @@ const make = Effect.gen(function* () {
+         input.interactionMode,
+       );
+       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+-      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
++      const aggregateProject =
++        input.isolation === "worktree" && !isRetryOfAcceptedDelegation
++          ? yield* requireProject(parent.thread.projectId)
++          : undefined;
++      if (aggregateProject?.repositories !== undefined && Option.isSome(aggregateRoots)) {
++        // Multi-repository projects (T3 Manager): each repository starts from the parent's HEAD there.
++        const members =
++          (yield* aggregateRoots.value.members(
++            parent.thread.worktreePath ?? aggregateProject.workspaceRoot,
++          )) ?? [];
++        const baseRefs: Record<string, string> = {};
++        for (const member of members) {
++          baseRefs[member.repositoryId] = (yield* gitDriver
++            .resolveCommit({ cwd: member.path, revision: "HEAD" })
++            .pipe(
++              Effect.mapError(() =>
++                failure(
++                  "invalid_request",
++                  `Unable to resolve the parent's commit in ${member.slug}.`,
++                ),
++              ),
++            )).commitSha;
++        }
++        workspaceStrategy = {
++          type: "worktree",
++          baseRef: MULTI_REPOSITORY_DEFAULT_BASE_REF,
++          startFromOrigin: false,
++          repositories: members.map((member) => member.repositoryId),
++          baseRefs,
++        };
++      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+         const project = yield* requireProject(parent.thread.projectId);
+         const base = yield* gitDriver
+           .resolveCommit({

@@ -24,6 +24,14 @@ connects to HTTPS backends, and the mobile app expects HTTPS too. Serve gives ea
 node a certificate for `<node>.<tailnet>.ts.net` and proxies to T3 on loopback,
 so T3 never listens on a network interface.
 
+**Tailscale SSH for Open in VS Code.** When the client isn't on the server's
+machine, T3 Code opens a thread in an editor with a
+`vscode://vscode-remote/ssh-remote+dev@<node>.<tailnet>.ts.net/<path>` link. It
+only advertises that route when the machine has an SSH server, so the
+entrypoint runs `tailscale set --ssh` and tailscaled's own SSH server (it works
+in userspace mode) provides one. There's no sshd; the tailnet policy's `ssh`
+rules decide who may log in.
+
 **One shared model proxy.** CLIProxyAPI turns subscription OAuth accounts into
 Anthropic- and OpenAI-compatible endpoints and spreads load across accounts.
 T3 Code treats a non-Anthropic `ANTHROPIC_BASE_URL` as an authenticated custom
@@ -80,6 +88,32 @@ the provider's own numbers, so `t3ext` reads them from the provider:
   error.
 - **After a reset.** If a window's reset time has passed since the last
   reading, the dashboard shows it as full again.
+
+### In T3 Code (`apps/dashboard/server/envlimits.ts`)
+
+T3 Code's own limit check sees only the proxy, which isn't an account. So each
+environment's T3 Code reads the pool from the dashboard instead, and
+**Usage → Limits** shows one bar per pool account.
+
+- **How T3 Code finds it.** T3 Code can already read accounts from a
+  CLIProxyAPI hub (a `usageLimitSources` entry of kind `cliproxy`). The
+  dashboard answers that protocol at `/api/env/cliproxy/v0/management/*`.
+  `configure-agents.sh` adds a `t3manager` entry to T3 Code's `settings.json`
+  on every start, using `T3M_DASHBOARD_URL`, which the dashboard sets from
+  `DASHBOARD_URL_FOR_ENVS` (default `http://dashboard:8080`). A policy lock
+  isn't used because T3 Code won't take a credential in its policy file.
+- **Auth.** The bearer token is the environment's own proxy key. The session
+  cookie and the management key aren't accepted.
+- **No pass-through.** `api-call` only answers the provider usage, banked-reset
+  list and redeem URLs, using the limits above (one shared snapshot, about
+  15 s). It never forwards a request, so environments can't use the pool's
+  tokens.
+- **Banked resets.** Environments may redeem a Codex account's banked reset
+  from T3 Code. That goes through the same proxy route as the Accounts page and
+  then clears the account's cooldown.
+- **Local readings.** A patch to T3 Code's `packages/shared/src/usageLimits.ts`
+  hides a local provider's failed check when a source reports that provider's
+  accounts. Otherwise Codex would show "couldn't read usage" next to the pool.
 
 ## Git setup (`apps/dashboard/server/git.ts`)
 
@@ -142,6 +176,348 @@ person's and is kept. After a save, the dashboard also runs the script in each
 running environment, so the change applies without a restart. Environments on
 an image older than this feature are reported as needing a rebuild.
 
+## Global skills (`apps/dashboard/server/skills.ts`, `skillstore.ts`)
+
+The **Skills** page is a file manager for skills that every environment gets
+for Claude Code and Codex: folders with a `SKILL.md` (name and description in
+its frontmatter) plus any reference files and scripts. They live on the host in
+`<DATA_DIR>/skills/<name>/…`, not in `settings.json`. The page edits
+`SKILL.md` as name/description fields plus a markdown body (or raw), other
+markdown in the markdown editor and other text in a code editor; binary files
+can be uploaded and downloaded. Uploads take zips, folders and loose files: in
+an upload, every folder with a `SKILL.md` becomes a skill. A skill downloads
+as a zip that uploads back as the same skill. One upload may unpack to at
+most the 32 MB total, across all its zips. Limits (`SKILL_LIMITS`): 100
+skills, 200 files and 8 MB per skill, 1 MB per file, 32 MB in all. Names
+follow Claude Code's rules (lowercase, digits, hyphens, 64 characters), and
+`ptero-servers` is reserved for the image's built-in skill.
+
+Every change is pushed to every environment (running or stopped) through the
+archive API, as a new generation: `/etc/t3m-agent/skills/<hash>/<skill>/…`
+plus `/etc/t3m-agent/skills/current` holding the hash. Tar can't delete files,
+so a new folder per change is what makes deleted skills and files disappear
+from stopped containers too. `agent-guidance.sh` copies the current generation
+into `~/.claude/skills` and `~/.codex/skills` with a `.t3m-managed` marker
+whose first line starts with `global:`, removes global skills that are no
+longer listed, and leaves skills it didn't install alone (even with the same
+name). Old generations are removed by the dashboard after a change (running
+environments) and by the entrypoint at start. A stopped environment can't
+delete them meanwhile, so each generation also lists its files in
+`<hash>/.files`, and the next change overwrites the previous generation's files
+with empty ones (an unchanged generation isn't written again). Pushes run one
+at a time and read and pack the skills once for every environment, so the
+newest skills always land last. Running environments apply the change right
+away; ones on an older image are reported as needing a rebuild.
+
+## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`)
+
+Environments have no Docker and share the host's CPU. Agents can run
+container builds and heavy test suites in a cloud sandbox from
+[boat.dev](https://boat.dev) through a **stdio MCP server** that ships in the
+image (`/opt/t3m/sandbox-mcp/server.mjs`, bundled by esbuild into one file and
+run on the agents' own Node). Claude Code and Codex start one server process
+per agent session. The server, its tools and the agents' notes are named
+`sandbox` and never name the provider; only `src/provider.ts` (the one file
+that imports `@boatdev/sdk`) and the admin side know it.
+
+- **Settings → Cloud sandboxes** holds one API key and the limits. On save, on
+  environment creation and on dashboard start, the dashboard writes
+  `/etc/t3m-sandbox/config.json` (root:dev 0640) into every container through
+  the archive API. The file includes the environment's name. When sandboxes
+  are off, the key isn't written at all.
+- The server **reads that file on every tool call**, so a new key or new
+  limits apply without restarting anything. The key never appears in agent
+  config files.
+- `lib/configure-mcp.sh` runs as `dev` on every start and right after a save.
+  It merges `mcpServers.sandbox` into `~/.claude.json` and writes a
+  `# >>> t3m-mcp sandbox` block with `[mcp_servers.sandbox]` at the end of
+  `~/.codex/config.toml`, or removes both when sandboxes are off. The marker
+  deliberately doesn't start with `# >>> t3-manager`, so `configure-agents.sh`
+  keeps it. `agent-guidance.sh` adds a `t3-manager sandbox` block from
+  `/usr/local/share/t3m/SANDBOX.md` to CLAUDE.md / AGENTS.md while it's on.
+- **Replacing Daytona.** This replaced a Daytona integration. Both scripts
+  always remove its `daytona` MCP entries and note blocks, the dashboard
+  deletes `/etc/t3m-daytona` on sync and drops the stored Daytona settings
+  (the key doesn't work with boat.dev).
+- Every sandbox gets the labels `t3m-managed=1`, `t3m-env=<env>` and
+  `t3m-session=<uuid of the server process>`. The tools refuse sandboxes
+  without this environment's labels, and the per-environment cap counts them.
+- Sandboxes are created with `noEnv: true` (none of the boat.dev account's
+  secrets, repos or logins) unless the admin names a boat.dev environment,
+  with `snapshots: false` (a stop erases the disk instead of keeping a
+  snapshot), a machine size capped by the admin, and an idempotency key so a
+  retried create can't start a second sandbox.
+- **Idle timeout.** boat.dev stops a sandbox at a fixed deadline
+  (`ttlSeconds`). The server makes that an idle timeout: it sets the deadline
+  to the idle timeout at create, and moves it forward (`PATCH ttlSeconds`, at
+  most once a minute) whenever a tool uses the sandbox and every minute while
+  `sandbox_exec` waits for a long command.
+- **Cleanup has three layers.** The agent is told to call `sandbox_delete`.
+  When the session ends (stdin closes, SIGTERM/SIGINT/SIGHUP), the server
+  deletes everything labelled with its session. If the process is killed
+  outright, the deadline stops the sandbox and erases its disk; the stopped
+  record no longer counts against the cap and is deleted the next time any
+  session in the environment creates or lists sandboxes.
+- **Commands** run detached (`POST /commands` with `detached: true`) inside a
+  wrapper that writes stdout and stderr to `/tmp/t3m-logs/` and runs in its
+  own process group; the server polls the status and, at the timeout, stops
+  the command through the API and kills the group by its marker.
+- **Files** move through signed upload and download URLs, which only reach
+  `/home/user` and `/tmp`. Uploads go to `/tmp`; a download from elsewhere is
+  copied to `/tmp` first.
+- **Uploads go from the environment.** `sandbox_upload_repo` runs
+  `git bundle create` (or `git archive`) locally, uploads the file and fetches
+  it into the sandbox, so private repositories work without giving the sandbox
+  any git credentials.
+- **Drift.** CI runs the server's unit tests (a fake client that runs the
+  "remote" shell scripts locally, and the real SDK client against a local
+  mock of the API), and `.github/workflows/sandbox-live.yml` runs a contract
+  test against the real API weekly and on SDK update PRs.
+
+## MCP hub and Pterodactyl (`services/mcp-hub`, `apps/dashboard/server/ptero.ts`, `mcphub.ts`)
+
+Some agent tools need credentials that mustn't sit in environments, where
+people have `sudo`. These tools are served by the **MCP hub**: one internal
+service on `t3-net` (no published ports; on the tailnet outbound only, to reach
+panels there) that hosts every
+such MCP endpoint, one module each. Its first module is `ptero`, for
+Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
+
+- **Two ports.** The agent port (8318) serves `POST /mcp/<module>` over
+  stateless Streamable HTTP, plus one-time transfer links. The admin port
+  (8319) serves the dashboard's management API. Every admin call needs
+  `MCP_HUB_MANAGEMENT_PASSWORD`, because environments can reach both ports.
+- **The dashboard is the source of truth.** On every change and on startup it
+  pushes the whole state: module configs (with keys) and, per opted-in
+  environment, a sha256 of its token and its modules. The hub keeps it in
+  `/data/state.json` so it works across restarts.
+- **Environments get a token, not keys.** `/etc/t3m-mcp/hub.json` (root:dev
+  0640) holds the hub's URL, the environment's token and its modules.
+  `configure-mcp.sh` registers each module as an HTTP MCP server in
+  `~/.claude.json` and `~/.codex/config.toml`, in its own marked block.
+  `agent-guidance.sh` adds `share/PTERO.md` and installs the `ptero-servers`
+  skill (the plugin deploy runbook) in `~/.claude/skills` and `~/.codex/skills`.
+- **Opt-in is per environment** (`EnvRecord.features`), on top of the global
+  switch. Opting out or deleting the environment drops its token from the hub.
+- **The Pterodactyl module uses the Client API only.** The hub enforces the
+  allowlist, read-only servers, `confirm` for deletes and kill, and a guard on
+  world data. A dedicated subuser's panel permissions are a second line.
+- **Files.** File edits are exact replacements applied in the hub, so the agent
+  never sends whole files. Uploads and downloads go through single-use links
+  that the agent's `curl` streams through the hub to Wings' signed URLs.
+
+## Users and sessions (`apps/dashboard/server/users.ts`, `auth.ts`, `setup.ts`)
+
+The dashboard has user accounts with two roles. They live in **Postgres**
+(`db.ts`, migrations in `migrations.ts`), next to environment owners and usage
+limits. Everything else (git, Gitea, sandboxes, Pterodactyl, skills, pricing,
+each environment's infrastructure record) stays in `settings.json`.
+
+- **Database.** Compose runs `postgres:17-alpine` on its own `internal`
+  network, `t3-db`. Only the dashboard joins it; environments, which have
+  `sudo`, are on `t3-net` and can't reach it.
+  - `DATABASE_URL` can point at an external server instead. The bundled
+    container still starts, since the dashboard waits for it to be healthy.
+  - Without `DATABASE_URL`, the dashboard builds the URL from
+    `POSTGRES_HOST` and `POSTGRES_PASSWORD`, percent-encoding the password,
+    so any characters work.
+  - Migrations run at startup in one transaction under an advisory lock.
+  - Start-up retries the connection for a minute, then keeps retrying in the
+    background. Meanwhile `/api/session` reports `db-unavailable` and the UI
+    explains it, instead of the container crash-looping.
+  - Tests use PGlite (an embedded Postgres) through the same `Db` interface,
+    and so can local development (`DATABASE_URL=pglite:<dir>`).
+- **Roles.**
+  - **Admins** can do everything there was before.
+  - **Users** see only the environments they own. They can start, stop,
+    restart, update, pair, and see logs and paired devices.
+  - Routes are admin-only unless they're on a short allow-list in `index.ts`
+    (`USER_ROUTES`), so a new route is safe by default.
+  - Environment routes also check ownership (`assertEnvAccess`). Someone
+    else's environment answers 404, as if it didn't exist.
+- **Owners.** `env_owners` maps an environment to a user. `users.directory`
+  mirrors users and owners in memory, so listings don't query per
+  environment. The `{owner}` in the git author template is the owner's
+  display name.
+- **Passwords and sessions.**
+  - Passwords are scrypt hashes.
+  - The `t3m_sid` cookie holds 32 random bytes; only their sha256 is stored.
+    Sessions last 30 days after their last use.
+  - Disabling a user, changing a password or setting a temporary one ends
+    their sessions.
+  - New users and password resets get a temporary password, shown once, and
+    must choose their own at the next sign-in. Until they do, every other
+    route answers `403 password_change_required`.
+  - Failed sign-ins back off per username after 3 failures, and per client
+    address after 30 (behind Tailscale Serve, browsers can share one address).
+- **There is always an admin.** The last active admin can't be demoted,
+  disabled or deleted. Users who own environments can't be deleted.
+- **Recovery.** `node dist/server/cli.js reset-admin <username>` gives that
+  user a new temporary password and makes them an active admin, creating the
+  account if needed.
+
+### Setup and the upgrade from one password
+
+Until there is an active admin, every API route answers
+`409 setup_required`, and the UI shows the setup wizard.
+
+- **Who may run it.** The wizard first asks for a secret, so nobody else on
+  the network can claim the first admin account:
+  - the one-time setup code the dashboard prints to its log at start, or
+  - on an upgrade, the old `ADMIN_PASSWORD`.
+
+  Passing either sets a two-hour `t3m_setup` cookie.
+- **Upgrade vs fresh.** It counts as an upgrade when `settings.json` has
+  environments or `ADMIN_PASSWORD` is set. On an upgrade, the wizard groups
+  every environment by its old free-text owner (the record, or the
+  container's `t3m.owner` label). Each group goes to the new admin or to a new
+  user, with the username derived from the text.
+- **All or nothing.** Nothing is stored until **Finish**. Then the admin, the
+  new users (with temporary passwords, shown once) and the owners are written
+  in one transaction. The answers, but never passwords, are kept in the tab's
+  `sessionStorage`, so a reload resumes. After setup, `ADMIN_PASSWORD` isn't
+  used; the dashboard warns at start while it's still set.
+
+## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
+
+Each user has two limits, the way Claude and ChatGPT subscriptions do:
+
+- **A 5-hour session and a week.** Each window opens at the user's first
+  request after the previous one ended, so a quiet user's clock isn't
+  running.
+- **Dollars, not tokens.** Limits are a cost budget, priced with
+  Settings → Pricing, and stored as micro-dollars. Users only see a
+  percentage and the reset time; admins see dollars as well.
+- **Defaults and overrides.** The global policy (Users page) sets the
+  default. A per-user override replaces it for one or both windows, or makes
+  the user unlimited. Admins aren't limited by the default, only by their own
+  override.
+- **Manual reset.** An admin can reset either window or both. The window
+  ends now, so the next request opens a new one. Requests that started
+  before the reset but haven't been counted yet don't count.
+- **Which window a request counts in.** The one it started in. A long
+  request that started before the current window opened, but after the
+  previous one ended, was really the first, so the window moves back to it.
+  One that started in an earlier window (or before a reset) doesn't count:
+  each window keeps a `floor_at` for this.
+- **A zero limit** blocks the user until it's raised.
+
+**Metering.** Every 10 s the dashboard's meter does the following:
+
+1. Reads the proxy's usage feed (`GET /t3/v1/usage/feed`) from the cursor in
+   `meter_state`. The feed lists events in the order they were written. Event
+   keys are request start times, so a long request lands after newer ones; a
+   time cursor would skip it. The cursor carries the proxy database's ID: if
+   that database is recreated, the meter reads the new one from the start.
+2. Maps each key fingerprint to an environment, then to its owner.
+3. Prices each request.
+4. In one transaction per page:
+   - inserts it into `usage_charges`, keyed by event, so a replay is
+     harmless
+   - adds it to the owner's `usage_windows`
+   - moves the cursor forward
+
+Notes:
+
+- The first run starts at the feed's head: history isn't charged.
+- Requests from environments with no owner are recorded without a user.
+- Unpriced models count as $0, and the Users page lists them.
+- Charges are kept 35 days.
+
+**Enforcement.** The proxy refuses requests from over-limit users:
+
+- **Computing blocks.** After any batch that charged something, after any
+  change to users, owners or limits, and every minute anyway, the dashboard
+  computes the block list:
+  - every proxy key of a user over a limit, until that window resets (the
+    later reset if both are over; with no end for a zero limit)
+  - every proxy key of a disabled user, with no end
+
+  It sends the whole list with `PUT /t3/v1/blocks`, one push at a time, so
+  an older list never overwrites a newer one.
+- **The proxy side.** t3ext registers an `sdk/access` provider that runs
+  before the config key check. A blocked key gets
+  `429 {"error": "T3 Manager usage limit reached (weekly). Resets …"}`;
+  anything else falls through to the normal check.
+- **Resets happen on time.** Blocks lift themselves at their reset time, even
+  if the dashboard is down.
+- **Codex WebSocket.** Its turns re-authenticate, so a block applies on the
+  next turn.
+- **Realtime client secrets.** Requests with one skip the access manager,
+  so a one-line hook in upstream's realtime middleware checks the key that
+  minted the secret.
+- **Not exact.** A request that's already running finishes. Usage is counted
+  a few seconds after a request ends, so a user can go a little over a limit,
+  much as with the real subscriptions.
+- **Why not remove keys instead?** Removing keys from the proxy would have
+  meant rewriting its whole key list, with the "never remove the last key"
+  hazard. Users would also only have seen a generic 401.
+
+**In T3 Code.** For an environment whose owner has limits,
+`/api/env/cliproxy` lists a first account, "T3 Manager plan". Its 5-hour and
+weekly windows come in Claude's usage shape, so **Usage → Limits** in T3 Code
+shows the user's own budget above the pool accounts.
+
+## Developer API (`apps/dashboard/server/devapi.ts`)
+
+`/api/v1` lets scripts start, read, message and follow threads in
+environments (see [developer-api.md](developer-api.md)). It is a separate
+Hono sub-app mounted before the dashboard's `/api`, authenticated only by API
+keys (`apikeys.ts`):
+
+- `t3mk_` plus 32 random bytes.
+- Only the sha256 is stored in the settings file.
+- Each key is scoped to some or all environments.
+
+The session cookie doesn't work there, and the keys don't work anywhere else.
+
+- **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
+  endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
+  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the
+  tools the `t3 thread` CLI itself uses. `t3mcp.ts` is a small Streamable HTTP
+  client for it: `initialize`, keep `Mcp-Session-Id`, `tools/call`, with JSON
+  or SSE replies. It starts a new MCP session when T3 forgets one (after a
+  restart).
+- **Reaching a loopback port.** T3 listens on 127.0.0.1 inside the container.
+  For each HTTP request the dashboard runs `socat - TCP:127.0.0.1:<T3_PORT>`
+  with `docker exec` (stdin attached, as `dev`), wraps the exec's stdio in a
+  Duplex (`docker.openExecStream`) and gives it to Node's HTTP client as the
+  socket. This works without the tailnet, and nothing new listens on `t3-net`.
+- **Credentials.** `/mcp` only accepts *MCP client* sessions; tokens from
+  `t3 auth session issue` are rejected, and they couldn't carry a runtime-mode
+  ceiling anyway. So the dashboard signs in the way any MCP client does, through
+  T3's OAuth flow for MCP clients:
+  1. `t3 auth pairing create` mints a one-time pairing code with the scopes
+     `full-access` needs.
+  2. `POST /oauth/mcp/register`.
+  3. `POST /oauth/mcp/decision` approves the request with
+     `{_tag: "pairing-code", access: "full-access"}`.
+  4. `POST /oauth/mcp/token` exchanges the code (PKCE).
+
+  The 30-day token is stored in the environment's record
+  (`EnvRecord.apiSession`) and renewed a week before it expires, or when T3
+  answers 401. The dashboard then revokes its older sessions. They show in
+  the environment's paired devices as "T3 Manager API". Deleting the
+  environment deletes the record.
+- **Events.** `threadstream.ts` keeps one poller per (environment, thread),
+  shared by every SSE client following it. Each tick:
+  1. Read the activity timeline from the first item that may still change
+     (or after the last one).
+  2. Have each subscriber diff that read against its own state
+     (`diffThreadState` in `threadlogic.ts`).
+  3. Send each subscriber the resulting `thread`, `item.added`,
+     `item.updated` (with text deltas), `run.*` and `input.required` events.
+
+  Item events carry their position as the SSE `id`, so `Last-Event-ID`
+  resumes exactly. A subscriber that joins with an earlier start triggers one
+  full re-read for it. The poller runs every 0.75 s while the thread works,
+  every 4 s while it's idle, backs off on errors and stops 30 s after its last
+  subscriber leaves. Streams are capped at 10 per key and 100 in total.
+- **Why polling rather than T3's WebSocket push.** T3's web app gets
+  token-level updates over an internal WebSocket RPC (`subscribeThread`), but
+  that protocol changes with upstream. The MCP tools are the contract T3's own
+  CLI depends on.
+
 ## Environment image and toolchains (`images/t3-env`)
 
 The image is `buildpack-deps:trixie` plus every supported version of Node,
@@ -163,3 +539,54 @@ rolls back if the new container fails to start.
 `services/proxy` is a squashed `git subtree` of upstream. Changes are new
 files plus one line in `cmd/server/main.go`, so `git subtree pull` stays
 clean. See `services/proxy/T3_PATCHES.md`.
+
+## T3 Code from source (`images/t3-env/t3code`)
+
+Environments run a patched T3 Code, not the npm `t3` release. The repository
+holds no T3 Code source, only:
+
+- `upstream.json`: the upstream repo and the pinned commit (plus the release
+  version stamped into the build).
+- `patches/<upstream path>.patch`: one cumulative `git diff` per changed file,
+  stored at that file's path. New files are `--- /dev/null` diffs, deletions
+  `+++ /dev/null`. `--full-index` keeps the preimage blob ids, which is what
+  lets `git apply --3way` merge them onto a newer upstream.
+
+`npm run sync` makes `.build/t3code` (a blobless partial clone at the pin with
+every patch applied). People and agents edit there, and `npm run save` turns
+the checkout's diff against the pin back into `patches/`. `npm run upgrade --
+<ref>` moves the pin and 3-way merges every patch, leaving conflict markers
+labelled `upstream <sha>` / `t3m patch`. The checkout remembers what it held
+after the last sync or save (`.git/t3m-state.json`), so `sync` and `upgrade`
+refuse to discard unsaved edits, and `save` refuses to delete patches that a
+failed sync or upgrade never applied.
+
+The image's `t3code` stage runs `npm run build`. That runs upstream's own
+release steps (version stamp, `pnpm install`, `vp run build:desktop`, the Rust
+resource monitor, `cli.ts build-exe`, `build-cli-archive.ts`) with upstream's
+exact Node and pnpm. It then unpacks the Linux archive into `dist/`, which the
+image copies to `/opt/t3m/t3code`, with `/usr/local/bin/t3` running it.
+`dist/t3m-build.json` records the commit and a digest of the patch set. The
+executable bundles its own Node, and T3's self-update only runs under its boot
+service or desktop app, so `t3 serve` can't replace itself with a stock release.
+
+`npm run build:desktop` builds the same patched checkout into desktop installers
+("T3 Manager": AppImage and .deb, and a Windows NSIS installer cross-built on
+Linux; dmg on a Mac) in `dist-desktop/`. It runs upstream's
+`build-desktop-artifact.ts` after the same JS build. Two things keep a patched
+desktop app from turning into stock T3 Code or fighting it:
+
+- **No update feed.** Upstream writes `app-update.yml` only when the build sees
+  `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The build clears
+  them, then fails if any feed file was produced. Without a feed the app shows
+  "Updates unavailable" instead of updating to upstream's release.
+- **Its own identity.** A handful of patches change the app id
+  (`com.bloxblast.t3manager`), product name, Electron profile and T3 home
+  (`~/.t3manager`), Linux desktop entry and deb package name. Sharing `~/.t3`
+  would put both apps' local backends on one database and lock. The
+  `t3code://` scheme stays: it is the renderer's origin, and every T3 server
+  (including ours) only accepts requests from `t3code://app`.
+
+The build also bakes in upstream's public T3 Connect config (Clerk key, relay
+URL) from its `.env.example`, like upstream's release does, so sign-in and the
+relay work as in the official app.

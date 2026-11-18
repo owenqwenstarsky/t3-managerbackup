@@ -1,0 +1,23 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/use-legacy-plan-mode-enabled.ts b/apps/mobile/src/features/threads/use-legacy-plan-mode-enabled.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..694a34e632e3f9367a703acfd80df73a49041de8
+--- /dev/null
++++ b/apps/mobile/src/features/threads/use-legacy-plan-mode-enabled.ts
+@@ -0,0 +1,16 @@
++import { useAtomValue } from "@effect/atom-react";
++import { AsyncResult } from "effect/reactivity";
++
++import { mobilePreferencesAtom } from "../../state/preferences";
++import { resolveLegacyPlanModeEnabled } from "../../state/legacy-plan-mode";
++
++export function useLegacyPlanModeState(): { readonly enabled: boolean } {
++  const preferences = useAtomValue(mobilePreferencesAtom);
++  const loaded = AsyncResult.isSuccess(preferences);
++  return {
++    enabled: resolveLegacyPlanModeEnabled({
++      loaded,
++      preference: loaded ? preferences.value.planModeEnabled : undefined,
++    }),
++  };
++}

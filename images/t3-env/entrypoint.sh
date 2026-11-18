@@ -4,9 +4,12 @@
 # 1. Starts tailscaled in userspace mode (no /dev/net/tun or NET_ADMIN needed).
 # 2. Joins the tailnet with /etc/t3m/ts_authkey if present (deleted once joined),
 #    otherwise waits for an interactive login whose URL the dashboard shows.
-# 3. Publishes T3 over Tailscale Serve HTTPS once logged in.
-# 4. Points Claude Code and Codex at the model proxy and tells them which tools
-#    are installed (/usr/local/share/t3m/TOOLS.md).
+# 3. Publishes T3 over Tailscale Serve HTTPS once logged in, and turns on
+#    Tailscale SSH so T3's "Open in VS Code" has an SSH route (the tailnet
+#    policy's ssh rules decide who may use it).
+# 4. Points Claude Code and Codex at the model proxy, tells them which tools
+#    are installed (/usr/local/share/t3m/TOOLS.md) and registers the MCP
+#    servers enabled in the dashboard (cloud sandboxes).
 # 5. Runs `t3 serve` as the dev user on loopback.
 set -euo pipefail
 
@@ -66,6 +69,14 @@ fi
       else
         log "tailscale serve failed (is HTTPS enabled for the tailnet?): $(tail -n 3 /var/log/tailscale-serve.log)"
       fi
+      # Tailscale SSH: T3 Code only offers "Open in VS Code" (a vscode-remote
+      # ssh link to this node's MagicDNS name) when RunSSH is on. `set`, not
+      # `up --ssh`: existing nodes skip `up` because their state persists.
+      if tailscale --socket="$TS_SOCKET" set --ssh >/var/log/tailscale-ssh.log 2>&1; then
+        log "Tailscale SSH on (Open in VS Code connects as dev over the tailnet)"
+      else
+        log "couldn't turn on Tailscale SSH: $(tail -n 3 /var/log/tailscale-ssh.log)"
+      fi
       exit 0
     fi
     sleep 2
@@ -77,12 +88,28 @@ PROXY_KEY=""
 [ -s /etc/t3m/proxy_key ] && PROXY_KEY="$(cat /etc/t3m/proxy_key)"
 if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
   setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
-    PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" /usr/local/lib/t3m/configure-agents.sh
+    PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" \
+    T3M_DASHBOARD_URL="${T3M_DASHBOARD_URL:-}" T3CODE_HOME="$T3CODE_HOME" \
+    /usr/local/lib/t3m/configure-agents.sh
 else
   log "no proxy configured; Claude Code and Codex need their own login"
 fi
+# Global skills: the dashboard writes a new generation per change (it can't
+# delete files in a stopped container); keep only the current one.
+skills_dir=/etc/t3m-agent/skills
+if [ -r "$skills_dir/current" ]; then
+  gen="$(tr -dc 'a-zA-Z0-9' <"$skills_dir/current")"
+  if [ -n "$gen" ]; then
+    find "$skills_dir" -mindepth 1 -maxdepth 1 -type d ! -name "$gen" -exec rm -rf {} + || true
+  fi
+fi
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
   /usr/local/lib/t3m/agent-guidance.sh || log "couldn't write the tools list for the agents"
+# MCP servers (Settings → Cloud sandboxes, and the MCP hub's modules such as
+# Settings → Pterodactyl). After configure-agents.sh, which rewrites
+# ~/.codex/config.toml.
+setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
+  /usr/local/lib/t3m/configure-mcp.sh || log "couldn't register the MCP servers for the agents"
 
 # --- Gitea CLI ---------------------------------------------------------------
 # The dashboard writes the Gitea servers and a login script (Settings > Gitea

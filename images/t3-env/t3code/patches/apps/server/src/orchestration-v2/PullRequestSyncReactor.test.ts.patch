@@ -1,0 +1,24 @@
+# Tests linking PRs created with `gt pr create`.
+diff --git a/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
+index 01610547815672170634e7f05d9a7c0cab933799..47f9d3d37a065edd8fb7cded476ec1377555cc1d 100644
+--- a/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
++++ b/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
+@@ -1725,6 +1725,18 @@ describe("PullRequestSyncReactor", () => {
+         "!3 Fix the thing (feature)\n https://gitlab.com/owner/repository/-/merge_requests/3\n",
+       linked: [3],
+     },
++    {
++      name: "a Gitea pull request opened with gt",
++      input: "gt pr create --no-input --yes --fill",
++      output: "https://gitea.example.com/owner/repository/pulls/9\n",
++      linked: [9],
++    },
++    {
++      name: "a gt create beside a command that lists other pull requests",
++      input: "gt pr list --json url --jq '.[].url' && gt pr create --fill",
++      output: "https://gitea.example.com/owner/repository/pulls/8",
++      linked: [],
++    },
+     {
+       name: "a new pull request whose number appears in the create command",
+       input: "timeout 60 gh pr create --fill",

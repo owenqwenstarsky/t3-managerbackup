@@ -1,0 +1,27 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/components/settings/SourceControlWritingSettings.tsx b/apps/web/src/components/settings/SourceControlWritingSettings.tsx
+index 9d65ffc83ea081394f10a6484d3e03ea4eb2ca64..041919521631412836d8c14532ade04245d46b18 100644
+--- a/apps/web/src/components/settings/SourceControlWritingSettings.tsx
++++ b/apps/web/src/components/settings/SourceControlWritingSettings.tsx
+@@ -380,7 +380,9 @@ export function SourceControlWritingSettingsSection() {
+                       model={reviewGuideSelection.model}
+                       modelOptions={reviewGuideSelection.options ?? []}
+                       allowPromptInjectedEffort={false}
+-                      includePlanAgent={selectsPlanAgent(reviewGuideSelection.options)}
++                      planModeEnabled={
++                        settings.planModeEnabled || selectsPlanAgent(reviewGuideSelection.options)
++                      }
+                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                       onModelOptionsChange={(options) =>
+                         updateSettings({
+@@ -579,7 +581,9 @@ export function SourceControlWritingSettingsSection() {
+                     model={activeSelection.model}
+                     modelOptions={activeSelection.options ?? []}
+                     allowPromptInjectedEffort={false}
+-                    includePlanAgent={selectsPlanAgent(activeSelection.options)}
++                    planModeEnabled={
++                      settings.planModeEnabled || selectsPlanAgent(activeSelection.options)
++                    }
+                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                     onModelOptionsChange={(options) =>
+                       updateSettings({

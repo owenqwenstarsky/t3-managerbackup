@@ -13,7 +13,9 @@ import {
   imageId,
   listEnvContainers,
   logs,
+  packFiles,
   putFiles,
+  readContainerFile,
   removeEnvContainer,
 } from "./docker.js";
 import {
@@ -36,10 +38,22 @@ import {
   type GitVars,
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
+import { GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
+import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
+import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
+import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
+import { HUB_APPLY_SCRIPT, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
+import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
 import { settings } from "./settings.js";
-import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, PairLink, PairedSession } from "./shared/types.js";
+import { directory, owners } from "./users.js";
+import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
+
+/** Who an environment is for: its owner's display name, else the old free-text owner. */
+function ownerName(env: string, label?: string): string | undefined {
+  return directory.ownerOf(env)?.displayName || label || settings.env(env)?.owner;
+}
 
 /**
  * Writes the managed git files into a container (running or stopped). The
@@ -73,9 +87,76 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
   return checks;
 }
 
-/** Writes the global agent instructions file into a container (running or stopped). */
-async function writeAgentFiles(containerId: string): Promise<void> {
+/** Writes the global agent instructions file and skills into a container (running or stopped). */
+async function writeAgentFiles(containerId: string, skills: PackedSkills, running: boolean): Promise<void> {
   await putFiles(containerId, "/", agentTarFiles(settings.raw.agentInstructions));
+  await writeSkillFiles(containerId, skills, running);
+}
+
+/**
+ * Skill pushes run one at a time and each packs the skills when its turn
+ * comes, so the newest skills always land last (otherwise a slower, older
+ * push could move "current" back and have the newer generation pruned).
+ */
+const skillQueue = serialQueue();
+function withSkills<T>(fn: (skills: PackedSkills) => Promise<T>): Promise<T> {
+  return skillQueue(async () => {
+    const bundle = skillStore.bundle();
+    return fn({ bundle, tar: await packFiles(bundle.files) });
+  });
+}
+
+/** The skills, read and packed once per push for every environment. */
+interface PackedSkills {
+  bundle: SkillBundle;
+  tar: Buffer;
+}
+
+/** Writes the current generation of global skills into a container (running or stopped). */
+async function writeSkillFiles(containerId: string, skills: PackedSkills, running: boolean): Promise<void> {
+  const prev = (await readContainerFile(containerId, `${SKILLS_DIR}/current`))?.replace(/[^a-zA-Z0-9]/g, "");
+  if (prev === skills.bundle.gen) return;
+  await putFiles(containerId, "/", skills.tar);
+  // Running environments are pruned right after. Stopped ones can't delete the
+  // previous generation until they start, so empty its files instead: they'd
+  // otherwise keep a full copy of every skill per change.
+  if (running || !prev) return;
+  const stale = staleGenerationFiles(prev, (await readContainerFile(containerId, `${SKILLS_DIR}/${prev}/${GENERATION_FILES}`)) ?? "");
+  if (stale.length) await putFiles(containerId, "/", stale);
+}
+
+/**
+ * Writes the sandbox MCP server's config for one environment (running or
+ * stopped): the key is readable by root and the dev group only.
+ */
+async function writeSandboxFiles(containerId: string, envName: string): Promise<void> {
+  await putFiles(containerId, "/", sandboxTarFiles(settings.raw.sandbox, envName));
+}
+
+/** The MCP hub modules an environment may use right now. */
+function hubModules(envName: string): string[] {
+  return modulesFor(settings.env(envName), settings.raw.ptero);
+}
+
+/**
+ * Writes /etc/t3m-mcp/hub.json for one environment (running or stopped): the
+ * hub's URL, the environment's token and its modules. No modules: no token.
+ */
+async function writeHubFiles(containerId: string, envName: string): Promise<void> {
+  const modules = hubModules(envName);
+  await putFiles(containerId, "/", hubTarFiles(config.mcpHubUrlForEnvs, settings.env(envName)?.mcpToken, modules));
+}
+
+/** Gives every opted-in environment a token, then sends the hub its whole state. */
+async function pushHubState(): Promise<void> {
+  for (const [name, rec] of Object.entries(settings.raw.envs)) {
+    if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
+  }
+  if (!mcpHub.configured) {
+    if (settings.raw.ptero.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+    return;
+  }
+  await mcpHub.pushState(buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, publicUrl: config.mcpHubUrlForEnvs }));
 }
 
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */
@@ -114,12 +195,14 @@ async function loginGitea(containerId: string): Promise<GiteaSyncOutput> {
  */
 async function forEachEnvContainer(
   fn: (c: Awaited<ReturnType<typeof listEnvContainers>>[number], env: string, inspect: Awaited<ReturnType<ReturnType<typeof docker.getContainer>["inspect"]>>) => Promise<void>,
+  only?: string,
 ): Promise<{ env: string; error: string }[]> {
   const failed: { env: string; error: string }[] = [];
   const list = await listEnvContainers();
   await Promise.all(
     list.map(async (c) => {
       const env = c.Labels[LABEL_NAME] ?? c.Names[0]?.replace(/^\//, "") ?? c.Id;
+      if (only !== undefined && env !== only) return;
       try {
         await fn(c, env, await docker.getContainer(c.Id).inspect());
       } catch (e) {
@@ -133,14 +216,7 @@ async function forEachEnvContainer(
 const TS = ["tailscale", "--socket=/var/run/tailscale/tailscaled.sock"];
 const T3_ENV = ["T3CODE_HOME=/home/dev/.t3", "HOME=/home/dev"];
 
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { HttpError };
 
 interface TsProbe {
   at: number;
@@ -185,9 +261,10 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
   const { phase, detail } = derivePhase({ dockerState: c.State, health, tailscale: ts?.info, serveFailed });
   const record = settings.env(name);
   const dns = ts?.info?.dnsName;
+  const owner = directory.ownerOf(name);
   const author = gitAuthorFor(settings.raw.gitAuthor, {
     env: name,
-    owner: c.Labels[LABEL_OWNER] || record?.owner,
+    owner: ownerName(name, c.Labels[LABEL_OWNER]),
     hostname: inspect.Config.Hostname,
   });
   return {
@@ -199,7 +276,8 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     dockerState: c.State,
     health,
     createdAt: c.Created * 1000,
-    owner: c.Labels[LABEL_OWNER] || record?.owner,
+    owner: ownerName(name, c.Labels[LABEL_OWNER]),
+    ownerId: owner?.id,
     hostname: inspect.Config.Hostname,
     tailnet: ts?.info
       ? {
@@ -214,6 +292,7 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     agentsConfigured: !!record?.proxyKey,
     image: c.Image,
     imageOutdated: !!currentImageId && inspect.Image !== currentImageId,
+    features: { ptero: !!record?.features?.ptero },
   };
 }
 
@@ -234,7 +313,7 @@ async function startEnvContainer(input: {
     owner: input.owner,
     env: {
       TS_HOSTNAME: input.hostname,
-      ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs } : {}),
+      ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs, T3M_DASHBOARD_URL: config.dashboardUrlForEnvs } : {}),
     },
   });
   const files = [];
@@ -244,7 +323,11 @@ async function startEnvContainer(input: {
   await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
   // gt logs in at start (see the image's entrypoint).
   await writeGiteaFiles(container.id);
-  await writeAgentFiles(container.id);
+  await withSkills((skills) => writeAgentFiles(container.id, skills, false));
+  // The entrypoint registers the MCP server (configure-mcp.sh) at start.
+  await writeSandboxFiles(container.id, input.name);
+  // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
+  await writeHubFiles(container.id, input.name);
   if (input.start !== false) await container.start();
   return container;
 }
@@ -262,7 +345,7 @@ export const envs = {
     return summarize(c, await imageId(settings.raw.image));
   },
 
-  async create(input: { name: string; owner?: string; tsAuthKey?: string; image?: string }): Promise<EnvSummary> {
+  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean }; actor?: string }): Promise<EnvSummary> {
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
@@ -271,6 +354,9 @@ export const envs = {
     if (!(await imageExists(image))) {
       throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
     }
+    const ownerUser = input.ownerId ? directory.user(input.ownerId) : undefined;
+    if (input.ownerId && !ownerUser) throw new HttpError(400, "No such user");
+    const owner = ownerUser?.displayName;
     const tsAuthKey = input.tsAuthKey?.trim() || settings.raw.tsAuthKey;
     const hostname = `${settings.raw.hostnamePrefix}${name}`;
 
@@ -281,12 +367,20 @@ export const envs = {
       await proxy.addKey(proxyKey, name);
     }
 
+    // The record comes first: the container's first start reads its opt-ins.
+    const features = input.features?.ptero ? { ptero: true } : undefined;
+    settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
     try {
-      await startEnvContainer({ name, image, hostname, owner: input.owner?.trim() || undefined, proxyKey, tsAuthKey });
-      settings.setEnv(name, { proxyKey, owner: input.owner?.trim() || undefined, createdAt: Date.now() });
+      // Owners come before the proxy key is used, so the first request is metered to them.
+      if (ownerUser) await owners.set(name, ownerUser.id, input.actor ?? null);
+      if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
+      await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
     } catch (e) {
       if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
       await removeEnvContainer(name, false).catch(() => undefined);
+      settings.deleteEnv(name);
+      if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
+      if (features) await pushHubState().catch(() => undefined);
       throw e;
     }
     return this.get(name);
@@ -316,7 +410,7 @@ export const envs = {
         name,
         image,
         hostname: inspect.Config.Hostname,
-        owner: c.Labels[LABEL_OWNER] || record?.owner,
+        owner: ownerName(name, c.Labels[LABEL_OWNER]),
         proxyKey: record?.proxyKey,
         // Only used if the node isn't logged in yet; its tailnet state is in the kept volume.
         tsAuthKey: settings.raw.tsAuthKey || undefined,
@@ -338,7 +432,7 @@ export const envs = {
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
       await writeGitFiles(c.Id, {
         env,
-        owner: c.Labels[LABEL_OWNER] || settings.env(env)?.owner,
+        owner: ownerName(env, c.Labels[LABEL_OWNER]),
         hostname: inspect.Config.Hostname,
       });
       result.synced++;
@@ -382,21 +476,121 @@ export const envs = {
    * ones rewrites ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md right away.
    */
   async syncAgents(): Promise<AgentSyncResult> {
-    const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+    return withSkills(async (skills) => {
+      const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+      result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+        await writeAgentFiles(c.Id, skills, inspect.State.Running);
+        result.synced++;
+        if (!inspect.State.Running) {
+          result.unchecked.push(env);
+          return;
+        }
+        // Saving instructions also reinstalls the skills; drop old generations first.
+        await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
+        const res = await exec(c.Id, ["sh", "-c", AGENT_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+        if (res.stdout.includes("missing")) result.outdated.push(env);
+        else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+        else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+      });
+      for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+      return result;
+    });
+  },
+
+  /**
+   * Pushes the global skills into every environment, and in running ones
+   * installs them in ~/.claude/skills and ~/.codex/skills right away.
+   */
+  async syncSkills(): Promise<AgentSyncResult> {
+    return withSkills(async (skills) => {
+      const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+      result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+        await writeSkillFiles(c.Id, skills, inspect.State.Running);
+        result.synced++;
+        if (!inspect.State.Running) {
+          result.unchecked.push(env);
+          return;
+        }
+        await exec(c.Id, ["sh", "-c", SKILLS_PRUNE_SCRIPT], { user: "root", timeoutMs: 15_000 });
+        const res = await exec(c.Id, ["sh", "-c", SKILLS_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+        if (res.stdout.includes("missing")) result.outdated.push(env);
+        else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+        else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+      });
+      for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+      return result;
+    });
+  },
+
+  /**
+   * Pushes the cloud sandbox settings into every environment, and in running ones
+   * registers or removes the MCP server and the agents' notes right away.
+   * Agent sessions already running pick the server up when they next start.
+   */
+  async syncSandbox(): Promise<SandboxSyncResult> {
+    const result: SandboxSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeAgentFiles(c.Id);
+      await writeSandboxFiles(c.Id, env);
       result.synced++;
       if (!inspect.State.Running) {
         result.unchecked.push(env);
         return;
       }
-      const res = await exec(c.Id, ["sh", "-c", AGENT_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      const fix = await exec(c.Id, ["sh", "-c", SANDBOX_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
+      if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
+      const res = await exec(c.Id, ["sh", "-c", SANDBOX_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
       if (res.stdout.includes("missing")) result.outdated.push(env);
       else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
       else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
     });
     for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
     return result;
+  },
+
+  /**
+   * Sends the MCP hub its state (credentials, token hashes, modules per
+   * environment), then writes hub.json into every environment (or just
+   * `only`) and, in running ones, registers or removes the hub's MCP servers
+   * and the agents' notes right away. A hub that can't be reached is
+   * reported, and the environments are still updated.
+   */
+  async syncHub(only?: string): Promise<McpHubSyncResult> {
+    const result: McpHubSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
+    try {
+      await pushHubState();
+    } catch (e) {
+      result.hubError = (e as Error).message;
+    }
+    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+      await writeHubFiles(c.Id, env);
+      result.synced++;
+      if (!inspect.State.Running) {
+        result.unchecked.push(env);
+        return;
+      }
+      const fix = await exec(c.Id, ["sh", "-c", HUB_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
+      if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
+      const res = await exec(c.Id, ["sh", "-c", HUB_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      if (res.stdout.includes("missing")) result.outdated.push(env);
+      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
+      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    }, only);
+    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+    return result;
+  },
+
+  /** Sends the MCP hub its state only (no environment changes). */
+  pushHubState,
+
+  /** Turns per-environment features (the Pterodactyl tools) on or off, and applies it now. */
+  async setFeatures(name: string, features: { ptero?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
+    const c = await findEnvContainer(name);
+    if (!c) throw new HttpError(404, `No environment named ${name}`);
+    const rec = settings.env(name);
+    const next = { ...rec?.features, ...features };
+    settings.patchEnv(name, { features: next, ...(next.ptero && !rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+    const sync = await this.syncHub(name);
+    return { env: await this.get(name), sync };
   },
 
   async action(name: string, action: "start" | "stop" | "restart"): Promise<void> {
@@ -414,6 +608,9 @@ export const envs = {
     await removeEnvContainer(name, purge);
     if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
     settings.deleteEnv(name);
+    if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
+    // Revokes its MCP hub token.
+    if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
   },
 
   async logs(name: string, tail: number): Promise<string> {
@@ -432,6 +629,25 @@ export const envs = {
     }
     if (!probe.serveConfigured) throw new HttpError(409, `${name} is not published over Tailscale HTTPS yet`);
     return { id: c.Id, dns: probe.info.dnsName };
+  },
+
+  /**
+   * A running environment for the developer API: its container and the port
+   * T3 Code listens on (loopback only). Unlike running(), it doesn't need
+   * the tailnet: the API reaches T3 through docker exec.
+   */
+  async apiTarget(name: string): Promise<{ id: string; port: number }> {
+    const c = await findEnvContainer(name);
+    if (!c) throw new HttpError(404, `No environment named ${name}`);
+    if (c.State !== "running") throw new HttpError(409, `${name} is not running`);
+    const inspect = await docker.getContainer(c.Id).inspect();
+    const port = Number(inspect.Config.Env?.find((e) => e.startsWith("T3_PORT="))?.slice(8)) || 3773;
+    return { id: c.Id, port };
+  },
+
+  /** Runs the t3 CLI as dev in a running environment. */
+  t3(containerId: string, args: string[], timeoutMs = 60_000) {
+    return exec(containerId, ["t3", ...args], { user: "dev", env: T3_ENV, timeoutMs });
   },
 
   async pair(name: string, opts: { label?: string; ttl?: string }): Promise<PairLink> {

@@ -45,8 +45,19 @@ In the [Tailscale admin console](https://login.tailscale.com/admin):
    "tagOwners": { "tag:t3": ["autogroup:admin"] },
    "grants": [
      { "src": ["autogroup:member"], "dst": ["tag:t3"], "ip": ["tcp:443"] }
+   ],
+   // Optional: for T3's "Open in VS Code" (see "Open in VS Code" below)
+   "ssh": [
+     { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:t3"], "users": ["dev"] }
    ]
    ```
+
+   Every environment turns on Tailscale SSH, but nobody can use it until an
+   `ssh` rule allows them. An SSH login is a shell as `dev` **without T3
+   pairing**, so narrow `src` to the people who should have it (specific users
+   or groups), or use `"action": "check"` to make them re-authenticate. Without
+   an `ssh` rule, nothing changes except that T3's Open menu shows "No SSH
+   route".
 
 3. **Keys:** generate an auth key that is **reusable**, **pre-approved** and
    **tagged** `tag:t3`, and **not ephemeral** (an ephemeral node disappears when its
@@ -72,7 +83,7 @@ cd t3-manager/deploy && cp .env.example .env
 
 Edit `.env` and set:
 
-- `ADMIN_PASSWORD`
+- `POSTGRES_PASSWORD` (`openssl rand -hex 24`)
 - `PROXY_MANAGEMENT_PASSWORD` (`openssl rand -hex 32`)
 - `TS_AUTHKEY`
 
@@ -82,12 +93,40 @@ Then:
 docker compose up -d --build
 ```
 
+Open the dashboard. It starts a short setup wizard. Enter the one-time setup
+code it printed to its log, then create your admin account:
+
+```bash
+docker compose logs dashboard | grep -A2 "needs setting up"
+```
+
+### Upgrading from the single-password version
+
+Older versions had one shared `ADMIN_PASSWORD`. Now there are user accounts,
+kept in Postgres:
+
+1. Add `POSTGRES_PASSWORD` to `.env`, and keep `ADMIN_PASSWORD` for now.
+2. `git pull && docker compose up -d --build`.
+3. Open the dashboard. The setup wizard asks for the old `ADMIN_PASSWORD` (or
+   the setup code from the log), then:
+   - creates your admin account
+   - lists every environment by its old "Who is it for?" text, and lets you
+     give each group to yourself or to a new user
+   - shows each new user's temporary password once
+4. Remove `ADMIN_PASSWORD` from `.env` afterwards; it isn't used any more.
+
+Lost the admin password? Run
+`docker compose exec dashboard node dist/server/cli.js reset-admin <username>`.
+It prints a new temporary password.
+
 This builds three images: the proxy, the dashboard, and `t3-env:latest`, which
 every environment runs. The `t3-env-image` service only exists to build that
 image, so it exits right away.
 
 `t3-env` ships every common toolchain (see [Inside an environment](#inside-an-environment)),
-so it is big: about 10–13 GB, and 30–60 minutes for the first build. Docker
+so it is big: about 10–13 GB, and 30–60 minutes for the first build. It also
+builds T3 Code from source (the pinned upstream commit plus our patches, see
+[`PATCHING.md`](images/t3-env/t3code/PATCHING.md)), which adds roughly 10–20 minutes the first time. Docker
 stores it once on the host, not once per environment. Set `TOOLCHAINS=minimal`
 in `.env` for one version of each language instead. Once the stack is up, the dashboard is at
 `https://t3-manager.<your-tailnet>.ts.net` and `http://<host>:8080`.
@@ -98,9 +137,19 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    - ChatGPT uses a device code: open the link, type the code, done.
    - Claude opens its sign-in page. Afterwards, paste the `localhost` address
      your browser lands on into the box. It submits on paste.
-2. **Environments → New environment.** Enter a name (and optionally who it's
-   for). The card moves through *Starting → Joining tailnet → Ready*.
-3. **Get pair link.** The person scans the QR code with the T3 Code app, or opens
+2. **Users → New user** for each person, then **Environments → New
+   environment.** Enter a name and pick who it's for. The card moves through
+   *Starting → Joining tailnet → Ready*. Users see only their own
+   environments: they can start, stop, update and pair them, but not create or
+   delete them.
+3. **Users → Default usage limits** (optional). Give everyone a 5-hour and a
+   weekly budget, in dollars of API-equivalent usage, like a Claude or ChatGPT
+   subscription. Each window starts at a user's first request. Users see their
+   use as a percentage on **My usage**, and in T3 Code under Usage → Limits.
+   When either window runs out, their environments' requests are refused until
+   it resets. Admins can reset a user's windows (**⋯ → Reset**) or give
+   someone different limits (**⋯ → Edit**).
+4. **Get pair link.** The person scans the QR code with the T3 Code app, or opens
    the link. Each link works once and expires (15 minutes by default). Revoke
    devices under **⋯ → Paired devices**.
    Each account shows how much of its **5-hour and weekly limits** is left and
@@ -108,7 +157,7 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    provider reports them). The proxy asks Anthropic/OpenAI at most every 5
    minutes per account and updates the numbers from every request in between.
    **⋯ → Check limits now** forces a fresh check.
-4. **Settings → Git** (optional).
+5. **Settings → Git** (optional).
    - **Credentials:** add an HTTPS token for each git server (github.com,
      gitlab.com, your own host). There's one token per server. After saving
      you can only replace or remove it, not view it. For a server without
@@ -124,14 +173,52 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    every environment, with one of them as the default. Each save logs in
    again inside the running environments and shows any server gt couldn't log
    in to. Logins people add themselves with `gt auth login` are kept.
-5. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
+   **Settings → Cloud sandboxes** (optional): paste a [boat.dev](https://boat.dev)
+   API key (the `ci` preset), turn it on and save. Claude Code and Codex in
+   every environment then get a `sandbox` MCP server whose `sandbox_*` tools
+   create a cloud sandbox, upload the committed branch, run builds and tests
+   there (Docker included) and delete it. Sandboxes erase themselves when idle
+   and are deleted when the agent session ends. **Test connection** checks the
+   key. See [`docs/sandbox.md`](docs/sandbox.md).
+   **Settings → Pterodactyl** (optional, needs `MCP_HUB_MANAGEMENT_PASSWORD`):
+   give agents tools to diagnose and manage your Pterodactyl game servers:
+   status, console, logs, files with exact-string edits, uploads, power, MySQL
+   databases. Paste a Client API key (`ptlc_`) of a dedicated subuser, pick the
+   servers agents may see (read-only or full), and turn it on for the
+   environments that need it. The key stays in the internal MCP hub; agents
+   can't create, delete, suspend or reinstall servers. See
+   [`docs/mcp-hub.md`](docs/mcp-hub.md).
+   **Settings → Developer API** (optional): create API keys so scripts,
+   bots and CI can start threads in environments, read them, send messages and
+   follow them live over SSE at `/api/v1`. See
+   [`docs/developer-api.md`](docs/developer-api.md).
+6. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as
-API-equivalent value. OpenAI/Codex models ship without a price, so the dashboard
-doesn't invent one; add a rule to include them.
+API-equivalent value. OpenAI prices use the short-context (≤272K input) tier,
+so very long prompts are underestimated. Models with no published price (e.g.
+gpt-oss) stay unpriced rather than getting an invented number; add a rule to
+include them.
+
+### Open in VS Code
+
+A thread's **Open → VS Code** button opens its folder in VS Code on your own
+computer, over SSH to the environment. To use it:
+
+- Add the `ssh` rule from [tailnet setup](#1-one-time-tailnet-setup) for the people who should have it.
+- On their computer: Tailscale with MagicDNS, and VS Code with the
+  **Remote - SSH** extension.
+
+The link connects as `dev@t3-<name>.<tailnet>.ts.net` through Tailscale SSH,
+which every environment turns on at start. There's no sshd and no key to set
+up. VS Code Server installs into `~/.vscode-server` in the home volume, so it
+survives updates. Existing environments pick this up the next time they start
+on an image with this change (**Update** on the Environments page). T3 checks
+for the SSH route about once a minute, so the button can take that long to
+appear after a start.
 
 ## Operations
 
@@ -139,8 +226,11 @@ doesn't invent one; add a rule to include them.
 | --- | --- |
 | Update everything | `git pull && docker compose up -d --build`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one) |
 | Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
+| Give every agent the same skills | **Skills**: a file manager for skill folders (`SKILL.md` plus reference files and scripts). Create, upload (zip or folder), edit, rename and delete them; they're installed in `~/.claude/skills` and `~/.codex/skills` in every environment, applied right away to running ones |
 | Change the preinstalled tools | Edit the lists in `images/t3-env/toolchains/` and rebuild. See [`docs/toolchains.md`](docs/toolchains.md) |
-| Pin versions | `T3_VERSION`, `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env` |
+| Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
+| Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |
+| Build the desktop app with our patches | `cd images/t3-env/t3code && npm run build:desktop` (Linux AppImage + .deb), `-- --platform win` (Windows installer, cross-built on Linux), or on a Mac for a dmg. Installers land in `dist-desktop/`. The app is "T3 Manager", installs next to official T3 Code and never auto-updates; see [Desktop builds](images/t3-env/t3code/PATCHING.md#desktop-builds) |
 | Update the proxy from upstream | see [`services/proxy/T3_PATCHES.md`](services/proxy/T3_PATCHES.md) |
 | Environment files | Docker volumes `t3env-<name>-home` (`/home/dev`) and `t3env-<name>-ts` (tailnet identity). **Delete → Also delete its files** removes them. |
 | Usage retention | `USAGE_EVENT_RETENTION_DAYS` (request log, default 45), `USAGE_HOURLY_RETENTION_DAYS` (charts, default 800) |
@@ -193,15 +283,37 @@ Chromium. There is **no Docker** inside environments.
 - The proxy publishes no ports. Its management API is reachable only on the
   internal `t3-net` network and requires `PROXY_MANAGEMENT_PASSWORD`.
 - The dashboard controls Docker through its socket, which amounts to root on the
-  host. Keep it behind `ADMIN_PASSWORD` and your tailnet, or set
+  host. Only admins can reach anything beyond their own environments; keep
+  admin accounts few, and the dashboard on your tailnet, or set
   `DASHBOARD_BIND=127.0.0.1`.
+- Postgres is on its own internal Docker network with only the dashboard, so
+  environments (where people have `sudo`) can't reach it. Passwords are scrypt
+  hashes, and sessions are stored as hashes of their cookie tokens.
 - Auth keys are handed to containers as files, deleted after joining, and never
   set as environment variables.
 - Git tokens are shared by every environment, and anyone with an environment
   can read them (they have `sudo`). Use tokens limited to the repositories and
   permissions people should have.
 - Environments share the model accounts. Anyone with an environment can spend
-  from them; the Usage page shows who did.
+  from them; the Usage page shows who did, and usage limits (Users page) cap
+  each person's share.
+- The sandbox API key (Settings → Cloud sandboxes) is readable inside every
+  environment, because people have `sudo`. Sandbox labels keep agents in one
+  environment away from another's sandboxes, but they're cooperation, not a
+  security boundary. Use a `ci`-preset key in a separate boat.dev account or
+  organization with a spending limit.
+- The Pterodactyl key (Settings → Pterodactyl) never enters an environment: the
+  dashboard pushes it to the internal MCP hub, which enforces the server
+  allowlist, read-only servers and confirmations. Environments only get a
+  per-environment hub token, revoked when the environment is opted out or
+  deleted. The hub's admin API requires `MCP_HUB_MANAGEMENT_PASSWORD`. Still
+  use a dedicated subuser with only the permissions agents need.
+
+- Developer API keys (Settings → Developer API) can start agents with full
+  access in the environments they cover. Only their sha256 is stored, and they
+  open nothing but `/api/v1`. Use the tailnet HTTPS address: the published port
+  is plain HTTP. To reach T3 Code, the dashboard signs in to each environment
+  as an MCP client ("T3 Manager API" in its paired devices).
 
 ## Troubleshooting
 
@@ -211,6 +323,8 @@ Chromium. There is **no Docker** inside environments.
 | Card says **Needs tailnet login** | Click **Log in to Tailscale**, or save an auth key in Settings for next time |
 | Claude Code / Codex say they can't reach the model | **Accounts** needs at least one active account for that provider. Check **Usage → Recent requests → Failed** |
 | Clone fails with `could not read Username … terminal prompts disabled` | Look for a `t3-manager:` line just above it in the error. It names the cause: no token saved for that server, token is HTTPS-only (turn on **Allow plain HTTP** for an `http://` server), or the token file isn't readable. **Settings → Git → Apply and check** rewrites the files in every environment and checks, as the `dev` user, that git gets each token. |
+| Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` in the environment. |
+| Agents don't have the `ptero_*` tools | Settings → Pterodactyl must be on, and the environment turned on (its card shows a **Pterodactyl** badge). **Test connection** shows whether the hub reaches the panel and each Wings node. Agent sessions started before the change need a restart; an outdated image needs a rebuild and **Update**. |
 | **Image t3-env:latest is not built** | `docker compose up -d --build` in `deploy/` |
 
 ## Repository layout
@@ -219,9 +333,13 @@ Chromium. There is **no Docker** inside environments.
 | --- | --- |
 | `apps/dashboard` | Dashboard: Hono + dockerode server, React + Recharts UI |
 | `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, key labels, Codex device login) |
+| `services/mcp-hub` | Internal MCP hub: serves credentialed MCP tools (Pterodactyl) to environments ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
+| `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |
+| `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image and the T3 Manager desktop app ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |
+| `docs/developer-api.md` | The `/api/v1` developer API: threads over HTTP and SSE |
 
 ## Development
 
@@ -237,6 +355,21 @@ pnpm --filter @t3m/dashboard test
 cd services/proxy && go test ./t3ext/ && go build ./cmd/server
 ```
 
+```bash
+cd images/t3-env/sandbox-mcp && npm ci && npm test && npm run build
+```
+
+```bash
+cd services/mcp-hub && npm ci && npm test && npm run build && bash scripts/handshake.sh
+```
+
+```bash
+cd images/t3-env/t3code && npm test && npm run check   # npm run build needs patchelf, libsecret-1-dev and cargo
+npm run build:desktop                                  # desktop installers; also needs imagemagick (and cargo-xwin + the msvc Rust target for --platform win)
+```
+
 To run the dashboard against a local proxy, set `PROXY_URL=http://127.0.0.1:8317`,
-`PROXY_MANAGEMENT_PASSWORD`, `ADMIN_PASSWORD` and `DATA_DIR`, then start
+`PROXY_MANAGEMENT_PASSWORD`, `DATA_DIR` and `DATABASE_URL`, then start
 `pnpm --filter @t3m/dashboard dev`. The UI is on :5173 and the API on :8080.
+`DATABASE_URL=pglite:./data/pg` runs an embedded Postgres (PGlite, a dev
+dependency) instead of a server.

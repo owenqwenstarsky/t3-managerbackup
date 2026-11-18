@@ -1,0 +1,29 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+index 72361dd24204782e6ddddef8beaa8ccdc698fca8..e9f83cb4c775589c63c59e911c5005f4765a84a7 100644
+--- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+@@ -41,6 +41,7 @@ import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/r
+ import type {
+   EnvironmentId,
+   MessageId,
++  ProviderInteractionMode,
+   RuntimeRequestId,
+   ScopedThreadRef,
+   ServerConfig as T3ServerConfig,
+@@ -302,6 +303,7 @@ export interface ThreadDetailScreenProps {
+   ) => Promise<MessageId | null>;
+   readonly onReconnectEnvironment: () => void;
+   readonly canSwitchThreadProvider: boolean;
++  readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
+   readonly onRespondToApproval: ApprovalResponder;
+   readonly onSelectUserInputOption: (
+     requestId: RuntimeRequestId,
+@@ -1912,6 +1914,7 @@ function ThreadDetailBody(
+                         onSendMessage={handleSendMessage}
+                         onShowUsageLimits={showUsageLimits}
+                         canSwitchProvider={props.canSwitchThreadProvider}
++                        onUpdateInteractionMode={props.onUpdateThreadInteractionMode}
+                         onHeightChange={handleComposerHeightChange}
+                         onEditorFocusChange={handleOwnedInputFocusChange}
+                       />

@@ -1,0 +1,65 @@
+# Multi-repo projects: worktree launches carry the default-branches base and repository selection.
+diff --git a/packages/client-runtime/src/operations/commands.test.ts b/packages/client-runtime/src/operations/commands.test.ts
+index 821a92721d3570766a2cc6c59f4ce2103c125b25..fbfeae1a39996ed07f6c2c8f198677b650808d4f 100644
+--- a/packages/client-runtime/src/operations/commands.test.ts
++++ b/packages/client-runtime/src/operations/commands.test.ts
+@@ -6,6 +6,7 @@ import {
+   EnvironmentId,
+   MessageId,
+   NodeId,
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
+   ORCHESTRATION_V2_WS_METHODS,
+   ProjectId,
+   ProviderInstanceId,
+@@ -257,6 +258,51 @@ describe("V2 environment commands", () => {
+     }).pipe(Effect.provide(layerTestRandom)),
+   );
+ 
++  it.effect("passes the chosen repositories into a multi-repository worktree launch", () =>
++    Effect.gen(function* () {
++      const launches: OrchestrationV2ThreadLaunchInput[] = [];
++      const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
++
++      yield* startThreadTurn({
++        commandId: CommandId.make("launch-aggregate-worktree"),
++        threadId: v2ThreadId,
++        message: {
++          messageId: MessageId.make("message-aggregate-worktree"),
++          role: "user",
++          text: "Start",
++          attachments: [],
++        },
++        runtimeMode: "full-access",
++        interactionMode: "default",
++        bootstrap: {
++          createThread: {
++            projectId: ProjectId.make("project-1"),
++            title: "Thread",
++            modelSelection: v2Projection.thread.modelSelection,
++            runtimeMode: "full-access",
++            interactionMode: "default",
++            branch: null,
++            worktreePath: null,
++            createdAt: "2026-06-20T00:00:00.000Z",
++          },
++          prepareWorktree: {
++            projectCwd: "/workspace/stack",
++            baseBranch: MULTI_REPOSITORY_DEFAULT_BASE_REF,
++            startFromOrigin: true,
++            repositories: ["repo-api"],
++          },
++        },
++      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
++
++      expect(launches[0]?.workspaceStrategy).toEqual({
++        type: "worktree",
++        baseRef: MULTI_REPOSITORY_DEFAULT_BASE_REF,
++        startFromOrigin: true,
++        repositories: ["repo-api"],
++      });
++    }).pipe(Effect.provide(layerTestRandom)),
++  );
++
+   it.effect("uses server-resolved delivery intent without fetching the full projection", () =>
+     Effect.gen(function* () {
+       const commands: OrchestrationV2Command[] = [];

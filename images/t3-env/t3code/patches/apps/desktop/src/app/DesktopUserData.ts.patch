@@ -1,0 +1,29 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): own Electron userData folders; on Windows never copy the official app's safeStorage key.
+diff --git a/apps/desktop/src/app/DesktopUserData.ts b/apps/desktop/src/app/DesktopUserData.ts
+index 0124aa72e0ad5e6bd05ea4a5b8bdfda861d9fffb..2e60c91665e74d10de28e616f19a046bbec0a2a8 100644
+--- a/apps/desktop/src/app/DesktopUserData.ts
++++ b/apps/desktop/src/app/DesktopUserData.ts
+@@ -40,8 +40,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+     const fs = yield* FileSystem.FileSystem;
+     const path = yield* Path.Path;
+     const names = input.isDevelopment
+-      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
+-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
++      ? { current: "t3manager-dev", legacy: "T3 Manager (Dev)" }
++      : { current: "t3manager", legacy: "T3 Manager (Alpha)" };
+     const destinationPath = path.join(input.appDataDirectory, names.current);
+     const legacyPath = path.join(input.appDataDirectory, names.legacy);
+     const inspect = (resourcePath: string) =>
+@@ -59,10 +59,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+     if (input.platform !== "win32") return destinationPath;
+     const destinationState = path.join(destinationPath, "Local State");
+     if (yield* inspect(destinationState)) return destinationPath;
+-    const legacyState = path.join(legacyPath, "Local State");
+-    const sourceState = (yield* inspect(legacyState))
+-      ? legacyState
+-      : path.join(input.appDataDirectory, "t3code", "Local State");
++    // T3 Manager: only our own legacy profile; never take the official app's safeStorage key.
++    const sourceState = path.join(legacyPath, "Local State");
+     if (!(yield* inspect(sourceState))) return destinationPath;
+     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
+     const state = yield* fs

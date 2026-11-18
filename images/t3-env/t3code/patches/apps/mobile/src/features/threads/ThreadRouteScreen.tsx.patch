@@ -1,0 +1,13 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
+index ab0b5cdb9bd4d376d7387c8eba57ab0ec107b3f7..bd1e2a4a37658a167f1808609749b3354fc95a5a 100644
+--- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
+@@ -1057,6 +1057,7 @@ function ThreadRouteContent(
+           offersSideChat={composer.sideChatUnavailableReason === null}
+           onReconnectEnvironment={handleReconnectEnvironment}
+           canSwitchThreadProvider={composer.canSwitchThreadProvider}
++          onUpdateThreadInteractionMode={composer.onUpdateInteractionMode}
+           onRespondToApproval={requests.onRespondToApproval}
+           onSelectUserInputOption={requests.onSelectUserInputOption}
+           onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}

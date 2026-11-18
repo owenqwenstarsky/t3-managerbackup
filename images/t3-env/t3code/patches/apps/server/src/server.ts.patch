@@ -1,0 +1,81 @@
+# Multi-repo projects: provide AggregateRoots to the services that guard or fan out over aggregate folders.
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index 47190f60dcf516c86ab246ef8e1951ae6aae17f9..8617bab10d7f86eaa6b5bd478f6bc099a3062d50 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -200,6 +200,8 @@ import * as UsageService from "./usage/UsageService.ts";
+ import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
+ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
+ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
++import * as ProjectRepositories from "./project/ProjectRepositories.ts";
++import * as AggregateWorktrees from "./project/AggregateWorktrees.ts";
+ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
+ import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+@@ -435,7 +437,14 @@ const layerGit = Layer.empty.pipe(
+   Layer.provideMerge(GitVcsDriver.layer),
+ );
+ 
++// Multi-repository projects (T3 Manager): thread worktrees spanning a project's repositories.
++const layerAggregateWorktrees = AggregateWorktrees.layer.pipe(
++  Layer.provideMerge(ProjectRepositories.layer),
++  Layer.provide(layerGit),
++);
++
+ const layerGitWorkflow = GitWorkflowService.layer.pipe(
++  Layer.provideMerge(layerAggregateWorktrees),
+   Layer.provideMerge(layerVcsDriverRegistry),
+   Layer.provideMerge(layerGit),
+ );
+@@ -443,6 +452,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
+ const layerSourceControlRepositoryService = SourceControlRepositoryService.layer.pipe(
+   Layer.provideMerge(GitVcsDriver.layer),
+   Layer.provideMerge(layerSourceControlProviderRegistry),
++  Layer.provide(ProjectRepositories.layer),
+ );
+ 
+ const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
+@@ -463,7 +473,12 @@ const layerReview = ReviewService.layer.pipe(
+ const layerVcs = Layer.empty.pipe(
+   Layer.provideMerge(VcsProjectConfig.layer),
+   Layer.provideMerge(layerVcsDriverRegistry),
+-  Layer.provideMerge(VcsProvisioningService.layer.pipe(Layer.provide(layerVcsDriverRegistry))),
++  Layer.provideMerge(
++    VcsProvisioningService.layer.pipe(
++      Layer.provide(layerVcsDriverRegistry),
++      Layer.provide(ProjectRepositories.layer),
++    ),
++  ),
+   Layer.provideMerge(layerGitWorkflow),
+   Layer.provideMerge(layerReview),
+   Layer.provideMerge(layerSourceControlRepositoryService),
+@@ -485,7 +500,10 @@ const layerVcs = Layer.empty.pipe(
+   ),
+ );
+ 
+-const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
++const layerCheckpointStore = CheckpointStore.layer.pipe(
++  Layer.provide(layerVcsDriverRegistry),
++  Layer.provide(ProjectRepositories.layer),
++);
+ 
+ const layerPortScanner = PortScanner.layer.pipe(Layer.provide(ProcessRunner.layer));
+ 
+@@ -506,12 +524,16 @@ const layerDevice = DeviceService.layer.pipe(
+   Layer.provide(NetService.layer),
+ );
+ 
+-const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
++const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
++  Layer.provide(WorkspacePaths.layer),
++  Layer.provide(ProjectRepositories.layer),
++);
+ 
+ const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
+   Layer.provide(WorkspacePaths.layer),
+   Layer.provide(layerWorkspaceEntries),
+   Layer.provide(layerKnownWorkspaces),
++  Layer.provide(ProjectRepositories.layer),
+ );
+ 
+ const layerWorkspace = Layer.mergeAll(

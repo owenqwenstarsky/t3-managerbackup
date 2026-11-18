@@ -1,5 +1,5 @@
 import Docker from "dockerode";
-import { PassThrough } from "node:stream";
+import { Duplex, PassThrough, type Readable, type Writable } from "node:stream";
 import tar from "tar-stream";
 import { config } from "./config.js";
 import type { ImageInfo, ImageToolchains } from "./shared/types.js";
@@ -64,18 +64,79 @@ export async function exec(
   };
 }
 
+/**
+ * Runs a command in a container with stdin attached and returns its stdio as
+ * one Duplex: what you write goes to the command's stdin, and you read its
+ * stdout (stderr is dropped). With `socat - TCP:127.0.0.1:<port>` this is a
+ * TCP connection to a port that only listens on the container's loopback.
+ */
+export async function openExecStream(
+  containerId: string,
+  cmd: string[],
+  opts: { user?: string; env?: string[] } = {},
+): Promise<Duplex> {
+  const ex = await docker.getContainer(containerId).exec({
+    Cmd: cmd,
+    AttachStdin: true,
+    AttachStdout: true,
+    AttachStderr: true,
+    User: opts.user,
+    Env: opts.env,
+  });
+  const stream = (await ex.start({ hijack: true, stdin: true })) as Duplex;
+  const out = new PassThrough();
+  docker.modem.demuxStream(stream, out, new PassThrough().resume());
+  stream.on("end", () => out.end());
+  return duplexOf(out, stream, () => stream.destroy());
+}
+
+/**
+ * Joins a readable and a writable into a Duplex that Node's http client accepts
+ * as its socket (`createConnection`). Ending the write side half-closes the
+ * writable; destroying the Duplex calls `destroy`.
+ */
+export function duplexOf(readable: Readable, writable: Writable, destroy: () => void): Duplex {
+  const d = new Duplex({
+    read() {
+      readable.resume();
+    },
+    write(chunk, encoding, cb) {
+      writable.write(chunk, encoding, cb);
+    },
+    final(cb) {
+      writable.end();
+      cb();
+    },
+    destroy(err, cb) {
+      readable.destroy();
+      destroy();
+      cb(err);
+    },
+  });
+  readable.on("data", (c: Buffer) => {
+    if (!d.push(c)) readable.pause();
+  });
+  readable.on("end", () => d.push(null));
+  readable.on("error", (e) => d.destroy(e));
+  writable.on("error", (e) => d.destroy(e));
+  // http.ClientRequest may call these on its socket.
+  const socketish = d as Duplex & Record<string, unknown>;
+  for (const m of ["setNoDelay", "setKeepAlive", "setTimeout", "ref", "unref"]) socketish[m] = () => d;
+  return d;
+}
+
 /** Writes files into a container (works before it starts). */
 export interface TarFile {
   name: string;
-  content?: string;
+  content?: string | Buffer;
   mode?: number;
   uid?: number;
   gid?: number;
   dir?: boolean;
 }
 
-export async function putFiles(containerId: string, dir: string, files: TarFile[]): Promise<void> {
-  await docker.getContainer(containerId).putArchive(await packFiles(files), { path: dir });
+export async function putFiles(containerId: string, dir: string, files: TarFile[] | Buffer): Promise<void> {
+  await docker.getContainer(containerId).putArchive(Buffer.isBuffer(files) ? files : await packFiles(files), { path: dir });
 }
 
 /** Builds a tar archive; files default to root-owned 0600. */
@@ -222,6 +283,16 @@ export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name
   else archive.pipe(extract);
   await done;
   return found;
+}
+
+/** Reads a small file from a container, running or stopped; null when it's missing. */
+export async function readContainerFile(containerId: string, path: string): Promise<string | null> {
+  try {
+    const archive = (await docker.getContainer(containerId).getArchive({ path })) as NodeJS.ReadableStream;
+    return await readTarEntry(archive, path.split("/").pop()!);
+  } catch {
+    return null;
+  }
 }
 
 export function parseToolchains(text: string | null): ImageToolchains | null {

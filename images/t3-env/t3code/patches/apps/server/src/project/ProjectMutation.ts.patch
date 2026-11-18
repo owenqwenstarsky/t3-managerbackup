@@ -1,0 +1,26 @@
+# Multi-repo projects: create and update pass repository inputs and changes through.
+diff --git a/apps/server/src/project/ProjectMutation.ts b/apps/server/src/project/ProjectMutation.ts
+index 550738b24baae68e76f1ca10121524ebefef8e44..2cb155349c064690a721a947ccda42167e868349 100644
+--- a/apps/server/src/project/ProjectMutation.ts
++++ b/apps/server/src/project/ProjectMutation.ts
+@@ -24,6 +24,7 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
+           ? {}
+           : { defaultModelSelection: mutation.defaultModelSelection }),
+         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
++        ...(mutation.repositories === undefined ? {} : { repositories: mutation.repositories }),
+       });
+ 
+     case "project.update":
+@@ -44,6 +45,12 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
+         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
+         ...(mutation.pinned === undefined ? {} : { pinned: mutation.pinned }),
+         ...(mutation.archived === undefined ? {} : { archived: mutation.archived }),
++        ...(mutation.addRepositories === undefined
++          ? {}
++          : { addRepositories: mutation.addRepositories }),
++        ...(mutation.removeRepositoryIds === undefined
++          ? {}
++          : { removeRepositoryIds: mutation.removeRepositoryIds }),
+       });
+ 
+     case "project.delete":

@@ -1,0 +1,270 @@
+# Multi-repo projects: folder layout, slugs and refusals for new aggregate projects.
+diff --git a/apps/server/src/project/AggregateWorkspaces.test.ts b/apps/server/src/project/AggregateWorkspaces.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c20e347cae0572ea207e85073f0bea443a084c42
+--- /dev/null
++++ b/apps/server/src/project/AggregateWorkspaces.test.ts
+@@ -0,0 +1,263 @@
++// @effect-diagnostics nodeBuiltinImport:off
++import * as NodePath from "node:path";
++
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++
++import * as VcsProcess from "../vcs/VcsProcess.ts";
++import * as AggregateWorkspaces from "./AggregateWorkspaces.ts";
++
++const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
++const vcsProcess = VcsProcess.layer.pipe(Layer.provide(platform));
++const layer = AggregateWorkspaces.layer.pipe(
++  Layer.provideMerge(vcsProcess),
++  Layer.provideMerge(platform),
++);
++
++const git = (cwd: string, args: ReadonlyArray<string>) =>
++  Effect.flatMap(VcsProcess.VcsProcess, (process) =>
++    process.run({
++      operation: "AggregateWorkspaces.test",
++      command: "git",
++      cwd,
++      args,
++      timeoutMs: 10_000,
++    }),
++  );
++
++const initRepo = (cwd: string) =>
++  Effect.gen(function* () {
++    yield* (yield* FileSystem.FileSystem).makeDirectory(cwd, { recursive: true });
++    yield* git(cwd, ["init", "--initial-branch=main"]);
++  });
++
++const failureOf = <A>(effect: Effect.Effect<A, AggregateWorkspaces.AggregateWorkspaceError>) =>
++  effect.pipe(
++    Effect.flip,
++    Effect.map((error) => error.detail),
++  );
++
++it.layer(layer)("AggregateWorkspaces.prepare", (it) => {
++  it.effect(
++    "links outside repositories, keeps ones already in the folder, and never inits it",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fileSystem = yield* FileSystem.FileSystem;
++          const workspaces = yield* AggregateWorkspaces.AggregateWorkspaces;
++          const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-prepare-" });
++          const root = NodePath.join(base, "bloxblast");
++          yield* initRepo(NodePath.join(root, "core"));
++          yield* initRepo(NodePath.join(base, "code", "SMP Plugin"));
++          yield* initRepo(NodePath.join(base, "other", "smp-plugin"));
++
++          const { repositories } = yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [
++              { path: NodePath.join(root, "core") },
++              { path: NodePath.join(base, "code", "SMP Plugin") },
++              { path: NodePath.join(base, "other", "smp-plugin") },
++            ],
++          });
++          assert.deepEqual(
++            repositories.map(({ slug, ownership }) => ({ slug, ownership })),
++            [
++              { slug: "core", ownership: "managed" },
++              { slug: "smp-plugin", ownership: "external" },
++              { slug: "smp-plugin-2", ownership: "external" },
++            ],
++          );
++          const real = yield* fileSystem.realPath(NodePath.join(base, "code", "SMP Plugin"));
++          assert.equal(yield* fileSystem.readLink(NodePath.join(root, "smp-plugin")), real);
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, ".git")));
++
++          // Preparing again with the same layout is accepted (the links already point there).
++          yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [{ path: NodePath.join(base, "code", "SMP Plugin") }],
++          });
++
++          // A linked worktree is the same repository as its main checkout, so it's refused.
++          yield* git(NodePath.join(base, "code", "SMP Plugin"), [
++            "worktree",
++            "add",
++            "-b",
++            "feat",
++            NodePath.join(base, "code", "smp-feat"),
++          ]);
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ path: NodePath.join(base, "code", "smp-feat") }],
++                existing: repositories,
++              }),
++            ),
++            "checkouts of the same repository",
++          );
++        }),
++      ),
++  );
++
++  it.effect(
++    "refuses folders inside a repository, non-repositories, subfolders and collisions",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fileSystem = yield* FileSystem.FileSystem;
++          const workspaces = yield* AggregateWorkspaces.AggregateWorkspaces;
++          const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-prepare-bad-" });
++          const repo = NodePath.join(base, "core");
++          yield* initRepo(repo);
++          yield* fileSystem.makeDirectory(NodePath.join(repo, "src"));
++          yield* fileSystem.makeDirectory(NodePath.join(base, "plain"));
++          const root = NodePath.join(base, "project");
++          yield* fileSystem.makeDirectory(NodePath.join(root, "core"), { recursive: true });
++
++          const inside = NodePath.join(repo, "nested-project");
++          yield* fileSystem.makeDirectory(inside);
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({ workspaceRoot: inside, repositories: [{ path: repo }] }),
++            ),
++            "is inside a Git repository",
++          );
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ path: NodePath.join(base, "plain") }],
++              }),
++            ),
++            "not the top folder of a Git repository",
++          );
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ path: NodePath.join(repo, "src") }],
++              }),
++            ),
++            "not the top folder of a Git repository",
++          );
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({ workspaceRoot: root, repositories: [{ path: repo }] }),
++            ),
++            "already exists",
++          );
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [
++                  { path: repo, slug: "lib" },
++                  { path: repo, slug: "lib2" },
++                ],
++              }),
++            ),
++            "added twice",
++          );
++          assert.isFalse(
++            yield* fileSystem.exists(NodePath.join(root, "lib")),
++            "nothing was linked",
++          );
++        }),
++      ),
++  );
++
++  it.effect(
++    "clones URLs into the folder, avoids taken names, rolls back on failure, and detaches",
++    () =>
++      Effect.scoped(
++        Effect.gen(function* () {
++          const fileSystem = yield* FileSystem.FileSystem;
++          const workspaces = yield* AggregateWorkspaces.AggregateWorkspaces;
++          const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-clone-" });
++          const root = NodePath.join(base, "bloxblast");
++          yield* fileSystem.makeDirectory(root, { recursive: true });
++          const source = NodePath.join(base, "src", "lobby");
++          yield* initRepo(source);
++          yield* (yield* FileSystem.FileSystem).writeFileString(
++            NodePath.join(source, "a.txt"),
++            "a\n",
++          );
++          yield* git(source, ["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
++          yield* git(source, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "a"]);
++          yield* git(base, ["clone", "--bare", source, "lobby.git"]);
++          const local = NodePath.join(base, "code", "core");
++          yield* initRepo(local);
++
++          const {
++            repositories: [cloned],
++          } = yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [{ remoteUrl: NodePath.join(base, "lobby.git") }],
++            existing: [
++              { id: "repo-x", slug: "core", path: "/elsewhere/core", ownership: "external" },
++            ],
++          });
++          assert.equal(cloned?.slug, "lobby");
++          assert.equal(cloned?.ownership, "managed");
++          assert.isTrue(yield* fileSystem.exists(NodePath.join(root, "lobby", "a.txt")));
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, ".git")));
++
++          // The taken name `core` gets a suffix; a failing clone undoes the link made before it.
++          assert.include(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ path: local }, { remoteUrl: NodePath.join(base, "missing.git") }],
++                existing: [
++                  { id: "repo-x", slug: "core", path: "/elsewhere/core", ownership: "external" },
++                ],
++              }),
++            ),
++            "Could not clone",
++          );
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "core-2")));
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "missing")));
++
++          // Clone errors never repeat credentials from the URL.
++          assert.notInclude(
++            yield* failureOf(
++              workspaces.prepare({
++                workspaceRoot: root,
++                repositories: [{ remoteUrl: "https://user:hunter2@example.invalid/x.git" }],
++              }),
++            ),
++            "hunter2",
++          );
++
++          // Rolling back a prepared change removes only what it created.
++          const first = yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [{ path: local }],
++          });
++          yield* first.rollback;
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "core")));
++          assert.isTrue(yield* fileSystem.exists(NodePath.join(root, "lobby")));
++
++          const {
++            repositories: [linked],
++          } = yield* workspaces.prepare({
++            workspaceRoot: root,
++            repositories: [{ path: local }],
++          });
++          assert.isTrue(yield* fileSystem.exists(NodePath.join(root, "core")));
++          yield* workspaces.detach({ workspaceRoot: root, repository: linked! });
++          assert.isFalse(yield* fileSystem.exists(NodePath.join(root, "core")));
++          assert.isTrue(yield* fileSystem.exists(local), "the repository itself stays");
++          yield* workspaces.detach({ workspaceRoot: root, repository: cloned! });
++          assert.isTrue(
++            yield* fileSystem.exists(NodePath.join(root, "lobby")),
++            "clones stay on disk",
++          );
++        }),
++      ),
++  );
++});

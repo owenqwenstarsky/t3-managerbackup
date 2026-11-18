@@ -1,0 +1,16 @@
+# Multi-repo projects: repositories linked into a project folder count as known workspaces.
+diff --git a/apps/server/src/workspace/KnownWorkspaces.ts b/apps/server/src/workspace/KnownWorkspaces.ts
+index f442e4cedbb6109e0cd61083988b86fd134bb9a7..a0f1d70043a7cb4286abb75e5d34c289adc0c1ce 100644
+--- a/apps/server/src/workspace/KnownWorkspaces.ts
++++ b/apps/server/src/workspace/KnownWorkspaces.ts
+@@ -89,6 +89,10 @@ export const make = Effect.gen(function* () {
+       const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+       for (const project of projects) {
+         if (within(yield* resolveRoot(project.workspaceRoot))) return true;
++        // Multi-repository projects (T3 Manager): repositories linked into the project folder.
++        for (const repository of project.repositories ?? []) {
++          if (within(yield* resolveRoot(repository.path))) return true;
++        }
+       }
+ 
+       const threads = yield* sql<{ readonly worktreePath: string; readonly projectId: string }>`

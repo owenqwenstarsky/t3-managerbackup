@@ -1,0 +1,15 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx b/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
+index 3b91dbb122ffdc930095abba140f05392f2da907..0b7ecf7900c2b6eea769b0f76c2dc518f88ec757 100644
+--- a/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
++++ b/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
+@@ -65,6 +65,9 @@ vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0
+ vi.mock("../../state/project-grouping", () => ({
+   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
+ }));
++vi.mock("./use-legacy-plan-mode-enabled", () => ({
++  useLegacyPlanModeState: () => ({ enabled: false, loaded: true }),
++}));
+ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+ vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+ vi.mock("../../state/use-remote-environment-registry", () => ({

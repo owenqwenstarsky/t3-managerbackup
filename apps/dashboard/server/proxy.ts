@@ -1,5 +1,5 @@
 import { config } from "./config.js";
-import type { Account, LimitsResponse } from "./shared/types.js";
+import type { Account, AccountLimits, LimitsResponse } from "./shared/types.js";
 
 export class ProxyError extends Error {
   constructor(
@@ -43,6 +43,26 @@ async function call<T>(method: string, path: string, body?: unknown, query?: Rec
 
 const M = "/v8/management";
 
+export interface FeedEvent {
+  seq: number;
+  ts: number;
+  id: string;
+  key?: string;
+  model?: string;
+  input: number;
+  output: number;
+  cache_read?: number;
+  cache_creation?: number;
+  total: number;
+  failed?: boolean;
+}
+export interface FeedPage {
+  events: FeedEvent[];
+  /** Opaque cursor: "<store id>.<sequence>". */
+  next: string | number;
+  more?: boolean;
+}
+
 // Key-list edits are read-modify-write; run them one at a time.
 let keyLock: Promise<unknown> = Promise.resolve();
 function withKeyLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -53,6 +73,7 @@ function withKeyLock<T>(fn: () => Promise<T>): Promise<T> {
 
 interface RawCredential {
   id: string;
+  auth_index?: string;
   name: string;
   provider?: string;
   type?: string;
@@ -111,6 +132,7 @@ export const proxy = {
     const data = await call<{ files?: RawCredential[] }>("GET", `${M}/credentials`);
     return (data.files ?? []).map((f) => ({
       id: f.id,
+      authIndex: f.auth_index || undefined,
       name: f.name,
       provider: (f.provider || f.type || "unknown").toLowerCase(),
       label: f.label || undefined,
@@ -142,8 +164,20 @@ export const proxy = {
   async verifyAccount(name: string): Promise<unknown> {
     return call("POST", `${M}/credentials/verify`, { name });
   },
-  async resetCooldowns(): Promise<void> {
-    await call("POST", `${M}/routing/cooldown/reset`, {});
+  /** Clears one credential's cooldown and per-model quota blocks. The proxy needs its auth_index. */
+  async resetCooldown(authIndex: string): Promise<void> {
+    await call("POST", `${M}/routing/cooldown/reset`, { auth_index: authIndex });
+  },
+  /** The proxy has no "reset all", so reset every account that has an index. */
+  async resetAllCooldowns(): Promise<{ reset: number; failed: { name: string; error: string }[] }> {
+    const accounts = await this.accounts();
+    const targets = accounts.filter((a) => a.authIndex);
+    const results = await Promise.allSettled(targets.map((a) => this.resetCooldown(a.authIndex!)));
+    const failed: { name: string; error: string }[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "rejected") failed.push({ name: targets[i].email || targets[i].name, error: (r.reason as Error)?.message ?? String(r.reason) });
+    });
+    return { reset: targets.length - failed.length, failed };
   },
   async routing(): Promise<{ strategy?: string }> {
     return call<{ strategy?: string }>("GET", `${M}/config/routing`).catch(() => ({}));
@@ -184,6 +218,11 @@ export const proxy = {
     return { accounts: data.accounts ?? [], ttl_seconds: data.ttl_seconds ?? 300 };
   },
 
+  /** Redeems one of a ChatGPT account's banked usage-limit resets; returns its fresh limits. */
+  async consumeResetCredit(authId: string): Promise<AccountLimits> {
+    return call<AccountLimits>("POST", `/t3/v1/limits/${encodeURIComponent(authId)}/reset-credit`, {});
+  },
+
   // --- usage ------------------------------------------------------------------
   usage<T>(path: string, query: Record<string, string | undefined>): Promise<T> {
     return call<T>("GET", `/t3/v1/usage/${path}`, undefined, query);
@@ -192,6 +231,14 @@ export const proxy = {
     const url = new URL("/t3/v1/usage/export.csv", config.proxyUrl);
     for (const [k, v] of Object.entries(query)) if (v) url.searchParams.set(k, v);
     return fetch(url, { headers: { Authorization: `Bearer ${config.proxyManagementKey}` } });
+  },
+  /** Usage events in the order the proxy wrote them, after a cursor ("now": just the current head). */
+  async feed(after: string, limit = 1000): Promise<FeedPage> {
+    return call<FeedPage>("GET", "/t3/v1/usage/feed", undefined, { after, limit: String(limit) });
+  },
+  /** Replaces the proxy's usage-limit block list (key fingerprints). */
+  async putBlocks(blocks: { key: string; message: string; until: number | null }[]): Promise<void> {
+    await call("PUT", "/t3/v1/blocks", { blocks });
   },
   async keyLabels(): Promise<{ key: string; label: string; env?: string }[]> {
     const data = await call<{ keys: { key: string; label: string; env?: string }[] }>("GET", "/t3/v1/keys");

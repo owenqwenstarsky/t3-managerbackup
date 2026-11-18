@@ -1,0 +1,225 @@
+# Changing T3 Code
+
+T3 Manager runs a patched [T3 Code](https://github.com/pingdotgg/t3code). This
+directory holds no T3 Code source, only:
+
+| Path | What |
+| --- | --- |
+| `upstream.json` | The upstream repo, the pinned commit and the release version stamped into the build |
+| `patches/<upstream path>.patch` | One `git diff` per changed upstream file, against the pin, stored at that file's path |
+| `.build/t3code/` | (gitignored) the upstream checkout with every patch applied. **This is where you edit.** |
+| `dist/` | (gitignored) the build: the same self-contained folder upstream releases |
+| `dist-desktop/` | (gitignored) desktop installers from `npm run build:desktop`, one folder per platform and arch |
+
+Run every command from this directory (`images/t3-env/t3code`). Node 24 or newer.
+
+## Rules
+
+1. **Never edit `.patch` files by hand.** Edit the code in `.build/t3code/`, then run
+   `npm run save`. It regenerates every patch from the checkout.
+2. **One patch per file, always cumulative.** A file's patch holds *all* our changes
+   to that file. A second change to the same file updates the same patch. There are
+   no per-feature patches.
+3. **Commit only `patches/` and `upstream.json`.** Never commit `.build/`, `dist/` or `dist-desktop/`.
+4. **Say why.** Lines starting with `#` at the top of a patch are a free-text preamble,
+   and `save` keeps them. Write one line on why we patch that file, so whoever
+   merges the next upstream knows what to preserve.
+5. Before you commit, `npm run check` must pass.
+
+## Make a change
+
+```bash
+npm run sync                 # .build/t3code = pinned commit + every patch
+# edit files in .build/t3code (a normal git checkout: run upstream's own tests and
+# dev server there, e.g. `pnpm install && pnpm test` with Node from its engines.node)
+npm run save                 # writes patches/ (added / updated / removed are listed)
+npm run check                # every patch applies to the pin and is normalized
+npm run build                # optional: full build into dist/ (needs patchelf, libsecret-1-dev, cargo)
+git add patches upstream.json && git commit
+```
+
+New files, deleted files, mode changes and binary files all work. A rename is
+saved as a delete plus an add. `npm run status` shows what's in the checkout but
+not yet saved.
+
+## Merge a newer upstream
+
+```bash
+npm run upgrade -- main      # or a tag (v0.1.8) or a commit sha
+```
+
+`upgrade` writes the new commit to `upstream.json`, checks it out, and 3-way merges
+every patch onto it. Then one of two things happens:
+
+- **Everything applied:** it re-saves `patches/` against the new pin and you're done.
+  Run `npm run check`, `npm run build`, and commit.
+- **Something didn't:** it lists two kinds of file:
+  - **Conflicted files.** These hold markers:
+    ```
+    <<<<<<< upstream 871b00907d0b
+    upstream's new code
+    =======
+    our patched code
+    >>>>>>> t3m patch
+    ```
+    Edit each file so it has upstream's new behaviour *and* our change. Then remove
+    every marker.
+  - **Failed patches.** These usually mean the target file was deleted or moved upstream.
+    The old patch file still shows what we changed. Re-make that change wherever the
+    code went. If the change is no longer needed, drop it.
+
+  Then:
+  ```bash
+  npm run save               # refuses while markers remain
+  npm run save -- --drop-failed   # only if you're deliberately dropping a failed patch
+  npm run check
+  npm run build
+  git add patches upstream.json && git commit
+  ```
+
+If upstream's `engines.node` changed, also update `T3CODE_NODE` in
+`images/t3-env/Dockerfile`. The image build stops and names the version it needs.
+
+## When something fails
+
+Every failure names the patch and what went wrong:
+
+| Report | Meaning | What to do |
+| --- | --- | --- |
+| `hunk doesn't match` | Upstream changed the lines the patch edits. The report shows the hunk, the current upstream lines there, and the upstream commits that touched the file | `npm run sync -- --3way`, resolve the markers, `npm run save` |
+| `target missing upstream` | The file was deleted or moved upstream | Re-make the change where the code went, then `npm run save -- --drop-failed` |
+| `target already exists upstream` | We add a file that upstream now also has | Merge ours into upstream's file, then `npm run save` |
+| `wrong location` | A patch is stored under a different path than the file it changes | Move it, or `npm run sync && npm run save` |
+| `corrupt patch` / `not normalized` | A patch was edited by hand | `npm run sync && npm run save` (re-make the edit in the checkout if sync fails) |
+| `unsaved edits … would discard them` | `sync` or `upgrade` would lose work in `.build/t3code` | `npm run save` first, or pass `--force` to throw the edits away |
+
+A plain `sync` checks every patch first and applies nothing if any fail, so the
+checkout is never left half-patched. While it's in that state, `save` refuses to
+run, because saving would delete every patch.
+
+**A `.patch` conflicts when you merge T3 Manager branches.** Don't merge the
+diff hunks as text. Keep one side's version of the patch file, run `npm run sync`,
+redo the other side's change in `.build/t3code`, then run `npm run save`.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `npm run sync [-- --force] [-- --3way]` | Reset the checkout to the pin and apply every patch |
+| `npm run save [-- --drop-failed]` | Regenerate `patches/` from the checkout |
+| `npm run status` | Show unsaved and unapplied changes |
+| `npm run check` | Apply every patch to a scratch index at the pin; confirm each is normalized (CI runs this) |
+| `npm run upgrade -- <ref> [--force]` | Move the pin and 3-way merge the patches |
+| `npm run build [-- --force]` | `sync`, then upstream's release build, then unpack into `dist/` |
+| `npm run build:desktop [-- --platform linux\|win\|mac] [--arch x64\|arm64] [--no-cloud] [--force]` | `sync`, then the T3 Manager desktop installers into `dist-desktop/<platform>-<arch>/` (see [Desktop builds](#desktop-builds)) |
+| `npm run clean` | Remove `.build/`, `dist/` and `dist-desktop/` |
+| `npm test` | Tests for these scripts |
+
+Pass options after `--` (`npm run sync -- --force`). Otherwise npm keeps them for itself.
+
+## How the build works
+
+`npm run build` follows upstream's release workflow, in `.build/t3code`, with the
+exact Node from upstream's `engines.node` (it uses `mise` to get that version
+when needed) and the exact pnpm from `packageManager`:
+
+1. Install dependencies (`pnpm install --frozen-lockfile`).
+2. Stamp the version from `upstream.json` (`scripts/update-release-package-versions.ts`).
+3. Build (`vp run build:desktop`).
+4. Build the Rust resource monitor (`cargo build`).
+5. Brand the web client.
+6. Build the executable (`cli.ts build-exe`).
+7. Package it (`build-cli-archive.ts`).
+
+It then unpacks the Linux archive into `dist/` and writes `dist/t3m-build.json`,
+which records the commit and a digest of the patches. Afterwards the checkout is
+put back to the pin plus patches. The image's `t3code` build stage runs the same
+command.
+
+Both builds also bake that digest and the build time into the server and web
+bundles (`T3M_PATCHES_SHA256`, `T3M_BUILT_AT`). The server reports them as
+`t3mBuild` in its environment descriptor. When a client talks to a server with a
+different, newer build, it shows a notice in the composer, because both report
+the same upstream version and upstream's version check can't tell them apart.
+This catches a desktop app built before the server's newest patches. Dev builds
+have no stamp and never show the notice.
+
+If upstream changes its release steps, update `scripts/lib/build.ts` to match
+`.github/workflows/release-desktop.yml` (and `scripts/lib/desktop.ts` to match
+its "Build desktop artifact" step).
+
+## Desktop builds
+
+`npm run build:desktop` builds the patched checkout into a desktop app named
+**T3 Manager**. It behaves like official T3 Code with our patches, installs
+next to it, and never auto-updates.
+
+| Platform | Command | Host | Output in `dist-desktop/<platform>-<arch>/` |
+| --- | --- | --- | --- |
+| Linux | `npm run build:desktop` | Linux, same arch | `T3-Manager-<version>-<arch>.AppImage` and `.deb` (package `t3manager`) |
+| Windows | `npm run build:desktop -- --platform win` | Linux x64 (cross-build) | `T3-Manager-<version>-x64.exe` (NSIS installer) |
+| macOS | `npm run build:desktop` | a Mac | `T3-Manager-<version>-<arch>.dmg` and `.zip` |
+
+Each output folder also has `t3m-build.json`: commit, patch digest, target,
+app id, whether T3 Connect is on, and a sha256 per file.
+
+Builds are unsigned: Windows SmartScreen warns on first run, and macOS needs
+right-click → Open (or `xattr -dr com.apple.quarantine "/Applications/T3 Manager.app"`).
+
+**Tools.** Besides Node 24+ (the build fetches upstream's exact Node with `mise`):
+
+- **Linux:** git, cargo, cc, make, python3, pkg-config with `libsecret-1-dev`, ImageMagick, the host's Rust target, and Electron's runtime libraries (`libgtk-3-0t64 libnss3 libasound2t64 libgbm1`), because packaging runs the built app once to warm its compile cache.
+- **Windows:** also everything `npm run build` needs (patchelf, ldd, tar), since it embeds the Linux CLI archive as its WSL runtime, plus `cargo install --locked cargo-xwin` and `rustup target add x86_64-pc-windows-msvc`. cargo-xwin downloads the MSVC CRT and Windows SDK on first use.
+- **macOS:** Xcode command line tools (clang, sips, iconutil) and the Rust target for the arch.
+
+The build checks them all before the long JS build, and names what's missing.
+It also downloads Electron and electron-builder's packaging tools.
+
+**What it does.** It runs the same install, version stamp and JS bundle steps as
+`npm run build`, with upstream's public T3 Connect config (Clerk key, relay URL)
+read from its `.env.example`, as upstream's release does. Pass `--no-cloud` to
+leave T3 Connect out. Windows then builds the Linux CLI archive and the
+Windows resource monitor (`cargo xwin`). Every platform finishes with upstream's
+`scripts/build-desktop-artifact.ts --skip-build`.
+
+For Windows, electron-builder's bundled NSIS 3.0.4 `makensis` crashes ("stack
+smashing detected") on `!include` paths over about 275 characters. A checkout
+under a deep folder plus pnpm's `app-builder-lib@…_patch_hash=…` folder name
+gets there. The build therefore points `ELECTRON_BUILDER_NSIS_DIR` at
+`.build/tools/nsis`, a copy of that same bundle whose `makensis` first swaps
+the long `app-builder-lib` path for a short symlink in `/tmp`
+(`prepareNsis` in `scripts/lib/desktop.ts`).
+
+**No auto-update.** Upstream writes an update feed (`app-update.yml`) only when
+the build sees `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`.
+`desktopBuildEnv` in `scripts/lib/desktop.ts` clears those, plus every signing
+variable. After packaging, the build fails if any `latest*.yml` or
+`app-update.yml` was written, or if the deb contains one. With no feed the app
+shows "Updates unavailable".
+
+### Identity patches
+
+These patches make T3 Manager a separate app. Keep them when merging upstream,
+and if upstream adds a new place that names the app or its folders, patch it too:
+
+| Patch | Keeps separate |
+| --- | --- |
+| `scripts/build-desktop-artifact.ts` | App id `com.bloxblast.t3manager` (mac bundle id, Windows NSIS GUID and AppUserModelId), artifact names, Linux executable and `StartupWMClass` `t3manager`, deb package `t3manager` and its metainfo |
+| `apps/desktop/package.json` | Product name "T3 Manager" (exe, .app, DMG title, `/opt/T3 Manager`) |
+| `apps/desktop/src/app/DesktopEnvironment.ts` | Display name, and the Windows AppUserModelId (must equal the app id) |
+| `apps/desktop/src/app/DesktopStatePaths.ts` | T3 home `~/.t3manager`: the local backend's database, lock, logs, tokens and saved environments |
+| `apps/desktop/src/app/DesktopUserData.ts` | Electron profile `t3manager` / `t3manager-dev`; on Windows it never copies the official app's safeStorage key |
+| `apps/desktop/src/app/DesktopEarlyElectronStartup.ts` | Linux desktop entry / Wayland app id `com.bloxblast.T3Manager.desktop` |
+| `apps/desktop/src/app/DesktopLegacyLocalStorage.ts` | No import of the official app's v1 localStorage |
+| `apps/desktop/resources/linux/com.bloxblast.t3manager.metainfo.xml` (new) | AppStream metadata for the deb |
+
+`test/desktop.test.ts` checks that the app id and deb name in
+`scripts/lib/desktop.ts` match the patches.
+
+**Shared on purpose:** the `t3code://` link scheme. It is the renderer's own
+origin, and T3 servers (ours included) only accept requests from
+`t3code://app` (upstream `apps/server/src/httpCors.ts`). Pairing links and the
+Codex sign-in hand-off use it too. The cost: the OS sends `t3code://` links to
+whichever of the two apps registered last. Also shared: the icons, the
+snapshot helpers under `~/.local/share/t3code`, and the managed-policy file
+location.

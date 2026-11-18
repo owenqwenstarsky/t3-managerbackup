@@ -1,52 +1,159 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, GitBranch, KeyRound, Package, Plus, RotateCcw, SquareTerminal, Trash2 } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Bot, Boxes, Calculator, GitBranch, KeyRound, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
 import { normalizeGiteaUrl } from "../../../server/gitea";
-import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, PriceRule, Settings } from "../../../server/shared/types";
-import { Button, Card, Field, Modal, Notice, SectionTitle, Spinner, Toggle, inputClass, cx } from "../components/ui";
+import { normalizePanelUrl, type PteroMode, type PteroServerSetting } from "../../../server/ptero";
+import { SANDBOX_LIMITS, SANDBOX_SIZES, SIZE_LABELS, type SandboxSize, type SandboxTestResult } from "../../../server/sandbox";
+import type { AgentSyncResult, CreatedApiKey, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, PublicApiKey, SandboxSyncResult, Settings } from "../../../server/shared/types";
+import { errorMessage, useConfirm, useToast } from "../components/feedback";
+import { AgentSyncNotice } from "../components/SyncNotice";
+import { Button, Card, CopyButton, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Segmented, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
-import { ago } from "../lib/format";
+import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
 
 // CodeMirror is large: load it only when Settings is opened.
 const MarkdownEditor = lazy(() => import("../components/MarkdownEditor").then((m) => ({ default: m.MarkdownEditor })));
 
 type SettingsResponse = Settings & { defaultPricing: PriceRule[] };
 
+type SettingsPatch = Partial<{ tsAuthKey: string; hostnamePrefix: string; image: string; pricing: PriceRule[] }>;
+type SaveFn = (patch: SettingsPatch, opts: { success: string; onSuccess?: () => void }) => void;
+
+const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
+  { id: "tailnet", label: "Tailnet", icon: <Network className="size-4" /> },
+  { id: "tools", label: "Environment tools", icon: <Wrench className="size-4" /> },
+  { id: "git", label: "Git", icon: <GitBranch className="size-4" /> },
+  { id: "gitea", label: "Gitea CLI", icon: <SquareTerminal className="size-4" /> },
+  { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
+  { id: "sandbox", label: "Cloud sandboxes", icon: <Boxes className="size-4" /> },
+  { id: "ptero", label: "Pterodactyl", icon: <Server className="size-4" /> },
+  { id: "api", label: "Developer API", icon: <KeyRound className="size-4" /> },
+  { id: "pricing", label: "Pricing", icon: <Calculator className="size-4" /> },
+];
+
 export function SettingsPage() {
+  useDocumentTitle("Settings");
   const qc = useQueryClient();
+  const toast = useToast();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => api<SettingsResponse>("/settings") });
   const save = useMutation({
-    mutationFn: (patch: Partial<{ tsAuthKey: string; hostnamePrefix: string; image: string; pricing: PriceRule[] }>) =>
-      api<Settings>("/settings", { method: "PUT", body: patch }),
+    mutationFn: (patch: SettingsPatch) => api<Settings>("/settings", { method: "PUT", body: patch }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
   });
-  if (!q.data) return q.error ? <Notice tone="critical">{(q.error as Error).message}</Notice> : <Spinner />;
+  const onSave: SaveFn = (patch, opts) =>
+    save.mutate(patch, {
+      onSuccess: () => {
+        toast.success(opts.success);
+        opts.onSuccess?.();
+      },
+      onError: (e) => toast.error("Could not save settings", errorMessage(e)),
+    });
+
+  const [params, setParams] = useHashParams();
+  const [current, setCurrent] = useState(params.get("section") ?? SECTIONS[0].id);
+  const jumped = useRef(false);
+  // Jump to the linked section once the cards have rendered.
+  useEffect(() => {
+    if (!q.data || jumped.current) return;
+    jumped.current = true;
+    const id = params.get("section");
+    if (id) document.getElementById(`section-${id}`)?.scrollIntoView({ block: "start" });
+  }, [q.data, params]);
+  // Highlight the section being read.
+  useEffect(() => {
+    if (!q.data) return;
+    const els = SECTIONS.map((x) => document.getElementById(`section-${x.id}`)).filter((e): e is HTMLElement => !!e);
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setCurrent(top.target.id.replace(/^section-/, ""));
+      },
+      { rootMargin: "-80px 0px -60% 0px" },
+    );
+    els.forEach((e) => io.observe(e));
+    return () => io.disconnect();
+  }, [q.data]);
+  const jump = (id: string) => {
+    setCurrent(id);
+    setParams({ section: id });
+    document.getElementById(`section-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const header = <PageHeader title="Settings" description="Stored on the host in the dashboard's data volume." />;
+  if (!q.data) {
+    return (
+      <div className="space-y-6 max-w-5xl">
+        {header}
+        {q.error ? (
+          <Notice tone="critical" title="Could not load settings" action={<Button size="sm" onClick={() => q.refetch()}>Retry</Button>}>
+            {errorMessage(q.error)}
+          </Notice>
+        ) : (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="h-48 rounded-[14px]" />)
+        )}
+      </div>
+    );
+  }
   const s = q.data;
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-ink-3 mt-0.5">Stored on the host in the dashboard's data volume.</p>
+    <div className="space-y-6">
+      {header}
+      <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
+        <nav aria-label="Settings sections" className="sticky top-14 z-20 -mx-4 mb-4 border-b border-line bg-page/90 px-4 py-2 backdrop-blur lg:top-20 lg:mx-0 lg:mb-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
+          <ul className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
+            {SECTIONS.map((x) => (
+              <li key={x.id}>
+                <a
+                  href={`#/settings?section=${x.id}`}
+                  aria-current={current === x.id ? "location" : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    jump(x.id);
+                  }}
+                  className={cx(
+                    "flex items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition",
+                    current === x.id ? "bg-surface-2 text-ink" : "text-ink-3 hover:text-ink",
+                  )}
+                >
+                  {x.icon}
+                  {x.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="max-w-5xl min-w-0 space-y-6 [&>[id^=section-]]:scroll-mt-32 lg:[&>[id^=section-]]:scroll-mt-20">
+          <TailnetCard s={s} onSave={onSave} saving={save.isPending} />
+          <ImageCard image={s.image} />
+          <GitCard s={s} />
+          <GiteaCard s={s} />
+          <AgentInstructionsCard s={s} />
+          <SandboxCard s={s} />
+          <PteroCard s={s} />
+          <DeveloperApiCard />
+          <PricingCard s={s} onSave={onSave} saving={save.isPending} />
+        </div>
       </div>
-      {save.error && <Notice tone="critical">{(save.error as Error).message}</Notice>}
-      <TailnetCard s={s} onSave={(p) => save.mutate(p)} saving={save.isPending} />
-      <ImageCard image={s.image} />
-      <GitCard s={s} />
-      <GiteaCard s={s} />
-      <AgentInstructionsCard s={s} />
-      <PricingCard s={s} onSave={(pricing) => save.mutate({ pricing })} saving={save.isPending} />
     </div>
   );
 }
 
-function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: { tsAuthKey?: string; hostnamePrefix?: string; image?: string }) => void; saving: boolean }) {
+function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: SaveFn; saving: boolean }) {
+  const confirm = useConfirm();
   const [key, setKey] = useState("");
   const [prefix, setPrefix] = useState(s.hostnamePrefix);
   const [image, setImage] = useState(s.image);
+  useEffect(() => {
+    setPrefix(s.hostnamePrefix);
+    setImage(s.image);
+  }, [s.hostnamePrefix, s.image]);
+  const defaultsDirty = prefix !== s.hostnamePrefix || image !== s.image;
+  useUnsavedChangesGuard(defaultsDirty || !!key.trim(), "Your tailnet settings aren't saved yet. Leave without saving?");
+  const saveKey = () => onSave({ tsAuthKey: key.trim() }, { success: "Tailscale auth key saved", onSuccess: () => setKey("") });
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-tailnet">
       <SectionTitle title="Tailnet and environments" subtitle="Used when creating new environments. Existing ones keep their settings." />
       <div className="grid md:grid-cols-2 gap-5">
         <Field
@@ -59,12 +166,31 @@ function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: {
           }
         >
           <div className="flex gap-2">
-            <input className={inputClass} type="password" placeholder={s.tsAuthKeySet ? "Paste a new key to replace it" : "tskey-auth-…"} value={key} onChange={(e) => setKey(e.target.value)} />
-            <Button loading={saving} disabled={!key.trim()} onClick={() => { onSave({ tsAuthKey: key.trim() }); setKey(""); }}>
+            <input
+              className={inputClass}
+              type="password"
+              autoComplete="off"
+              placeholder={s.tsAuthKeySet ? "Paste a new key to replace it" : "tskey-auth-…"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && key.trim() && saveKey()}
+            />
+            <Button loading={saving} disabled={!key.trim()} onClick={saveKey}>
               Save
             </Button>
             {s.tsAuthKeySet && (
-              <Button variant="ghost" onClick={() => onSave({ tsAuthKey: "" })}>
+              <Button
+                variant="ghost"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Clear the saved Tailscale auth key?",
+                    body: "New environments will each show a login link to join your tailnet instead. Existing environments aren't affected.",
+                    confirmLabel: "Clear key",
+                    danger: true,
+                  });
+                  if (ok) onSave({ tsAuthKey: "" }, { success: "Tailscale auth key cleared" });
+                }}
+              >
                 Clear
               </Button>
             )}
@@ -78,7 +204,7 @@ function TailnetCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: {
             <input className={cx(inputClass, "font-mono text-xs")} value={image} onChange={(e) => setImage(e.target.value)} />
           </Field>
           <div className="col-span-2">
-            <Button size="sm" loading={saving} disabled={prefix === s.hostnamePrefix && image === s.image} onClick={() => onSave({ hostnamePrefix: prefix, image })}>
+            <Button size="sm" loading={saving} disabled={!defaultsDirty} onClick={() => onSave({ hostnamePrefix: prefix, image }, { success: "Environment defaults saved" })}>
               Save environment defaults
             </Button>
           </div>
@@ -94,7 +220,7 @@ function ImageCard({ image }: { image: string }) {
   const info = q.data;
   const tc = info?.toolchains;
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-tools">
       <SectionTitle
         title="Environment tools"
         subtitle={
@@ -106,7 +232,11 @@ function ImageCard({ image }: { image: string }) {
         }
       />
       {q.isLoading ? (
-        <Spinner />
+        <div className="grid md:grid-cols-2 gap-x-6 gap-y-3">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-12" />
+          ))}
+        </div>
       ) : q.error ? (
         <Notice tone="critical">{(q.error as Error).message}</Notice>
       ) : info?.missing ? (
@@ -125,7 +255,9 @@ function ImageCard({ image }: { image: string }) {
               <Package className="size-3.5" />
               <span className="font-mono">{info.name}</span>
             </span>
-            <span>built {ago(Date.parse(tc.built || info.created || ""))}</span>
+            <span>
+              <RelativeTime value={tc.built || info.created} prefix="built" />
+            </span>
             {tc.toolchains === "minimal" && <span className="text-ink-2">minimal build: one version per language</span>}
           </div>
           <div className="grid md:grid-cols-2 gap-x-6 gap-y-3">
@@ -169,10 +301,11 @@ function ImageCard({ image }: { image: string }) {
   );
 }
 
-function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: PriceRule[]) => void; saving: boolean }) {
+function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: SaveFn; saving: boolean }) {
   const [rows, setRows] = useState<PriceRule[]>(s.pricing);
   useEffect(() => setRows(s.pricing), [s.pricing]);
   const dirty = JSON.stringify(rows) !== JSON.stringify(s.pricing);
+  useUnsavedChangesGuard(dirty, "Your pricing changes aren't saved yet. Leave without saving?");
   const update = (i: number, patch: Partial<PriceRule>) => setRows((r) => r.map((row, j) => (j === i ? { ...row, ...patch } : row)));
   const numInput = (i: number, field: keyof Pick<PriceRule, "input" | "output" | "cacheRead" | "cacheWrite">) => (
     <input
@@ -180,12 +313,13 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
       min={0}
       step="0.01"
       className={cx(inputClass, "h-8 text-right tabular")}
+      aria-label={`${rows[i].match || "New rule"} ${field}`}
       value={rows[i][field]}
       onChange={(e) => update(i, { [field]: Number(e.target.value) })}
     />
   );
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-pricing">
       <SectionTitle
         title="Pricing"
         subtitle="USD per million tokens, used for cost estimates. The first rule whose pattern matches a model wins; * matches anything. Subscription accounts aren't billed per token, so these show API-equivalent value."
@@ -194,7 +328,12 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
             <Button size="sm" variant="ghost" icon={<RotateCcw className="size-4" />} onClick={() => setRows(s.defaultPricing)}>
               Defaults
             </Button>
-            <Button size="sm" variant="primary" loading={saving} disabled={!dirty} onClick={() => onSave(rows.filter((r) => r.match.trim()))}>
+            {dirty && (
+              <Button size="sm" variant="ghost" onClick={() => setRows(s.pricing)}>
+                Discard
+              </Button>
+            )}
+            <Button size="sm" variant="primary" loading={saving} disabled={!dirty} onClick={() => onSave({ pricing: rows.filter((r) => r.match.trim()) }, { success: "Pricing saved" })}>
               Save pricing
             </Button>
           </div>
@@ -216,14 +355,14 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
             {rows.map((r, i) => (
               <tr key={i} className="border-b border-line last:border-0">
                 <td className="py-1.5 pl-5 pr-2">
-                  <input className={cx(inputClass, "h-8 font-mono text-xs")} value={r.match} onChange={(e) => update(i, { match: e.target.value })} placeholder="gpt-6*" />
+                  <input aria-label="Model pattern" className={cx(inputClass, "h-8 font-mono text-xs")} value={r.match} onChange={(e) => update(i, { match: e.target.value })} placeholder="gpt-6*" />
                 </td>
                 <td className="py-1.5 px-2">{numInput(i, "input")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "output")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "cacheRead")}</td>
                 <td className="py-1.5 px-2">{numInput(i, "cacheWrite")}</td>
                 <td className="py-1.5 pr-5 text-right">
-                  <Button size="sm" variant="ghost" aria-label="Remove rule" icon={<Trash2 className="size-4" />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
+                  <IconButton label={`Remove rule ${r.match || ""}`.trim()} tooltipSide="top" icon={<Trash2 className="size-4" />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
                 </td>
               </tr>
             ))}
@@ -234,7 +373,7 @@ function PricingCard({ s, onSave, saving }: { s: SettingsResponse; onSave: (p: P
         <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setRows((r) => [...r, { match: "", input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }])}>
           Add rule
         </Button>
-        <span className="text-xs text-ink-3">Defaults cover Claude and current GPT models (GPT-6.x, GPT-5.6). Add a rule (for example <span className="font-mono">gpt-5.4*</span>) to price others.</span>
+        <span className="text-xs text-ink-3">Defaults cover Claude and OpenAI GPT models with published prices. Add a rule (for example <span className="font-mono">gpt-oss*</span>) to price others.</span>
       </div>
     </Card>
   );
@@ -318,7 +457,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
   const sync = useMutation({ mutationFn: () => api<GitReply>("/git/sync", { method: "POST" }), onSuccess: done });
 
   return (
-    <Card className="p-5 space-y-6">
+    <Card className="p-5 space-y-6" id="section-git">
       <SectionTitle
         title="Git"
         subtitle="Pushed into every environment, existing and new: HTTPS tokens for your git servers, and a commit author that names the environment, so every commit can be traced back to where it was made."
@@ -355,7 +494,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-[13px] truncate">{g.allowHttp ? `http://${g.host}` : g.host}</div>
                   <div className="text-xs text-ink-3">
-                    Token set · updated {ago(g.updatedAt)}
+                    Token set · <RelativeTime value={g.updatedAt} prefix="updated" />
                     {g.customUsername && " · custom username"}
                     {g.allowHttp && <span className="text-ink-2"> · plain HTTP allowed (token sent unencrypted)</span>}
                   </div>
@@ -364,7 +503,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
                   <Button size="sm" onClick={() => setChanging(g.host)}>
                     Change token
                   </Button>
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${g.host}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.host)} />
+                  <IconButton label={`Remove ${g.host}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.host)} />
                 </div>
               </div>
             ))}
@@ -620,7 +759,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
   const error = remove.error || makeDefault.error || sync.error;
 
   return (
-    <Card className="p-5 space-y-6">
+    <Card className="p-5 space-y-6" id="section-gitea">
       <SectionTitle
         title="Gitea CLI"
         subtitle={
@@ -665,7 +804,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
                     {g.isDefault && <span className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 font-sans text-[11px] text-ink-2">Default</span>}
                   </div>
                   <div className="text-xs text-ink-3">
-                    Token set · updated {ago(g.updatedAt)}
+                    Token set · <RelativeTime value={g.updatedAt} prefix="updated" />
                     {g.url.startsWith("http://") && <span className="text-ink-2"> · plain HTTP (token sent unencrypted)</span>}
                   </div>
                 </div>
@@ -678,7 +817,7 @@ function GiteaCard({ s }: { s: SettingsResponse }) {
                   <Button size="sm" onClick={() => setChanging(g.url)}>
                     Change token
                   </Button>
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${g.url}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.url)} />
+                  <IconButton label={`Remove ${g.url}`} icon={<Trash2 className="size-4" />} onClick={() => setRemoving(g.url)} />
                 </div>
               </div>
             ))}
@@ -833,7 +972,15 @@ function AuthorSection({ s, onDone }: { s: SettingsResponse; onDone: (r: GitRepl
   const sample = envs.data?.[0];
   const vars = { env: sample?.name ?? "alice", owner: sample?.owner ?? (sample ? undefined : "Alice Example"), hostname: sample?.hostname ?? `${s.hostnamePrefix}alice` };
   const dirty = enabled !== s.gitAuthor.enabled || name !== s.gitAuthor.name || email !== s.gitAuthor.email;
-  const save = useMutation({ mutationFn: () => api<GitReply>("/git/author", { method: "PUT", body: { enabled, name, email } }), onSuccess: onDone });
+  const toast = useToast();
+  useUnsavedChangesGuard(dirty, "Your commit author changes aren't saved yet. Leave without saving?");
+  const save = useMutation({
+    mutationFn: () => api<GitReply>("/git/author", { method: "PUT", body: { enabled, name, email } }),
+    onSuccess: (r) => {
+      onDone(r);
+      toast.success("Commit author saved");
+    },
+  });
   const previewName = fillTemplate(name, vars);
   const previewEmail = fillTemplate(email, vars).replace(/[<>\s]/g, "");
   return (
@@ -905,39 +1052,6 @@ These apply in every repository on this machine. Each repository's own CLAUDE.md
 - Never commit secrets, tokens or \`.env\` files.
 `;
 
-const plural = (n: number, word: string) => `${n} environment${n === 1 ? "" : "s"}${word}`;
-
-/** Where saved instructions went: rewritten now, on next start, or not at all. */
-function AgentSyncNotice({ sync }: { sync: AgentSyncResult }) {
-  if (sync.error) return <Notice tone="warning">{sync.error}</Notice>;
-  return (
-    <div className="space-y-2">
-      {sync.failed.length > 0 && (
-        <Notice tone="warning" title={`${plural(sync.failed.length, "")} weren't updated`}>
-          <ul className="mt-1 space-y-0.5 text-xs">
-            {sync.failed.map((f) => (
-              <li key={f.env}>
-                <span className="font-medium">{f.env}</span>: {f.error}
-              </li>
-            ))}
-          </ul>
-        </Notice>
-      )}
-      {sync.outdated.length > 0 && (
-        <Notice tone="warning" title="Some environments run an image that can't apply these yet">
-          {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
-          these environments from the Environments page.
-        </Notice>
-      )}
-      <p className="text-xs text-ink-3">
-        {sync.applied.length > 0 && <>Applied in {sync.applied.join(", ")}: agents use them from their next conversation. </>}
-        {sync.unchecked.length > 0 && <>Stopped, so they get them on their next start: {sync.unchecked.join(", ")}. </>}
-        {sync.synced === 0 && "No environments yet. New environments get them when they're created."}
-      </p>
-    </div>
-  );
-}
-
 function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   const qc = useQueryClient();
   const [draft, setDraft] = useState(s.agentInstructions);
@@ -946,13 +1060,9 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   const dirty = draft !== s.agentInstructions;
   const tooLong = draft.length > MAX_AGENT_INSTRUCTIONS;
 
-  // Ask before leaving the page with unsaved changes.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  // Ask before leaving the page (or switching pages) with unsaved changes.
+  useUnsavedChangesGuard(dirty, "Your agent instructions aren't saved yet. Leave without saving?");
+  const toast = useToast();
 
   const done = (r: AgentReply) => {
     qc.setQueryData<SettingsResponse>(["settings"], (old) => (old ? { ...old, ...r.settings } : old));
@@ -960,13 +1070,16 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
   };
   const save = useMutation({
     mutationFn: () => api<AgentReply>("/agents/instructions", { method: "PUT", body: { instructions: draft } }),
-    onSuccess: done,
+    onSuccess: (r) => {
+      done(r);
+      toast.success("Agent instructions saved");
+    },
   });
   const sync = useMutation({ mutationFn: () => api<AgentReply>("/agents/sync", { method: "POST" }), onSuccess: done });
   const error = save.error || sync.error;
 
   return (
-    <Card className="p-5">
+    <Card className="p-5" id="section-agents">
       <SectionTitle
         title="Agent instructions"
         subtitle={
@@ -1035,5 +1148,801 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
         </div>
       )}
     </Card>
+  );
+}
+
+type SandboxReply = { settings: Settings; sync: SandboxSyncResult };
+
+/** Where saved cloud sandbox settings went: applied now, on next start, or needing a newer image. */
+function SandboxSyncNotice({ sync, enabled }: { sync: SandboxSyncResult; enabled: boolean }) {
+  if (sync.error) return <Notice tone="warning">{sync.error}</Notice>;
+  return (
+    <div className="space-y-2">
+      <FailedEnvsNotice failed={sync.failed} />
+      {enabled && sync.outdated.length > 0 && (
+        <Notice tone="warning" title="Some environments run an image without the sandbox tools">
+          {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
+          these environments from the Environments page.
+        </Notice>
+      )}
+      <p className="text-xs text-ink-3">
+        {sync.applied.length > 0 && (
+          <>
+            {enabled ? "Registered" : "Removed"} in {sync.applied.join(", ")}. {enabled ? "Agent sessions started from now on get the tools; running ones after a restart. " : ""}
+          </>
+        )}
+        {sync.unchecked.length > 0 && <>Stopped, so they pick it up on their next start: {sync.unchecked.join(", ")}. </>}
+        {sync.synced === 0 && "No environments yet. New environments get it when they're created."}
+      </p>
+    </div>
+  );
+}
+
+const sizeOptions = SANDBOX_SIZES.map((v) => ({ value: v, label: SIZE_LABELS[v] }));
+
+function SandboxCard({ s }: { s: SettingsResponse }) {
+  const d = s.sandbox;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [enabled, setEnabled] = useState(d.enabled);
+  const [key, setKey] = useState("");
+  const [apiUrl, setApiUrl] = useState(d.apiUrl);
+  const [maxSandboxes, setMaxSandboxes] = useState(String(d.maxSandboxes));
+  const [autoStop, setAutoStop] = useState(String(d.autoStopMinutes));
+  const [cmdTimeout, setCmdTimeout] = useState(String(Math.round(d.maxCommandTimeoutSec / 60)));
+  const [defaultSize, setDefaultSize] = useState<SandboxSize>(d.defaultSize);
+  const [maxSize, setMaxSize] = useState<SandboxSize>(d.maxSize);
+  const [snapshot, setSnapshot] = useState(d.defaultSnapshot);
+  const [providerEnv, setProviderEnv] = useState(d.providerEnvironment);
+  const [lastSync, setLastSync] = useState<SandboxSyncResult | null>(null);
+  const [test, setTest] = useState<SandboxTestResult | null>(null);
+  useEffect(() => {
+    setEnabled(d.enabled);
+    setApiUrl(d.apiUrl);
+    setMaxSandboxes(String(d.maxSandboxes));
+    setAutoStop(String(d.autoStopMinutes));
+    setCmdTimeout(String(Math.round(d.maxCommandTimeoutSec / 60)));
+    setDefaultSize(d.defaultSize);
+    setMaxSize(d.maxSize);
+    setSnapshot(d.defaultSnapshot);
+    setProviderEnv(d.providerEnvironment);
+  }, [d.enabled, d.apiUrl, d.maxSandboxes, d.autoStopMinutes, d.maxCommandTimeoutSec, d.defaultSize, d.maxSize, d.defaultSnapshot, d.providerEnvironment]);
+
+  const num = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
+  const inRange = (v: number, k: keyof typeof SANDBOX_LIMITS, scale = 1) => Number.isInteger(v) && v * scale >= SANDBOX_LIMITS[k].min && v * scale <= SANDBOX_LIMITS[k].max;
+  const values = {
+    enabled,
+    apiUrl: apiUrl.trim().replace(/\/+$/, ""),
+    maxSandboxes: num(maxSandboxes),
+    autoStopMinutes: num(autoStop),
+    maxCommandTimeoutSec: num(cmdTimeout) * 60,
+    defaultSize,
+    maxSize,
+    defaultSnapshot: snapshot.trim(),
+    providerEnvironment: providerEnv.trim(),
+  };
+  const sizesOk = SANDBOX_SIZES.indexOf(defaultSize) <= SANDBOX_SIZES.indexOf(maxSize);
+  const valid =
+    inRange(values.maxSandboxes, "maxSandboxes") && inRange(values.autoStopMinutes, "autoStopMinutes") && inRange(num(cmdTimeout), "maxCommandTimeoutSec", 60) && sizesOk;
+  const dirty =
+    !!key.trim() ||
+    values.enabled !== d.enabled ||
+    values.apiUrl !== d.apiUrl ||
+    values.maxSandboxes !== d.maxSandboxes ||
+    values.autoStopMinutes !== d.autoStopMinutes ||
+    values.maxCommandTimeoutSec !== d.maxCommandTimeoutSec ||
+    values.defaultSize !== d.defaultSize ||
+    values.maxSize !== d.maxSize ||
+    values.defaultSnapshot !== d.defaultSnapshot ||
+    values.providerEnvironment !== d.providerEnvironment;
+  const needsKey = enabled && !d.keySet && !key.trim();
+  useUnsavedChangesGuard(dirty, "Your cloud sandbox settings aren't saved yet. Leave without saving?");
+
+  const done = (r: SandboxReply) => {
+    qc.setQueryData<SettingsResponse>(["settings"], (old) => (old ? { ...old, ...r.settings } : old));
+    setLastSync(r.sync);
+  };
+  const save = useMutation({
+    mutationFn: () => api<SandboxReply>("/sandbox", { method: "PUT", body: { ...values, ...(key.trim() ? { apiKey: key.trim() } : {}) } }),
+    onSuccess: (r) => {
+      done(r);
+      setKey("");
+      toast.success("Cloud sandbox settings saved");
+    },
+  });
+  const clearKey = useMutation({
+    mutationFn: () => api<SandboxReply>("/sandbox/key", { method: "DELETE" }),
+    onSuccess: (r) => {
+      done(r);
+      setTest(null);
+      toast.success("Sandbox API key removed");
+    },
+  });
+  const sync = useMutation({ mutationFn: () => api<SandboxReply>("/sandbox/sync", { method: "POST" }), onSuccess: done });
+  const runTest = useMutation({
+    mutationFn: () => api<SandboxTestResult>("/sandbox/test", { method: "POST", body: key.trim() ? { apiKey: key.trim(), apiUrl: values.apiUrl } : {} }),
+    onSuccess: setTest,
+  });
+  const error = save.error || clearKey.error || sync.error || runTest.error;
+
+  return (
+    <Card className="p-5" id="section-sandbox">
+      <SectionTitle
+        title="Cloud sandboxes"
+        subtitle={
+          <>
+            Gives Claude Code and Codex in every environment tools to create a cloud sandbox on{" "}
+            <a className="underline" href="https://boat.dev" target="_blank" rel="noreferrer">
+              boat.dev
+            </a>
+            , upload the committed git branch, run builds and tests there (Docker included), and delete it. Sandboxes are labelled with their
+            environment, stop after the idle timeout (which erases them), and are deleted when the agent session ends. The agents only see neutral
+            "sandbox" tools.
+          </>
+        }
+        action={
+          <Button size="sm" variant="ghost" loading={sync.isPending} disabled={dirty} title={dirty ? "Save your changes first" : undefined} onClick={() => sync.mutate()}>
+            Apply to environments
+          </Button>
+        }
+      />
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h3 className="text-sm font-semibold">Enable for all environments</h3>
+          <p className="text-xs text-ink-3 mt-0.5">Registers the <span className="font-mono">sandbox</span> MCP server and adds a short usage note to the agents' instructions.</p>
+        </div>
+        <Toggle checked={enabled} onChange={setEnabled} label="Enable cloud sandboxes" />
+      </div>
+      <div className="grid md:grid-cols-2 gap-5">
+        <Field
+          label="API key"
+          hint={
+            <>
+              {d.keySet ? <>Saved: <span className="font-mono">{d.keyHint}</span>. </> : "Not set. "}
+              Create one at boat.dev (API keys) with the <span className="font-mono">ci</span> preset: it can create, use and delete its own sandboxes, and
+              nothing else. Everyone with an environment can read it, so a separate boat.dev account or organization with a spending limit is a good idea.
+            </>
+          }
+        >
+          <div className="flex gap-2">
+            <input
+              className={inputClass}
+              type="password"
+              autoComplete="off"
+              placeholder={d.keySet ? "Paste a new key to replace it" : "boat_…"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            {d.keySet && (
+              <Button
+                variant="ghost"
+                loading={clearKey.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Remove the sandbox API key?",
+                    body: "This also turns cloud sandboxes off. The tools are removed from every environment; existing sandboxes stop and erase themselves after their idle timeout.",
+                    confirmLabel: "Remove key",
+                    danger: true,
+                  });
+                  if (ok) clearKey.mutate();
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        </Field>
+        <Field label="API URL" hint="Leave empty for boat.dev.">
+          <input className={cx(inputClass, "font-mono text-xs")} placeholder="https://boat.dev/api/v1" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} />
+        </Field>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:col-span-2">
+          <Field label="Sandboxes per environment" hint={`At most this many at once (${SANDBOX_LIMITS.maxSandboxes.min}–${SANDBOX_LIMITS.maxSandboxes.max}).`}>
+            <input className={inputClass} inputMode="numeric" value={maxSandboxes} onChange={(e) => setMaxSandboxes(e.target.value)} />
+          </Field>
+          <Field label="Idle timeout (minutes)" hint="Then the sandbox stops and its disk is erased. Commands that are running keep it alive.">
+            <input className={inputClass} inputMode="numeric" value={autoStop} onChange={(e) => setAutoStop(e.target.value)} />
+          </Field>
+          <Field label="Longest command (minutes)" hint="Upper limit for one sandbox_exec call.">
+            <input className={inputClass} inputMode="numeric" value={cmdTimeout} onChange={(e) => setCmdTimeout(e.target.value)} />
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:col-span-2">
+          <Field label="Default size" hint="Used when the agent doesn't pick one.">
+            <Select label="Default size" className="w-full" value={defaultSize} onChange={(v) => setDefaultSize(v as SandboxSize)} options={sizeOptions} />
+          </Field>
+          <Field label="Largest allowed size" hint={sizesOk ? "Agents can't create bigger sandboxes. Bigger costs more per hour." : "Must be at least the default size."}>
+            <Select label="Largest allowed size" className="w-full" value={maxSize} onChange={(v) => setMaxSize(v as SandboxSize)} options={sizeOptions} />
+          </Field>
+        </div>
+        <Field label="Default saved snapshot" hint="Optional. A boat.dev saved snapshot new sandboxes start from, e.g. one with your toolchains installed. Empty: a clean machine.">
+          <input className={cx(inputClass, "font-mono text-xs")} placeholder="none" value={snapshot} onChange={(e) => setSnapshot(e.target.value)} />
+        </Field>
+        <Field
+          label="boat.dev environment"
+          hint="Optional. Empty (recommended): sandboxes get none of the account's secrets, repos or logins. A name attaches that boat.dev environment and everything in it."
+        >
+          <input className={cx(inputClass, "font-mono text-xs")} placeholder="none (no account secrets)" value={providerEnv} onChange={(e) => setProviderEnv(e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="primary" icon={<Boxes className="size-4" />} disabled={!dirty || !valid || needsKey} loading={save.isPending} onClick={() => save.mutate()}>
+          Save
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!d.keySet && !key.trim()} loading={runTest.isPending} onClick={() => runTest.mutate()}>
+          Test connection
+        </Button>
+        <span className="text-xs text-ink-3">
+          {needsKey ? "Add an API key to enable it." : !valid ? "Check the values above." : dirty ? "Unsaved changes." : d.enabled ? "Enabled." : "Off."}
+        </span>
+      </div>
+      {test && (
+        <div className="mt-3">
+          <Notice tone={test.ok ? "info" : "critical"}>{test.message}</Notice>
+        </div>
+      )}
+      {error && (
+        <div className="mt-3">
+          <Notice tone="critical">{(error as Error).message}</Notice>
+        </div>
+      )}
+      {lastSync && (
+        <div className="mt-3">
+          <SandboxSyncNotice sync={lastSync} enabled={d.enabled} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+type PteroReply = { settings: Settings; sync: McpHubSyncResult };
+type AccessMode = "hidden" | PteroMode;
+const accessOptions: { value: AccessMode; label: string }[] = [
+  { value: "hidden", label: "Hidden" },
+  { value: "read-only", label: "Read-only" },
+  { value: "full", label: "Full" },
+];
+
+/** Where saved Pterodactyl settings went: the hub, and each environment. */
+function PteroSyncNotice({ sync, enabled }: { sync: McpHubSyncResult; enabled: boolean }) {
+  return (
+    <div className="space-y-2">
+      {sync.hubError && (
+        <Notice tone="warning" title="The MCP hub wasn't updated">
+          {sync.hubError}
+        </Notice>
+      )}
+      {sync.error ? (
+        <Notice tone="warning">{sync.error}</Notice>
+      ) : (
+        <>
+          <FailedEnvsNotice failed={sync.failed} />
+          {enabled && sync.outdated.length > 0 && (
+            <Notice tone="warning" title="Some environments run an image without the Pterodactyl tools">
+              {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
+              these environments from the Environments page.
+            </Notice>
+          )}
+          <p className="text-xs text-ink-3">
+            {sync.applied.length > 0 && <>Applied in {sync.applied.join(", ")}. New agent sessions see the change; running ones after a restart. </>}
+            {sync.unchecked.length > 0 && <>Stopped, so they pick it up on their next start: {sync.unchecked.join(", ")}. </>}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PteroCard({ s }: { s: SettingsResponse }) {
+  const d = s.ptero;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [enabled, setEnabled] = useState(d.enabled);
+  const [key, setKey] = useState("");
+  const [panelUrl, setPanelUrl] = useState(d.panelUrl);
+  const [servers, setServers] = useState<PteroServerSetting[]>(d.servers);
+  const [panelServers, setPanelServers] = useState<PanelServer[] | null>(null);
+  const [allServers, setAllServers] = useState(false);
+  const [lastSync, setLastSync] = useState<McpHubSyncResult | null>(null);
+  const [test, setTest] = useState<PteroTestResult | null>(null);
+  const envsQ = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs") });
+  useEffect(() => {
+    setEnabled(d.enabled);
+    setPanelUrl(d.panelUrl);
+    setServers(d.servers);
+  }, [d.enabled, d.panelUrl, d.servers]);
+
+  const url = normalizePanelUrl(panelUrl);
+  const dirty = !!key.trim() || enabled !== d.enabled || url !== d.panelUrl || JSON.stringify(servers) !== JSON.stringify(d.servers);
+  const needsKey = enabled && !d.keySet && !key.trim();
+  const appKey = key.trim().startsWith("ptla_");
+  const urlChangedWithoutKey = d.keySet && url !== d.panelUrl && !key.trim();
+  useUnsavedChangesGuard(dirty, "Your Pterodactyl settings aren't saved yet. Leave without saving?");
+
+  // The typed key goes with the typed URL; otherwise the server uses what's saved.
+  const target = () => (key.trim() ? { apiKey: key.trim(), panelUrl: url } : {});
+  const done = (r: PteroReply) => {
+    qc.setQueryData<SettingsResponse>(["settings"], (old) => (old ? { ...old, ...r.settings } : old));
+    setLastSync(r.sync);
+  };
+  const save = useMutation({
+    mutationFn: () => api<PteroReply>("/ptero", { method: "PUT", body: { enabled, panelUrl: url, servers, ...(key.trim() ? { apiKey: key.trim() } : {}) } }),
+    onSuccess: (r) => {
+      done(r);
+      setKey("");
+      toast.success("Pterodactyl settings saved");
+    },
+  });
+  const clearKey = useMutation({
+    mutationFn: () => api<PteroReply>("/ptero/key", { method: "DELETE" }),
+    onSuccess: (r) => {
+      done(r);
+      setTest(null);
+      toast.success("Pterodactyl API key removed");
+    },
+  });
+  const sync = useMutation({ mutationFn: () => api<PteroReply>("/ptero/sync", { method: "POST" }), onSuccess: done });
+  const runTest = useMutation({ mutationFn: () => api<PteroTestResult>("/ptero/test", { method: "POST", body: target() }), onSuccess: setTest });
+  const load = useMutation({
+    mutationFn: () => api<{ servers: PanelServer[] }>("/ptero/servers", { method: "POST", body: { ...target(), all: allServers } }),
+    onSuccess: (r) => setPanelServers(r.servers),
+  });
+  const setFeature = useMutation({
+    mutationFn: (v: { env: string; on: boolean }) => api<{ env: EnvSummary; sync: McpHubSyncResult }>(`/envs/${v.env}/features`, { method: "PUT", body: { ptero: v.on } }),
+    onSuccess: (r, v) => {
+      qc.invalidateQueries({ queryKey: ["envs"] });
+      setLastSync(r.sync);
+      toast.success(`Pterodactyl tools ${v.on ? "turned on" : "turned off"} for ${v.env}`);
+    },
+    onError: (e) => toast.error("Could not change the environment", errorMessage(e)),
+  });
+  const error = save.error || clearKey.error || sync.error || runTest.error || load.error;
+
+  // Rows: servers from the panel, plus saved ones the panel didn't list.
+  const rows: { id: string; uuid?: string; name: string; node?: string; missing?: boolean }[] = [
+    ...(panelServers ?? []).map((p) => ({ id: p.id, uuid: p.uuid, name: p.name, node: p.node })),
+    ...servers.filter((x) => !panelServers?.some((p) => p.id === x.id)).map((x) => ({ id: x.id, uuid: x.uuid, name: x.name, missing: !!panelServers })),
+  ];
+  const entry = (id: string) => servers.find((x) => x.id === id);
+  const setMode = (row: (typeof rows)[number], mode: AccessMode) =>
+    setServers((cur) => {
+      const rest = cur.filter((x) => x.id !== row.id);
+      if (mode === "hidden") return rest;
+      const old = cur.find((x) => x.id === row.id);
+      const next: PteroServerSetting = { id: row.id, ...(row.uuid ? { uuid: row.uuid } : {}), name: row.name, mode, ...(old?.readyPattern ? { readyPattern: old.readyPattern } : {}) };
+      return old ? cur.map((x) => (x.id === row.id ? next : x)) : [...rest, next];
+    });
+  const setReady = (id: string, readyPattern: string) =>
+    setServers((cur) => cur.map((x) => (x.id === id ? { ...x, readyPattern: readyPattern || undefined } : x)));
+  const badPattern = servers.find((x) => {
+    if (!x.readyPattern) return false;
+    try {
+      new RegExp(x.readyPattern);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+
+  return (
+    <Card className="p-5" id="section-ptero">
+      <SectionTitle
+        title="Pterodactyl"
+        subtitle={
+          <>
+            Lets agents in the environments you choose diagnose and manage game servers on your Pterodactyl panel: status, console, logs, files (with
+            exact-string edits), uploads, power and MySQL databases. They can't create, delete, suspend or reinstall servers, and only see the servers listed
+            below. The key stays in the dashboard and the internal MCP hub; environments only get a token for the hub.
+          </>
+        }
+        action={
+          <Button size="sm" variant="ghost" loading={sync.isPending} disabled={dirty} title={dirty ? "Save your changes first" : undefined} onClick={() => sync.mutate()}>
+            Apply to environments
+          </Button>
+        }
+      />
+      {!s.mcpHubConfigured && (
+        <div className="mb-4">
+          <Notice tone="warning" title="The MCP hub isn't set up">
+            Set <code className="font-mono text-xs">MCP_HUB_MANAGEMENT_PASSWORD</code> in <code className="font-mono text-xs">deploy/.env</code> and run{" "}
+            <code className="font-mono text-xs">docker compose up -d --build</code>.
+          </Notice>
+        </div>
+      )}
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h3 className="text-sm font-semibold">Enable</h3>
+          <p className="text-xs text-ink-3 mt-0.5">
+            Environments still have to be turned on one by one (below, or from the Environments page). Registers the <span className="font-mono">ptero</span> MCP
+            server there and adds a usage note to the agents' instructions.
+          </p>
+        </div>
+        <Toggle checked={enabled} onChange={setEnabled} label="Enable the Pterodactyl tools" />
+      </div>
+      <div className="grid md:grid-cols-2 gap-5">
+        <Field label="Panel URL" hint="The address you open the panel at. The MCP hub must reach it and the Wings nodes (they're not reached over the tailnet).">
+          <input className={cx(inputClass, "font-mono text-xs")} placeholder="https://panel.example.com" value={panelUrl} onChange={(e) => setPanelUrl(e.target.value)} />
+        </Field>
+        <Field
+          label="Client API key"
+          hint={
+            <>
+              {d.keySet ? <>Saved: <span className="font-mono">{d.keyHint}</span>. </> : "Not set. "}
+              Create it under Account → API Credentials for a dedicated panel user, added as a subuser on just the servers agents need, with matching
+              permissions. Application keys (ptla_) are refused.
+            </>
+          }
+        >
+          <div className="flex gap-2">
+            <input
+              className={inputClass}
+              type="password"
+              autoComplete="off"
+              placeholder={d.keySet ? "Paste a new key to replace it" : "ptlc_…"}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            {d.keySet && (
+              <Button
+                variant="ghost"
+                loading={clearKey.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Remove the Pterodactyl API key?",
+                    body: "This also turns the Pterodactyl tools off and removes them from every environment.",
+                    confirmLabel: "Remove key",
+                    danger: true,
+                  });
+                  if (ok) clearKey.mutate();
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        </Field>
+      </div>
+
+      <div className="mt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <div>
+            <h3 className="text-sm font-semibold">Servers agents can use</h3>
+            <p className="text-xs text-ink-3 mt-0.5">
+              Read-only: status, console, logs, files and database names. Full: also console commands, power, file changes, uploads, databases and startup
+              variables. Hidden servers don't exist for agents.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1.5 text-xs text-ink-3">
+              <input type="checkbox" checked={allServers} onChange={(e) => setAllServers(e.target.checked)} />
+              All servers (admin keys)
+            </label>
+            <Button size="sm" loading={load.isPending} disabled={(!d.keySet && !key.trim()) || !url} onClick={() => load.mutate()}>
+              Load servers from panel
+            </Button>
+          </div>
+        </div>
+        {rows.length === 0 ? (
+          <p className="text-xs text-ink-3">{panelServers ? "The key can't see any servers." : "Load the servers from the panel to choose which ones agents may use."}</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full text-sm">
+              <thead className="bg-surface-2 text-xs text-ink-3">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Server</th>
+                  <th className="px-3 py-2 text-left font-medium">Access</th>
+                  <th className="px-3 py-2 text-left font-medium">Ready line (regex)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const e = entry(r.id);
+                  return (
+                    <tr key={r.id} className="border-t border-line">
+                      <td className="px-3 py-2">
+                        <div className="font-medium">{r.name}</div>
+                        <div className="font-mono text-xs text-ink-3">
+                          {r.id}
+                          {r.node ? ` · ${r.node}` : ""}
+                          {r.missing ? " · not visible to this key" : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <Select label={`Access to ${r.name}`} value={e?.mode ?? "hidden"} onChange={(v) => setMode(r, v)} options={accessOptions} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          className={cx(inputClass, "font-mono text-xs")}
+                          disabled={!e}
+                          placeholder={e ? 'state only, e.g. Done \\(' : ""}
+                          value={e?.readyPattern ?? ""}
+                          onChange={(ev) => setReady(r.id, ev.target.value)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-6">
+        <h3 className="text-sm font-semibold">Environments</h3>
+        <p className="text-xs text-ink-3 mt-0.5 mb-2">Only these environments' agents get the tools. Changes apply right away.</p>
+        {envsQ.data?.length ? (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {envsQ.data.map((e) => (
+              <li key={e.name} className="flex items-center justify-between gap-3 px-3 py-2">
+                <span className="text-sm">
+                  {e.name}
+                  {e.owner && <span className="text-xs text-ink-3"> · {e.owner}</span>}
+                </span>
+                <Toggle
+                  checked={e.features.ptero}
+                  pending={setFeature.isPending && setFeature.variables?.env === e.name}
+                  disabled={!d.enabled}
+                  onChange={(on) => setFeature.mutate({ env: e.name, on })}
+                  label={`Pterodactyl tools for ${e.name}`}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-ink-3">{envsQ.isLoading ? "Loading…" : "No environments yet."}</p>
+        )}
+        {!d.enabled && <p className="text-xs text-ink-3 mt-1.5">Enable and save the settings above first.</p>}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!dirty || needsKey || appKey || urlChangedWithoutKey || !!badPattern || (enabled && !url)}
+          loading={save.isPending}
+          onClick={() => save.mutate()}
+        >
+          Save
+        </Button>
+        <Button size="sm" variant="ghost" disabled={(!d.keySet && !key.trim()) || !url} loading={runTest.isPending} onClick={() => runTest.mutate()}>
+          Test connection
+        </Button>
+        <span className="text-xs text-ink-3">
+          {appKey
+            ? "That's an Application API key; use a Client API key (ptlc_)."
+            : needsKey
+              ? "Add a Client API key to enable it."
+              : urlChangedWithoutKey
+                ? "Enter the API key again for the new panel URL."
+                : badPattern
+                  ? `The ready line for ${badPattern.name} isn't a valid regex.`
+                  : dirty
+                    ? "Unsaved changes."
+                    : d.enabled
+                      ? `Enabled for ${envsQ.data?.filter((e) => e.features.ptero).length ?? 0} environment(s), ${d.servers.length} server(s).`
+                      : "Off."}
+        </span>
+      </div>
+      {test && (
+        <div className="mt-3 space-y-2">
+          <Notice tone={test.ok ? "info" : "critical"}>{test.message}</Notice>
+          {test.nodes?.map((n) => (
+            <p key={n.node} className="text-xs text-ink-3">
+              Node {n.node}: {n.reachable ? "reachable from the hub" : "NOT reachable from the hub"} ({n.detail})
+            </p>
+          ))}
+          {test.warnings.length > 0 && (
+            <Notice tone="warning" title="Check these">
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+                {test.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </Notice>
+          )}
+        </div>
+      )}
+      {error && (
+        <div className="mt-3">
+          <Notice tone="critical">{(error as Error).message}</Notice>
+        </div>
+      )}
+      {lastSync && (
+        <div className="mt-3">
+          <PteroSyncNotice sync={lastSync} enabled={d.enabled} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// --- Developer API -------------------------------------------------------------
+
+function DeveloperApiCard() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const keys = useQuery({ queryKey: ["api-keys"], queryFn: () => api<PublicApiKey[]>("/api-keys") });
+  const [creating, setCreating] = useState(false);
+  const revoke = useMutation({
+    mutationFn: (id: string) => api<{ ok: true }>(`/api-keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("API key revoked");
+      void qc.invalidateQueries({ queryKey: ["api-keys"] });
+    },
+    onError: (e) => toast.error("Could not revoke the key", errorMessage(e)),
+  });
+  const base = `${window.location.origin}/api/v1`;
+  const list = keys.data ?? [];
+
+  return (
+    <Card className="p-5 space-y-5" id="section-api">
+      <SectionTitle
+        title="Developer API"
+        subtitle={
+          <>
+            Lets scripts, bots and CI start threads in environments, read them, send messages and follow them live over SSE, at{" "}
+            <span className="font-mono">{base}</span>. Send a key as <span className="font-mono">Authorization: Bearer t3mk_…</span>. See{" "}
+            <span className="font-mono">docs/developer-api.md</span>.
+          </>
+        }
+      />
+      <div>
+        <div className="flex items-end justify-between gap-3 mb-2">
+          <div>
+            <h3 className="text-sm font-semibold">API keys</h3>
+            <p className="text-xs text-ink-3 mt-0.5">A key is shown once, when it's created. It only opens the developer API, never the dashboard.</p>
+          </div>
+          <Button size="sm" variant={list.length ? "secondary" : "primary"} icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+            Create key
+          </Button>
+        </div>
+        {keys.error ? (
+          <Notice tone="critical">{errorMessage(keys.error)}</Notice>
+        ) : !keys.data ? (
+          <Skeleton className="h-14 rounded-lg" />
+        ) : list.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">No API keys yet.</div>
+        ) : (
+          <div className="rounded-lg border border-line divide-y divide-line">
+            {list.map((k) => (
+              <div key={k.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5">
+                <KeyRound className="size-4 text-ink-3 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium truncate">
+                    {k.name} <span className="font-mono text-xs text-ink-3">t3mk_…{k.hint}</span>
+                  </div>
+                  <div className="text-xs text-ink-3">
+                    {k.envs === "*" ? "All environments" : k.envs.join(", ")} · <RelativeTime value={k.createdAt} prefix="created" /> ·{" "}
+                    {k.lastUsedAt ? <RelativeTime value={k.lastUsedAt} prefix="last used" /> : "never used"}
+                  </div>
+                </div>
+                <IconButton
+                  label={`Revoke ${k.name}`}
+                  icon={<Trash2 className="size-4" />}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Revoke ${k.name}?`,
+                      body: "Requests with this key fail right away, and its open event streams close within 15 seconds. This can't be undone.",
+                      confirmLabel: "Revoke key",
+                      danger: true,
+                    });
+                    if (ok) revoke.mutate(k.id);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-ink-3 mt-2">
+          A key can start agents in its environments with full access, like someone using T3 Code there. Give it only the environments it needs.
+        </p>
+      </div>
+      {creating && <CreateApiKeyModal onClose={() => setCreating(false)} onCreated={() => qc.invalidateQueries({ queryKey: ["api-keys"] })} />}
+    </Card>
+  );
+}
+
+function CreateApiKeyModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const envs = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs") });
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<"all" | "some">("some");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [created, setCreated] = useState<CreatedApiKey | null>(null);
+  const create = useMutation({
+    mutationFn: () => api<CreatedApiKey>("/api-keys", { body: { name, envs: scope === "all" ? "*" : picked } }),
+    onSuccess: (r) => {
+      setCreated(r);
+      onCreated();
+    },
+  });
+  const canCreate = !!name.trim() && (scope === "all" || picked.length > 0) && !create.isPending;
+
+  if (created) {
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title="Copy your API key"
+        subtitle="It won't be shown again. If you lose it, revoke it and create another."
+        footer={<Button variant="primary" onClick={onClose}>Done</Button>}
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <input className={cx(inputClass, "font-mono text-xs")} readOnly value={created.key} onFocus={(e) => e.currentTarget.select()} aria-label="API key" />
+            <CopyButton text={created.key} />
+          </div>
+          <pre className="overflow-x-auto rounded-lg bg-surface-2 p-3 text-xs font-mono text-ink-2">{`curl -H "Authorization: Bearer $T3M_KEY" \\\n  ${window.location.origin}/api/v1/envs`}</pre>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Create an API key"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!canCreate} loading={create.isPending} onClick={() => create.mutate()}>
+            Create key
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canCreate) create.mutate();
+        }}
+      >
+        <Field label="Name" hint="What uses it, e.g. CI or the Discord bot.">
+          <input className={inputClass} autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="CI" />
+        </Field>
+        <div className="space-y-2">
+          <div className="text-[13px] font-medium">Environments</div>
+          <Segmented
+            label="Environments"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "some", label: "Chosen ones" },
+              { value: "all", label: "All, including new ones" },
+            ]}
+          />
+          {scope === "some" &&
+            (envs.data ? (
+              envs.data.length === 0 ? (
+                <p className="text-xs text-ink-3">There are no environments yet.</p>
+              ) : (
+                <div className="rounded-lg border border-line divide-y divide-line max-h-56 overflow-y-auto">
+                  {envs.data.map((e) => (
+                    <label key={e.name} className="flex items-center gap-3 px-3 py-2 text-[13px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(e.name)}
+                        onChange={(ev) => setPicked((p) => (ev.target.checked ? [...p, e.name] : p.filter((x) => x !== e.name)))}
+                      />
+                      <span className="font-mono">{e.name}</span>
+                      {e.owner && <span className="text-xs text-ink-3">{e.owner}</span>}
+                    </label>
+                  ))}
+                </div>
+              )
+            ) : envs.error ? (
+              <Notice tone="critical">{errorMessage(envs.error)}</Notice>
+            ) : (
+              <Spinner />
+            ))}
+        </div>
+        {create.error && <Notice tone="critical">{errorMessage(create.error)}</Notice>}
+        <button type="submit" className="hidden" />
+      </form>
+    </Modal>
   );
 }

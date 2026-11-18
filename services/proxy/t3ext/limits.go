@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
+	"github.com/google/uuid"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -34,9 +35,14 @@ import (
 //     proxied response (coreauth.QuotaState.Signals). They cost nothing and are
 //     applied on top of a cached live result when they are newer.
 
+// Overridable so tests can point them at an httptest server.
+var (
+	codexUsageURL        = "https://chatgpt.com/backend-api/wham/usage"
+	codexResetConsumeURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
+)
+
 const (
 	claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
-	codexUsageURL  = "https://chatgpt.com/backend-api/wham/usage"
 	codexProbeUA   = "codex_cli_rs/0.154.0"
 
 	limitsTTL          = 5 * time.Minute
@@ -70,6 +76,20 @@ type Credits struct {
 	Balance    string `json:"balance,omitempty"`
 }
 
+// ResetCredits describes a ChatGPT account's banked usage-limit resets. Each
+// one, when redeemed, resets the Codex rate-limit windows.
+type ResetCredits struct {
+	Available int           `json:"available"`
+	Credits   []ResetCredit `json:"credits,omitempty"`
+}
+
+// ResetCredit is one banked reset.
+type ResetCredit struct {
+	ID        string     `json:"id,omitempty"`
+	GrantedAt *time.Time `json:"granted_at,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
 // AccountLimits is the limit snapshot for one credential.
 type AccountLimits struct {
 	AuthID       string        `json:"auth_id"`
@@ -83,6 +103,7 @@ type AccountLimits struct {
 	Windows      []LimitWindow `json:"windows"`
 	Extra        *ExtraUsage   `json:"extra_usage,omitempty"`
 	Credits      *Credits      `json:"credits,omitempty"`
+	ResetCredits *ResetCredits `json:"reset_credits,omitempty"`
 	Error        string        `json:"error,omitempty"`
 }
 
@@ -199,6 +220,7 @@ func parseCodexUsage(body []byte, now time.Time) (*AccountLimits, error) {
 			LimitName string              `json:"limit_name"`
 			RateLimit *codexRateLimitJSON `json:"rate_limit"`
 		} `json:"additional_rate_limits"`
+		ResetCredits json.RawMessage `json:"rate_limit_reset_credits"`
 	}
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, fmt.Errorf("parse Codex usage: %w", err)
@@ -229,8 +251,71 @@ func parseCodexUsage(body []byte, now time.Time) (*AccountLimits, error) {
 		}
 		out.Credits = &Credits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: balance}
 	}
+	out.ResetCredits = parseResetCredits(root.ResetCredits)
 	sortWindows(out.Windows)
 	return out, nil
+}
+
+// parseResetCredits reads rate_limit_reset_credits leniently: the endpoint is
+// private, so timestamps may be RFC 3339 strings or unix numbers and ids may
+// be strings or numbers. It returns nil when the field is absent or unusable.
+func parseResetCredits(raw json.RawMessage) *ResetCredits {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var rc struct {
+		AvailableCount *json.Number `json:"available_count"`
+		Credits        []struct {
+			ID        json.RawMessage `json:"id"`
+			GrantedAt json.RawMessage `json:"granted_at"`
+			ExpiresAt json.RawMessage `json:"expires_at"`
+		} `json:"credits"`
+	}
+	if json.Unmarshal(raw, &rc) != nil {
+		return nil
+	}
+	out := &ResetCredits{}
+	for _, c := range rc.Credits {
+		out.Credits = append(out.Credits, ResetCredit{
+			ID:        strings.Trim(strings.TrimSpace(string(c.ID)), `"`),
+			GrantedAt: flexTime(c.GrantedAt),
+			ExpiresAt: flexTime(c.ExpiresAt),
+		})
+	}
+	if rc.AvailableCount != nil {
+		if n, err := rc.AvailableCount.Float64(); err == nil && n > 0 {
+			out.Available = int(n)
+		}
+	} else {
+		out.Available = len(out.Credits)
+	}
+	return out
+}
+
+// flexTime parses an RFC 3339 string or a unix timestamp in seconds or
+// milliseconds (number or numeric string).
+func flexTime(raw json.RawMessage) *time.Time {
+	s := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	if s == "" || s == "null" {
+		return nil
+	}
+	if n, err := strconv.ParseFloat(s, 64); err == nil {
+		if n <= 0 {
+			return nil
+		}
+		var t time.Time
+		if n > 1e12 {
+			t = time.UnixMilli(int64(n)).UTC()
+		} else {
+			t = time.Unix(int64(n), 0).UTC()
+		}
+		return &t
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		t = t.UTC()
+		return &t
+	}
+	return nil
 }
 
 func codexWindow(w *codexWindowJSON, scope string, now time.Time) (LimitWindow, bool) {
@@ -499,15 +584,9 @@ func fetchLiveLimits(ctx context.Context, cfg *config.Config, a *coreauth.Auth) 
 		return parseClaudeUsage(body)
 	case "codex":
 		client := helps.NewProxyAwareHTTPClient(ctx, cfg, a, limitsProbeTimeout)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexUsageURL, nil)
+		req, err := newCodexRequest(ctx, http.MethodGet, codexUsageURL, token, a, nil)
 		if err != nil {
 			return nil, err
-		}
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", codexProbeUA)
-		req.Header.Set("Authorization", "Bearer "+token)
-		if id := metaString(a, "account_id"); id != "" {
-			req.Header.Set("ChatGPT-Account-Id", id)
 		}
 		body, err := doLimitsRequest(client, req)
 		if err != nil {
@@ -516,6 +595,54 @@ func fetchLiveLimits(ctx context.Context, cfg *config.Config, a *coreauth.Auth) 
 		return parseCodexUsage(body, now)
 	}
 	return nil, fmt.Errorf("provider %q has no subscription limits", a.Provider)
+}
+
+// newCodexRequest builds a request to ChatGPT's backend API with the headers
+// the Codex CLI sends.
+func newCodexRequest(ctx context.Context, method, url, token string, a *coreauth.Auth, body []byte) (*http.Request, error) {
+	var r io.Reader
+	if body != nil {
+		r = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, r)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", codexProbeUA)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if id := metaString(a, "account_id"); id != "" {
+		req.Header.Set("ChatGPT-Account-Id", id)
+	}
+	return req, nil
+}
+
+// consumeCodexResetCredit redeems one banked usage-limit reset on a ChatGPT
+// account through the private wham/rate-limit-reset-credits/consume endpoint.
+func consumeCodexResetCredit(ctx context.Context, cfg *config.Config, a *coreauth.Auth) error {
+	if a == nil || !strings.EqualFold(a.Provider, "codex") {
+		return fmt.Errorf("banked resets exist only for ChatGPT (codex) credentials")
+	}
+	token := metaString(a, "access_token")
+	if token == "" {
+		return fmt.Errorf("no OAuth access token")
+	}
+	ctx, cancel := context.WithTimeout(ctx, limitsProbeTimeout)
+	defer cancel()
+	payload, err := json.Marshal(map[string]string{"redeem_request_id": uuid.NewString()})
+	if err != nil {
+		return err
+	}
+	client := helps.NewProxyAwareHTTPClient(ctx, cfg, a, limitsProbeTimeout)
+	req, err := newCodexRequest(ctx, http.MethodPost, codexResetConsumeURL, token, a, payload)
+	if err != nil {
+		return err
+	}
+	_, err = doLimitsRequest(client, req)
+	return err
 }
 
 func doLimitsRequest(client *http.Client, req *http.Request) ([]byte, error) {
@@ -581,6 +708,10 @@ type limitsEntry struct {
 	limits   *AccountLimits
 	err      string
 	inflight chan struct{}
+	// epoch is bumped by Invalidate; dataEpoch is the epoch the cached result
+	// was fetched in. They differ when the cached result is stale.
+	epoch     uint64
+	dataEpoch uint64
 }
 
 // LimitsCache holds live snapshots per credential for limitsTTL.
@@ -624,7 +755,8 @@ func (c *LimitsCache) Get(ctx context.Context, cfg *config.Config, a *coreauth.A
 			if e.err != "" {
 				ttl = limitsErrorTTL
 			}
-			if age < limitsMinRefresh || (!force && age < ttl) {
+			stale := e.dataEpoch != e.epoch
+			if !stale && (age < limitsMinRefresh || (!force && age < ttl)) {
 				l, errMsg, at := e.limits, e.err, e.at
 				c.mu.Unlock()
 				return l, errMsg, at
@@ -636,6 +768,7 @@ func (c *LimitsCache) Get(ctx context.Context, cfg *config.Config, a *coreauth.A
 			c.entries[a.ID] = e
 		}
 		e.inflight = ch
+		epoch := e.epoch
 		c.mu.Unlock()
 
 		c.sem <- struct{}{}
@@ -645,6 +778,7 @@ func (c *LimitsCache) Get(ctx context.Context, cfg *config.Config, a *coreauth.A
 		c.mu.Lock()
 		e.at = c.now()
 		e.inflight = nil
+		e.dataEpoch = epoch
 		if err != nil {
 			e.err = err.Error()
 			// Keep the last good snapshot to show alongside the error.
@@ -663,6 +797,28 @@ func (c *LimitsCache) Get(ctx context.Context, cfg *config.Config, a *coreauth.A
 	}
 }
 
+// Invalidate marks one credential's cached snapshot stale, so the next Get
+// fetches again regardless of TTL or the 30-second refresh throttle. A fetch
+// already in flight does not count as fresh. The stale snapshot stays around to
+// show alongside an error if the refetch fails.
+func (c *LimitsCache) Invalidate(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.entries[id]
+	if e == nil {
+		e = &limitsEntry{}
+		c.entries[id] = e
+	}
+	e.epoch++
+}
+
+// Refresh invalidates a credential's cached snapshot and fetches a fresh one,
+// bypassing the 30-second refresh throttle.
+func (c *LimitsCache) Refresh(ctx context.Context, cfg *config.Config, a *coreauth.Auth) (*AccountLimits, string, time.Time) {
+	c.Invalidate(a.ID)
+	return c.Get(ctx, cfg, a, true)
+}
+
 // Forget drops credentials that no longer exist.
 func (c *LimitsCache) Forget(keep map[string]bool) {
 	c.mu.Lock()
@@ -678,6 +834,16 @@ func (c *LimitsCache) Forget(keep map[string]bool) {
 // overlaid with newer passive header signals.
 func (c *LimitsCache) Snapshot(ctx context.Context, cfg *config.Config, a *coreauth.Auth, force bool) AccountLimits {
 	live, errMsg, _ := c.Get(ctx, cfg, a, force)
+	return buildSnapshot(a, live, errMsg)
+}
+
+// RefreshSnapshot is Snapshot after Refresh.
+func (c *LimitsCache) RefreshSnapshot(ctx context.Context, cfg *config.Config, a *coreauth.Auth) AccountLimits {
+	live, errMsg, _ := c.Refresh(ctx, cfg, a)
+	return buildSnapshot(a, live, errMsg)
+}
+
+func buildSnapshot(a *coreauth.Auth, live *AccountLimits, errMsg string) AccountLimits {
 	headers := limitsFromSignals(a.Provider, a.Quota.Signals, a.Quota.ObservedAt)
 	var out AccountLimits
 	if merged := overlaySignals(live, headers); merged != nil {

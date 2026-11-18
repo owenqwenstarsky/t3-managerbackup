@@ -1,0 +1,447 @@
+# Multi-repo projects: one git worktree per repository in a plain thread folder, all on one branch, with rollback.
+diff --git a/apps/server/src/project/AggregateWorktrees.ts b/apps/server/src/project/AggregateWorktrees.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3faf1268ff
+--- /dev/null
++++ b/apps/server/src/project/AggregateWorktrees.ts
+@@ -0,0 +1,440 @@
++import {
++  GitCommandError,
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
++  type ProjectRepository,
++} from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Context from "effect/Context";
++import * as SecureRandom from "effect/crypto/SecureRandom";
++import * as Effect from "effect/Effect";
++import * as Exit from "effect/Exit";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Path from "effect/Path";
++
++import * as ServerConfig from "../config.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
++import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
++import { AggregateRoots } from "./ProjectRepositories.ts";
++
++/**
++ * Multi-repository projects (T3 Manager): a thread's worktree is a plain folder holding one real
++ * `git worktree` per selected repository, all on one branch name. The folder is recorded in
++ * AggregateRoots before anything is created, so cancellation, recreation and removal only ever
++ * touch what it lists, and a failed launch leaves nothing behind.
++ */
++
++export interface ProvisionInput {
++  readonly projectId: string;
++  readonly projectRoot: string;
++  readonly repositories: ReadonlyArray<ProjectRepository>;
++  readonly branch: string;
++  /** A common base, or MULTI_REPOSITORY_DEFAULT_BASE_REF for each repository's default branch. */
++  readonly baseRef: string;
++  readonly baseRefs?: Readonly<Record<string, string>> | undefined;
++  readonly startFromOrigin: boolean;
++}
++
++export class AggregateWorktrees extends Context.Service<
++  AggregateWorktrees,
++  {
++    /** Checks every repository's base and branch without creating anything. */
++    readonly validate: (input: ProvisionInput) => Effect.Effect<void, GitCommandError>;
++    readonly provision: (
++      input: ProvisionInput,
++    ) => Effect.Effect<{ readonly path: string; readonly branch: string }, GitCommandError>;
++    readonly renameBranch: (input: {
++      readonly container: string;
++      readonly oldBranch: string;
++      readonly newBranch: string;
++      readonly exactName?: boolean;
++    }) => Effect.Effect<{ readonly branch: string }, GitCommandError>;
++    readonly remove: (input: {
++      readonly container: string;
++      readonly force?: boolean;
++      /** Also deletes this branch, only in the repositories this folder holds. */
++      readonly deleteBranch?: string;
++    }) => Effect.Effect<void, GitCommandError>;
++    /** Recreates the repositories missing from a recorded worktree folder on `branch`. */
++    readonly recreateMissing: (input: {
++      readonly container: string;
++      readonly branch: string;
++    }) => Effect.Effect<void, GitCommandError>;
++  }
++>()("t3/project/AggregateWorktrees") {}
++
++interface MemberPlan {
++  readonly repository: ProjectRepository;
++  readonly baseRef: string;
++}
++
++/** @public */
++export const make = Effect.gen(function* () {
++  const git = yield* GitVcsDriver.GitVcsDriver;
++  const roots = yield* AggregateRoots;
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const random = yield* SecureRandom.SecureRandom;
++  const config = yield* ServerConfig.ServerConfig;
++  const settings = yield* ServerSettings.ServerSettingsService;
++
++  const failure = (operation: string, cwd: string, detail: string, cause?: unknown) =>
++    new GitCommandError({
++      operation: `AggregateWorktrees.${operation}`,
++      command: "git worktree",
++      cwd,
++      detail,
++      ...(cause === undefined ? {} : { cause }),
++    });
++
++  const run = (cwd: string, args: ReadonlyArray<string>) =>
++    git.execute({
++      operation: "AggregateWorktrees.git",
++      cwd,
++      args: [...args],
++      allowNonZeroExit: true,
++    });
++  const refExists = (cwd: string, ref: string) =>
++    run(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).pipe(
++      Effect.map((result) => result.exitCode === 0),
++    );
++
++  const defaultBase = Effect.fn("AggregateWorktrees.defaultBase")(function* (
++    cwd: string,
++    startFromOrigin: boolean,
++  ) {
++    const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
++    if (remote !== null) {
++      const branch = yield* git
++        .resolveDefaultBranchName(cwd, remote)
++        .pipe(Effect.orElseSucceed(() => null));
++      if (branch !== null) {
++        if (!startFromOrigin && (yield* refExists(cwd, `refs/heads/${branch}`))) return branch;
++        return `${remote}/${branch}`;
++      }
++    }
++    const head = yield* run(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
++    return head.exitCode === 0 ? head.stdout.trim() : "HEAD";
++  });
++
++  const plan = Effect.fn("AggregateWorktrees.plan")(function* (input: ProvisionInput) {
++    if (input.repositories.length === 0) {
++      return yield* failure("plan", input.projectRoot, "Choose at least one repository.");
++    }
++    const plans: Array<MemberPlan> = [];
++    for (const repository of input.repositories) {
++      const cwd = repository.path;
++      const named = (detail: string) => failure("plan", cwd, `${repository.slug}: ${detail}`);
++      if (!(yield* refExists(cwd, "HEAD"))) return yield* named("the repository has no commits.");
++      const baseRef =
++        input.baseRefs?.[repository.id] ??
++        (input.baseRef === MULTI_REPOSITORY_DEFAULT_BASE_REF
++          ? yield* defaultBase(cwd, input.startFromOrigin)
++          : input.baseRef);
++      const remote = input.startFromOrigin
++        ? yield* git
++            .resolveWorktreeBaseRemote({ cwd, refName: baseRef })
++            .pipe(Effect.orElseSucceed(() => null))
++        : null;
++      if (remote === null && !(yield* refExists(cwd, baseRef))) {
++        return yield* named(`base '${baseRef}' doesn't exist.`);
++      }
++      if (yield* refExists(cwd, `refs/heads/${input.branch}`)) {
++        return yield* named(`branch '${input.branch}' already exists.`);
++      }
++      plans.push({ repository, baseRef });
++    }
++    return plans;
++  });
++
++  const containerFor = Effect.fn("AggregateWorktrees.containerFor")(function* (
++    input: ProvisionInput,
++  ) {
++    const parent = resolveWorktreesDirectory(
++      (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => ({ worktreesDirectory: "" }))))
++        .worktreesDirectory,
++      config.worktreesDir,
++      path,
++      yield* HostProcess.HomeDirectory,
++    );
++    if (parent === null) {
++      return yield* failure(
++        "provision",
++        input.projectRoot,
++        "The worktree location must be an absolute folder on this machine. Change it in Settings → Worktrees.",
++      );
++    }
++    // The folder holds no repository of its own, so Git run there would reach an enclosing one.
++    let existing = parent;
++    while (
++      !(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false))) &&
++      path.dirname(existing) !== existing
++    ) {
++      existing = path.dirname(existing);
++    }
++    const enclosing = yield* run(existing, ["rev-parse", "--absolute-git-dir"]).pipe(
++      Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "" })),
++    );
++    if (enclosing.exitCode === 0) {
++      return yield* failure(
++        "provision",
++        parent,
++        `The worktree location ${parent} is inside a Git repository (${enclosing.stdout.trim()}), so multi-repository worktrees can't be created there. Choose a folder outside any repository in Settings → Worktrees.`,
++      );
++    }
++    let prefix = "";
++    for (const character of input.branch.replace(/\//g, "-")) {
++      if (Buffer.byteLength(prefix + character) > 23) break;
++      prefix += character;
++    }
++    const suffix = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 16);
++    return path.join(parent, path.basename(path.resolve(input.projectRoot)), `${prefix}-${suffix}`);
++  });
++
++  const deleteBranchIfPresent = (cwd: string, branch: string) =>
++    git.deleteLocalBranch({ cwd, refName: branch, force: true }).pipe(Effect.ignore);
++
++  const removeEmptyContainer = (container: string) =>
++    fileSystem.readDirectory(container).pipe(
++      Effect.flatMap((entries) =>
++        entries.length === 0 ? fileSystem.remove(container) : Effect.void,
++      ),
++      Effect.ignore,
++    );
++
++  const validate: AggregateWorktrees["Service"]["validate"] = (input) =>
++    plan(input).pipe(Effect.asVoid);
++
++  const provision: AggregateWorktrees["Service"]["provision"] = Effect.fn(
++    "AggregateWorktrees.provision",
++  )(function* (input) {
++    const plans = yield* plan(input);
++    const container = yield* containerFor(input);
++    if (yield* fileSystem.exists(container).pipe(Effect.orElseSucceed(() => false))) {
++      return yield* failure("provision", container, "The worktree folder already exists.");
++    }
++    yield* roots.recordWorktree({
++      container,
++      projectId: input.projectId,
++      members: plans.map(({ repository }) => ({
++        repositoryId: repository.id,
++        slug: repository.slug,
++        sourcePath: repository.path,
++      })),
++    });
++    const created: Array<MemberPlan> = [];
++    const createAll = Effect.gen(function* () {
++      yield* fileSystem
++        .makeDirectory(container, { recursive: true })
++        .pipe(
++          Effect.mapError((cause) =>
++            failure("provision", container, "Could not create the worktree folder.", cause),
++          ),
++        );
++      yield* Effect.forEach(
++        plans,
++        Effect.fnUntraced(function* (member) {
++          const cwd = member.repository.path;
++          let startRef = member.baseRef;
++          let baseRefName = member.baseRef;
++          if (input.startFromOrigin) {
++            const remote = yield* git
++              .resolveWorktreeBaseRemote({ cwd, refName: member.baseRef })
++              .pipe(Effect.orElseSucceed(() => null));
++            if (remote !== null) {
++              const fetched = yield* git.fetchWorktreeBaseCommit({
++                cwd,
++                refName: member.baseRef,
++                remote,
++              });
++              if (fetched !== null) {
++                startRef = fetched.commitSha;
++                baseRefName = `refs/remotes/${fetched.remoteRefName}`;
++              }
++            }
++          }
++          // Recorded before the call: a failed `worktree add` can leave the branch behind.
++          created.push(member);
++          yield* git.createWorktree({
++            cwd,
++            refName: startRef,
++            newRefName: input.branch,
++            baseRefName,
++            path: path.join(container, member.repository.slug),
++          });
++        }),
++        { concurrency: 4, discard: true },
++      );
++    });
++    yield* createAll.pipe(
++      Effect.onExit((exit) =>
++        Exit.isSuccess(exit)
++          ? Effect.void
++          : Effect.gen(function* () {
++              for (const member of created) {
++                const cwd = member.repository.path;
++                yield* git
++                  .removeWorktree({
++                    cwd,
++                    path: path.join(container, member.repository.slug),
++                    force: true,
++                  })
++                  .pipe(Effect.ignore);
++                yield* deleteBranchIfPresent(cwd, input.branch);
++              }
++              yield* removeEmptyContainer(container);
++              yield* roots.forgetWorktree(container);
++            }).pipe(Effect.uninterruptible),
++      ),
++    );
++    return { path: container, branch: input.branch };
++  });
++
++  const workspaceOf = Effect.fn("AggregateWorktrees.workspaceOf")(function* (
++    operation: string,
++    container: string,
++  ) {
++    const workspace = yield* roots.workspace(container);
++    if (workspace === null || workspace.worktreeContainer === null) {
++      return yield* failure(operation, container, "This is not a multi-repository worktree.");
++    }
++    return workspace;
++  });
++
++  const renameBranch: AggregateWorktrees["Service"]["renameBranch"] = Effect.fn(
++    "AggregateWorktrees.renameBranch",
++  )(function* (input) {
++    const workspace = yield* workspaceOf("renameBranch", input.container);
++    const [first, ...rest] = workspace.expected;
++    if (first === undefined) return { branch: input.oldBranch };
++    // The first rename settles the name; the rest must take exactly that name.
++    const renamed = yield* git.renameBranch({
++      cwd: first.path,
++      oldBranch: input.oldBranch,
++      newBranch: input.newBranch,
++      ...(input.exactName ? { exactName: true } : {}),
++    });
++    const done = [first];
++    const result = yield* Effect.forEach(rest, (member) =>
++      git
++        .renameBranch({
++          cwd: member.path,
++          oldBranch: input.oldBranch,
++          newBranch: renamed.branch,
++          exactName: true,
++        })
++        .pipe(Effect.tap(() => Effect.sync(() => done.push(member)))),
++    ).pipe(Effect.exit);
++    if (Exit.isFailure(result)) {
++      for (const member of done) {
++        yield* git
++          .renameBranch({
++            cwd: member.path,
++            oldBranch: renamed.branch,
++            newBranch: input.oldBranch,
++            exactName: true,
++          })
++          .pipe(Effect.ignore);
++      }
++      return yield* Effect.failCause(result.cause);
++    }
++    return { branch: renamed.branch };
++  });
++
++  const remove: AggregateWorktrees["Service"]["remove"] = Effect.fn("AggregateWorktrees.remove")(
++    function* (input) {
++      const workspace = yield* workspaceOf("remove", input.container);
++      const present = yield* Effect.filter(workspace.expected, (member) =>
++        fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => false)),
++      );
++      if (input.force !== true) {
++        // Checked up front, so a refused removal leaves every repository in place.
++        const slugs = new Set(workspace.expected.map((member) => member.slug));
++        const leftover = (yield* fileSystem
++          .readDirectory(input.container)
++          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).filter(
++          (entry) => !slugs.has(entry),
++        );
++        if (leftover.length > 0) {
++          return yield* failure(
++            "remove",
++            input.container,
++            `The worktree folder still holds files outside its repositories: ${leftover.join(", ")}.`,
++          );
++        }
++        for (const member of present) {
++          const status = yield* run(member.path, ["status", "--porcelain"]);
++          if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
++            return yield* failure(
++              "remove",
++              member.path,
++              `${member.slug} has uncommitted changes, so the worktree was kept.`,
++            );
++          }
++        }
++      }
++      for (const member of present) {
++        yield* git.removeWorktree({
++          cwd: member.sourcePath,
++          path: member.path,
++          ...(input.force ? { force: true } : {}),
++        });
++      }
++      for (const member of workspace.expected) {
++        yield* git.pruneWorktrees({ cwd: member.sourcePath }).pipe(Effect.ignore);
++        if (input.deleteBranch !== undefined) {
++          yield* deleteBranchIfPresent(member.sourcePath, input.deleteBranch);
++        }
++      }
++      yield* fileSystem.remove(input.container, { recursive: true }).pipe(Effect.ignore);
++      yield* roots.forgetWorktree(input.container);
++    },
++  );
++
++  const recreateMissing: AggregateWorktrees["Service"]["recreateMissing"] = Effect.fn(
++    "AggregateWorktrees.recreateMissing",
++  )(function* (input) {
++    const workspace = yield* workspaceOf("recreateMissing", input.container);
++    yield* fileSystem
++      .makeDirectory(input.container, { recursive: true })
++      .pipe(
++        Effect.mapError((cause) =>
++          failure(
++            "recreateMissing",
++            input.container,
++            "Could not create the worktree folder.",
++            cause,
++          ),
++        ),
++      );
++    for (const member of workspace.expected) {
++      if (yield* fileSystem.exists(member.path).pipe(Effect.orElseSucceed(() => false))) continue;
++      const cwd = member.sourcePath;
++      yield* git.pruneWorktrees({ cwd });
++      if (yield* refExists(cwd, `refs/heads/${input.branch}`)) {
++        yield* git.createWorktree({ cwd, refName: input.branch, path: member.path });
++        continue;
++      }
++      const pushed = `refs/remotes/origin/${input.branch}`;
++      if (yield* refExists(cwd, pushed)) {
++        yield* git.createWorktree({
++          cwd,
++          refName: pushed,
++          newRefName: input.branch,
++          path: member.path,
++        });
++        continue;
++      }
++      return yield* failure(
++        "recreateMissing",
++        cwd,
++        `${member.slug}: branch '${input.branch}' no longer exists locally or on origin.`,
++      );
++    }
++  });
++
++  return AggregateWorktrees.of({ validate, provision, renameBranch, remove, recreateMissing });
++});
++
++export const layer = Layer.effect(AggregateWorktrees, make);

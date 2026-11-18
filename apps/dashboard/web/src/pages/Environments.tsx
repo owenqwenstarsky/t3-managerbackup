@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowUpCircle,
   BarChart3,
   Boxes,
   ExternalLink,
@@ -11,13 +12,17 @@ import {
   Plus,
   QrCode,
   RotateCw,
+  Search,
+  Server,
   Smartphone,
   Square,
   Trash2,
-  ArrowUpCircle,
+  UserRound,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { EnvPhase, EnvSummary, PairLink, PairedSession } from "../../../server/shared/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, Settings, UserUsage } from "../../../server/shared/types";
+import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import {
   Button,
   CopyButton,
@@ -26,14 +31,21 @@ import {
   Menu,
   Modal,
   Notice,
+  PageHeader,
+  RelativeTime,
   Select,
+  Skeleton,
   Spinner,
   StatusBadge,
+  UpdatedAt,
+  cx,
   inputClass,
   type Tone,
 } from "../components/ui";
 import { api } from "../lib/api";
-import { ago, num, usd } from "../lib/format";
+import { num, usd } from "../lib/format";
+import { useDocumentTitle, useHashParams } from "../lib/hooks";
+import { useIsAdmin } from "../lib/session";
 
 const PHASE: Record<EnvPhase, { tone: Tone; label: string }> = {
   creating: { tone: "info", label: "Creating" },
@@ -45,6 +57,18 @@ const PHASE: Record<EnvPhase, { tone: Tone; label: string }> = {
   stopped: { tone: "neutral", label: "Stopped" },
   error: { tone: "critical", label: "Problem" },
 };
+
+type StatusFilter = "all" | "ready" | "starting" | "attention" | "stopped";
+const STATUS_FILTER: Record<StatusFilter, { label: string; phases?: EnvPhase[] }> = {
+  all: { label: "All statuses" },
+  ready: { label: "Ready", phases: ["ready"] },
+  starting: { label: "Starting", phases: ["creating", "starting", "joining"] },
+  attention: { label: "Needs attention", phases: ["needs-login", "serve-failed", "error"] },
+  stopped: { label: "Stopped", phases: ["stopped"] },
+};
+/** Problems first, then things in progress, then healthy, then stopped. */
+const PHASE_ORDER: EnvPhase[] = ["error", "needs-login", "serve-failed", "creating", "starting", "joining", "ready", "stopped"];
+type SortKey = "name" | "created" | "status" | "usage";
 
 interface SystemStatus {
   docker: boolean;
@@ -60,55 +84,179 @@ interface WindowRow {
   windows: Record<string, { total: number; requests: number }>;
 }
 
+type EnvAction = "start" | "stop" | "restart";
+const ACTION_DONE: Record<EnvAction, string> = { start: "started", stop: "stopped", restart: "restarted" };
+
 export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) => void }) {
+  useDocumentTitle("Environments");
   const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const isAdmin = useIsAdmin();
   const envs = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs"), refetchInterval: 3000 });
-  const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000 });
+  // System status, settings and usage by environment are for admins.
+  const status = useQuery({ queryKey: ["status"], queryFn: () => api<SystemStatus>("/status"), refetchInterval: 15_000, enabled: isAdmin });
+  const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings"), enabled: isAdmin });
+  // Users: say so when their limit has paused their environments.
+  const myUsage = useQuery({ queryKey: ["me-usage"], queryFn: () => api<UserUsage>("/me/usage"), enabled: !isAdmin, refetchInterval: 30_000 });
+  const ptero = settingsQ.data?.ptero;
+  const pteroEnabled = !!ptero?.enabled;
   const usage = useQuery({
     queryKey: ["windows", "key"],
     queryFn: () => api<{ rows: WindowRow[] }>("/usage/windows?dim=key"),
     refetchInterval: 30_000,
-    enabled: !!status.data?.proxy,
+    enabled: isAdmin && !!status.data?.proxy,
   });
   const usageByEnv = useMemo(() => new Map((usage.data?.rows ?? []).map((r) => [r.label, r.windows])), [usage.data]);
+
+  const [params, setParams] = useHashParams();
+  const search = params.get("q") ?? "";
+  const statusFilter = (params.get("status") as StatusFilter | null) ?? "all";
+  const sort = (params.get("sort") as SortKey | null) ?? "name";
 
   const [creating, setCreating] = useState(false);
   const [pairing, setPairing] = useState<EnvSummary | null>(null);
   const [devices, setDevices] = useState<EnvSummary | null>(null);
   const [logsFor, setLogsFor] = useState<EnvSummary | null>(null);
   const [deleting, setDeleting] = useState<EnvSummary | null>(null);
+  const [reassigning, setReassigning] = useState<EnvSummary | null>(null);
 
   const action = useMutation({
-    mutationFn: ({ name, act }: { name: string; act: "start" | "stop" | "restart" }) => api(`/envs/${name}/${act}`, { method: "POST" }),
+    mutationFn: ({ name, act }: { name: string; act: EnvAction }) => api(`/envs/${name}/${act}`, { method: "POST" }),
+    onSuccess: (_, { name, act }) => toast.success(`${name} ${ACTION_DONE[act]}`),
+    onError: (e, { name, act }) => toast.error(`Could not ${act} ${name}`, errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ["envs"] }),
   });
+
+  const pteroFeature = useMutation({
+    mutationFn: ({ name, on }: { name: string; on: boolean }) =>
+      api<{ env: EnvSummary; sync: McpHubSyncResult }>(`/envs/${name}/features`, { method: "PUT", body: { ptero: on } }),
+    onSuccess: (r, { name, on }) => {
+      const problem = r.sync.hubError ?? r.sync.failed[0]?.error ?? (r.sync.outdated.length ? "its image is too old: rebuild the image and update the environment" : undefined);
+      if (problem) toast.error(`Pterodactyl tools ${on ? "enabled" : "disabled"} for ${name}, with a problem`, problem);
+      else toast.success(`Pterodactyl tools ${on ? "turned on" : "turned off"} for ${name}`, on ? "New agent sessions there get the ptero tools." : undefined);
+    },
+    onError: (e, { name }) => toast.error(`Could not change ${name}`, errorMessage(e)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["envs"] }),
+  });
+  const togglePtero = async (env: EnvSummary) => {
+    const on = !env.features.ptero;
+    const servers = ptero?.servers.map((x) => `${x.name} (${x.mode})`).join(", ") || "none yet";
+    const ok = await confirm({
+      title: on ? `Give ${env.name} the Pterodactyl tools?` : `Remove the Pterodactyl tools from ${env.name}?`,
+      body: on
+        ? `Agents in ${env.name} will be able to inspect, and where allowed change, these game servers: ${servers}.`
+        : `Agents in ${env.name} lose access to the game servers. Its hub token is revoked.`,
+      confirmLabel: on ? "Turn on" : "Turn off",
+      danger: !on,
+    });
+    if (ok) pteroFeature.mutate({ name: env.name, on });
+  };
 
   const update = useMutation({
     mutationFn: async (names: string[]) => {
       // One at a time: each update stops, recreates and starts a container.
-      for (const name of names) await api(`/envs/${name}/update`, { method: "POST" });
+      const done: string[] = [];
+      for (const name of names) {
+        try {
+          await api(`/envs/${name}/update`, { method: "POST" });
+          done.push(name);
+        } catch (e) {
+          throw new Error(`${name}: ${errorMessage(e)}${done.length ? ` (already updated: ${done.join(", ")})` : ""}`);
+        }
+      }
+      return done;
     },
+    onSuccess: (done) => toast.success(done.length === 1 ? `${done[0]} updated to the new image` : `${done.length} environments updated to the new image`),
+    onError: (e) => toast.error("Update failed", errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ["envs"] }),
   });
   const updating = (name: string) => update.isPending && (update.variables ?? []).includes(name);
 
+  const runAction = async (env: EnvSummary, act: EnvAction) => {
+    if (act !== "start") {
+      const ok = await confirm({
+        title: act === "stop" ? `Stop ${env.name}?` : `Restart ${env.name}?`,
+        body:
+          act === "stop"
+            ? "Anyone using it is disconnected and running agents and terminals stop. Files in the home folder stay, and you can start it again any time."
+            : "Anyone using it is disconnected for a few seconds, and running agents and terminals stop. Files in the home folder stay.",
+        confirmLabel: act === "stop" ? "Stop environment" : "Restart environment",
+        danger: act === "stop",
+      });
+      if (!ok) return;
+    }
+    action.mutate({ name: env.name, act });
+  };
+
+  const runUpdate = async (targets: EnvSummary[]) => {
+    const names = targets.map((e) => e.name);
+    const ok = await confirm({
+      title: names.length === 1 ? `Update ${names[0]}?` : `Update ${names.length} environments?`,
+      body: (
+        <>
+          <p>
+            {names.length === 1 ? "It restarts" : "Each one restarts, one at a time,"} on the new environment image with the latest tools and versions. Anyone using{" "}
+            {names.length === 1 ? "it" : "them"} is disconnected for a minute or so.
+          </p>
+          <p className="text-ink-3">Files in the home folder, paired devices and the tailnet address stay.</p>
+          {names.length > 1 && <p className="text-xs font-mono text-ink-3">{names.join(", ")}</p>}
+        </>
+      ),
+      confirmLabel: names.length === 1 ? "Update" : "Update all",
+    });
+    if (ok) update.mutate(names);
+  };
+
   const list = envs.data ?? [];
   const st = status.data;
   const outdated = list.filter((e) => e.imageOutdated);
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const phases = STATUS_FILTER[statusFilter]?.phases;
+    const filtered = list.filter(
+      (e) =>
+        (!phases || phases.includes(e.phase)) &&
+        (!q || [e.name, e.owner, e.hostname, e.tailnet?.dnsName].some((v) => v?.toLowerCase().includes(q))),
+    );
+    const tokens = (e: EnvSummary) => usageByEnv.get(e.name)?.["7d"]?.total ?? 0;
+    return filtered.sort((a, b) => {
+      if (sort === "created") return b.createdAt - a.createdAt;
+      if (sort === "status") return PHASE_ORDER.indexOf(a.phase) - PHASE_ORDER.indexOf(b.phase) || a.name.localeCompare(b.name);
+      if (sort === "usage") return tokens(b) - tokens(a) || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name);
+    });
+  }, [list, search, statusFilter, sort, usageByEnv]);
+  const filtering = !!search.trim() || statusFilter !== "all";
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Environments</h1>
-          <p className="text-sm text-ink-3 mt-0.5">
-            Each environment is a T3 Code server in its own container, on your tailnet, using the shared model proxy.
-          </p>
-        </div>
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} disabled={st ? !st.docker : false}>
-          New environment
-        </Button>
-      </div>
+      <PageHeader
+        title="Environments"
+        description={
+          isAdmin
+            ? "Each environment is a T3 Code server in its own container, on your tailnet, using the shared model proxy."
+            : "Your T3 Code servers. Pair a device to start working in one."
+        }
+        meta={envs.dataUpdatedAt > 0 && <UpdatedAt at={envs.dataUpdatedAt} fetching={envs.isFetching} />}
+        actions={
+          isAdmin && (
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} disabled={st ? !st.docker : false}>
+              New environment
+            </Button>
+          )
+        }
+      />
 
+      {myUsage.data?.limited && (
+        <Notice tone="critical" title="You've reached your usage limit">
+          Agents in your environments can't reach their models until it resets. See{" "}
+          <a href="#/my-usage" className="text-accent hover:underline">
+            My usage
+          </a>
+          .
+        </Notice>
+      )}
       {st && !st.docker && <Notice tone="critical" title="Docker is not reachable">The dashboard needs /var/run/docker.sock mounted.</Notice>}
       {st && st.docker && !st.image.built && (
         <Notice tone="warning" title={`Image ${st.image.name} is not built`}>
@@ -117,7 +265,11 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
       )}
       {st && !st.tsAuthKeySet && (
         <Notice tone="info" title="No Tailscale auth key saved">
-          New environments will each show a login link to join your tailnet. Save a reusable auth key in Settings to skip that step.
+          New environments will each show a login link to join your tailnet. Save a reusable auth key in{" "}
+          <a href="#/settings?section=tailnet" className="text-accent hover:underline">
+            Settings
+          </a>{" "}
+          to skip that step.
         </Notice>
       )}
       {outdated.length > 0 && (
@@ -125,7 +277,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
           tone="info"
           title={outdated.length === 1 ? `${outdated[0].name} can be updated to the new environment image` : `${outdated.length} environments can be updated to the new environment image`}
           action={
-            <Button size="sm" icon={<ArrowUpCircle className="size-4" />} loading={update.isPending} onClick={() => update.mutate(outdated.map((e) => e.name))}>
+            <Button size="sm" icon={<ArrowUpCircle className="size-4" />} loading={update.isPending} onClick={() => runUpdate(outdated)}>
               {outdated.length === 1 ? "Update" : "Update all"}
             </Button>
           }
@@ -133,47 +285,136 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
           Updating restarts the environment on the new image (new tools and versions). Files in the home folder, paired devices and the tailnet address stay.
         </Notice>
       )}
-      {update.error && <Notice tone="critical" title="Update failed">{(update.error as Error).message}</Notice>}
       {st && st.proxyConfigured && !st.proxy && <Notice tone="critical" title="The model proxy is not answering">Claude Code and Codex in your environments can't reach their models.</Notice>}
 
+      {list.length > 3 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-ink-3" />
+            <input
+              type="search"
+              aria-label="Search environments"
+              placeholder="Search by name, owner or address"
+              className={cx(inputClass, "pl-9 pr-8")}
+              value={search}
+              onChange={(e) => setParams({ q: e.target.value })}
+              onKeyDown={(e) => e.key === "Escape" && setParams({ q: undefined })}
+            />
+            {search && (
+              <button aria-label="Clear search" onClick={() => setParams({ q: undefined })} className="absolute right-2 top-2 rounded p-0.5 text-ink-3 hover:text-ink">
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+          <Select
+            label="Filter by status"
+            value={statusFilter}
+            onChange={(v) => setParams({ status: v === "all" ? undefined : v })}
+            options={(Object.keys(STATUS_FILTER) as StatusFilter[]).map((k) => ({ value: k, label: STATUS_FILTER[k].label }))}
+          />
+          <Select
+            label="Sort"
+            value={sort}
+            onChange={(v) => setParams({ sort: v === "name" ? undefined : v })}
+            options={[
+              { value: "name", label: "Sort by name" },
+              { value: "status", label: "Sort by status" },
+              { value: "created", label: "Newest first" },
+              { value: "usage", label: "Most used (7 days)" },
+            ]}
+          />
+          {filtering && (
+            <span className="text-xs text-ink-3">
+              {shown.length} of {list.length}
+            </span>
+          )}
+        </div>
+      )}
+
       {envs.isLoading ? (
-        <div className="py-16 grid place-items-center"><Spinner /></div>
+        <div className="grid md:grid-cols-2 2xl:grid-cols-3 gap-4" aria-busy>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="card p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-5 w-16 rounded-full" />
+              </div>
+              <Skeleton className="h-3 w-40" />
+              <Skeleton className="h-[52px]" />
+              <div className="grid grid-cols-3 gap-2">
+                <Skeleton className="h-11" />
+                <Skeleton className="h-11" />
+                <Skeleton className="h-11" />
+              </div>
+              <Skeleton className="h-9" />
+            </div>
+          ))}
+        </div>
       ) : envs.error && st?.docker !== false ? (
-        <Notice tone="critical" title="Could not list environments">{(envs.error as Error).message}</Notice>
-      ) : envs.error ? null : list.length === 0 ? (
+        <Notice
+          tone="critical"
+          title="Could not list environments"
+          action={
+            <Button size="sm" icon={<RotateCw className="size-4" />} loading={envs.isFetching} onClick={() => envs.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          {errorMessage(envs.error)}
+        </Notice>
+      ) : envs.error ? null : list.length === 0 && !isAdmin ? (
+        <EmptyState icon={<Boxes className="size-6" />} title="No environments yet">
+          An admin creates environments and assigns them to you. Once they have, they appear here.
+        </EmptyState>
+      ) : list.length === 0 ? (
         <EmptyState
           icon={<Boxes className="size-6" />}
           title="No environments yet"
-          action={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>Create the first one</Button>}
+          action={
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)} disabled={st ? !st.docker : false}>
+              Create the first one
+            </Button>
+          }
         >
           Name it after the person who will use it. It joins your tailnet, and you hand them a pairing link or QR code.
         </EmptyState>
+      ) : shown.length === 0 ? (
+        <div className="card px-6 py-10 text-center text-sm text-ink-3">
+          No environments match.{" "}
+          <button className="text-accent hover:underline" onClick={() => setParams({ q: undefined, status: undefined })}>
+            Clear filters
+          </button>
+        </div>
       ) : (
         <div className="grid md:grid-cols-2 2xl:grid-cols-3 gap-4">
-          {list.map((env) => (
+          {shown.map((env) => (
             <EnvCard
               key={env.name}
               env={env}
-              usage={usageByEnv.get(env.name)}
+              usage={isAdmin ? usageByEnv.get(env.name) : undefined}
+              showUsage={isAdmin}
               busy={action.isPending && action.variables?.name === env.name}
               onPair={() => setPairing(env)}
               onDevices={() => setDevices(env)}
               onLogs={() => setLogsFor(env)}
-              onUsage={() => onOpenUsage(env.name)}
-              onAction={(act) => action.mutate({ name: env.name, act })}
-              onUpdate={() => update.mutate([env.name])}
+              onUsage={isAdmin ? () => onOpenUsage(env.name) : undefined}
+              onAction={(act) => runAction(env, act)}
+              onUpdate={() => runUpdate([env])}
               updating={updating(env.name)}
-              onDelete={() => setDeleting(env)}
+              onDelete={isAdmin ? () => setDeleting(env) : undefined}
+              onChangeOwner={isAdmin ? () => setReassigning(env) : undefined}
+              onTogglePtero={isAdmin && pteroEnabled ? () => void togglePtero(env) : undefined}
             />
           ))}
         </div>
       )}
 
-      <CreateModal open={creating} onClose={() => setCreating(false)} status={st} />
+      {creating && <CreateModal onClose={() => setCreating(false)} status={st} pteroEnabled={pteroEnabled} />}
       {pairing && <PairModal env={pairing} onClose={() => setPairing(null)} />}
       {devices && <DevicesModal env={devices} onClose={() => setDevices(null)} />}
       {logsFor && <LogsModal env={logsFor} onClose={() => setLogsFor(null)} />}
       {deleting && <DeleteModal env={deleting} onClose={() => setDeleting(null)} />}
+      {reassigning && <OwnerModal env={reassigning} onClose={() => setReassigning(null)} />}
     </div>
   );
 }
@@ -190,18 +431,26 @@ function EnvCard({
   onUpdate,
   updating,
   onDelete,
+  onChangeOwner,
+  onTogglePtero,
+  showUsage,
 }: {
   env: EnvSummary;
   usage?: Record<string, { total: number; requests: number }>;
+  showUsage: boolean;
   busy: boolean;
   onPair: () => void;
   onDevices: () => void;
   onLogs: () => void;
-  onUsage: () => void;
-  onAction: (a: "start" | "stop" | "restart") => void;
+  /** Admins only (the rest are unset for users). */
+  onUsage?: () => void;
+  onAction: (a: EnvAction) => void;
   onUpdate: () => void;
   updating: boolean;
-  onDelete: () => void;
+  onDelete?: () => void;
+  onChangeOwner?: () => void;
+  /** Set when the Pterodactyl tools are enabled globally. */
+  onTogglePtero?: () => void;
 }) {
   const phase = PHASE[env.phase];
   const running = env.dockerState === "running";
@@ -209,13 +458,15 @@ function EnvCard({
     <div className="card p-4 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold truncate">{env.name}</h3>
             <StatusBadge tone={phase.tone} label={phase.label} />
             {env.imageOutdated && <StatusBadge tone="info" label="Update available" icon={<ArrowUpCircle className="size-3.5" style={{ color: "var(--accent)" }} />} />}
+            {env.features.ptero && <StatusBadge tone="info" label="Pterodactyl" icon={<Server className="size-3.5" style={{ color: "var(--accent)" }} />} />}
           </div>
           <div className="text-xs text-ink-3 mt-1 truncate">
-            {env.owner ? `${env.owner} · ` : ""}created {ago(env.createdAt)}
+            {env.owner ? `${env.owner} · ` : showUsage ? "Unassigned · " : ""}
+            <RelativeTime value={env.createdAt} prefix="created" />
           </div>
           {env.gitAuthor && (
             <div className="text-xs text-ink-3 mt-0.5 truncate" title={`git commits in this environment are authored as ${env.gitAuthor}`}>
@@ -224,17 +475,22 @@ function EnvCard({
           )}
         </div>
         <Menu
-          trigger={<Button size="sm" variant="ghost" aria-label="More actions" icon={<MoreHorizontal className="size-4" />} />}
+          label={`Actions for ${env.name}`}
+          icon={<MoreHorizontal className="size-4" />}
           items={[
             { label: "Paired devices", icon: <Smartphone className="size-4" />, onClick: onDevices },
-            { label: "Usage", icon: <BarChart3 className="size-4" />, onClick: onUsage },
+            onUsage ? { label: "Usage", icon: <BarChart3 className="size-4" />, onClick: onUsage } : null,
             { label: "Logs", icon: <FileText className="size-4" />, onClick: onLogs },
             running
-              ? { label: "Restart", icon: <RotateCw className="size-4" />, onClick: () => onAction("restart") }
+              ? { label: "Restart…", icon: <RotateCw className="size-4" />, onClick: () => onAction("restart") }
               : { label: "Start", icon: <Play className="size-4" />, onClick: () => onAction("start") },
-            running ? { label: "Stop", icon: <Square className="size-4" />, onClick: () => onAction("stop") } : null,
-            env.imageOutdated ? { label: "Update to the new image", icon: <ArrowUpCircle className="size-4" />, onClick: onUpdate } : null,
-            { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true },
+            running ? { label: "Stop…", icon: <Square className="size-4" />, onClick: () => onAction("stop") } : null,
+            env.imageOutdated ? { label: "Update to the new image…", icon: <ArrowUpCircle className="size-4" />, onClick: onUpdate } : null,
+            onTogglePtero
+              ? { label: env.features.ptero ? "Turn off Pterodactyl tools…" : "Turn on Pterodactyl tools…", icon: <Server className="size-4" />, onClick: onTogglePtero }
+              : null,
+            onChangeOwner ? { label: env.ownerId ? "Change owner…" : "Assign to a user…", icon: <UserRound className="size-4" />, onClick: onChangeOwner } : null,
+            onDelete ? { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true } : null,
           ]}
         />
       </div>
@@ -251,27 +507,31 @@ function EnvCard({
         {env.phaseDetail && <div className="text-xs text-ink-3 mt-1">{env.phaseDetail}</div>}
       </div>
 
-      <div className="grid grid-cols-3 gap-2 text-center">
-        {[
-          ["5h", "Last 5h"],
-          ["24h", "Last 24h"],
-          ["7d", "Last 7d"],
-        ].map(([k, label]) => (
-          <div key={k} className="rounded-lg border border-line py-1.5">
-            <div className="text-[11px] text-ink-3">{label}</div>
-            <div className="text-sm font-semibold tabular">{num(usage?.[k]?.total ?? 0)}</div>
+      {showUsage && (
+        <>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[
+              ["5h", "Last 5h"],
+              ["24h", "Last 24h"],
+              ["7d", "Last 7d"],
+            ].map(([k, label]) => (
+              <div key={k} className="rounded-lg border border-line py-1.5">
+                <div className="text-[11px] text-ink-3">{label}</div>
+                <div className="text-sm font-semibold tabular">{num(usage?.[k]?.total ?? 0)}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="text-[11px] text-ink-3 -mt-1.5">tokens through the model proxy{!env.agentsConfigured && " · agents not connected to the proxy"}</div>
+          <div className="text-[11px] text-ink-3 -mt-1.5">tokens through the model proxy{!env.agentsConfigured && " · agents not connected to the proxy"}</div>
+        </>
+      )}
 
       <div className="flex gap-2 mt-auto">
         {env.phase === "needs-login" && env.tailnet?.authUrl ? (
-          <Button variant="primary" className="flex-1" icon={<LogIn className="size-4" />} onClick={() => window.open(env.tailnet!.authUrl, "_blank")}>
+          <Button variant="primary" className="flex-1" icon={<LogIn className="size-4" />} onClick={() => window.open(env.tailnet!.authUrl, "_blank", "noopener")}>
             Log in to Tailscale
           </Button>
         ) : (
-          <Button variant="primary" className="flex-1" icon={<QrCode className="size-4" />} disabled={env.phase !== "ready"} onClick={onPair}>
+          <Button variant="primary" className="flex-1" icon={<QrCode className="size-4" />} disabled={env.phase !== "ready"} title={env.phase !== "ready" ? "Available once the environment is ready" : undefined} onClick={onPair}>
             Get pair link
           </Button>
         )}
@@ -290,26 +550,28 @@ function EnvCard({
   );
 }
 
-function CreateModal({ open, onClose, status }: { open: boolean; onClose: () => void; status?: SystemStatus }) {
+function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; status?: SystemStatus; pteroEnabled: boolean }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const [name, setName] = useState("");
-  const [owner, setOwner] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const usersQ = useQuery({ queryKey: ["users"], queryFn: () => api<PublicUser[]>("/users") });
   const [authKey, setAuthKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [ptero, setPtero] = useState(false);
   const create = useMutation({
-    mutationFn: () => api<EnvSummary>("/envs", { body: { name, owner: owner || undefined, tsAuthKey: authKey || undefined } }),
-    onSuccess: () => {
+    mutationFn: () =>
+      api<EnvSummary>("/envs", { body: { name, ownerId: ownerId || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
+    onSuccess: (env) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
-      setName("");
-      setOwner("");
-      setAuthKey("");
+      toast.success(`${env?.name ?? slug} is being created`, "It appears on its card as it starts and joins your tailnet.");
       onClose();
     },
   });
   const slug = name.toLowerCase().replace(/[^a-z0-9-]/g, "-");
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title="New environment"
       subtitle="Starts a T3 Code server with Claude Code and Codex, connected to your tailnet and the model proxy."
@@ -332,9 +594,18 @@ function CreateModal({ open, onClose, status }: { open: boolean; onClose: () => 
         <Field label="Name" hint={slug ? <>Tailnet address: <span className="font-mono">t3-{slug}.your-tailnet.ts.net</span></> : "Lowercase letters, digits and dashes."}>
           <input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="alice" maxLength={32} />
         </Field>
-        <Field label="Who is it for?" hint="Optional, shown on the card.">
-          <input className={inputClass} value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="Alice Example" />
+        <Field label="Who is it for?" hint="They see it on their Environments page, and its usage counts toward their limits.">
+          <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
         </Field>
+        {pteroEnabled && (
+          <label className="flex items-start gap-2 text-[13px]">
+            <input type="checkbox" className="mt-0.5" checked={ptero} onChange={(e) => setPtero(e.target.checked)} />
+            <span>
+              Give agents access to the Pterodactyl game servers
+              <span className="block text-xs text-ink-3 mt-0.5">The servers listed in Settings → Pterodactyl, with the access set there. You can change this later.</span>
+            </span>
+          </label>
+        )}
         {!status?.tsAuthKeySet && (
           <Notice tone="info">No Tailscale auth key is saved, so the card will show a login link once the container starts.</Notice>
         )}
@@ -401,7 +672,7 @@ function PairModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
               <div className="rounded-lg bg-surface-2 p-2.5 font-mono text-[11px] break-all text-ink-2 select-all">{link.pairUrl}</div>
               <div className="flex flex-wrap gap-2">
                 <CopyButton text={link.pairUrl} label="Copy link" />
-                <Button size="sm" icon={<ExternalLink className="size-4" />} onClick={() => window.open(link.hostedUrl, "_blank")}>
+                <Button size="sm" icon={<ExternalLink className="size-4" />} onClick={() => window.open(link.hostedUrl, "_blank", "noopener")}>
                   Open in app.t3.codes
                 </Button>
                 <Button size="sm" icon={<Laptop className="size-4" />} onClick={() => (window.location.href = link.appLink)}>
@@ -438,21 +709,42 @@ function PairModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
   );
 }
 
+function describe(s: PairedSession): string {
+  const c = s.client as { label?: string; deviceType?: string; os?: string; browser?: string } | undefined;
+  return [c?.label, c?.deviceType, c?.os, c?.browser].filter(Boolean).join(" · ") || s.subject || s.method || "Device";
+}
+
 function DevicesModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
   const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
   const sessions = useQuery({ queryKey: ["sessions", env.name], queryFn: () => api<PairedSession[]>(`/envs/${env.name}/sessions`) });
   const revoke = useMutation({
-    mutationFn: (id: string) => api(`/envs/${env.name}/sessions/${id}`, { method: "DELETE" }),
+    mutationFn: (s: PairedSession) => api(`/envs/${env.name}/sessions/${s.sessionId}`, { method: "DELETE" }),
+    onSuccess: (_, s) => toast.success(`${describe(s)} signed out`),
+    onError: (e) => toast.error("Could not revoke the device", errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ["sessions", env.name] }),
   });
-  const describe = (s: PairedSession) => {
-    const c = s.client as { label?: string; deviceType?: string; os?: string; browser?: string } | undefined;
-    return [c?.label, c?.deviceType, c?.os, c?.browser].filter(Boolean).join(" · ") || s.subject || s.method || "Device";
+  const askRevoke = async (s: PairedSession) => {
+    const ok = await confirm({
+      title: `Revoke ${describe(s)}?`,
+      body: `It's signed out of ${env.name} right away and needs a new pairing link to connect again.`,
+      confirmLabel: "Revoke device",
+      danger: true,
+    });
+    if (ok) revoke.mutate(s);
   };
   return (
     <Modal open onClose={onClose} title={`Paired devices · ${env.name}`} subtitle="Revoking a device signs it out of this environment.">
       {sessions.isLoading ? (
-        <Spinner />
+        <div className="space-y-3 py-1">
+          <Skeleton className="h-10" />
+          <Skeleton className="h-10" />
+        </div>
+      ) : sessions.error ? (
+        <Notice tone="critical" title="Could not list devices" action={<Button size="sm" onClick={() => sessions.refetch()}>Retry</Button>}>
+          {errorMessage(sessions.error)}
+        </Notice>
       ) : !sessions.data?.length ? (
         <p className="text-sm text-ink-3 py-6 text-center">No devices are paired yet.</p>
       ) : (
@@ -463,10 +755,10 @@ function DevicesModal({ env, onClose }: { env: EnvSummary; onClose: () => void }
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{describe(s)}</div>
                 <div className="text-xs text-ink-3">
-                  {s.connected ? "Connected now" : `Last seen ${ago(s.lastConnectedAt ?? s.issuedAt)}`}
+                  {s.connected ? "Connected now" : <RelativeTime value={s.lastConnectedAt ?? s.issuedAt} prefix="Last seen" />}
                 </div>
               </div>
-              <Button size="sm" variant="ghost" loading={revoke.isPending && revoke.variables === s.sessionId} onClick={() => revoke.mutate(s.sessionId)}>
+              <Button size="sm" variant="ghost" loading={revoke.isPending && revoke.variables?.sessionId === s.sessionId} onClick={() => askRevoke(s)}>
                 Revoke
               </Button>
             </li>
@@ -479,10 +771,44 @@ function DevicesModal({ env, onClose }: { env: EnvSummary; onClose: () => void }
 
 function LogsModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
   const logs = useQuery({ queryKey: ["logs", env.name], queryFn: () => api<string>(`/envs/${env.name}/logs?tail=400`), refetchInterval: 3000 });
+  const ref = useRef<HTMLPreElement>(null);
+  const [follow, setFollow] = useState(true);
+  // Keep the newest lines in view unless the user scrolled up to read.
+  useEffect(() => {
+    if (follow && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [logs.data, follow]);
   return (
-    <Modal open onClose={onClose} width="max-w-4xl" title={`Logs · ${env.name}`} subtitle="Container output, refreshed every few seconds.">
-      <pre className="h-[60vh] overflow-auto rounded-lg bg-[#111110] text-[#e6e5df] p-3 text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-all">
-        {logs.data ?? (logs.isLoading ? "Loading…" : "")}
+    <Modal
+      open
+      onClose={onClose}
+      width="max-w-4xl"
+      title={`Logs · ${env.name}`}
+      subtitle="Container output, refreshed every few seconds."
+      footer={
+        <>
+          <span className="mr-auto self-center text-xs text-ink-3">{follow ? "Following new output" : "Scrolled up: not following"}</span>
+          {logs.data && <CopyButton text={logs.data} label="Copy logs" />}
+        </>
+      }
+    >
+      {logs.error && (
+        <div className="mb-3">
+          <Notice tone="critical" title="Could not load logs">
+            {errorMessage(logs.error)}
+          </Notice>
+        </div>
+      )}
+      <pre
+        ref={ref}
+        tabIndex={0}
+        aria-label={`Logs for ${env.name}`}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+        }}
+        className="h-[60vh] overflow-auto rounded-lg bg-[#111110] text-[#e6e5df] p-3 text-[11.5px] leading-relaxed font-mono whitespace-pre-wrap break-all"
+      >
+        {logs.data || (logs.isLoading ? "Loading…" : logs.error ? "" : "No output yet.")}
       </pre>
     </Modal>
   );
@@ -490,12 +816,14 @@ function LogsModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
 
 function DeleteModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const [purge, setPurge] = useState(false);
   const [confirm, setConfirm] = useState("");
   const del = useMutation({
     mutationFn: () => api(`/envs/${env.name}${purge ? "?purge=1" : ""}`, { method: "DELETE" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["envs"] });
+      toast.success(`${env.name} deleted`, purge ? "Its files and tailnet identity were removed too." : undefined);
       onClose();
     },
   });
@@ -524,7 +852,7 @@ function DeleteModal({ env, onClose }: { env: EnvSummary; onClose: () => void })
         </label>
         {purge && (
           <Field label={`Type ${env.name} to confirm`}>
-            <input className={inputClass} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            <input className={inputClass} value={confirm} autoComplete="off" spellCheck={false} onChange={(e) => setConfirm(e.target.value)} />
           </Field>
         )}
         {del.error && <Notice tone="critical">{(del.error as Error).message}</Notice>}
@@ -534,3 +862,55 @@ function DeleteModal({ env, onClose }: { env: EnvSummary; onClose: () => void })
 }
 
 export { usd };
+
+/** Picks a user ("" = unassigned, visible to admins only). */
+function OwnerSelect({ users, value, onChange }: { users?: PublicUser[]; value: string; onChange: (id: string) => void }) {
+  const options = [
+    { value: "", label: users ? "Unassigned (admins only)" : "Loading users…" },
+    ...(users ?? [])
+      .filter((u) => !u.disabled || u.id === value)
+      .map((u) => ({ value: u.id, label: `${u.displayName} (${u.username}${u.role === "admin" ? ", admin" : ""})` })),
+  ];
+  return <Select label="Owner" className="w-full" value={value} onChange={onChange} options={options} disabled={!users} />;
+}
+
+function OwnerModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const usersQ = useQuery({ queryKey: ["users"], queryFn: () => api<PublicUser[]>("/users") });
+  const [ownerId, setOwnerId] = useState(env.ownerId ?? "");
+  const save = useMutation({
+    mutationFn: () => api<EnvSummary>(`/envs/${env.name}/owner`, { method: "PUT", body: { userId: ownerId || null } }),
+    onSuccess: (next) => {
+      qc.invalidateQueries({ queryKey: ["envs"] });
+      qc.invalidateQueries({ queryKey: ["users"] });
+      toast.success(next.ownerId ? `${env.name} now belongs to ${next.owner}` : `${env.name} is unassigned`);
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Owner of ${env.name}`}
+      subtitle="The owner sees this environment, can start, stop and pair it, and its usage counts toward their limits."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={save.isPending} disabled={ownerId === (env.ownerId ?? "")} onClick={() => save.mutate()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Owner">
+          <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
+        </Field>
+        {save.error && <Notice tone="critical">{errorMessage(save.error)}</Notice>}
+      </div>
+    </Modal>
+  );
+}

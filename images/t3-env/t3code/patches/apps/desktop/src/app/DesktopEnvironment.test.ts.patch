@@ -1,0 +1,16 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): tests updated for the T3 Manager names and folders.
+diff --git a/apps/desktop/src/app/DesktopEnvironment.test.ts b/apps/desktop/src/app/DesktopEnvironment.test.ts
+index 200745f11136e7db85dcd20da18062369b80a356..c5d348fe9b39e8f49c18dba7511729554e004152 100644
+--- a/apps/desktop/src/app/DesktopEnvironment.test.ts
++++ b/apps/desktop/src/app/DesktopEnvironment.test.ts
+@@ -68,8 +68,8 @@ describe("DesktopEnvironment", () => {
+       );
+       const production = yield* makeEnvironment();
+ 
+-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
+-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
++      assert.equal(development.stateDir, "/Users/alice/.t3manager/dev");
++      assert.equal(production.stateDir, "/Users/alice/.t3manager/userdata");
+     }),
+   );
+ });

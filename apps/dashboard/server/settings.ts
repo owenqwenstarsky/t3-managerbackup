@@ -2,9 +2,12 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
+import { DEFAULT_SANDBOX, type SandboxSettings, publicSandbox } from "./sandbox.js";
 import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "./git.js";
 import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
+import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
+import type { ApiKeyRecord } from "./apikeys.js";
 import type { PriceRule, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -12,6 +15,19 @@ export interface EnvRecord {
   proxyKey?: string;
   owner?: string;
   createdAt: number;
+  /** This environment's MCP hub token (only its hash goes to the hub). */
+  mcpToken?: string;
+  /** Per-environment opt-ins on top of the global switches. */
+  features?: { ptero?: boolean };
+  /** The developer API's MCP client session in this environment's T3 Code. */
+  apiSession?: ApiSessionRecord;
+}
+
+export interface ApiSessionRecord {
+  token: string;
+  /** ms since epoch */
+  expiresAt: number;
+  issuedAt: number;
 }
 
 interface StoredSettings {
@@ -28,18 +44,28 @@ interface StoredSettings {
   giteaServers: GiteaServer[];
   /** Global agent instructions (markdown) pushed into every environment. */
   agentInstructions: string;
+  /** Cloud sandboxes (boat.dev) for the agents. The API key never leaves the server. */
+  sandbox: SandboxSettings;
+  /** Pterodactyl tools (via the MCP hub). The API key never leaves the server and the hub. */
+  ptero: PteroSettings;
+  /** Developer API keys. Only their sha256 is stored. */
+  apiKeys: ApiKeyRecord[];
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
 
 function load(): StoredSettings {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-  let stored: Partial<StoredSettings> = {};
+  let stored: Partial<StoredSettings> & { daytona?: unknown } = {};
   try {
     stored = JSON.parse(readFileSync(file(), "utf8")) as Partial<StoredSettings>;
   } catch {
     // first start
   }
+  // The Daytona integration was replaced by cloud sandboxes (boat.dev). Its
+  // key doesn't work there, so it isn't carried over; the next save drops it,
+  // and the next sync removes it from the environments.
+  if (stored.daytona) console.warn("Dropped the old Daytona settings: set up Settings → Cloud sandboxes with a boat.dev API key.");
   return {
     tsAuthKey: stored.tsAuthKey ?? config.seedTsAuthKey,
     hostnamePrefix: stored.hostnamePrefix ?? config.hostnamePrefix,
@@ -51,6 +77,9 @@ function load(): StoredSettings {
     gitAuthor: { ...DEFAULT_GIT_AUTHOR, ...stored.gitAuthor },
     giteaServers: stored.giteaServers ?? [],
     agentInstructions: stored.agentInstructions ?? "",
+    sandbox: { ...DEFAULT_SANDBOX, ...stored.sandbox },
+    ptero: { ...DEFAULT_PTERO, ...stored.ptero },
+    apiKeys: stored.apiKeys ?? [],
   };
 }
 
@@ -78,6 +107,13 @@ export const settings = {
     current = { ...current, envs: { ...current.envs, [name]: rec } };
     save();
   },
+  /** Changes an environment's record, creating it if the container predates records. */
+  patchEnv(name: string, patch: Partial<EnvRecord>): EnvRecord {
+    const rec: EnvRecord = { ...(current.envs[name] ?? { createdAt: Date.now() }), ...patch };
+    current = { ...current, envs: { ...current.envs, [name]: rec } };
+    save();
+    return rec;
+  },
   deleteEnv(name: string): void {
     const envs = { ...current.envs };
     delete envs[name];
@@ -93,7 +129,7 @@ export const settings = {
       image: current.image,
       pricing: current.pricing,
       proxyUrl: config.proxyUrl,
-      authRequired: config.adminPassword !== "",
+      authRequired: true,
       gitCredentials: current.gitCredentials
         .map((g) => ({ host: g.host, customUsername: !!g.username, allowHttp: !!g.allowHttp, updatedAt: g.updatedAt }))
         .sort((a, b) => a.host.localeCompare(b.host)),
@@ -102,6 +138,9 @@ export const settings = {
         .map((g) => ({ url: g.url, isDefault: !!g.isDefault, updatedAt: g.updatedAt }))
         .sort((a, b) => a.url.localeCompare(b.url)),
       agentInstructions: current.agentInstructions,
+      sandbox: publicSandbox(current.sandbox),
+      ptero: publicPtero(current.ptero),
+      mcpHubConfigured: config.mcpHubManagementKey !== "",
     };
   },
 };

@@ -1,0 +1,21 @@
+# Multi-repo projects: show the Repositories section.
+diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+index 379be839e2e286d8357d8c7ca1e25ba2020054dc..c718721fc815571f36fc40c14a15473cec889f44 100644
+--- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
+@@ -50,6 +50,7 @@ import {
+ } from "./ProjectFaviconPickerDialog";
+ import { ProjectActionsSettings } from "./ProjectActionsSettings";
+ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
++import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
+ import {
+   defaultProjectIcon,
+   hasDefaultProjectIcon,
+@@ -655,6 +656,7 @@ function ProjectDetail({
+         </SettingsSection>
+         <ProjectDefaultsSettings category="project" />
+         <ProjectActionsSettings />
++        <ProjectRepositoriesSettings project={representative} />
+         {checkoutChoices}
+         <SettingsSection title="Danger">
+           <SettingsRow

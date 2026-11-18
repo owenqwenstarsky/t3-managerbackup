@@ -1,0 +1,126 @@
+# Multi-repo projects: listing, browsing, search and known-workspace checks through repository links.
+diff --git a/apps/server/src/workspace/WorkspaceEntries.aggregate.test.ts b/apps/server/src/workspace/WorkspaceEntries.aggregate.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..31582deb36aa5b616aeb8ce6dce683a6b25ce0d5
+--- /dev/null
++++ b/apps/server/src/workspace/WorkspaceEntries.aggregate.test.ts
+@@ -0,0 +1,119 @@
++// @effect-diagnostics nodeBuiltinImport:off
++import * as NodePath from "node:path";
++
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, it } from "@effect/vitest";
++import { EventId, ProjectId, ServerSettingsError } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++
++import * as ServerConfig from "../config.ts";
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ProjectRepositories from "../project/ProjectRepositories.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
++import * as VcsProcess from "../vcs/VcsProcess.ts";
++import * as KnownWorkspaces from "./KnownWorkspaces.ts";
++import * as WorkspaceEntries from "./WorkspaceEntries.ts";
++import * as WorkspacePaths from "./WorkspacePaths.ts";
++
++const layer = Layer.mergeAll(
++  WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer)),
++  KnownWorkspaces.layer.pipe(
++    Layer.provide(
++      Layer.mock(ServerSettings.ServerSettingsService)({
++        getSettings: Effect.fail(
++          new ServerSettingsError({ settingsPath: "", operation: "normalize" }),
++        ),
++      }),
++    ),
++    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
++  ),
++).pipe(
++  Layer.provideMerge(ProjectRepositories.layer),
++  Layer.provideMerge(ProjectStore.layer),
++  Layer.provideMerge(SqlitePersistence.layerMemory),
++  Layer.provideMerge(VcsProcess.layer),
++  Layer.provide(ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3m-entries-" })),
++  Layer.provideMerge(NodeServices.layer),
++);
++
++it.layer(layer)("WorkspaceEntries in an aggregate folder", (it) => {
++  it.effect("lists, browses and searches repositories linked into the folder", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const entries = yield* WorkspaceEntries.WorkspaceEntries;
++        const projects = yield* ProjectStore.ProjectStoreV2;
++        const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-entries-" });
++        const root = NodePath.join(base, "bloxblast");
++        const external = NodePath.join(base, "elsewhere", "lobby");
++        yield* fileSystem.makeDirectory(NodePath.join(root, "core"), { recursive: true });
++        yield* fileSystem.makeDirectory(NodePath.join(external, "src"), { recursive: true });
++        yield* fileSystem.writeFileString(
++          NodePath.join(root, "core", "Party.java"),
++          "class Party {}\n",
++        );
++        yield* fileSystem.writeFileString(
++          NodePath.join(external, "src", "PartyLobby.java"),
++          "class PartyLobby {}\n",
++        );
++        yield* fileSystem.symlink(external, NodePath.join(root, "lobby"));
++        const projectId = ProjectId.make("project-entries");
++        yield* projects.apply({
++          sequence: 1,
++          eventId: EventId.make("event-entries"),
++          aggregateKind: "project",
++          aggregateId: projectId,
++          occurredAt: "2026-11-16T00:00:00.000Z",
++          commandId: null,
++          causationEventId: null,
++          correlationId: null,
++          metadata: {},
++          type: "project.created",
++          payload: {
++            projectId,
++            title: "BloxBlast",
++            workspaceRoot: root,
++            defaultModelSelection: null,
++            scripts: [],
++            repositories: [
++              {
++                id: "repo-core",
++                slug: "core",
++                path: NodePath.join(root, "core"),
++                ownership: "managed",
++              },
++              { id: "repo-lobby", slug: "lobby", path: external, ownership: "external" },
++            ],
++            createdAt: "2026-11-16T00:00:00.000Z",
++            updatedAt: "2026-11-16T00:00:00.000Z",
++          },
++        });
++
++        const top = yield* entries.list({ cwd: root, directoryPath: "" });
++        assert.deepEqual(top.entries.map((entry) => [entry.path, entry.kind]).toSorted(), [
++          ["core", "directory"],
++          ["lobby", "directory"],
++        ]);
++        const lobby = yield* entries.list({ cwd: root, directoryPath: "lobby/src" });
++        assert.deepEqual(
++          lobby.entries.map((entry) => entry.path),
++          ["lobby/src/PartyLobby.java"],
++        );
++
++        const found = yield* entries.search({ cwd: root, query: "Party", limit: 20 });
++        const known = yield* KnownWorkspaces.KnownWorkspaces;
++        assert.isTrue(yield* known.contains(yield* fileSystem.realPath(external)));
++        assert.isFalse(yield* known.contains(base));
++
++        assert.includeMembers(
++          found.entries.map((entry) => entry.path),
++          ["core/Party.java", "lobby/src/PartyLobby.java"],
++        );
++      }),
++    ),
++  );
++});

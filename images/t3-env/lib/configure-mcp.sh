@@ -1,0 +1,122 @@
+#!/bin/bash
+# Registers (or removes) the T3 Manager MCP servers with Claude Code and Codex.
+# Runs as dev on every start and right after the dashboard saves. Only the
+# entries named here are touched; other MCP servers are kept.
+#
+# - "sandbox" (stdio): the cloud sandbox server shipped in the image, enabled
+#   under Settings → Cloud sandboxes, which writes /etc/t3m-sandbox/config.json
+#   (root:dev 0640). Its API key stays in that file: the server reads it
+#   itself, so no agent config holds it. The "daytona" entries of the
+#   integration it replaced are always removed.
+# - MCP hub modules (Streamable HTTP), e.g. "ptero" (Settings → Pterodactyl):
+#   served by the internal MCP hub, which holds their credentials. The
+#   dashboard writes /etc/t3m-mcp/hub.json (root:dev 0640) with the hub's URL,
+#   this environment's token and the modules it may use. The token only
+#   identifies the environment to the hub.
+set -euo pipefail
+
+cfg="${T3M_SANDBOX_CONFIG:-/etc/t3m-sandbox/config.json}"
+server="${T3M_SANDBOX_SERVER:-/opt/t3m/sandbox-mcp/server.mjs}"
+node="${T3M_NODE:-/opt/t3m/node/bin/node}"
+hub_cfg="${T3M_HUB_CONFIG:-/etc/t3m-mcp/hub.json}"
+# Modules of the hub this script manages, with the dashboard section that controls each.
+hub_modules=(ptero)
+declare -A hub_titles=([ptero]="Pterodactyl")
+
+begin='# >>> t3m-mcp sandbox (managed: Settings → Cloud sandboxes in the T3 Manager dashboard)'
+end='# <<< t3m-mcp sandbox'
+# The Daytona integration's block, removed wherever it is found.
+legacy_begin='# >>> t3m-mcp daytona (managed: Settings → Daytona in the T3 Manager dashboard)'
+legacy_end='# <<< t3m-mcp daytona'
+hub_begin() { echo "# >>> t3m-mcp $1 (managed: Settings → ${hub_titles[$1]} in the T3 Manager dashboard)"; }
+hub_end() { echo "# <<< t3m-mcp $1"; }
+
+enabled=
+if [ -r "$cfg" ] && [ -f "$server" ] &&
+  jq -e '.enabled == true and ((.apiKey // "") | length > 0)' "$cfg" >/dev/null 2>&1; then
+  enabled=1
+fi
+
+# Hub modules this environment may use: "name<TAB>url" per line.
+hub_on=()
+hub_url=
+hub_token=
+if [ -r "$hub_cfg" ] && jq -e '((.url // "") | length > 0) and ((.token // "") | length > 0)' "$hub_cfg" >/dev/null 2>&1; then
+  hub_url="$(jq -r '.url | sub("/+$"; "")' "$hub_cfg")"
+  hub_token="$(jq -r '.token' "$hub_cfg")"
+  for m in "${hub_modules[@]}"; do
+    if jq -e --arg m "$m" '(.modules // []) | index($m) != null' "$hub_cfg" >/dev/null 2>&1; then hub_on+=("$m"); fi
+  done
+fi
+is_on() {
+  local m
+  for m in "${hub_on[@]}"; do [ "$m" = "$1" ] && return 0; done
+  return 1
+}
+
+# Claude Code: user-scope servers live in ~/.claude.json, which Claude Code
+# rewrites itself, so merge through a temp file.
+state="$HOME/.claude.json"
+if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$state" ]; then
+  [ -s "$state" ] || echo '{}' >"$state"
+  tmp="$(mktemp "$state.XXXXXX")"
+  # Everything this script manages goes, then what's enabled comes back.
+  managed="$(printf '%s\n' sandbox daytona "${hub_modules[@]}" | jq -R . | jq -sc .)"
+  on="$(printf '%s\n' "${hub_on[@]}" | jq -R 'select(length > 0)' | jq -sc .)"
+  jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
+    --arg node "$node" --arg server "$server" --arg url "$hub_url" --arg token "$hub_token" '
+    def without: with_entries(select(.key as $k | $managed | index($k) | not));
+    if .mcpServers or $enabled != "" or ($on | length) > 0 then
+      .mcpServers = ((.mcpServers // {}) | without)
+        + (if $enabled != "" then {sandbox: {type: "stdio", command: $node, args: [$server], env: {}}} else {} end)
+        + ($on | map({key: ., value: {type: "http", url: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \($token)"}}}) | from_entries)
+    else . end' "$state" >"$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$state"
+fi
+
+# Codex: marked blocks at the end of config.toml. A table at the end is valid
+# wherever the other keys are. The markers don't start with "# >>> t3-manager",
+# so configure-agents.sh keeps them. Long builds: the sandbox's
+# tool_timeout_sec is above the longest command timeout the dashboard allows
+# (3600 s); hub tools wait at most 300 s (power with wait).
+config="$HOME/.codex/config.toml"
+if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$config" ]; then
+  mkdir -p "$(dirname "$config")"
+  touch "$config"
+  markers=("$begin" "$end" "$legacy_begin" "$legacy_end")
+  for m in "${hub_modules[@]}"; do markers+=("$(hub_begin "$m")" "$(hub_end "$m")"); done
+  rest="$(awk -v list="$(printf '%s\n' "${markers[@]}")" '
+    BEGIN { n = split(list, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { if (i % 2) b[a[i]] = 1; else e[a[i]] = 1 } }
+    $0 in b {skip = 1; next} $0 in e {skip = 0; next} !skip' "$config")"
+  {
+    [ -n "$rest" ] && printf '%s\n' "$rest"
+    if [ -n "$enabled" ]; then
+      echo "$begin"
+      echo '[mcp_servers.sandbox]'
+      echo "command = \"$node\""
+      echo "args = [\"$server\"]"
+      echo 'startup_timeout_sec = 30'
+      echo 'tool_timeout_sec = 3660'
+      echo "$end"
+    fi
+    for m in "${hub_on[@]}"; do
+      hub_begin "$m"
+      echo "[mcp_servers.$m]"
+      echo "url = \"$hub_url/mcp/$m\""
+      echo "http_headers = { Authorization = \"Bearer $hub_token\" }"
+      echo 'startup_timeout_sec = 30'
+      echo 'tool_timeout_sec = 360'
+      hub_end "$m"
+    done
+  } >"$config.tmp"
+  chmod 600 "$config.tmp"
+  mv "$config.tmp" "$config"
+fi
+
+if [ -n "$enabled" ]; then echo "sandbox: registered"; else echo "sandbox: not enabled"; fi
+if [ -r "$hub_cfg" ]; then
+  for m in "${hub_modules[@]}"; do
+    if is_on "$m"; then echo "$m: registered"; else echo "$m: not enabled"; fi
+  done
+fi

@@ -1,0 +1,272 @@
+# Multi-repo projects: dialog to create a project from several repositories.
+diff --git a/apps/web/src/components/MultiRepoProjectDialog.tsx b/apps/web/src/components/MultiRepoProjectDialog.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c27c53759bf2aad2e1a0d8efa68c31cc24780ada
+--- /dev/null
++++ b/apps/web/src/components/MultiRepoProjectDialog.tsx
+@@ -0,0 +1,265 @@
++import { scopeProjectRef } from "@t3tools/client-runtime/environment";
++import {
++  isAtomCommandInterrupted,
++  settlePromise,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
++import {
++  AuthSourceControlWriteScope,
++  type EnvironmentId,
++  MIN_PROJECT_REPOSITORIES,
++} from "@t3tools/contracts";
++import { resolvePastedPath } from "@t3tools/shared/path";
++import { PlusIcon, XIcon } from "lucide-react";
++import { useId, useState } from "react";
++import { create } from "zustand";
++
++import { useNewThreadHandler } from "../hooks/useHandleNewThread";
++import {
++  type MultiRepoProjectRow,
++  defaultMultiRepoProjectFolder,
++  multiRepoProjectHasClones,
++  multiRepoProjectRepositories,
++} from "../lib/multiRepoProject";
++import { newProjectId } from "../lib/utils";
++import { useEnvironments } from "../state/environments";
++import { projectEnvironment } from "../state/projects";
++import { useEnvironmentScope } from "../state/session";
++import { useAtomCommand } from "../state/use-atom-command";
++import { Button } from "./ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "./ui/dialog";
++import { Input } from "./ui/input";
++import { Label } from "./ui/label";
++import { MultiRepoRepositoryFields } from "./MultiRepoRepositoryFields";
++import { stackedThreadToast, toastManager } from "./ui/toast";
++
++const useRequest = create<{ environmentId: EnvironmentId | null; session: number }>(() => ({
++  environmentId: null,
++  session: 0,
++}));
++
++/** Opens the form that creates a multi-repository project in `environmentId`. */
++export function openMultiRepoProjectDialog(environmentId: EnvironmentId) {
++  useRequest.setState((state) => ({ environmentId, session: state.session + 1 }));
++}
++
++function close() {
++  useRequest.setState({ environmentId: null });
++}
++
++export function MultiRepoProjectDialogHost() {
++  const environmentId = useRequest((state) => state.environmentId);
++  const session = useRequest((state) => state.session);
++  return environmentId ? (
++    <MultiRepoProjectDialog key={session} environmentId={environmentId} />
++  ) : null;
++}
++
++let nextRowKey = 0;
++const newRow = (): MultiRepoProjectRow => ({
++  key: `row-${nextRowKey++}`,
++  kind: "local",
++  path: "",
++  slug: "",
++});
++
++function MultiRepoProjectDialog({ environmentId }: { environmentId: EnvironmentId }) {
++  const id = useId();
++  const { environments } = useEnvironments();
++  const environment = environments.find((env) => env.environmentId === environmentId);
++  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
++  const handleNewThread = useNewThreadHandler();
++  const [name, setName] = useState("");
++  const [folderOverride, setFolderOverride] = useState<string | null>(null);
++  const [rows, setRows] = useState<ReadonlyArray<MultiRepoProjectRow>>(() =>
++    Array.from({ length: MIN_PROJECT_REPOSITORIES }, newRow),
++  );
++  const [submitting, setSubmitting] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const canClone = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
++  const cloning = submitting && multiRepoProjectHasClones(rows);
++
++  const defaultFolder = defaultMultiRepoProjectFolder(
++    environment?.serverConfig?.settings.addProjectBaseDirectory,
++    name.trim().length > 0 ? name : "project",
++  );
++  const folder = folderOverride ?? defaultFolder;
++
++  const updateRow = (next: MultiRepoProjectRow) =>
++    setRows((current) => current.map((row) => (row.key === next.key ? next : row)));
++
++  const submit = async () => {
++    if (submitting) return;
++    const title = name.trim();
++    const workspaceRoot = folder.trim();
++    if (title.length === 0) {
++      setError("Enter a project name.");
++      return;
++    }
++    if (workspaceRoot.length === 0) {
++      setError("Enter a folder for the project.");
++      return;
++    }
++    const parsed = multiRepoProjectRepositories(rows);
++    if (!parsed.ok) {
++      setError(parsed.error);
++      return;
++    }
++    setSubmitting(true);
++    setError(null);
++    const projectId = newProjectId();
++    const result = await createProject({
++      environmentId,
++      input: {
++        projectId,
++        title,
++        workspaceRoot,
++        createWorkspaceRootIfMissing: true,
++        defaultModelSelection: null,
++        repositories: parsed.repositories,
++      },
++    });
++    if (result._tag === "Failure") {
++      setSubmitting(false);
++      if (isAtomCommandInterrupted(result)) return;
++      const cause = squashAtomCommandFailure(result);
++      setError(cause instanceof Error ? cause.message : "Could not create the project.");
++      return;
++    }
++    close();
++    const opened = await settlePromise(() =>
++      handleNewThread(scopeProjectRef(environmentId, projectId)),
++    );
++    if (opened._tag === "Failure") {
++      const cause = squashAtomCommandFailure(opened);
++      toastManager.add(
++        stackedThreadToast({
++          type: "error",
++          title: "Failed to open project",
++          description: cause instanceof Error ? cause.message : "An error occurred.",
++        }),
++      );
++    }
++  };
++
++  return (
++    <Dialog
++      open
++      onOpenChange={(open) => {
++        // The request keeps running if the dialog closes, so stay open to report its outcome.
++        if (!open && !submitting) close();
++      }}
++    >
++      <DialogPopup className="sm:max-w-xl">
++        <form
++          className="flex min-h-0 flex-col"
++          onSubmit={(event) => {
++            event.preventDefault();
++            void submit();
++          }}
++        >
++          <DialogHeader>
++            <DialogTitle>New multi-repo project</DialogTitle>
++            <DialogDescription>
++              One folder that holds several repositories, so an agent can work across all of them
++              {environment ? ` on ${environment.label}` : ""}.
++            </DialogDescription>
++          </DialogHeader>
++          <DialogPanel>
++            <div className="flex flex-col gap-1.5">
++              <Label htmlFor={`${id}-name`}>Name</Label>
++              <Input
++                id={`${id}-name`}
++                value={name}
++                onChange={(event) => setName(event.target.value)}
++                autoComplete="off"
++                autoFocus
++              />
++            </div>
++
++            <div className="flex flex-col gap-1.5">
++              <Label htmlFor={`${id}-folder`}>Folder</Label>
++              <Input
++                id={`${id}-folder`}
++                value={folder}
++                onChange={(event) =>
++                  setFolderOverride(resolvePastedPath(folder, event.target.value))
++                }
++                spellCheck={false}
++                autoComplete="off"
++              />
++              <p className="text-muted-foreground text-xs">
++                Created if missing. Each repository appears in it under its name.
++              </p>
++            </div>
++
++            <div className="flex flex-col gap-1.5">
++              <Label>Repositories</Label>
++              {rows.map((row, index) => (
++                <MultiRepoRepositoryFields
++                  key={row.key}
++                  row={row}
++                  label={`Repository ${index + 1}`}
++                  canClone={canClone}
++                  disabled={submitting}
++                  onChange={updateRow}
++                  action={
++                    <Button
++                      type="button"
++                      variant="ghost-muted"
++                      size="icon-xs"
++                      aria-label={`Remove repository ${index + 1}`}
++                      disabled={rows.length <= MIN_PROJECT_REPOSITORIES || submitting}
++                      onClick={() =>
++                        setRows((current) =>
++                          current.filter((candidate) => candidate.key !== row.key),
++                        )
++                      }
++                    >
++                      <XIcon />
++                    </Button>
++                  }
++                />
++              ))}
++              <div>
++                <Button
++                  type="button"
++                  variant="ghost"
++                  size="xs"
++                  disabled={submitting}
++                  onClick={() => setRows((current) => [...current, newRow()])}
++                >
++                  <PlusIcon />
++                  Add repository
++                </Button>
++              </div>
++            </div>
++
++            {cloning ? (
++              <p className="text-muted-foreground text-sm">
++                Cloning repositories. This can take a few minutes for large repositories.
++              </p>
++            ) : null}
++            {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
++          </DialogPanel>
++          <DialogFooter>
++            <Button type="button" variant="outline" disabled={submitting} onClick={close}>
++              Cancel
++            </Button>
++            <Button type="submit" disabled={submitting}>
++              {cloning ? "Cloning…" : submitting ? "Creating…" : "Create project"}
++            </Button>
++          </DialogFooter>
++        </form>
++      </DialogPopup>
++    </Dialog>
++  );
++}

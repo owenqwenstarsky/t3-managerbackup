@@ -1,0 +1,203 @@
+# Multi-repo projects: aggregate checkpoints against real repositories, and diff path prefixing.
+diff --git a/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts b/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f9d7470223161fd713a8f75e7c020fd808912a2
+--- /dev/null
++++ b/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts
+@@ -0,0 +1,196 @@
++// @effect-diagnostics nodeBuiltinImport:off
++import * as NodePath from "node:path";
++
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import { CheckpointRef, EventId, ProjectId } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ProjectRepositories from "../project/ProjectRepositories.ts";
++import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
++import * as VcsProcess from "../vcs/VcsProcess.ts";
++import { prefixNumstatPaths, prefixPatchPaths } from "./AggregateCheckpointStore.ts";
++import * as CheckpointStore from "./CheckpointStore.ts";
++import { parseTurnDiffFilesFromNumstat } from "./Diffs.ts";
++
++const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
++const vcsProcess = VcsProcess.layer.pipe(Layer.provide(platform));
++const layer = CheckpointStore.layer.pipe(
++  Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(vcsProcess))),
++  Layer.provideMerge(ProjectRepositories.layer),
++  Layer.provideMerge(ProjectStore.layer),
++  Layer.provideMerge(SqlitePersistence.layerMemory),
++  Layer.provideMerge(vcsProcess),
++  Layer.provideMerge(platform),
++);
++
++const git = (cwd: string, args: ReadonlyArray<string>) =>
++  Effect.flatMap(VcsProcess.VcsProcess, (process) =>
++    process.run({
++      operation: "AggregateCheckpointStore.test",
++      command: "git",
++      cwd,
++      args,
++      timeoutMs: 10_000,
++    }),
++  );
++
++const initRepo = (cwd: string) =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    yield* fileSystem.makeDirectory(cwd, { recursive: true });
++    yield* git(cwd, ["init", "--initial-branch=main"]);
++    yield* git(cwd, ["config", "user.email", "test@test.com"]);
++    yield* git(cwd, ["config", "user.name", "Test"]);
++    yield* fileSystem.writeFileString(NodePath.join(cwd, "README.md"), "# start\n");
++    yield* git(cwd, ["add", "."]);
++    yield* git(cwd, ["commit", "-m", "initial"]);
++  });
++
++const ref = (turn: number) => CheckpointRef.make(`refs/t3/checkpoints/aggregate-test/turn/${turn}`);
++
++it.layer(layer)("aggregate checkpoints", (it) => {
++  it.effect("capture, diff and restore every repository of an aggregate workspace", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const store = yield* CheckpointStore.CheckpointStore;
++        const projects = yield* ProjectStore.ProjectStoreV2;
++        const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-aggregate-cp-" });
++        const root = NodePath.join(base, "bloxblast");
++        const external = NodePath.join(base, "elsewhere", "lobby");
++        yield* initRepo(NodePath.join(root, "core"));
++        yield* initRepo(external);
++        yield* fileSystem.symlink(external, NodePath.join(root, "lobby"));
++        const projectId = ProjectId.make("project-aggregate-checkpoints");
++        yield* projects.apply({
++          sequence: 1,
++          eventId: EventId.make("event-aggregate-checkpoints"),
++          aggregateKind: "project",
++          aggregateId: projectId,
++          occurredAt: "2026-11-16T00:00:00.000Z",
++          commandId: null,
++          causationEventId: null,
++          correlationId: null,
++          metadata: {},
++          type: "project.created",
++          payload: {
++            projectId,
++            title: "BloxBlast",
++            workspaceRoot: root,
++            defaultModelSelection: null,
++            scripts: [],
++            repositories: [
++              {
++                id: "repo-core",
++                slug: "core",
++                path: NodePath.join(root, "core"),
++                ownership: "managed",
++              },
++              { id: "repo-lobby", slug: "lobby", path: external, ownership: "external" },
++            ],
++            createdAt: "2026-11-16T00:00:00.000Z",
++            updatedAt: "2026-11-16T00:00:00.000Z",
++          },
++        });
++
++        assert.isTrue(yield* store.isGitRepository(root));
++        yield* store.captureCheckpoint({ cwd: root, checkpointRef: ref(0) });
++        yield* fileSystem.writeFileString(NodePath.join(root, "core", "README.md"), "# core\n");
++        yield* fileSystem.writeFileString(NodePath.join(external, "README.md"), "# lobby\n");
++        yield* store.captureCheckpoint({ cwd: root, checkpointRef: ref(1) });
++
++        const comparison = {
++          cwd: root,
++          fromCheckpointRef: ref(0),
++          toCheckpointRef: ref(1),
++          ignoreWhitespace: false,
++        };
++        const files = parseTurnDiffFilesFromNumstat(
++          yield* store.diffCheckpoints({ ...comparison, format: "numstat" }),
++        );
++        assert.deepEqual(
++          files.map((file) => file.path),
++          ["core/README.md", "lobby/README.md"],
++        );
++        const patch = yield* store.diffCheckpoints(comparison);
++        assert.include(patch, "diff --git a/core/README.md b/core/README.md");
++        assert.include(patch, "+++ b/lobby/README.md");
++        const filtered = yield* store.diffCheckpoints({
++          ...comparison,
++          filePaths: ["lobby/README.md"],
++        });
++        assert.include(filtered, "lobby/README.md");
++        assert.notInclude(filtered, "core/README.md");
++        assert.deepEqual(
++          yield* store.listAuthoredPaths(comparison),
++          null,
++          "HEAD did not move in any repository",
++        );
++
++        assert.isTrue(yield* store.restoreCheckpoint({ cwd: root, checkpointRef: ref(0) }));
++        assert.equal(
++          yield* fileSystem.readFileString(NodePath.join(root, "core", "README.md")),
++          "# start\n",
++        );
++        assert.equal(
++          yield* fileSystem.readFileString(NodePath.join(external, "README.md")),
++          "# start\n",
++        );
++
++        // The aggregate folder itself never became a repository.
++        assert.isFalse(yield* fileSystem.exists(NodePath.join(root, ".git")));
++      }),
++    ),
++  );
++});
++
++describe("aggregate diff path prefixes", () => {
++  it("prefixes patch headers, renames and binary lines but never hunk content", () => {
++    const patch = [
++      "diff --git a/src/a b.ts b/src/a b.ts",
++      "--- a/src/a b.ts",
++      "+++ b/src/a b.ts",
++      "@@ -1 +1 @@",
++      "--- a/not-a-header",
++      "+++ b/not-a-header",
++      "diff --git a/old.ts b/new.ts",
++      "similarity index 90%",
++      "rename from old.ts",
++      "rename to new.ts",
++      'diff --git "a/caf\\303\\251.png" "b/caf\\303\\251.png"',
++      'Binary files /dev/null and "b/caf\\303\\251.png" differ',
++      "",
++    ].join("\n");
++    assert.equal(
++      prefixPatchPaths(patch, "core"),
++      [
++        "diff --git a/core/src/a b.ts b/core/src/a b.ts",
++        "--- a/core/src/a b.ts",
++        "+++ b/core/src/a b.ts",
++        "@@ -1 +1 @@",
++        "--- a/not-a-header",
++        "+++ b/not-a-header",
++        "diff --git a/core/old.ts b/core/new.ts",
++        "similarity index 90%",
++        "rename from core/old.ts",
++        "rename to core/new.ts",
++        'diff --git "a/core/caf\\303\\251.png" "b/core/caf\\303\\251.png"',
++        'Binary files /dev/null and "b/core/caf\\303\\251.png" differ',
++        "",
++      ].join("\n"),
++    );
++  });
++
++  it("prefixes both paths of a numstat rename", () => {
++    assert.equal(
++      prefixNumstatPaths(["1\t2\tsrc/a.ts", "0\t0\t", "old.ts", "new.ts", ""].join("\0"), "smp"),
++      ["1\t2\tsmp/src/a.ts", "0\t0\t", "smp/old.ts", "smp/new.ts", ""].join("\0"),
++    );
++  });
++});

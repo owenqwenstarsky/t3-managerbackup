@@ -118,11 +118,16 @@ describe("pricing", () => {
     expect(pricer.ruleFor("claude-fable-5")?.cacheRead).toBe(1);
     expect(pricer.ruleFor("gpt-6-astra")?.input).toBe(10);
     expect(pricer.ruleFor("gpt-6.2-astra")?.input).toBe(8);
-    expect(pricer.ruleFor("gpt-6.1-sol")?.cacheRead).toBe(0.1);
+    expect(pricer.ruleFor("gpt-6.2-sol")?.cacheRead).toBe(0.1);
+    expect(pricer.ruleFor("openai/gpt-6.1-sol")?.cacheRead).toBe(0.1);
     expect(pricer.ruleFor("gpt-6-sol")?.cacheRead).toBe(0.2);
-    expect(pricer.ruleFor("codex/gpt-5.6-terra-2026-05-13")?.output).toBe(12);
-    expect(pricer.ruleFor("gpt-5.4")).toBeNull();
-    expect(pricer.ruleFor("gpt-6-cyber")).toBeNull();
+    expect(pricer.ruleFor("gpt-5.6-terra")?.output).toBe(12);
+    expect(pricer.ruleFor("gpt-5.4-mini")?.input).toBe(0.75);
+    expect(pricer.ruleFor("gpt-5.4")?.input).toBe(2.5);
+    expect(pricer.ruleFor("gpt-5-mini-2025-08-07")?.input).toBe(0.25);
+    expect(pricer.ruleFor("gpt-5")?.input).toBe(1.25);
+    expect(pricer.ruleFor("gpt-oss-120b-medium")).toBeNull();
+    expect(pricer.ruleFor("codex-auto-review")).toBeNull();
   });
   it("computes cost from normalized tokens", () => {
     // 1M uncached input + 1M output + 10M cache reads + 0.1M cache writes on Opus 5.5

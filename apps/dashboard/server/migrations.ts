@@ -1,0 +1,114 @@
+/**
+ * Database migrations, applied in order by `migrate()` (db.ts). Never edit a
+ * migration that has shipped: add a new one. They live in TypeScript, not .sql
+ * files, so the build output carries them.
+ *
+ * Conventions: ids are uuids, timestamps bigint ms since the epoch, money
+ * bigint micro-dollars (1 USD = 1 000 000).
+ */
+export interface Migration {
+  id: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    id: 1,
+    name: "users",
+    sql: `
+CREATE TABLE users (
+  id uuid PRIMARY KEY,
+  username text NOT NULL UNIQUE,
+  display_name text NOT NULL,
+  password_hash text NOT NULL,
+  role text NOT NULL CHECK (role IN ('admin', 'user')),
+  disabled boolean NOT NULL DEFAULT false,
+  must_change_password boolean NOT NULL DEFAULT false,
+  -- Per-user overrides; NULL uses the global limit.
+  limit_5h_micros bigint,
+  limit_week_micros bigint,
+  unlimited boolean NOT NULL DEFAULT false,
+  created_at bigint NOT NULL,
+  last_login_at bigint
+);
+
+CREATE TABLE sessions (
+  -- sha256 (hex) of the cookie's token
+  id text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at bigint NOT NULL,
+  expires_at bigint NOT NULL,
+  last_seen_at bigint NOT NULL,
+  user_agent text
+);
+CREATE INDEX sessions_user_id ON sessions (user_id);
+
+-- Who an environment belongs to. Its infrastructure record stays in settings.json.
+CREATE TABLE env_owners (
+  env_name text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX env_owners_user_id ON env_owners (user_id);
+
+CREATE TABLE audit_log (
+  id bigserial PRIMARY KEY,
+  at bigint NOT NULL,
+  actor uuid,
+  action text NOT NULL,
+  target text,
+  detail jsonb
+);
+CREATE INDEX audit_log_at ON audit_log (at);
+`,
+  },
+  {
+    id: 2,
+    name: "usage limits",
+    sql: `
+-- The global limits (one row). NULL: no limit for that window.
+CREATE TABLE limit_policy (
+  id integer PRIMARY KEY CHECK (id = 1),
+  enabled boolean NOT NULL DEFAULT false,
+  limit_5h_micros bigint,
+  limit_week_micros bigint,
+  updated_at bigint NOT NULL
+);
+INSERT INTO limit_policy (id, enabled, updated_at) VALUES (1, false, 0);
+
+-- Each user's current windows. A window opens at the first request after the
+-- previous one ended (or was reset) and lasts 5 hours or 7 days.
+CREATE TABLE usage_windows (
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('5h', 'week')),
+  started_at bigint NOT NULL,
+  resets_at bigint NOT NULL,
+  used_micros bigint NOT NULL DEFAULT 0,
+  -- Requests that started before this belong to an earlier window or came
+  -- before a reset, so they don't count here (see limits.ts, chargeWindow).
+  floor_at bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, kind)
+);
+
+-- Every metered request (kept 35 days). event_id makes replays harmless.
+CREATE TABLE usage_charges (
+  event_id text PRIMARY KEY,
+  user_id uuid REFERENCES users (id) ON DELETE CASCADE,
+  env_name text NOT NULL,
+  ts bigint NOT NULL,
+  model text NOT NULL,
+  cost_micros bigint NOT NULL,
+  unpriced boolean NOT NULL DEFAULT false
+);
+CREATE INDEX usage_charges_user_ts ON usage_charges (user_id, ts);
+CREATE INDEX usage_charges_ts ON usage_charges (ts);
+
+-- Where the meter is in the proxy's usage feed.
+CREATE TABLE meter_state (
+  id integer PRIMARY KEY CHECK (id = 1),
+  cursor text,
+  updated_at bigint NOT NULL
+);
+`,
+  },
+];

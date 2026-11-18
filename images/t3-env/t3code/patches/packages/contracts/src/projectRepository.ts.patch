@@ -1,0 +1,112 @@
+# Multi-repo projects: repository schema, inputs (path or URL), slug rules, list validation, default-branches base marker.
+diff --git a/packages/contracts/src/projectRepository.ts b/packages/contracts/src/projectRepository.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..93633a00b671fc1e6bc93ae3ea56e1b2cd3c6133
+--- /dev/null
++++ b/packages/contracts/src/projectRepository.ts
+@@ -0,0 +1,105 @@
++import * as Schema from "effect/Schema";
++
++import { TrimmedNonEmptyString } from "./baseSchemas.ts";
++import { RepositoryIdentity } from "./environment.ts";
++
++/**
++ * Multi-repository projects (T3 Manager). A project with `repositories` is an aggregate: its
++ * workspace root is a plain folder, never a Git repository, holding one entry per repository.
++ */
++
++// Lowercase so slugs are portable across case-insensitive filesystems; a leading dot is
++// refused so a slug can never be `.git`, `.t3` or a relative path segment.
++export const PROJECT_REPOSITORY_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
++
++export const ProjectRepositorySlug = TrimmedNonEmptyString.check(
++  Schema.isPattern(PROJECT_REPOSITORY_SLUG_PATTERN),
++);
++export type ProjectRepositorySlug = typeof ProjectRepositorySlug.Type;
++
++export const ProjectRepositoryOwnership = Schema.Literals(["managed", "external"]);
++export type ProjectRepositoryOwnership = typeof ProjectRepositoryOwnership.Type;
++
++export const ProjectRepository = Schema.Struct({
++  id: TrimmedNonEmptyString,
++  slug: ProjectRepositorySlug,
++  /** Absolute path of the repository's work tree. Managed clones live inside the project root. */
++  path: TrimmedNonEmptyString,
++  ownership: ProjectRepositoryOwnership,
++  repositoryIdentity: Schema.optionalKey(Schema.NullOr(RepositoryIdentity)),
++});
++export type ProjectRepository = typeof ProjectRepository.Type;
++
++export const ProjectRepositories = Schema.Array(ProjectRepository);
++
++/**
++ * A repository to add: an existing local work tree, or a URL cloned into the project folder. The
++ * slug defaults to the folder or repository name.
++ */
++export const ProjectRepositoryInput = Schema.Union([
++  Schema.Struct({
++    path: TrimmedNonEmptyString,
++    slug: Schema.optional(ProjectRepositorySlug),
++  }),
++  Schema.Struct({
++    remoteUrl: TrimmedNonEmptyString,
++    slug: Schema.optional(ProjectRepositorySlug),
++  }),
++]);
++export type ProjectRepositoryInput = typeof ProjectRepositoryInput.Type;
++export type ProjectRepositories = typeof ProjectRepositories.Type;
++
++export function isAggregateProject(project: {
++  readonly repositories?: ReadonlyArray<unknown> | null | undefined;
++}): boolean {
++  return project.repositories != null;
++}
++
++/** A multi-repository project, and a worktree thread in one, holds at least this many repositories. */
++export const MIN_PROJECT_REPOSITORIES = 2;
++
++export const PROJECT_REPOSITORIES_MINIMUM_PROBLEM = `A multi-repository project needs at least ${MIN_PROJECT_REPOSITORIES} repositories.`;
++
++/**
++ * How many repositories a new worktree thread must check out. Projects made before the minimum was
++ * raised may hold fewer; they can still start threads with what they have.
++ */
++export function minimumThreadRepositories(total: number): number {
++  return Math.min(MIN_PROJECT_REPOSITORIES, total);
++}
++
++/**
++ * Null when the list is valid; otherwise why it isn't. `previousCount` is the current list's length
++ * on an update: a project already below the minimum (made before it was raised) may keep its size
++ * or grow, but no list may shrink below the minimum.
++ */
++export function projectRepositoriesProblem(
++  repositories: ReadonlyArray<Pick<ProjectRepository, "id" | "slug" | "path">>,
++  options?: { readonly previousCount?: number },
++): string | null {
++  if (repositories.length === 0) return PROJECT_REPOSITORIES_MINIMUM_PROBLEM;
++  if (
++    repositories.length < MIN_PROJECT_REPOSITORIES &&
++    (options?.previousCount === undefined || repositories.length < options.previousCount)
++  ) {
++    return PROJECT_REPOSITORIES_MINIMUM_PROBLEM;
++  }
++  const ids = new Set<string>();
++  const slugs = new Set<string>();
++  const paths = new Set<string>();
++  for (const repository of repositories) {
++    if (ids.has(repository.id)) return `Repository id '${repository.id}' is used twice.`;
++    if (slugs.has(repository.slug)) return `Repository name '${repository.slug}' is used twice.`;
++    if (paths.has(repository.path)) return `Repository '${repository.path}' is added twice.`;
++    ids.add(repository.id);
++    slugs.add(repository.slug);
++    paths.add(repository.path);
++  }
++  return null;
++}
++
++/**
++ * A worktree launch base meaning "each repository's own default branch". `:` can't appear in a Git
++ * ref name, so it never collides with a real base.
++ */
++export const MULTI_REPOSITORY_DEFAULT_BASE_REF = "t3m:default-branches";

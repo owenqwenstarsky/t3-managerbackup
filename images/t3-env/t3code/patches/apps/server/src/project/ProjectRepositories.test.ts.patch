@@ -1,0 +1,322 @@
+# Multi-repo projects: storage, command validation and the never-git-init guards for aggregate roots.
+diff --git a/apps/server/src/project/ProjectRepositories.test.ts b/apps/server/src/project/ProjectRepositories.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..171574b980298058d023bf50c695b8fa53a5303c
+--- /dev/null
++++ b/apps/server/src/project/ProjectRepositories.test.ts
+@@ -0,0 +1,315 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import {
++  type ApplicationProjectEvent,
++  CommandId,
++  EventId,
++  ProjectId,
++  type ProjectRepository,
++  requiredScopesForProjectMutation,
++  SourceControlProviderKind,
++} from "@t3tools/contracts";
++import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Path from "effect/Path";
++import * as Result from "effect/Result";
++
++import * as ServerConfig from "../config.ts";
++import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
++import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
++import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
++import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
++import * as VcsProvisioningService from "../vcs/VcsProvisioningService.ts";
++import * as ProjectRepositories from "./ProjectRepositories.ts";
++
++const at = "2026-11-16T00:00:00.000Z";
++
++const repository = (slug: string, path = `/srv/code/${slug}`): ProjectRepository => ({
++  id: `repo-${slug}`,
++  slug,
++  path,
++  ownership: "external",
++});
++
++const created = (
++  projectId: ProjectId,
++  workspaceRoot: string,
++  repositories?: ReadonlyArray<ProjectRepository>,
++): ApplicationProjectEvent => ({
++  sequence: 1,
++  eventId: EventId.make(`event-created-${projectId}`),
++  aggregateKind: "project",
++  aggregateId: projectId,
++  occurredAt: at,
++  commandId: null,
++  causationEventId: null,
++  correlationId: null,
++  metadata: {},
++  type: "project.created",
++  payload: {
++    projectId,
++    title: projectId,
++    workspaceRoot,
++    defaultModelSelection: null,
++    scripts: [],
++    ...(repositories === undefined ? {} : { repositories }),
++    createdAt: at,
++    updatedAt: at,
++  },
++});
++
++const metaUpdated = (
++  projectId: ProjectId,
++  payload: Partial<Extract<ApplicationProjectEvent, { type: "project.meta-updated" }>["payload"]>,
++): ApplicationProjectEvent => ({
++  ...created(projectId, "/unused"),
++  sequence: 2,
++  eventId: EventId.make(`event-updated-${projectId}-${Object.keys(payload).join("-")}`),
++  type: "project.meta-updated",
++  payload: { projectId, updatedAt: at, ...payload },
++});
++
++const deleted = (projectId: ProjectId): ApplicationProjectEvent => ({
++  ...created(projectId, "/unused"),
++  sequence: 3,
++  eventId: EventId.make(`event-deleted-${projectId}`),
++  type: "project.deleted",
++  payload: { projectId, deletedAt: at },
++});
++
++const layer = Layer.mergeAll(ProjectStore.layer, ProjectRepositories.layer).pipe(
++  Layer.provideMerge(SqlitePersistence.layerMemory),
++  Layer.provideMerge(NodeServices.layer),
++);
++
++it.layer(layer)("multi-repository projects", (it) => {
++  it.effect("stores repository lists without touching single-repository projects", () =>
++    Effect.gen(function* () {
++      const projects = yield* ProjectStore.ProjectStoreV2;
++      const single = ProjectId.make("project-single");
++      const aggregate = ProjectId.make("project-aggregate");
++      yield* projects.apply(created(single, "/srv/single"));
++      yield* projects.apply(created(aggregate, "/srv/aggregate", [repository("core")]));
++
++      const singleShell = Option.getOrThrow(yield* projects.getShell(single));
++      assert.isFalse("repositories" in singleShell);
++      assert.deepEqual(Option.getOrThrow(yield* projects.getShell(aggregate)).repositories, [
++        repository("core"),
++      ]);
++
++      // Unrelated updates keep the list; a new list replaces it.
++      yield* projects.apply(metaUpdated(aggregate, { title: "Renamed" }));
++      assert.deepEqual(Option.getOrThrow(yield* projects.get(aggregate)).repositories, [
++        repository("core"),
++      ]);
++      const replaced = [repository("core"), repository("smp")];
++      yield* projects.apply(metaUpdated(aggregate, { repositories: replaced }));
++      assert.deepEqual(Option.getOrThrow(yield* projects.get(aggregate)).repositories, replaced);
++      assert.isNull(Option.getOrThrow(yield* projects.get(single)).repositories ?? null);
++    }),
++  );
++
++  it.effect("recognises only the exact aggregate root, through symlinks, while active", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const projects = yield* ProjectStore.ProjectStoreV2;
++        const roots = yield* ProjectRepositories.AggregateRoots;
++        const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-aggregate-" });
++        const root = path.join(base, "bloxblast");
++        const member = path.join(root, "core");
++        yield* fileSystem.makeDirectory(member, { recursive: true });
++        yield* fileSystem.symlink(root, path.join(base, "link"));
++
++        const projectId = ProjectId.make("project-roots");
++        yield* projects.apply(created(projectId, root, [repository("core", member)]));
++
++        assert.isTrue(yield* roots.isAggregateRoot(root));
++        assert.isTrue(yield* roots.isAggregateRoot(`${root}/`));
++        assert.isTrue(yield* roots.isAggregateRoot(path.join(base, "link")));
++        assert.isFalse(yield* roots.isAggregateRoot(member));
++        assert.isFalse(yield* roots.isAggregateRoot(base));
++
++        yield* projects.apply(deleted(projectId));
++        assert.isFalse(yield* roots.isAggregateRoot(root));
++      }),
++    ),
++  );
++
++  it.effect("refuses git init and publish at an aggregate root before any side effect", () =>
++    Effect.gen(function* () {
++      const projects = yield* ProjectStore.ProjectStoreV2;
++      const projectId = ProjectId.make("project-guarded");
++      yield* projects.apply(created(projectId, "/srv/guarded", [repository("core")]));
++
++      const provisioning = yield* VcsProvisioningService.VcsProvisioningService.pipe(
++        Effect.provide(
++          VcsProvisioningService.layer.pipe(
++            Layer.provide(
++              Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
++                get: () => Effect.die("git init reached a VCS driver"),
++              }),
++            ),
++          ),
++        ),
++      );
++      const initFailure = yield* provisioning
++        .initRepository({ cwd: "/srv/guarded" })
++        .pipe(Effect.flip);
++      assert.equal(initFailure._tag, "VcsUnsupportedOperationError");
++      assert.include(initFailure.message, "multi-repository project folder");
++
++      const provider: Partial<SourceControlProvider.SourceControlProvider["Service"]> = {
++        kind: SourceControlProviderKind.make("github"),
++        createRepository: () => Effect.die("publish created a remote repository"),
++      };
++      const repositories =
++        yield* SourceControlRepositoryService.SourceControlRepositoryService.pipe(
++          Effect.provide(
++            SourceControlRepositoryService.layer.pipe(
++              Layer.provide(
++                Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
++                  resolveLink: () => undefined,
++                  get: () =>
++                    Effect.succeed(
++                      provider as SourceControlProvider.SourceControlProvider["Service"],
++                    ),
++                }),
++              ),
++              Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
++              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3m-publish-" })),
++            ),
++          ),
++        );
++      const publishFailure = yield* repositories
++        .publishRepository({
++          cwd: "/srv/guarded",
++          provider: SourceControlProviderKind.make("github"),
++          repository: "bloxblast/guarded",
++          visibility: "private",
++        })
++        .pipe(Effect.flip);
++      assert.include(publishFailure.message, "multi-repository project folder");
++    }),
++  );
++});
++
++describe("planProjectCommand with repositories", () => {
++  const projectId = ProjectId.make("project-plan");
++  const plan = (
++    command: Parameters<typeof planProjectCommand>[0]["command"],
++    project?: ProjectStore.ProjectRow,
++  ) =>
++    planProjectCommand({
++      command,
++      state: { project, workspaceOwner: undefined },
++      eventId: EventId.make("event-plan"),
++      now: DateTime.makeUnsafe(at),
++    });
++  const row = (repositories?: ReadonlyArray<ProjectRepository>): ProjectStore.ProjectRow => ({
++    projectId,
++    title: "Plan",
++    workspaceRoot: "/srv/plan",
++    defaultModelSelection: null,
++    defaultThreadEnvMode: null,
++    autoPull: false,
++    faviconPath: null,
++    projectIcon: null,
++    scripts: [],
++    ...(repositories === undefined ? {} : { repositories }),
++    pinnedAt: null,
++    archivedAt: null,
++    createdAt: at,
++    updatedAt: at,
++    deletedAt: null,
++  });
++  const create = (repositories: ReadonlyArray<ProjectRepository>) =>
++    plan({
++      type: "project.create",
++      commandId: CommandId.make("cmd-create"),
++      projectId,
++      title: "Plan",
++      workspaceRoot: "/srv/plan",
++      repositories,
++    });
++  const update = (
++    repositories: ReadonlyArray<ProjectRepository>,
++    project: ProjectStore.ProjectRow,
++  ) =>
++    plan(
++      {
++        type: "project.meta.update",
++        commandId: CommandId.make("cmd-update"),
++        projectId,
++        repositories,
++      },
++      project,
++    );
++  const detail = (result: ReturnType<typeof plan>) =>
++    Result.isFailure(result) && result.failure._tag === "ProjectCommandInvariantError"
++      ? result.failure.detail
++      : assert.fail("expected an invariant rejection");
++
++  it("records a valid list and rejects empty or duplicate ones", () => {
++    const valid = create([repository("core"), repository("smp")]);
++    assert.isTrue(Result.isSuccess(valid));
++    assert.deepEqual(
++      (Result.getOrThrow(valid).payload as { repositories?: unknown }).repositories,
++      [repository("core"), repository("smp")],
++    );
++    assert.include(detail(create([])), "at least 2 repositories");
++    assert.include(detail(create([repository("core")])), "at least 2 repositories");
++    assert.include(
++      detail(create([repository("core"), { ...repository("core"), id: "other", path: "/x" }])),
++      "used twice",
++    );
++    assert.include(
++      detail(create([repository("core"), { ...repository("smp"), path: "/srv/code/core" }])),
++      "added twice",
++    );
++  });
++
++  it("updates an aggregate's list but never turns a single-repository project into one", () => {
++    const pair = row([repository("core"), repository("smp")]);
++    assert.isTrue(Result.isSuccess(update([repository("smp"), repository("lobby")], pair)));
++    assert.include(detail(update([repository("smp")], pair)), "at least 2 repositories");
++    // Projects made before the minimum was raised may keep their size or grow.
++    const legacy = row([repository("core")]);
++    assert.isTrue(Result.isSuccess(update([repository("smp")], legacy)));
++    assert.isTrue(Result.isSuccess(update([repository("core"), repository("smp")], legacy)));
++    assert.include(detail(update([repository("smp")], row())), "cannot gain a repository list");
++  });
++});
++
++describe("multi-repository project scopes", () => {
++  it("requires the clone scope only when a mutation clones", () => {
++    const create = (repositories: ReadonlyArray<{ path: string } | { remoteUrl: string }>) =>
++      requiredScopesForProjectMutation({
++        type: "project.create",
++        commandId: CommandId.make("cmd-scopes"),
++        projectId: ProjectId.make("project-scopes"),
++        title: "Scopes",
++        workspaceRoot: "/srv/scopes",
++        repositories,
++      });
++    assert.notInclude(create([{ path: "/srv/core" }]), "source-control:write");
++    assert.include(create([{ remoteUrl: "https://example.com/core.git" }]), "source-control:write");
++    assert.include(
++      requiredScopesForProjectMutation({
++        type: "project.update",
++        commandId: CommandId.make("cmd-scopes-update"),
++        projectId: ProjectId.make("project-scopes"),
++        addRepositories: [{ remoteUrl: "git@example.com:org/lobby.git" }],
++      }),
++      "source-control:write",
++    );
++  });
++});

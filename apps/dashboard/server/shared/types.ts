@@ -1,5 +1,8 @@
 // Types shared by the dashboard server and web UI.
 
+import type { PublicPtero } from "../ptero.js";
+import type { PublicSandbox } from "../sandbox.js";
+
 export type EnvPhase =
   | "creating"
   | "starting"
@@ -20,7 +23,10 @@ export interface EnvSummary {
   dockerState: string;
   health?: string;
   createdAt: number;
+  /** Who it's for: the owner's display name, or (unassigned) the old free-text owner. */
   owner?: string;
+  /** The user it belongs to. Unset: unassigned (admins only). */
+  ownerId?: string;
   hostname: string;
   tailnet?: {
     backendState: string;
@@ -35,6 +41,8 @@ export interface EnvSummary {
   image: string;
   /** The container runs an older build than the current environment image. */
   imageOutdated: boolean;
+  /** Per-environment opt-ins (e.g. the Pterodactyl tools). */
+  features: { ptero: boolean };
 }
 
 /** What an environment image contains (written at build time to /usr/local/share/t3m/toolchains.json). */
@@ -158,6 +166,8 @@ export interface UsageSummary {
 
 export interface Account {
   id: string;
+  /** The proxy's stable per-credential index, used by its cooldown reset. */
+  authIndex?: string;
   name: string;
   provider: string;
   label?: string;
@@ -199,6 +209,8 @@ export interface AccountLimits {
   windows: LimitWindow[];
   extra_usage?: { enabled: boolean; used_percent?: number; used_credits?: number; monthly_limit?: number };
   credits?: { has_credits: boolean; unlimited: boolean; balance?: string };
+  /** ChatGPT "banked" usage-limit resets the account can redeem (Codex only). */
+  reset_credits?: { available: number; credits?: { id?: string; granted_at?: string; expires_at?: string }[] };
   error?: string;
 }
 
@@ -237,6 +249,53 @@ export interface Settings {
   giteaServers: { url: string; isDefault: boolean; updatedAt: number }[];
   /** Markdown added to ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md in every environment. */
   agentInstructions: string;
+  /** Cloud sandboxes for the agents. The API key is never sent to the browser. */
+  sandbox: PublicSandbox;
+  /** Pterodactyl tools via the MCP hub. The API key is never sent to the browser. */
+  ptero: PublicPtero;
+  /** MCP_HUB_MANAGEMENT_PASSWORD is set, so the dashboard can manage the hub. */
+  mcpHubConfigured: boolean;
+}
+
+/** A server the Pterodactyl key can see (Settings → Pterodactyl → Load servers). */
+export interface PanelServer {
+  id: string;
+  uuid: string;
+  name: string;
+  description: string;
+  node: string;
+  isOwner: boolean;
+  suspended: boolean;
+}
+
+/** Result of Settings → Pterodactyl → Test, run by the MCP hub from its own network. */
+export interface PteroTestResult {
+  ok: boolean;
+  message: string;
+  account?: { username: string; admin: boolean };
+  serverCount?: number;
+  nodes?: { node: string; reachable: boolean; detail: string }[];
+  warnings: string[];
+}
+
+/** Result of pushing MCP hub settings (state to the hub, hub.json to environments). */
+export interface McpHubSyncResult extends SandboxSyncResult {
+  /** The hub couldn't be updated (unreachable or not set up). */
+  hubError?: string;
+}
+
+/** Result of pushing the cloud sandbox settings into environment containers. */
+export interface SandboxSyncResult {
+  synced: number;
+  /** Running environments where the MCP server was registered (or removed) right away. */
+  applied: string[];
+  /** Stopped environments: they pick the change up on their next start. */
+  unchecked: string[];
+  /** Running on an image without the sandbox MCP server: rebuild the image and update the environment. */
+  outdated: string[];
+  failed: { env: string; error: string }[];
+  /** Docker itself was unreachable. */
+  error?: string;
 }
 
 /** Result of pushing the global agent instructions into environment containers. */
@@ -252,6 +311,42 @@ export interface AgentSyncResult {
   failed: { env: string; error: string }[];
   /** Docker itself was unreachable. */
   error?: string;
+}
+
+/** One file of a global skill. */
+export interface SkillFileInfo {
+  /** Relative to the skill's folder, with forward slashes. */
+  path: string;
+  size: number;
+  /** ms since epoch */
+  updatedAt: number;
+  /** Opened in an editor (by its name; the content decides in the end). */
+  text: boolean;
+}
+
+/** A global skill (Skills page): a folder with a SKILL.md. */
+export interface SkillSummary {
+  name: string;
+  /** From SKILL.md's frontmatter. */
+  description?: string;
+  files: SkillFileInfo[];
+  size: number;
+  updatedAt: number;
+  /** Problems agents would have with it (missing SKILL.md, name, description…). */
+  issues: string[];
+}
+
+export interface SkillsUsage {
+  skills: number;
+  bytes: number;
+  limits: {
+    maxSkills: number;
+    maxFilesPerSkill: number;
+    maxFileBytes: number;
+    maxSkillBytes: number;
+    maxTotalBytes: number;
+    maxDescriptionLength: number;
+  };
 }
 
 /** Result of pushing git settings into environment containers. */
@@ -279,5 +374,219 @@ export interface GiteaSyncResult {
   /** Stopped environments: files written; gt logs in when they next start. */
   unchecked: string[];
   /** Docker itself was unreachable. */
+  error?: string;
+}
+
+// --- Developer API ----------------------------------------------------------
+
+/** A developer API key as the admin UI sees it (never the key or its hash). */
+export interface PublicApiKey {
+  id: string;
+  name: string;
+  /** Last 4 characters of the key. */
+  hint: string;
+  /** "*" for every environment, or the environments it may use. */
+  envs: "*" | string[];
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** Returned once, when a key is created. */
+export interface CreatedApiKey {
+  key: string;
+  apiKey: PublicApiKey;
+}
+
+/** GET /api/v1/envs */
+export interface ApiEnv {
+  name: string;
+  phase: EnvPhase;
+  running: boolean;
+  url?: string;
+}
+
+/** GET /api/v1/envs/:env/projects */
+export interface ApiProject {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+}
+
+export type ApiThreadStatus =
+  | "idle"
+  | "preparing"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "interrupted"
+  | "failed"
+  | "cancelled"
+  | "rolled_back";
+
+export interface ApiThread {
+  id: string;
+  projectId: string;
+  title: string;
+  status: ApiThreadStatus | string;
+  /** Opens the thread in this environment's T3 Code web app. */
+  url?: string;
+  provider: string | null;
+  model: string | null;
+  runtimeMode: string | null;
+  interactionMode: string | null;
+  branch: string | null;
+  worktreePath: string | null;
+  latestRunId: string | null;
+  activeRunId: string | null;
+  /** Questions or approvals the agent is waiting on. */
+  pendingRequestCount: number;
+  itemCount: number;
+  settled: boolean;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiRun {
+  id: string;
+  ordinal: number;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  requestedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface ApiItem {
+  position: number;
+  id: string;
+  runId: string | null;
+  type: string;
+  status: string;
+  title: string | null;
+  text: string;
+  /** More text is available: read the thread with fullText=1. */
+  textTruncated: boolean;
+  updatedAt: string;
+}
+
+export interface ApiThreadPage {
+  thread: ApiThread;
+  runs: ApiRun[];
+  items: ApiItem[];
+  nextPosition: number | null;
+  hasMore: boolean;
+}
+
+// --- users -------------------------------------------------------------------
+
+export type UserRole = "admin" | "user";
+
+export interface UserLimitOverride {
+  /** Never limited. */
+  unlimited: boolean;
+  /** null: use the global limit. */
+  fiveHourMicros: number | null;
+  weeklyMicros: number | null;
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  mustChangePassword: boolean;
+  createdAt: number;
+  lastLoginAt?: number;
+  limits: UserLimitOverride;
+  /** Environments this user owns. */
+  envs: string[];
+}
+
+/** GET /api/session */
+export type SessionInfo =
+  | { state: "db-unavailable"; error: string }
+  | { state: "setup"; kind: "fresh" | "upgrade"; verified: boolean }
+  | { state: "signed-out" }
+  | { state: "signed-in"; user: PublicUser };
+
+/** A user created by an admin or the setup wizard, with the temporary password shown once. */
+export interface CreatedUser {
+  user: PublicUser;
+  temporaryPassword: string;
+}
+
+/** GET /api/setup/info: what the wizard needs to know about the instance. */
+export interface SetupInfo {
+  kind: "fresh" | "upgrade";
+  /** Existing environments and their old free-text owners. */
+  envs: { name: string; owner?: string; createdAt?: number }[];
+  /** ADMIN_PASSWORD is set in .env (it stops being used after setup). */
+  legacyPassword: boolean;
+}
+
+// --- usage limits ---------------------------------------------------------------
+
+export type UsageWindowKind = "5h" | "week";
+
+/** Global limits (micro-dollars; 1 USD = 1 000 000). null: no limit for that window. */
+export interface LimitPolicy {
+  enabled: boolean;
+  fiveHourMicros: number | null;
+  weeklyMicros: number | null;
+  updatedAt: number;
+}
+
+export interface UsageWindowView {
+  kind: UsageWindowKind;
+  /** Spent in the current window (0 for users: they see percentages only). */
+  usedMicros: number;
+  /** null: no limit (or hidden from users). */
+  limitMicros: number | null;
+  /** Unset: no window is open (no requests since the last one ended). */
+  startedAt?: number;
+  resetsAt?: number;
+  /** Share of the limit used, 0–100; null without a limit. */
+  percent: number | null;
+  limited: boolean;
+}
+
+export interface UserUsage {
+  userId: string;
+  /** No limit applies in either window. */
+  unlimited: boolean;
+  fiveHour: UsageWindowView;
+  weekly: UsageWindowView;
+  /** Over a limit right now: their environments' requests are refused. */
+  limited: boolean;
+  /** Spend per environment over the last 7 days (micros hidden from users). */
+  envs: { env: string; micros: number; share: number }[];
+}
+
+/** GET /api/users/usage */
+export interface UsersUsage {
+  users: UserUsage[];
+  policy: LimitPolicy;
+  /** Models used in the last 7 days with no price: they count as $0 toward limits. */
+  unpricedModels: string[];
+  meter: MeterStatus;
+}
+
+export interface MeterStatus {
+  /** Last time the meter read the proxy's usage feed successfully. */
+  lastRunAt?: number;
+  error?: string;
+  /** Blocks currently pushed to the proxy. */
+  blocked: number;
+  blockError?: string;
+}
+
+/** GET /api/setup/usage-guide: recent spend per environment, to pick limits. */
+export interface UsageGuide {
+  envs: { env: string; last7dMicros: number; last5hMicros: number }[];
   error?: string;
 }

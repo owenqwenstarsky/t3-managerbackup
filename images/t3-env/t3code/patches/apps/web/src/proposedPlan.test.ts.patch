@@ -1,0 +1,34 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+diff --git a/apps/web/src/proposedPlan.test.ts b/apps/web/src/proposedPlan.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b814685ae1de84b0666d373eae6208ae75e03b5
+--- /dev/null
++++ b/apps/web/src/proposedPlan.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { resolvePlanFollowUpSubmission } from "./proposedPlan";
++
++describe("resolvePlanFollowUpSubmission", () => {
++  it.each(["", "Consider this "])(
++    "keeps context-bearing feedback in plan mode with prose %j",
++    (prose) => {
++      const draftText = `${prose}[PR #42](t3-context://v1/review-comment/pr-42)`;
++      expect(resolvePlanFollowUpSubmission({ draftText, planMarkdown: "# Plan" })).toEqual({
++        text: draftText,
++        interactionMode: "plan",
++      });
++    },
++  );
++  it("switches to default mode when implementing the ready plan without extra text", () => {
++    expect(
++      resolvePlanFollowUpSubmission({
++        draftText: "   ",
++        planMarkdown: "## Ship it\n\n- step 1\n",
++      }),
++    ).toEqual({
++      text: "PLEASE IMPLEMENT THIS PLAN:\n## Ship it\n\n- step 1",
++      interactionMode: "default",
++    });
++  });
++});

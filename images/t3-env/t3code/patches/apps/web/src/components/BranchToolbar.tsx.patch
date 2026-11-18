@@ -1,0 +1,90 @@
+# Multi-repo projects: repository picker in the branch toolbar; repository menu with default branches in new-worktree mode.
+diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
+index 93249bcf0c9f282cf4a6771519c816608f26d734..7f4100eed701c182ccc7d70f2e6a3a1c3d115304 100644
+--- a/apps/web/src/components/BranchToolbar.tsx
++++ b/apps/web/src/components/BranchToolbar.tsx
+@@ -3,7 +3,11 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
+ import { readLocalApi } from "../localApi";
+ import { stackedThreadToast, toastManager } from "./ui/toast";
+ import { ComposerContextLabel } from "./ComposerContextLabel";
+-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
++import {
++  scopeProjectRef,
++  scopeThreadRef,
++  scopedThreadKey,
++} from "@t3tools/client-runtime/environment";
+ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+ import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+ import {
+@@ -40,6 +44,11 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
+ import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
+ import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
+ import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
++import {
++  AggregateRepositorySelector,
++  AggregateWorktreeRepositoriesMenu,
++  useAggregateRepository,
++} from "./AggregateRepositorySelector";
+ import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
+ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+ import {
+@@ -628,6 +637,36 @@ export const BranchToolbar = memo(function BranchToolbar({
+   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
+   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
++  const aggregateRepository = useAggregateRepository(
++    scopedThreadKey(threadRef),
++    activeProject,
++    worktreePath ?? activeProject?.workspaceRoot ?? null,
++  );
++  // Nothing is checked out yet, so a multi-repository project picks repositories, not one base.
++  const choosingAggregateWorktree =
++    aggregateRepository !== null &&
++    effectiveEnvMode === "worktree" &&
++    !envLocked &&
++    activeWorktreePath === null;
++  const aggregateRepositorySelector = (displayMode: "toolbar" | "panel") =>
++    aggregateRepository && !choosingAggregateWorktree ? (
++      <AggregateRepositorySelector
++        threadKey={scopedThreadKey(threadRef)}
++        repositories={aggregateRepository.repositories}
++        selected={aggregateRepository.selected}
++        displayMode={displayMode}
++      />
++    ) : null;
++  const aggregateWorktreeMenu = (displayMode: "toolbar" | "panel") =>
++    aggregateRepository && choosingAggregateWorktree ? (
++      <AggregateWorktreeRepositoriesMenu
++        threadKey={scopedThreadKey(threadRef)}
++        repositories={aggregateRepository.repositories}
++        startFromOrigin={startFromOrigin}
++        onStartFromOriginChange={onStartFromOriginChange}
++        displayMode={displayMode}
++      />
++    ) : null;
+ 
+   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
+@@ -715,7 +754,9 @@ export const BranchToolbar = memo(function BranchToolbar({
+             onAddToMachine={onAddToMachine}
+           />
+         ) : null}
+-        {panelSection !== "workspace" ? (
++        {panelSection !== "workspace" ? aggregateRepositorySelector("panel") : null}
++        {panelSection !== "workspace" ? aggregateWorktreeMenu("panel") : null}
++        {panelSection !== "workspace" && !choosingAggregateWorktree ? (
+           <BranchToolbarBranchSelector
+             displayMode="panel"
+             className="w-full"
+@@ -809,7 +850,10 @@ export const BranchToolbar = memo(function BranchToolbar({
+         </div>
+       ) : null}
+ 
+-      {showGitControls ? (
++      {showGitControls ? aggregateRepositorySelector("toolbar") : null}
++      {showGitControls ? aggregateWorktreeMenu("toolbar") : null}
++
++      {showGitControls && !choosingAggregateWorktree ? (
+         <BranchToolbarBranchSelector
+           forceNewWorktree={forceNewWorktree}
+           ref={branchSelectorRef}

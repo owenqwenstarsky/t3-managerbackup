@@ -1,0 +1,143 @@
+# Multi-repo projects: branch/worktree operations on an aggregate folder or multi-repo worktree folder act on each repository.
+diff --git a/apps/server/src/git/AggregateGitWorkflow.ts b/apps/server/src/git/AggregateGitWorkflow.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..80683f46532177ece09ef15d163908ccfac21048
+--- /dev/null
++++ b/apps/server/src/git/AggregateGitWorkflow.ts
+@@ -0,0 +1,136 @@
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++
++import { AggregateWorktrees } from "../project/AggregateWorktrees.ts";
++import { AggregateRoots } from "../project/ProjectRepositories.ts";
++import type { GitWorkflowService } from "./GitWorkflowService.ts";
++
++/**
++ * Multi-repository projects (T3 Manager): branch and worktree operations addressed to an aggregate
++ * project folder or a thread's multi-repository worktree folder act on each repository, so thread
++ * launch, cancellation, branch renames and worktree recreation keep their single-workspace code.
++ */
++
++type Workflow = GitWorkflowService["Service"];
++
++export const withAggregateWorktrees = Effect.fn("AggregateGitWorkflow.wrap")(function* (
++  base: Workflow,
++) {
++  const rootsOption = yield* Effect.serviceOption(AggregateRoots);
++  const worktreesOption = yield* Effect.serviceOption(AggregateWorktrees);
++  if (Option.isNone(rootsOption) || Option.isNone(worktreesOption)) return base;
++  const roots = rootsOption.value;
++  const worktrees = worktreesOption.value;
++
++  const sources = (cwd: string) =>
++    roots
++      .workspace(cwd)
++      .pipe(
++        Effect.map((workspace) =>
++          workspace === null ? null : workspace.expected.map((member) => member.sourcePath),
++        ),
++      );
++
++  const workflow: Workflow = {
++    ...base,
++    renameBranch: (input) =>
++      roots
++        .workspace(input.cwd)
++        .pipe(
++          Effect.flatMap((workspace) =>
++            workspace?.worktreeContainer
++              ? worktrees.renameBranch({ ...input, container: workspace.worktreeContainer })
++              : base.renameBranch(input),
++          ),
++        ),
++    // Recreating a recorded worktree folder restores the repositories missing from it.
++    createWorktree: (input, options) =>
++      input.path === null
++        ? base.createWorktree(input, options)
++        : roots.workspace(input.path).pipe(
++            Effect.flatMap((workspace) =>
++              workspace?.worktreeContainer
++                ? worktrees
++                    .recreateMissing({
++                      container: workspace.worktreeContainer,
++                      branch: input.newRefName ?? input.refName,
++                    })
++                    .pipe(
++                      Effect.as({
++                        worktree: {
++                          path: workspace.worktreeContainer,
++                          refName: input.newRefName ?? input.refName,
++                        },
++                      }),
++                    )
++                : base.createWorktree(input, options),
++            ),
++          ),
++    removeWorktree: (input) =>
++      roots.workspace(input.path).pipe(
++        Effect.flatMap((workspace) =>
++          workspace?.worktreeContainer
++            ? worktrees.remove({
++                container: workspace.worktreeContainer,
++                ...(input.force === undefined ? {} : { force: input.force }),
++              })
++            : base.removeWorktree(input),
++        ),
++      ),
++    // Only a worktree folder's own repositories: the project folder lists every repository, where
++    // a same-named branch may hold unrelated work.
++    deleteLocalBranch: (input) =>
++      roots.workspace(input.cwd).pipe(
++        Effect.map((workspace) =>
++          workspace?.worktreeContainer
++            ? workspace.expected.map((member) => member.sourcePath)
++            : null,
++        ),
++        Effect.flatMap((paths) =>
++          paths === null
++            ? base.deleteLocalBranch(input)
++            : Effect.forEach(
++                paths,
++                (cwd) =>
++                  base
++                    .hasCommit({ cwd, refName: `refs/heads/${input.refName}` })
++                    .pipe(
++                      Effect.flatMap((exists) =>
++                        exists ? base.deleteLocalBranch({ ...input, cwd }) : Effect.void,
++                      ),
++                    ),
++                { discard: true },
++              ),
++        ),
++      ),
++    pruneWorktrees: (input) =>
++      sources(input.cwd).pipe(
++        Effect.flatMap((paths) =>
++          paths === null
++            ? base.pruneWorktrees(input)
++            : Effect.forEach(paths, (cwd) => base.pruneWorktrees({ cwd }), { discard: true }),
++        ),
++      ),
++    hasCommit: (input) =>
++      sources(input.cwd).pipe(
++        Effect.flatMap((paths) =>
++          paths === null
++            ? base.hasCommit(input)
++            : Effect.forEach(paths, (cwd) => base.hasCommit({ ...input, cwd })).pipe(
++                Effect.map((found) => found.some(Boolean)),
++              ),
++        ),
++      ),
++    listLocalBranchNames: (cwd) =>
++      sources(cwd).pipe(
++        Effect.flatMap((paths) =>
++          paths === null
++            ? base.listLocalBranchNames(cwd)
++            : Effect.forEach(paths, (source) => base.listLocalBranchNames(source)).pipe(
++                Effect.map((names) => [...new Set(names.flat())]),
++              ),
++        ),
++      ),
++  };
++  return workflow;
++});

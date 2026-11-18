@@ -1,0 +1,15 @@
+# Restores the composer context window indicator (Settings → Labs → Legacy), removed upstream in pingdotgg/t3code#33131.
+diff --git a/docs/user/providers-claude.md b/docs/user/providers-claude.md
+index 9cd403743fb2ee49cfd67c2467cb91698e4bd76d..5e8ee9fe3e74aedd3874d59d8cd1bfd05abfb963 100644
+--- a/docs/user/providers-claude.md
++++ b/docs/user/providers-claude.md
+@@ -51,7 +51,8 @@ Set **Auto-compact after** in the Claude provider settings to an integer between
+ 300,000 tokens. This changes when compaction happens, not the model's context
+ window. Leave it empty for Claude Code's default.
+ 
+-You can also send `/compact` in an existing conversation. Claude Code also
++You can also send `/compact` in an existing conversation. Web and desktop also offer
++**Compact context** from the legacy context meter. Claude Code also
+ compacts automatically. To see context usage, see
+ [commands and skills](./composer.md#commands-and-skills).
+ 

@@ -27,6 +27,70 @@ json=/usr/local/share/t3m/toolchains.json
 
 echo "== T3 and agents"
 for c in t3 claude codex; do check "$c" "$c" --version; done
+n=/opt/t3m/node
+check "dev can update claude/codex in place" test -w $n/bin -a -w $n/lib/node_modules/@anthropic-ai -a -w $n/lib/node_modules/@openai
+expect "t3 is the patched build from t3code/" '"upstreamCommit"' cat /opt/t3m/t3code/t3m-build.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+check "t3 doesn't download a runtime" bash -c '! test -e "${T3CODE_HOME:-$HOME/.t3}/runtime"'
+
+echo "== Sandbox MCP server"
+mcp_server=/opt/t3m/sandbox-mcp/server.mjs
+mcp_list() {
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_list","arguments":{}}}' |
+    T3M_SANDBOX_CONFIG=/nonexistent timeout 20 /opt/t3m/node/bin/node "$mcp_server" 2>&1
+}
+mcp_out=$(mcp_list)
+for t in sandbox_create sandbox_list sandbox_upload_repo sandbox_exec sandbox_download sandbox_delete; do
+  if [[ $mcp_out == *"\"$t\""* ]]; then pass "mcp tool $t"; else fail "mcp tool $t missing: $(printf '%s' "$mcp_out" | tail -c 300)"; fi
+done
+if [[ $mcp_out == *"Settings → Cloud sandboxes"* ]]; then pass "mcp without a key explains how to enable it"; else fail "mcp not-configured message"; fi
+if [[ ${mcp_out,,} != *boat* && ${mcp_out,,} != *daytona* ]]; then pass "mcp tools don't name the provider"; else fail "mcp tools name the provider"; fi
+mkdir mcphome && echo '{"enabled":true,"apiKey":"k","envName":"smoke"}' >mcp.json
+# An environment that had the Daytona integration: its entry must go.
+echo '{"mcpServers":{"daytona":{"type":"stdio","command":"x","args":[],"env":{}}}}' >mcphome/.claude.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "configure-mcp registers with Claude Code" '"sandbox"' bash -c \
+  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c .mcpServers mcphome/.claude.json'
+expect "configure-mcp removes the old daytona entry" 'false' jq '.mcpServers | has("daytona")' mcphome/.claude.json
+expect "configure-mcp registers with Codex" '[mcp_servers.sandbox]' cat mcphome/.codex/config.toml
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "codex mcp list has it enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^sandbox "'
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "claude mcp list connects to it" 'sandbox: ' bash -c 'cd mcphome && HOME=$PWD timeout 60 claude mcp list 2>&1 | grep Connected'
+
+echo "== MCP hub modules (ptero)"
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "configure-mcp registers ptero with Claude Code" 'http://mcp-hub:8318/mcp/ptero' bash -c \
+  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -r .mcpServers.ptero.url mcphome/.claude.json'
+expect "sandbox stays registered next to ptero" '"sandbox"' jq -c '.mcpServers | keys' mcphome/.claude.json
+expect "configure-mcp registers ptero with Codex" '[mcp_servers.ptero]' cat mcphome/.codex/config.toml
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "codex mcp list has ptero enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^ptero "'
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "ptero is removed when the environment is opted out" '["sandbox"]' bash -c \
+  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c ".mcpServers | keys" mcphome/.claude.json'
+check "PTERO.md is installed" test -s /usr/local/share/t3m/PTERO.md
+check "the ptero-servers skill is installed in the image" test -s /usr/local/share/t3m/skills/ptero-servers/SKILL.md
+skillhome="$PWD/skillhome"
+mkdir -p "$skillhome"
+guidance() { HOME="$skillhome" T3M_HUB_CONFIG="$PWD/hub.json" /usr/local/lib/t3m/agent-guidance.sh >/dev/null; }
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
+guidance
+check "ptero skill installed for Claude Code" test -s "$skillhome/.claude/skills/ptero-servers/SKILL.md"
+check "ptero skill installed for Codex" test -s "$skillhome/.codex/skills/ptero-servers/SKILL.md"
+check "ptero skill has its references" test -s "$skillhome/.codex/skills/ptero-servers/reference/tools.md"
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
+guidance
+check "ptero skill removed when opted out" test ! -e "$skillhome/.claude/skills/ptero-servers"
+mkdir -p "$skillhome/.codex/skills/ptero-servers" && echo mine >"$skillhome/.codex/skills/ptero-servers/SKILL.md"
+guidance
+expect "a user's own skill folder is kept" 'mine' cat "$skillhome/.codex/skills/ptero-servers/SKILL.md"
 
 echo "== CLIs"
 for c in git git-lfs gh glab gt lazygit delta jq yq rg fd fzf bat eza tree http tmux direnv \

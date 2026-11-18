@@ -1,0 +1,113 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
+# Multi-repo projects: default-branches base for multi-repo worktrees.
+diff --git a/apps/web/src/components/ChatView.logic.test.ts b/apps/web/src/components/ChatView.logic.test.ts
+index 7de02cc3941adacdb467cc71b2c75723e8b8a853..b757b58adc061fd208012fb9b86f7ffd6d02b979 100644
+--- a/apps/web/src/components/ChatView.logic.test.ts
++++ b/apps/web/src/components/ChatView.logic.test.ts
+@@ -3,12 +3,17 @@ import {
+   buildExpiredTerminalContextToastCopy,
+   mergeDirectPreviewAnnotation,
+   planComposerTurn,
++  restorePlanFollowUpComposer,
+   snapshotComposerSend,
+   withMessageContext,
+   deriveAvailableRevertTurnCounts,
+ } from "./ChatView.logic";
+ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
++import {
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
++  ProviderDriverKind,
++  type ServerProvider,
++} from "@t3tools/contracts";
+ import { deriveProviderInstanceEntries } from "../providerInstances";
+ import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+ import { terminalContextReference } from "../lib/composerContextRecords";
+@@ -1072,6 +1077,7 @@ describe("planComposerTurn", () => {
+     sendEnvMode: "worktree" as const,
+     worktreePath: null,
+     activeThreadBranch: "main",
++    multiRepository: false,
+     resumeCompactionTokens: null,
+     keepFullHistory: false,
+     phase: "ready" as const,
+@@ -1094,6 +1100,17 @@ describe("planComposerTurn", () => {
+     });
+   });
+ 
++  it("starts a multi-repository worktree from each repository's default branch", () => {
++    for (const activeThreadBranch of [null, "main"]) {
++      expect(
++        planComposerTurn({ ...base, multiRepository: true, activeThreadBranch }),
++      ).toMatchObject({
++        missingWorktreeBaseBranch: false,
++        baseBranchForWorktree: MULTI_REPOSITORY_DEFAULT_BASE_REF,
++      });
++    }
++  });
++
+   it("queues behind a compaction of a stale session, except for /compact itself", () => {
+     const stale = { ...base, resumeCompactionTokens: 120_000 };
+     for (const messageText of ["hello", "/compactfoo"]) {
+@@ -1142,6 +1159,61 @@ describe("planComposerTurn", () => {
+   });
+ });
+ 
++describe("restorePlanFollowUpComposer", () => {
++  // The draft is the failed follow-up's thread; the refs and cursor are whatever thread is on
++  // screen.
++  it.each([
++    {
++      name: "puts the follow-up back while its thread is open",
++      before: { draft: "", refs: "", cursor: null },
++      routeIsCurrent: true,
++      after: { draft: "Tighten step 2", refs: "Tighten step 2", cursor: "Tighten step 2" },
++    },
++    {
++      name: "keeps a draft typed while the follow-up was in flight",
++      before: { draft: "Next idea", refs: "Next idea", cursor: null },
++      routeIsCurrent: true,
++      after: { draft: "Next idea", refs: "Next idea", cursor: null },
++    },
++    {
++      name: "leaves another thread's composer alone after navigating away",
++      before: { draft: "", refs: "Other thread", cursor: null },
++      routeIsCurrent: false,
++      after: { draft: "Tighten step 2", refs: "Other thread", cursor: null },
++    },
++  ])("$name", ({ before, routeIsCurrent, after }) => {
++    const composer: { draft: string; refs: string; cursor: string | null } = { ...before };
++    restorePlanFollowUpComposer({
++      snapshot: {
++        prompt: "Tighten step 2",
++        environmentContexts: [],
++        terminalContexts: [],
++        reviewComments: [],
++        previewAnnotations: [],
++        threadContexts: [],
++      },
++      draftHasUserContent: composer.draft.trim().length > 0,
++      routeIsCurrent,
++      writeComposerRefs: (snapshot) => {
++        composer.refs = snapshot.prompt;
++      },
++      writePrompt: (prompt) => {
++        composer.draft = prompt;
++      },
++      writeTerminalContexts: () => undefined,
++      writeReviewComments: () => undefined,
++      writePreviewAnnotations: () => undefined,
++      writeThreadContexts: () => undefined,
++      writeEnvironmentContexts: () => undefined,
++      resetCursor: ({ prompt }) => {
++        composer.cursor = prompt;
++      },
++    });
++
++    expect(composer).toEqual(after);
++  });
++});
++
+ describe("withMessageContext", () => {
+   const context = { records: [] } as unknown as NonNullable<
+     Parameters<typeof withMessageContext>[0]["context"]

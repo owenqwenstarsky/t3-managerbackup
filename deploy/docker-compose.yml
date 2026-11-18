@@ -4,6 +4,24 @@
 name: t3-manager
 
 services:
+  # Users, sessions and usage limits. Only the dashboard can reach it: it sits
+  # on its own internal network, never on t3-net with the environments.
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: t3m
+      POSTGRES_DB: t3m
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (new in the multi-user version; generate one with openssl rand -hex 24)}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [t3-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U t3m -d t3m"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   proxy:
     build:
       context: ../services/proxy
@@ -19,17 +37,57 @@ services:
     networks: [t3-net]
     # No published ports: only the dashboard and environments reach it.
 
+  # Internal MCP hub: serves the agents' MCP tools that need credentials
+  # (Settings → Pterodactyl), so keys never enter environments. Environments
+  # reach it at http://mcp-hub:8318 with their own token; the dashboard
+  # manages it on 8319 with MCP_HUB_MANAGEMENT_PASSWORD. It joins the tailnet
+  # outbound only (userspace, shields up) as MCP_HUB_HOSTNAME, so it can reach
+  # panels and Wings nodes on the tailnet; everything else goes over the
+  # host's network. Nothing on the tailnet can connect to it.
+  mcp-hub:
+    build:
+      context: ../services/mcp-hub
+    image: t3m-mcp-hub:latest
+    restart: unless-stopped
+    environment:
+      MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
+      TS_AUTHKEY: ${MCP_HUB_TS_AUTHKEY:-${TS_AUTHKEY:-}}
+      MCP_HUB_TAILSCALE: ${MCP_HUB_TAILSCALE:-true}
+      MCP_HUB_HOSTNAME: ${MCP_HUB_HOSTNAME:-t3-mcp-hub}
+      MCP_HUB_NO_PROXY: ${MCP_HUB_NO_PROXY:-}
+    volumes:
+      - mcp-hub-data:/data
+      - mcp-hub-tailscale:/var/lib/tailscale
+    networks: [t3-net]
+    # No published ports.
+
   dashboard:
     build:
       context: ..
       dockerfile: apps/dashboard/Dockerfile
     image: t3m-dashboard:latest
     restart: unless-stopped
-    depends_on: [proxy]
+    depends_on:
+      proxy:
+        condition: service_started
+      mcp-hub:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      # The bundled database (the dashboard percent-encodes the password into a
+      # URL). DATABASE_URL in .env points it at an external Postgres instead.
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Only unlocks the one-time setup wizard after upgrading; unused afterwards.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PROXY_URL: http://proxy:8317
       PROXY_MANAGEMENT_PASSWORD: ${PROXY_MANAGEMENT_PASSWORD}
+      MCP_HUB_URL: http://mcp-hub:8319
+      MCP_HUB_URL_FOR_ENVS: http://mcp-hub:8318
+      DASHBOARD_URL_FOR_ENVS: http://dashboard:8080
+      MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       DASHBOARD_TAILSCALE: ${DASHBOARD_TAILSCALE:-true}
       DASHBOARD_HOSTNAME: ${DASHBOARD_HOSTNAME:-t3-manager}
@@ -42,7 +100,7 @@ services:
       - dashboard-tailscale:/var/lib/tailscale
     ports:
       - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8080}:8080"
-    networks: [t3-net]
+    networks: [t3-net, t3-db]
 
   # Builds the image every environment runs (all languages and tools; see
   # docs/toolchains.md). It exits immediately; the dashboard starts real
@@ -53,7 +111,6 @@ services:
       context: ../images/t3-env
       args:
         TOOLCHAINS: ${TOOLCHAINS:-full}
-        T3_VERSION: ${T3_VERSION:-latest}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-latest}
         CODEX_VERSION: ${CODEX_VERSION:-latest}
     image: t3-env:latest
@@ -64,8 +121,15 @@ services:
 networks:
   t3-net:
     name: t3-net
+  # Postgres and the dashboard only; internal: no route to the internet.
+  t3-db:
+    name: t3-db
+    internal: true
 
 volumes:
+  pg-data:
   proxy-data:
   dashboard-data:
   dashboard-tailscale:
+  mcp-hub-data:
+  mcp-hub-tailscale:

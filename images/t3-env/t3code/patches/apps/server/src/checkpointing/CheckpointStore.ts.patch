@@ -1,0 +1,23 @@
+# Multi-repo projects: the store layer wraps itself with AggregateCheckpointStore.
+diff --git a/apps/server/src/checkpointing/CheckpointStore.ts b/apps/server/src/checkpointing/CheckpointStore.ts
+index 3d180e9c66c4e177abb064224adf15dbfc78857f..69be780ab5d9e607e44512e08abdfb61c2254758 100644
+--- a/apps/server/src/checkpointing/CheckpointStore.ts
++++ b/apps/server/src/checkpointing/CheckpointStore.ts
+@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
+ import type { CheckpointStoreError } from "./Errors.ts";
+ import type { VcsCheckpointOps } from "../vcs/VcsDriver.ts";
+ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
++import { withAggregateRepositories } from "./AggregateCheckpointStore.ts";
+ 
+ export interface CaptureCheckpointInput {
+   readonly cwd: string;
+@@ -143,4 +144,8 @@ export const make = Effect.gen(function* () {
+   });
+ });
+ 
+-export const layer = Layer.effect(CheckpointStore, make);
++// Multi-repository projects (T3 Manager): aggregate workspaces fan out to their repositories.
++export const layer = Layer.effect(
++  CheckpointStore,
++  make.pipe(Effect.flatMap(withAggregateRepositories), Effect.map(CheckpointStore.of)),
++);

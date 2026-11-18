@@ -1,0 +1,31 @@
+# Multi-repo projects: project events carry the optional repository list.
+diff --git a/packages/contracts/src/applicationEvent.ts b/packages/contracts/src/applicationEvent.ts
+index 30150b9af524760b26fe13da376605b5ac7d0979..e88bd4e278f8eb6abb574ea27616e7faf2252645 100644
+--- a/packages/contracts/src/applicationEvent.ts
++++ b/packages/contracts/src/applicationEvent.ts
+@@ -15,6 +15,7 @@ import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
+ import { ModelSelection } from "./modelSelection.ts";
+ import type { OrchestrationV2StoredEvent } from "./orchestrationV2.ts";
+ import { ProjectScript, StoredProjectIcon } from "./project.ts";
++import { ProjectRepositories } from "./projectRepository.ts";
+ 
+ export const OrchestrationClientOrigin = Schema.Struct({
+   surface: Schema.optional(ClientSurface),
+@@ -38,6 +39,8 @@ export const ApplicationProjectCreatedPayload = Schema.Struct({
+   title: TrimmedNonEmptyString,
+   workspaceRoot: TrimmedNonEmptyString,
+   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
++  /** Multi-repository projects (T3 Manager). Absent for single-repository projects. */
++  repositories: Schema.optional(ProjectRepositories),
+   defaultModelSelection: Schema.NullOr(ModelSelection),
+   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
+   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+@@ -53,6 +56,8 @@ export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
+   title: Schema.optional(TrimmedNonEmptyString),
+   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
++  /** Multi-repository projects (T3 Manager). Absent for single-repository projects. */
++  repositories: Schema.optional(ProjectRepositories),
+   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+   // Absent = leave unchanged; null = clear the override.
+   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),

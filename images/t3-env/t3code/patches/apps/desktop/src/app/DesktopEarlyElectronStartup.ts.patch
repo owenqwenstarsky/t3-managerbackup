@@ -1,0 +1,14 @@
+# T3 Manager desktop identity (see PATCHING.md → Desktop builds): own Linux desktop-entry / Wayland app id, so the URL handler entry and taskbar grouping don't collide with official T3 Code.
+diff --git a/apps/desktop/src/app/DesktopEarlyElectronStartup.ts b/apps/desktop/src/app/DesktopEarlyElectronStartup.ts
+index 3c571bcf02b1f6fa550e23bbe143344bb7b09ea9..0a1d6dcc95525fc64bae22744c95c84e990d3a0f 100644
+--- a/apps/desktop/src/app/DesktopEarlyElectronStartup.ts
++++ b/apps/desktop/src/app/DesktopEarlyElectronStartup.ts
+@@ -31,7 +31,7 @@ export interface EarlyLinuxElectronOptions {
+ }
+ 
+ export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
+-  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
++  isDevelopment ? "com.bloxblast.T3Manager.Development.desktop" : "com.bloxblast.T3Manager.desktop";
+ 
+ const trimNonEmpty = (value: string | undefined): string | null => {
+   const trimmed = value?.trim();

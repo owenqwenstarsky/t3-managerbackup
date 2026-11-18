@@ -1,0 +1,24 @@
+# Multi-repo projects: a member repository follows its project's auto-pull setting.
+diff --git a/apps/server/src/vcs/VcsStatusBroadcaster.ts b/apps/server/src/vcs/VcsStatusBroadcaster.ts
+index 1868d3418198dbd1a0154638e0b94dfe8cf01e3d..5f3386fcf644e5490427bedf5a106b1d68280075 100644
+--- a/apps/server/src/vcs/VcsStatusBroadcaster.ts
++++ b/apps/server/src/vcs/VcsStatusBroadcaster.ts
+@@ -179,9 +179,16 @@ export const layerAutoPullPolicy = Layer.effect(
+       isEnabled: Effect.fn("VcsAutoPullPolicy.isEnabled")(
+         function* (cwd: string) {
+           const project = yield* projects.findActiveByWorkspaceRoot(cwd);
+-          if (project._tag === "None") return false;
++          // Multi-repository projects (T3 Manager): a member repository follows its project.
++          const projectId =
++            project._tag === "Some"
++              ? project.value.projectId
++              : (yield* projects.list()).find((row) =>
++                  row.repositories?.some((repository) => repository.path === cwd),
++                )?.projectId;
++          if (projectId === undefined) return false;
+           const settings = yield* serverSettings.getSettings;
+-          return resolveProjectSettings(settings, project.value.projectId).settings.defaultAutoPull;
++          return resolveProjectSettings(settings, projectId).settings.defaultAutoPull;
+         },
+         Effect.orElseSucceed(() => false),
+       ),

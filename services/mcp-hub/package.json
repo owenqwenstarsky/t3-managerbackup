@@ -1,0 +1,34 @@
+{
+  "name": "@t3m/mcp-hub",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Internal HTTP service hosting T3 Manager's MCP endpoints (first module: Pterodactyl). Credentials stay here, never in environments.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:live": "vitest run --config vitest.live.config.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/ws": "8.18.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0",
+    "ws": "8.18.3"
+  },
+  "overrides": {
+    "vite": "8.3.6",
+    "rolldown": "1.2.16"
+  },
+  "//overrides": "rolldown 1.2.18 crashes with Illegal instruction on CPUs without AVX2 (e.g. Xeon E5 v2); keep vite/rolldown in step with the dashboard lockfile, which works there."
+}

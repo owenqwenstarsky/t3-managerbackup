@@ -1,0 +1,21 @@
+{
+  "name": "@t3m/t3code",
+  "private": true,
+  "version": "0.1.0",
+  "description": "T3 Code for T3 Manager: a pinned upstream commit plus one patch per changed file, built into the t3-env image and the T3 Manager desktop app",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "sync": "node scripts/t3code.ts sync",
+    "save": "node scripts/t3code.ts save",
+    "status": "node scripts/t3code.ts status",
+    "check": "node scripts/t3code.ts check",
+    "upgrade": "node scripts/t3code.ts upgrade",
+    "build": "node scripts/t3code.ts build",
+    "build:desktop": "node scripts/t3code.ts build-desktop",
+    "clean": "node scripts/t3code.ts clean",
+    "test": "node --test --test-reporter=spec \"test/*.test.ts\""
+  }
+}

@@ -1,0 +1,279 @@
+# Multi-repo projects: create, rename, recreate, remove and subset worktrees against real repositories.
+diff --git a/apps/server/src/project/AggregateWorktrees.test.ts b/apps/server/src/project/AggregateWorktrees.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf57f4b213780c83d31867f3df2c7c20012f5b4a
+--- /dev/null
++++ b/apps/server/src/project/AggregateWorktrees.test.ts
+@@ -0,0 +1,272 @@
++// @effect-diagnostics nodeBuiltinImport:off
++import * as NodePath from "node:path";
++
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, it } from "@effect/vitest";
++import {
++  EventId,
++  MULTI_REPOSITORY_DEFAULT_BASE_REF,
++  ProjectId,
++  type ProjectRepository,
++  ServerSettingsError,
++} from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++
++import * as ServerConfig from "../config.ts";
++import * as GitManager from "../git/GitManager.ts";
++import * as GitWorkflowService from "../git/GitWorkflowService.ts";
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ServerSettings from "../serverSettings.ts";
++import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
++import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
++import * as VcsProcess from "../vcs/VcsProcess.ts";
++import * as AggregateWorktrees from "./AggregateWorktrees.ts";
++import * as ProjectRepositories from "./ProjectRepositories.ts";
++
++const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
++const layer = GitWorkflowService.layer.pipe(
++  Layer.provide(
++    Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
++      resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
++    }),
++  ),
++  Layer.provide(Layer.mock(GitManager.GitManager)({})),
++  Layer.provideMerge(AggregateWorktrees.layer),
++  Layer.provideMerge(ProjectRepositories.layer),
++  Layer.provideMerge(ProjectStore.layer),
++  Layer.provideMerge(SqlitePersistence.layerMemory),
++  Layer.provideMerge(GitVcsDriver.layer),
++  Layer.provideMerge(VcsProcess.layer),
++  Layer.provideMerge(
++    Layer.mock(ServerSettings.ServerSettingsService)({
++      getSettings: Effect.fail(
++        new ServerSettingsError({ settingsPath: "", operation: "normalize" }),
++      ),
++    }),
++  ),
++  Layer.provideMerge(
++    ServerConfig.layerTest(process.cwd(), { prefix: "t3m-worktrees-" }).pipe(
++      Layer.provide(platform),
++    ),
++  ),
++  Layer.provideMerge(platform),
++);
++
++const git = (cwd: string, args: ReadonlyArray<string>) =>
++  Effect.flatMap(GitVcsDriver.GitVcsDriver, (driver) =>
++    driver.execute({ operation: "AggregateWorktrees.test", cwd, args: [...args] }),
++  ).pipe(Effect.map((result) => result.stdout.trim()));
++
++const initRepo = (cwd: string, branch: string) =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    yield* fileSystem.makeDirectory(cwd, { recursive: true });
++    yield* git(cwd, ["init", `--initial-branch=${branch}`]);
++    yield* git(cwd, ["config", "user.email", "test@test.com"]);
++    yield* git(cwd, ["config", "user.name", "Test"]);
++    yield* fileSystem.writeFileString(NodePath.join(cwd, "README.md"), `# ${branch}\n`);
++    yield* git(cwd, ["add", "."]);
++    yield* git(cwd, ["commit", "-m", "initial"]);
++  });
++
++const branchOf = (cwd: string) => git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
++const hasBranch = (cwd: string, branch: string) =>
++  Effect.flatMap(GitVcsDriver.GitVcsDriver, (driver) =>
++    driver.execute({
++      operation: "AggregateWorktrees.test",
++      cwd,
++      args: ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
++      allowNonZeroExit: true,
++    }),
++  ).pipe(Effect.map((result) => result.exitCode === 0));
++
++it.layer(layer)("multi-repository worktrees", (it) => {
++  it.effect("create, rename, recreate and remove one worktree per repository", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const worktrees = yield* AggregateWorktrees.AggregateWorktrees;
++        const workflow = yield* GitWorkflowService.GitWorkflowService;
++        const roots = yield* ProjectRepositories.AggregateRoots;
++        const projects = yield* ProjectStore.ProjectStoreV2;
++        const base = yield* fileSystem.realPath(
++          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-worktrees-" }),
++        );
++        const root = NodePath.join(base, "bloxblast");
++        const core = NodePath.join(base, "code", "core");
++        const lobby = NodePath.join(base, "code", "lobby");
++        // core tracks an origin whose default branch is master; lobby is local-only on main.
++        yield* initRepo(NodePath.join(base, "origin-src"), "master");
++        yield* git(base, ["clone", "--bare", NodePath.join(base, "origin-src"), "origin.git"]);
++        yield* git(base, ["clone", NodePath.join(base, "origin.git"), core]);
++        yield* git(core, ["config", "user.email", "test@test.com"]);
++        yield* git(core, ["config", "user.name", "Test"]);
++        yield* initRepo(lobby, "main");
++        yield* fileSystem.makeDirectory(root, { recursive: true });
++        const repositories: ReadonlyArray<ProjectRepository> = [
++          { id: "repo-core", slug: "core", path: core, ownership: "external" },
++          { id: "repo-lobby", slug: "lobby", path: lobby, ownership: "external" },
++        ];
++        const projectId = ProjectId.make("project-worktrees");
++        yield* projects.apply({
++          sequence: 1,
++          eventId: EventId.make("event-worktrees"),
++          aggregateKind: "project",
++          aggregateId: projectId,
++          occurredAt: "2026-11-16T00:00:00.000Z",
++          commandId: null,
++          causationEventId: null,
++          correlationId: null,
++          metadata: {},
++          type: "project.created",
++          payload: {
++            projectId,
++            title: "BloxBlast",
++            workspaceRoot: root,
++            defaultModelSelection: null,
++            scripts: [],
++            repositories,
++            createdAt: "2026-11-16T00:00:00.000Z",
++            updatedAt: "2026-11-16T00:00:00.000Z",
++          },
++        });
++        const provisionInput = {
++          projectId,
++          projectRoot: root,
++          repositories,
++          baseRef: MULTI_REPOSITORY_DEFAULT_BASE_REF,
++          startFromOrigin: false,
++        };
++
++        // A branch taken in one repository fails the launch and leaves nothing behind.
++        yield* git(lobby, ["branch", "t3/taken"]);
++        const taken = yield* worktrees
++          .provision({ ...provisionInput, branch: "t3/taken" })
++          .pipe(Effect.flip);
++        assert.include(taken.detail, "lobby: branch 't3/taken' already exists");
++        assert.isFalse(yield* hasBranch(core, "t3/taken"));
++        const { worktreesDir } = yield* ServerConfig.ServerConfig;
++        const projectWorktrees = NodePath.join(worktreesDir, "bloxblast");
++        assert.deepEqual(
++          (yield* fileSystem.exists(projectWorktrees))
++            ? yield* fileSystem.readDirectory(projectWorktrees)
++            : [],
++          [],
++        );
++
++        const { path: container } = yield* worktrees.provision({
++          ...provisionInput,
++          branch: "t3/tmp-1",
++        });
++        assert.isFalse(yield* fileSystem.exists(NodePath.join(container, ".git")));
++        assert.equal(yield* branchOf(NodePath.join(container, "core")), "t3/tmp-1");
++        assert.equal(yield* branchOf(NodePath.join(container, "lobby")), "t3/tmp-1");
++        // Each repository starts from its own default branch.
++        assert.equal(
++          yield* git(NodePath.join(container, "core"), ["rev-parse", "HEAD"]),
++          yield* git(core, ["rev-parse", "origin/master"]),
++        );
++        assert.equal(
++          yield* git(NodePath.join(container, "lobby"), ["rev-parse", "HEAD"]),
++          yield* git(lobby, ["rev-parse", "main"]),
++        );
++
++        // Branch renames go through the ordinary workflow and keep every repository in step.
++        const renamed = yield* workflow.renameBranch({
++          cwd: container,
++          oldBranch: "t3/tmp-1",
++          newBranch: "t3/party-fix",
++        });
++        assert.equal(renamed.branch, "t3/party-fix");
++        assert.equal(yield* branchOf(NodePath.join(container, "core")), "t3/party-fix");
++        assert.equal(yield* branchOf(NodePath.join(container, "lobby")), "t3/party-fix");
++
++        // A repository deleted by hand is recreated on the thread's branch.
++        yield* fileSystem.remove(NodePath.join(container, "lobby"), { recursive: true });
++        yield* workflow.createWorktree({ cwd: root, refName: "t3/party-fix", path: container });
++        assert.equal(yield* branchOf(NodePath.join(container, "lobby")), "t3/party-fix");
++
++        // Removal goes through the ordinary workflow too: worktrees, folder and record. The branch
++        // stays, since it may hold work.
++        yield* workflow.removeWorktree({ cwd: root, path: container, force: true });
++        assert.isFalse(yield* fileSystem.exists(container));
++        assert.isNull(yield* roots.workspace(container));
++        assert.isTrue(yield* hasBranch(core, "t3/party-fix"));
++        assert.isTrue(yield* hasBranch(lobby, "t3/party-fix"));
++
++        // A launch may pick a subset of repositories.
++        const subset = yield* worktrees.provision({
++          ...provisionInput,
++          repositories: [repositories[0]!],
++          branch: "t3/core-only",
++        });
++        assert.isTrue(yield* fileSystem.exists(NodePath.join(subset.path, "core")));
++        assert.isFalse(yield* fileSystem.exists(NodePath.join(subset.path, "lobby")));
++        yield* worktrees.remove({
++          container: subset.path,
++          force: true,
++          deleteBranch: "t3/core-only",
++        });
++        assert.isFalse(yield* hasBranch(core, "t3/core-only"));
++
++        // Cleanup deletes the branch only where this folder checked it out: lobby's own
++        // same-named branch is unrelated work and stays, also when asked from the project root.
++        yield* git(lobby, ["branch", "t3/shared-name"]);
++        const coreOnly = yield* worktrees.provision({
++          ...provisionInput,
++          repositories: [repositories[0]!],
++          branch: "t3/shared-name",
++        });
++        yield* workflow
++          .deleteLocalBranch({ cwd: root, refName: "t3/shared-name", force: true })
++          .pipe(Effect.ignore);
++        assert.isTrue(yield* hasBranch(lobby, "t3/shared-name"));
++        yield* worktrees.remove({
++          container: coreOnly.path,
++          force: true,
++          deleteBranch: "t3/shared-name",
++        });
++        assert.isFalse(yield* hasBranch(core, "t3/shared-name"));
++        assert.isTrue(yield* hasBranch(lobby, "t3/shared-name"));
++
++        // A refused removal leaves every repository in place.
++        const both = yield* worktrees.provision({ ...provisionInput, branch: "t3/dirty" });
++        yield* fileSystem.writeFileString(NodePath.join(both.path, "lobby", "wip.txt"), "wip\n");
++        const refused = yield* worktrees.remove({ container: both.path }).pipe(Effect.flip);
++        assert.include(refused.detail, "lobby has uncommitted changes");
++        assert.isTrue(yield* fileSystem.exists(NodePath.join(both.path, "core")));
++        assert.isTrue(yield* fileSystem.exists(NodePath.join(both.path, "lobby", "wip.txt")));
++
++        // A repository removed from the project still belongs to the folders made with it.
++        yield* projects.apply({
++          sequence: 2,
++          eventId: EventId.make("event-worktrees-2"),
++          aggregateKind: "project",
++          aggregateId: projectId,
++          occurredAt: "2026-11-16T00:00:00.000Z",
++          commandId: null,
++          causationEventId: null,
++          correlationId: null,
++          metadata: {},
++          type: "project.meta-updated",
++          payload: {
++            projectId,
++            repositories: [repositories[0]!],
++            updatedAt: "2026-11-16T00:00:00.000Z",
++          },
++        });
++        assert.deepEqual(
++          ((yield* roots.workspace(both.path))?.expected ?? []).map((member) => member.slug),
++          ["core", "lobby"],
++        );
++        yield* worktrees.remove({ container: both.path, force: true });
++        assert.isFalse(yield* fileSystem.exists(both.path));
++        assert.notInclude(yield* git(lobby, ["worktree", "list"]), both.path);
++      }),
++    ),
++  );
++});

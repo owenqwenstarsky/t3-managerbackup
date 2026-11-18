@@ -1,0 +1,31 @@
+# Keeps the sandbox MCP server's SDKs current. Each update PR changes
+# package-lock.json, which also runs the live sandbox contract test
+# (.github/workflows/sandbox-live.yml) when the SANDBOX_API_KEY secret is set.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /images/t3-env/sandbox-mcp
+    schedule:
+      interval: weekly
+    groups:
+      sdks:
+        patterns: ["@boatdev/sdk", "@modelcontextprotocol/sdk", "zod"]
+      dev:
+        dependency-type: development
+    ignore:
+      # rolldown/vite are pinned through "overrides" (see package.json): newer
+      # rolldown builds crash on CPUs without AVX2.
+      - dependency-name: vite
+      - dependency-name: rolldown
+  - package-ecosystem: npm
+    directory: /services/mcp-hub
+    schedule:
+      interval: weekly
+    groups:
+      sdks:
+        patterns: ["@modelcontextprotocol/sdk", "zod"]
+      dev:
+        dependency-type: development
+    ignore:
+      - dependency-name: vite
+      - dependency-name: rolldown
