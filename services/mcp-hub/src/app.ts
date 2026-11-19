@@ -53,6 +53,14 @@ function rpcError(res: ServerResponse, status: number, message: string): void {
   sendJson(res, status, { jsonrpc: "2.0", error: { code: -32001, message }, id: null });
 }
 
+function requestPath(req: IncomingMessage): string {
+  try {
+    return new URL(req.url ?? "/", "http://hub").pathname;
+  } catch {
+    throw new HttpError(400, "invalid request URL");
+  }
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -90,10 +98,10 @@ export function createHub(opts: HubOptions): Hub {
   }
 
   async function agent(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://hub");
-    const parts = url.pathname.split("/").filter(Boolean);
     try {
-      if (url.pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      const pathname = requestPath(req);
+      const parts = pathname.split("/").filter(Boolean);
+      if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
       if (parts[0] === "transfer" && parts.length === 2 && parts[1]) return await transfers.serve(req, res, parts[1]);
       if (parts[0] !== "mcp" || parts.length !== 2 || !parts[1]) return sendJson(res, 404, { error: "not found" });
 
@@ -150,10 +158,10 @@ export function createHub(opts: HubOptions): Hub {
   }
 
   async function admin(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://hub");
-    const parts = url.pathname.split("/").filter(Boolean);
     try {
-      if (url.pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      const pathname = requestPath(req);
+      const parts = pathname.split("/").filter(Boolean);
+      if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
       if (!opts.managementKey) {
         req.resume();
         return sendJson(res, 503, { error: "The hub has no management password: set MCP_HUB_MANAGEMENT_PASSWORD for the dashboard and the hub (deploy/.env)." });
