@@ -625,16 +625,22 @@ export class PteroManager {
     const fileName = name || localPath.split(/[\\/]/).filter(Boolean).pop() || "";
     if (!fileName || fileName.includes("/") || fileName === "." || fileName === "..") throw new ToolError("Give a file name (name) for the upload.");
     const path = joinPath(dir, fileName);
-    const st = await this.stat(s.id, path);
-    if (st && !st.isFile) throw new ToolError(`${path} is a folder.`);
-    if (st && !overwrite) throw new ToolError(`${path} already exists (${formatBytes(st.size)}). Pass overwrite: true to replace it.`);
+    const checkTarget = async () => {
+      const st = await this.stat(s.id, path);
+      if (st && !st.isFile) throw new ToolError(`${path} is a folder.`);
+      if (st && !overwrite) throw new ToolError(`${path} already exists (${formatBytes(st.size)}). Pass overwrite: true to replace it.`);
+      return st;
+    };
+    const st = await checkTarget();
     const link = this.transfers.createUpload({
       label: `ptero upload ${s.name}:${path}`,
       maxBytes: UPLOAD_LIMIT,
       describe: describeError,
       handle: async (body, size) => {
         await this.ensureDir(s.id, dir);
-        await this.client.wingsUpload(await this.client.uploadUrl(s.id), dir, fileName, body, size);
+        const url = await this.client.uploadUrl(s.id);
+        await checkTarget();
+        await this.client.wingsUpload(url, dir, fileName, body, size);
         const after = await this.stat(s.id, path);
         if (!after) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
         if (after.size !== size) throw new ToolError(`Uploaded ${size} bytes but ${path} is ${after.size} bytes; try again.`);

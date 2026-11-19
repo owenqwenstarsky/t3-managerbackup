@@ -277,6 +277,17 @@ describe("ptero tools", () => {
     expect(exists.isError).toBe(true);
   });
 
+  it("keeps a file added after its upload link was issued", async () => {
+    const path = "/plugins/Concurrent.jar";
+    const r = await call("ptero_upload_file", { server: "Lobby", local_path: "Concurrent.jar", directory: "/plugins" });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    panel.setFile(LOBBY, path, "original");
+    const upload = await fetch(url as string, { method: "PUT", body: "another file" });
+    expect(await upload.json()).toMatchObject({ error: expect.stringMatching(/already exists/) });
+    expect(panel.file(LOBBY, path)).toBe("original");
+  });
+
   it("runs console commands and refuses stop", async () => {
     const r = await call("ptero_send_command", { server: "Lobby", command: "list", wait_seconds: 5, until_regex: "players online" });
     expect(r.text).toContain("There are 0 of a max of 20 players online");
