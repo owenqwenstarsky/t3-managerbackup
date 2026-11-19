@@ -1,0 +1,51 @@
+# Local environment (see PATCHING.md → Local environment): the t3 command runs a local server, so it isn't installed or offered while the local environment is off.
+diff --git a/apps/desktop/src/ipc/methods/cliCommand.ts b/apps/desktop/src/ipc/methods/cliCommand.ts
+index b3731b8b6f9cbcc7e9d6f0bb9036e318da1ada90..fd64ee956ba0840ce7e868d241025d0161a62359 100644
+--- a/apps/desktop/src/ipc/methods/cliCommand.ts
++++ b/apps/desktop/src/ipc/methods/cliCommand.ts
+@@ -3,9 +3,29 @@ import * as Effect from "effect/Effect";
+ import * as Schema from "effect/Schema";
+ 
+ import * as DesktopCliCommand from "../../app/DesktopCliCommand.ts";
++import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+ import * as IpcChannels from "../channels.ts";
+ import { makeIpcMethod } from "../DesktopIpc.ts";
+ 
++// T3 Manager: `t3` runs a local server, so it can't be set up while the local environment is off.
++export class CliCommandUnavailableError extends Schema.TaggedError<CliCommandUnavailableError>()(
++  "CliCommandUnavailableError",
++  {},
++) {
++  override get message(): string {
++    return "The t3 command isn't available in T3 Manager, which only uses remote environments.";
++  }
++}
++
++const requireLocalEnvironment = Effect.fn("desktop.ipc.cliCommand.requireLocalEnvironment")(
++  function* () {
++    const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
++    if (!settings.localEnvironmentEnabled) {
++      return yield* new CliCommandUnavailableError();
++    }
++  },
++);
++
+ export const getCliCommandState = makeIpcMethod({
+   channel: IpcChannels.CLI_COMMAND_GET_STATE_CHANNEL,
+   payload: Schema.Void,
+@@ -20,6 +40,7 @@ export const installCliCommand = makeIpcMethod({
+   payload: Schema.Void,
+   result: DesktopCliCommandStateSchema,
+   handler: Effect.fn("desktop.ipc.cliCommand.install")(function* () {
++    yield* requireLocalEnvironment();
+     return yield* (yield* DesktopCliCommand.DesktopCliCommand).install;
+   }),
+ });
+@@ -38,6 +59,7 @@ export const addCliCommandToPath = makeIpcMethod({
+   payload: Schema.Void,
+   result: DesktopCliCommandStateSchema,
+   handler: Effect.fn("desktop.ipc.cliCommand.addToPath")(function* () {
++    yield* requireLocalEnvironment();
+     return yield* (yield* DesktopCliCommand.DesktopCliCommand).addToPath;
+   }),
+ });

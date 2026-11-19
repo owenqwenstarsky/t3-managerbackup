@@ -1,0 +1,34 @@
+# Open, non-draft pull requests with mergeable=false show as conflicting; upstream left them "unknown", so Gitea conflicts never appeared.
+diff --git a/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts b/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
+index a1976ee689290982e7ea7d9506cf7a96ad11a180..58b7aeae86ff9b0a8bc2fa2687f7e42a044d926b 100644
+--- a/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
++++ b/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
+@@ -129,6 +129,8 @@ export function forgejoActor(
+ }
+ 
+ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
++  const state = pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open";
++  const isDraft = pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title);
+   return {
+     number: pr.number,
+     title: pr.title,
+@@ -137,10 +139,15 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
+     headBranch: forgejoHeadBranch(pr),
+     baseBranch: pr.base.ref,
+     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
+-    state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
+-    isDraft: pr.draft ?? /^(?:\[WIP\]|WIP:)/i.test(pr.title),
+-    // A false value also covers drafts and unfinished or failed conflict checks.
+-    mergeability: pr.mergeable === true ? "mergeable" : "unknown",
++    state,
++    isDraft,
++    // Forgejo and Gitea also send false for drafts, and briefly while a conflict check runs.
++    mergeability:
++      pr.mergeable === true
++        ? "mergeable"
++        : pr.mergeable === false && state === "open" && !isDraft
++          ? "conflicting"
++          : "unknown",
+     additions: pr.additions ?? 0,
+     deletions: pr.deletions ?? 0,
+     createdAt: toIsoUtc(pr.created_at),

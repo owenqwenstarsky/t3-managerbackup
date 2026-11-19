@@ -44,7 +44,7 @@ import { GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT 
 import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
 import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
 import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
-import { HUB_APPLY_SCRIPT, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
+import { hubApplyScript, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
@@ -137,7 +137,7 @@ async function writeSandboxFiles(containerId: string, envName: string): Promise<
 
 /** The MCP hub modules an environment may use right now. */
 function hubModules(envName: string): string[] {
-  return modulesFor(settings.env(envName), settings.raw.ptero);
+  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps);
 }
 
 /**
@@ -157,10 +157,12 @@ function pushHubState(): Promise<void> {
       if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
     }
     if (!mcpHub.configured) {
-      if (settings.raw.ptero.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
       return;
     }
-    await mcpHub.pushState(buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, publicUrl: config.mcpHubUrlForEnvs }));
+    await mcpHub.pushState(
+      buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, codemaps: settings.raw.codemaps, publicUrl: config.mcpHubUrlForEnvs }),
+    );
   });
 }
 
@@ -390,18 +392,20 @@ export const envs = {
       }
 
       // The record comes first: the container's first start reads its opt-ins.
+      // Every environment gets a hub token: code maps are for all of them.
       const features = input.features?.ptero ? { ptero: true } : undefined;
-      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
+      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken() });
+      const usesHub = hubModules(name).length > 0;
       try {
         // Owners come before the proxy key is used, so the first request is metered to them.
         if (ownerUser || directory.ownerOf(name)) await owners.set(name, ownerUser?.id ?? null, input.actor ?? null);
-        if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
+        if (usesHub) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
         await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
       } catch (e) {
         if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
         settings.deleteEnv(name);
         if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
-        if (features) await pushHubState().catch(() => undefined);
+        if (usesHub) await pushHubState().catch(() => undefined);
         throw e;
       }
       return this.get(name);
@@ -612,7 +616,7 @@ export const envs = {
       }
       const fix = await exec(c.Id, ["sh", "-c", HUB_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
       if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
-      const res = await exec(c.Id, ["sh", "-c", HUB_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
+      const res = await exec(c.Id, ["sh", "-c", hubApplyScript(hubModules(env))], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
       if (res.stdout.includes("missing")) result.outdated.push(env);
       else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
       else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
@@ -667,7 +671,7 @@ export const envs = {
       if (!c) throw new HttpError(404, `No environment named ${name}`);
       const rec = settings.env(name);
       const next = { ...rec?.features, ...features };
-      settings.patchEnv(name, { features: next, ...(next.ptero && !rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+      settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
       const sync = await this.syncHub(name);
       return { env: await this.get(name), sync };
     });
@@ -688,14 +692,17 @@ export const envs = {
   async remove(name: string, purge: boolean): Promise<void> {
     await mutateEnv(name, async () => {
       const record = settings.env(name);
-      if (record?.mcpToken) {
-        if (record.features?.ptero) settings.patchEnv(name, { features: { ...record.features, ptero: false } });
+      // Take the Pterodactyl tools away before anything else (they can change game servers).
+      if (record?.mcpToken && record.features?.ptero) {
+        settings.patchEnv(name, { features: { ...record.features, ptero: false } });
         await pushHubState();
       }
       if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
       if (directory.ownerOf(name)) await owners.set(name, null, null);
       settings.deleteEnv(name);
+      // Other modules (code maps) were still on for it until the record went.
+      if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
     });
   },
 

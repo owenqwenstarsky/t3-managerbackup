@@ -1,8 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 # T3 Manager sign-in: a search entry for the account section in Settings → Environments.
 # Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
+# Local environment (see PATCHING.md → Local environment): its entry no longer offers to turn it on, and the t3 command entry is local-environment only.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e615ccd94a05ee144ed1fe9aaa9344406945d963 100644
+index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a75093c4aad52 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -36,6 +36,7 @@ export type SettingsPath =
@@ -43,7 +44,15 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e615ccd94a05ee144ed1fe9aaa934440
    {
      id: "linked-environments-beta",
      title: "Linked environments",
-@@ -931,6 +927,18 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -892,6 +888,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/about",
+     searchTerms: ["cli terminal shell path install command line"],
+     desktopOnly: true,
++    localEnvironmentOnly: true,
+   },
+   {
+     id: "mobile-app",
+@@ -931,6 +928,18 @@ export const SETTINGS_SEARCH_ITEMS = [
      title: "Open source licenses",
      to: "/settings/about",
    },
@@ -62,7 +71,16 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e615ccd94a05ee144ed1fe9aaa934440
    {
      id: "keybindings",
      title: "Keybindings",
-@@ -1332,6 +1340,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -1246,7 +1255,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+     id: "local-environment",
+     title: "Local environment",
+     to: "/settings/connections",
+-    searchTerms: ["turn off on disable enable local server agents remote only restart"],
++    searchTerms: ["local server agents remote only off"],
+     desktopOnly: true,
+   },
+   {
+@@ -1332,6 +1341,13 @@ export const SETTINGS_SEARCH_ITEMS = [
      targetId: "linked-environments",
      searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
    },
@@ -76,7 +94,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e615ccd94a05ee144ed1fe9aaa934440
    {
      id: "remote-environments",
      title: "Environments",
-@@ -1400,6 +1415,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
+@@ -1400,6 +1416,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
    "/settings/connections": "connections",
    "/settings/access": "connections",
    "/settings/secrets": null,
@@ -84,7 +102,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e615ccd94a05ee144ed1fe9aaa934440
    "/settings/scheduled-tasks": null,
    "/settings/maintenance": null,
    "/settings/labs": null,
-@@ -1422,6 +1438,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1422,6 +1439,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

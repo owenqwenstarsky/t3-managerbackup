@@ -1,10 +1,16 @@
-# MCP hub and the Pterodactyl tools
+# MCP hub, the Pterodactyl tools and code maps
 
 The MCP hub (`services/mcp-hub`) is one internal service that serves the
-agents' MCP tools that need credentials. Its first module is **ptero**: tools
-for diagnosing and managing game servers on a Pterodactyl panel. Other modules
-(for example the cloud sandboxes, which run as a stdio server in the image
-today) can move into it later.
+agents' MCP tools that need credentials or shared data. It has two modules:
+
+- **ptero**: tools for diagnosing and managing game servers on a Pterodactyl
+  panel.
+- **codemap**: one shared, automatically updated map of each tracked
+  repository, so agents don't each map a codebase before they plan (see
+  [Code maps module](#code-maps-module)).
+
+Other modules (for example the cloud sandboxes, which run as a stdio server in
+the image today) can move into it later.
 
 ```
 env container ──HTTP, Bearer <env token>──▶ mcp-hub:8318 /mcp/<module>  ──▶ panel /api/client
@@ -231,6 +237,72 @@ The MCP server's instructions, the tool descriptions, `PTERO.md` and the
 - don't upload or test plugins unless asked;
 - ask before deleting, killing, or restarting a server with players on it.
 
+## Code maps module
+
+Mapping a codebase before planning is most of what agents spend tokens on, and
+every thread used to do it again. The `codemap` module keeps **one map per
+tracked repository** and gives it to every environment in one call. The
+dashboard keeps each map current (see [architecture.md](architecture.md#code-maps-appsdashboardservercodemapsts)).
+
+**Who gets it.** Every environment, while code maps are on (the Code maps
+page). Unlike ptero there's no per-environment opt-in: a map only describes
+code. Every environment gets a hub token at creation for this reason.
+
+**Config** (`state.modules.codemap`, pushed by the dashboard, no secrets):
+`{ repos: [{ id, title, remotes: ["host/owner/name"], defaultBranch, headSha,
+headSeenAt, running? }] }`. The heads let `codemap_get` say where the branch is
+now, not just what was mapped. It's pushed even while code maps are off, so the
+dashboard can still show and manage stored maps.
+
+**Storage** (`src/modules/codemap/store.ts`, in `$DATA_DIR/codemap/<id>/`,
+files 0600, every write a temp file renamed into place):
+
+| File | What |
+| --- | --- |
+| `map.md`, `meta.json` | The published map; `{commit, mappedAt, revision, runId, summary, bytes}` |
+| `draft.md`, `run.json` | Only while a run is active: the run's working copy and its token hash, environment, target and base commits, expiry |
+| `history/<rev>.md`, `.json` | The last 5 published revisions, for rollback |
+
+Maps are capped at 256 KB; the config at 50 repos.
+
+**Reading** (every environment):
+
+- `codemap_get({repo, section?, outline?})`. `repo` is any form of the origin
+  URL (HTTPS, scp-style or `ssh://`, normalized to `host/owner/name` by
+  `remote.ts`), `owner/name` or an id. The header gives the map's commit,
+  revision and age, the branch head and when it was checked, a status
+  (`current`, `behind (map …, branch …)`, `update running`, `no map yet`), and
+  the exact git commands to see what changed since the map's commit. An
+  outdated map is still returned. `outline` lists the headings; `section`
+  returns one heading with its subsections. Output is capped at 100 KB.
+- `codemap_list()`: tracked repos and their status.
+
+**Writing** (only a mapping run):
+
+- The dashboard starts a run with `start-run {repo, env, targetSha, baseSha?,
+  rebuild?, ttlMinutes?}` and gets a token (`cmr_…`; the hub keeps its sha256).
+  It's valid for that repo, from that environment, until it expires (60 minutes
+  by default) or a newer run replaces it.
+- The writer tools are listed only for an environment with an active run (or
+  for a request that calls one, so a late call gets a clear error), so other
+  agents don't carry them. They are `codemap_read_draft`, `codemap_edit`
+  (exact replacement, the shared `src/textedit.ts` that ptero's file edits use
+  too), `codemap_write` and `codemap_publish`.
+- **Edit, don't rewrite.** The draft starts as a copy of the published map.
+  `codemap_write` (the whole map) is refused when a map exists, unless the
+  admin asked for a rebuild or the old commit can't be diffed against. This is
+  enforced here, not only in the prompt.
+- `codemap_publish` checks the required `## ` sections (Purpose, Layout,
+  Components, Data and state, Interfaces, Build, test, run, Conventions and
+  gotchas, Where to start for common tasks) and the size, then swaps the draft
+  in for the run's target commit, bumps the revision and records history.
+  Readers see the old map or the new one, never a half-edited draft.
+
+**Admin routes** (`POST /admin/modules/codemap/<route>`): `start-run`,
+`run-status {runId}` (running, expired, published, cancelled or unknown),
+`cancel-run`, `list`, `get {repo, revision?}`, `rollback {repo, revision}`
+(publishes an old revision again as a new one) and `delete {repo}`.
+
 ## Adding a module
 
 1. Implement `HubModule` (`src/modules/types.ts`):
@@ -243,16 +315,20 @@ The MCP server's instructions, the tool descriptions, `PTERO.md` and the
 3. In the dashboard:
    - push its config under `state.modules.<id>` from `buildHubState`;
    - add it to `modulesFor()`;
-   - add it to `hub_modules`/`hub_titles` in `configure-mcp.sh`.
+   - add it to `hub_modules`/`hub_where` in `configure-mcp.sh`.
 
 ## Development
 
 ```sh
 cd services/mcp-hub
 npm ci && npm run typecheck && npm test && npm run build
-bash scripts/handshake.sh        # the built bundle over HTTP, as in CI
+bash scripts/handshake.sh        # the built bundle over HTTP, as in CI (ptero and codemap)
 PTERO_PANEL_URL=… PTERO_API_KEY=ptlc_… PTERO_SERVER=1a2b3c4d npm run test:live   # a dedicated test server only
 ```
+
+`test/codemap.test.ts` drives the codemap module the same way: remote
+normalization, the status header, sections and outlines, edit-only runs, run
+token scope and expiry, publish checks, history and rollback.
 
 Tests use a local fake panel and Wings (`test/fake-panel.ts`: HTTP routes,
 signed URLs, and a websocket console with origin check, auth, history,

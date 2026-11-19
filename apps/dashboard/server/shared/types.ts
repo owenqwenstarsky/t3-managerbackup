@@ -628,6 +628,81 @@ export interface UsageGuide {
   error?: string;
 }
 
+// --- code maps (Code maps page; admins only) --------------------------------
+
+export type CodemapRepoStatus = "mapping" | "current" | "pending" | "failed" | "no-map" | "unknown";
+
+export interface CodemapRunLogEntry {
+  targetSha: string;
+  env: string;
+  threadId?: string;
+  threadUrl?: string;
+  result: "published" | "failed" | "cancelled";
+  detail?: string;
+  rebuild?: boolean;
+  at: number;
+}
+
+export interface CodemapMapMeta {
+  commit: string;
+  revision: number;
+  mappedAt: number;
+  summary: string;
+  bytes: number;
+}
+
+export interface PublicCodemapRepo {
+  id: string;
+  title: string;
+  cloneUrl: string;
+  /** Branch set by the admin; empty: the remote's HEAD. */
+  defaultBranch: string;
+  /** The branch the last poll resolved. */
+  branch?: string;
+  headSha?: string;
+  headSeenAt?: number;
+  mappedSha?: string;
+  status: CodemapRepoStatus;
+  run?: { targetSha: string; baseSha?: string; rebuild: boolean; startedAt: number; env: string; threadUrl?: string };
+  rebuildRequested: boolean;
+  failures: number;
+  lastError?: string;
+  lastErrorAt?: number;
+  runs: CodemapRunLogEntry[];
+  addedAt: number;
+  /** From the hub, when it could be reached. */
+  meta?: CodemapMapMeta | null;
+}
+
+export interface PublicCodemaps {
+  enabled: boolean;
+  mapperEnv: string;
+  model: { provider: string; model: string; fastMode: boolean };
+  pollMinutes: number;
+  debounceSeconds: number;
+  runTimeoutMinutes: number;
+  /** Shown to admins to paste into Gitea's webhook settings. */
+  webhookSecret: string;
+  pollError?: string;
+  lastPollAt?: number;
+  repos: PublicCodemapRepo[];
+}
+
+export interface CodemapsReply {
+  codemaps: PublicCodemaps;
+  mcpHubConfigured: boolean;
+  /** The hub couldn't be asked for the maps' details. */
+  hubError?: string;
+  sync?: McpHubSyncResult;
+}
+
+export interface CodemapView {
+  meta: CodemapMapMeta | null;
+  map: string | null;
+  history: CodemapMapMeta[];
+  run: { runId: string; targetSha: string; startedAt: number; expiresAt: number; edits: number; writes: number } | null;
+}
+
 // Thread sharing: environment protocol timestamps are ISO-8601 strings.
 export type SharePermission = "read" | "read-send";
 export type ShareEndReason = "stopped" | "settled" | "archived" | "deleted" | "expired" | "replaced";

@@ -8,6 +8,7 @@ import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import type { ApiKeyRecord } from "./apikeys.js";
+import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
 import type { LockCatalog, PriceRule, SettingLock, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -53,6 +54,8 @@ interface StoredSettings {
   settingLocks: SettingLock[];
   lockOrganization: string;
   lockCatalog: LockCatalog | null;
+  /** Code maps: tracked repos, their map state and the mapping runner's settings. */
+  codemaps: CodemapSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -96,6 +99,7 @@ function load(): StoredSettings {
     settingLocks: stored.settingLocks ?? [],
     lockOrganization: stored.lockOrganization ?? "T3 Manager",
     lockCatalog: stored.lockCatalog ?? null,
+    codemaps: loadCodemaps(stored.codemaps),
   };
 }
 

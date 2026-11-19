@@ -1,0 +1,42 @@
+# Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
+diff --git a/apps/desktop/src/settings/DesktopAppSettings.ts b/apps/desktop/src/settings/DesktopAppSettings.ts
+index e81da706606481dc9e86b924a81d247ac9cb9763..1d5b139578f5cab3ba89a387619f31afb205176e 100644
+--- a/apps/desktop/src/settings/DesktopAppSettings.ts
++++ b/apps/desktop/src/settings/DesktopAppSettings.ts
+@@ -68,8 +68,10 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
+   height: 780,
+ } as const;
+ 
++// T3 Manager: agents only run in remote environments, so the desktop app never starts a
++// local server and the setting can't be turned on (see PATCHING.md → Local environment).
+ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+-  localEnvironmentEnabled: true,
++  localEnvironmentEnabled: false,
+   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
+   mainWindowBounds: null,
+   mainWindowMaximized: false,
+@@ -225,7 +227,8 @@ function normalizeDesktopSettingsDocument(
+     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
+ 
+   return {
+-    localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
++    // T3 Manager: always off, even if an older build saved it on.
++    localEnvironmentEnabled: false,
+     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
+     mainWindowBounds,
+     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
+@@ -376,10 +379,11 @@ function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSetting
+       };
+ }
+ 
+-function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
+-  return settings.localEnvironmentEnabled === enabled
++// T3 Manager: turning it on is ignored; it stays off.
++function setLocalEnvironmentEnabled(settings: DesktopSettings, _enabled: boolean): DesktopSettings {
++  return settings.localEnvironmentEnabled === false
+     ? settings
+-    : { ...settings, localEnvironmentEnabled: enabled };
++    : { ...settings, localEnvironmentEnabled: false };
+ }
+ 
+ function applyWslWindowsFallback(settings: DesktopSettings): DesktopSettings {

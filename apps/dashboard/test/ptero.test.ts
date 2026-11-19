@@ -130,7 +130,7 @@ describe("configure-mcp.sh hub modules", () => {
     writeFileSync(path.join(t.home, ".claude.json"), JSON.stringify({ mcpServers: { mine: { command: "x" } } }));
     t.sandbox(false);
     t.hub(["ptero"]);
-    expect(t.run()).toBe("sandbox: not enabled\nptero: registered\n");
+    expect(t.run()).toBe("sandbox: not enabled\nptero: registered\ncodemap: not enabled\n");
     const first = { claude: t.claude(), codex: t.codex() };
     expect(first.claude.mcpServers).toEqual({
       mine: { command: "x" },
@@ -150,7 +150,7 @@ describe("configure-mcp.sh hub modules", () => {
     t.run();
     expect(Object.keys(t.claude().mcpServers).sort()).toEqual(["ptero", "sandbox"]);
     t.hub([]);
-    expect(t.run()).toBe("sandbox: registered\nptero: not enabled\n");
+    expect(t.run()).toBe("sandbox: registered\nptero: not enabled\ncodemap: not enabled\n");
     expect(Object.keys(t.claude().mcpServers)).toEqual(["sandbox"]);
     expect(t.codex()).not.toContain("ptero");
     t.hub(["ptero"]);
@@ -165,9 +165,9 @@ describe("configure-mcp.sh hub modules", () => {
     const t = setup();
     t.sandbox(false);
     writeFileSync(path.join(t.home, "..", "hub.json"), JSON.stringify({ url: "http://mcp-hub:8318", modules: ["ptero"] }));
-    expect(t.run()).toBe("sandbox: not enabled\nptero: not enabled\n");
+    expect(t.run()).toBe("sandbox: not enabled\nptero: not enabled\ncodemap: not enabled\n");
     t.hub(["something-else"]);
-    expect(t.run()).toBe("sandbox: not enabled\nptero: not enabled\n");
+    expect(t.run()).toBe("sandbox: not enabled\nptero: not enabled\ncodemap: not enabled\n");
   });
 
   it("survives configure-agents.sh rewriting config.toml", () => {

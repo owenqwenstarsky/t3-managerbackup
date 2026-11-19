@@ -13,6 +13,8 @@ export interface ModuleContext<C> {
   config: C;
   transfers: ScopedTransfers;
   log: (msg: string) => void;
+  /** Names of the tools this request calls (tools/call), if any. */
+  calledTools: string[];
 }
 
 export interface AdminContext {

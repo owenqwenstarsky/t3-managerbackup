@@ -18,11 +18,24 @@ import { Pricer } from "./pricing.js";
 import { createDesktopApi, createDesktopAuth, forgetDesktopEnvPrefs, startDesktopSessionSweeper, sweepAfterStart, sweepDesktopSessions, type DesktopApiDeps } from "./desktopauth.js";
 import { ProxyKeyRegistry } from "./cpa.js";
 import { createDevApi } from "./devapi.js";
+import {
+  BRANCH_NAME,
+  CODEMAP_LIMITS,
+  CodemapRunner,
+  MAX_CODEMAP_REPOS,
+  newWebhookSecret,
+  publicCodemaps,
+  repoIdFor,
+  validateCloneUrl,
+  verifyWebhookSignature,
+  type CodemapSettings,
+  type HubMapList,
+} from "./codemaps.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
 import { createAdminLocksApi, createEnvLocksApi } from "./locks.js";
-import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
+import { docker, exec as dockerExec, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
 import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.js";
@@ -40,6 +53,8 @@ import { StreamRegistry } from "./threadstream.js";
 import { DIMS, events, summary, timeseries, windows, type UsageQuery } from "./usage.js";
 import type {
   AgentSyncResult,
+  CodemapsReply,
+  CodemapView,
   LimitPolicy,
   UsageWindowKind,
   CreatedUser,
@@ -487,6 +502,40 @@ app.route(
     },
   }),
 );
+
+// --- code maps: the runner and Gitea's push webhook ----------------------------
+const codemapRunner = new CodemapRunner({
+  load: () => settings.raw.codemaps,
+  save: (next) => settings.update({ codemaps: next }),
+  async shell(env, script, vars, timeoutMs) {
+    const { id } = await envs.apiTarget(env);
+    return dockerExec(id, ["sh", "-c", script], {
+      user: "dev",
+      env: ["HOME=/home/dev", "GIT_TERMINAL_PROMPT=0", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`)],
+      timeoutMs,
+    });
+  },
+  hub: (route, args) => mcpHub.route("codemap", route, args),
+  pushHub: () => envs.pushHubState(),
+  threads,
+});
+
+/**
+ * Gitea calls this on a push. It only asks for an immediate poll of that
+ * repo: the payload (and its commit) is ignored, so a forged body can't
+ * choose what gets mapped. Signed with the webhook secret (Code maps page).
+ */
+app.post("/api/hooks/codemap/:repoId", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
+  const s = settings.raw.codemaps;
+  const raw = Buffer.from(await c.req.arrayBuffer());
+  const sig = c.req.header("x-gitea-signature") ?? c.req.header("x-hub-signature-256");
+  if (!verifyWebhookSignature(s.webhookSecret, raw, sig)) return c.json({ error: "bad signature" }, 401);
+  const id = c.req.param("repoId");
+  if (!s.repos.some((r) => r.id === id)) return c.json({ error: "unknown repo" }, 404);
+  if (!s.enabled) return c.json({ ok: true, ignored: "code maps are off" }, 202);
+  codemapRunner.kick({ repo: id });
+  return c.json({ ok: true }, 202);
+});
 
 app.route("/api/env/shares", createEnvSharesApi());
 app.route("/api/env/locks", createEnvLocksApi());
@@ -1209,6 +1258,147 @@ api.post("/ptero/servers", async (c) => {
   return c.json(r);
 });
 
+// --- code maps (admin) -------------------------------------------------------------
+async function codemapsReply(c: Context, sync?: McpHubSyncResult) {
+  const pub = publicCodemaps(settings.raw.codemaps);
+  let hubError: string | undefined;
+  if (mcpHub.configured && pub.repos.length) {
+    try {
+      const list = await mcpHub.route<HubMapList>("codemap", "list");
+      const byId = new Map(list.repos.map((r) => [r.id, r.meta]));
+      for (const r of pub.repos) r.meta = byId.get(r.id) ?? null;
+    } catch (e) {
+      hubError = (e as Error).message;
+    }
+  }
+  return c.json({ codemaps: pub, mcpHubConfigured: mcpHub.configured, hubError, sync } satisfies CodemapsReply);
+}
+function codemapRepo(id: string) {
+  const r = settings.raw.codemaps.repos.find((x) => x.id === id);
+  if (!r) throw new HttpError(404, "No such repository");
+  return r;
+}
+function saveCodemaps(patch: Partial<CodemapSettings>): void {
+  settings.update({ codemaps: { ...settings.raw.codemaps, ...patch, updatedAt: Date.now() } });
+}
+const intIn = ([lo, hi]: readonly [number, number]) => z.number().int().min(lo).max(hi);
+api.get("/codemaps", (c) => codemapsReply(c));
+api.put("/codemaps", async (c) => {
+  const input = await body(
+    c,
+    z.object({
+      enabled: z.boolean().optional(),
+      mapperEnv: z.string().max(63).optional(),
+      model: z.object({ provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200), fastMode: z.boolean() }).optional(),
+      pollMinutes: intIn(CODEMAP_LIMITS.pollMinutes).optional(),
+      debounceSeconds: intIn(CODEMAP_LIMITS.debounceSeconds).optional(),
+      runTimeoutMinutes: intIn(CODEMAP_LIMITS.runTimeoutMinutes).optional(),
+    }),
+  );
+  const cur = settings.raw.codemaps;
+  const mapperEnv = input.mapperEnv === undefined ? cur.mapperEnv : input.mapperEnv.trim();
+  if (mapperEnv && mapperEnv !== cur.mapperEnv && !(await envs.list()).some((e) => e.name === mapperEnv)) {
+    throw new HttpError(400, `No environment named ${mapperEnv}`);
+  }
+  const enabled = input.enabled ?? cur.enabled;
+  if (enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
+  if (enabled && !mapperEnv) throw new HttpError(400, "Pick the environment mapping runs happen in first");
+  saveCodemaps({
+    enabled,
+    mapperEnv,
+    model: input.model ?? cur.model,
+    pollMinutes: input.pollMinutes ?? cur.pollMinutes,
+    debounceSeconds: input.debounceSeconds ?? cur.debounceSeconds,
+    runTimeoutMinutes: input.runTimeoutMinutes ?? cur.runTimeoutMinutes,
+    webhookSecret: cur.webhookSecret || newWebhookSecret(),
+  });
+  // Turning code maps on or off adds or removes the tools in every environment.
+  const sync = enabled !== cur.enabled ? await syncHub() : undefined;
+  if (enabled) codemapRunner.kick({ poll: true });
+  return codemapsReply(c, sync);
+});
+api.post("/codemaps/webhook-secret", (c) => {
+  saveCodemaps({ webhookSecret: newWebhookSecret() });
+  return codemapsReply(c);
+});
+api.post("/codemaps/repos", async (c) => {
+  const input = await body(c, z.object({ cloneUrl: z.string().max(500), title: z.string().max(200).optional(), defaultBranch: z.string().max(200).optional() }));
+  const cur = settings.raw.codemaps;
+  if (cur.repos.length >= MAX_CODEMAP_REPOS) throw new HttpError(400, `At most ${MAX_CODEMAP_REPOS} repositories can be tracked`);
+  const checked = validateCloneUrl(input.cloneUrl);
+  if ("error" in checked) throw new HttpError(400, checked.error);
+  if (cur.repos.some((r) => r.remote === checked.remote)) throw new HttpError(409, "That repository is already tracked");
+  const branch = input.defaultBranch?.trim() ?? "";
+  if (branch && !BRANCH_NAME.test(branch)) throw new HttpError(400, "That isn't a valid branch name");
+  const id = repoIdFor(checked.remote, new Set(cur.repos.map((r) => r.id)));
+  // The hub refuses titles over 200 characters (and with them the whole state push).
+  const title = (input.title?.trim() || checked.remote.split("/").slice(-1)[0] || id).slice(0, 200);
+  saveCodemaps({
+    repos: [
+      ...cur.repos,
+      // forceNext: the first map starts right after the first poll, without the debounce.
+      { id, title, cloneUrl: checked.url, remote: checked.remote, ...(branch ? { defaultBranch: branch } : {}), failures: 0, runs: [], forceNext: true, addedAt: Date.now() },
+    ],
+    webhookSecret: cur.webhookSecret || newWebhookSecret(),
+  });
+  await envs.pushHubState().catch((e) => console.warn(`MCP hub not updated: ${(e as Error).message}`));
+  codemapRunner.kick({ repo: id });
+  return codemapsReply(c);
+});
+api.patch("/codemaps/repos/:id", async (c) => {
+  const r = codemapRepo(c.req.param("id"));
+  const input = await body(c, z.object({ title: z.string().trim().min(1).max(200).optional(), defaultBranch: z.string().max(200).optional() }));
+  const branch = input.defaultBranch?.trim();
+  if (branch && !BRANCH_NAME.test(branch)) throw new HttpError(400, "That isn't a valid branch name");
+  saveCodemaps({
+    repos: settings.raw.codemaps.repos.map((x) =>
+      x.id !== r.id ? x : { ...x, ...(input.title ? { title: input.title } : {}), ...(branch !== undefined ? { defaultBranch: branch || undefined, branch: branch || undefined } : {}) },
+    ),
+  });
+  await envs.pushHubState().catch(() => undefined);
+  if (branch !== undefined) codemapRunner.kick({ repo: r.id });
+  return codemapsReply(c);
+});
+api.delete("/codemaps/repos/:id", async (c) => {
+  const r = codemapRepo(c.req.param("id"));
+  await codemapRunner.cancel(r.id);
+  // Delete the map while the hub still has a config naming the repo.
+  if (mcpHub.configured) {
+    await mcpHub.route("codemap", "delete", { repo: r.id }).catch((e) => console.warn(`Code map for ${r.id} not deleted from the hub: ${(e as Error).message}`));
+  }
+  saveCodemaps({ repos: settings.raw.codemaps.repos.filter((x) => x.id !== r.id) });
+  await envs.pushHubState().catch(() => undefined);
+  return codemapsReply(c);
+});
+api.post("/codemaps/repos/:id/map", async (c) => {
+  const r = codemapRepo(c.req.param("id"));
+  const input = await body(c, z.object({ rebuild: z.boolean().optional() }));
+  if (!settings.raw.codemaps.enabled) throw new HttpError(409, "Turn code maps on first");
+  if (r.run) throw new HttpError(409, "A mapping run is already going for this repository");
+  codemapRunner.mapNow(r.id, input.rebuild === true);
+  return codemapsReply(c);
+});
+api.post("/codemaps/repos/:id/cancel", async (c) => {
+  await codemapRunner.cancel(codemapRepo(c.req.param("id")).id);
+  return codemapsReply(c);
+});
+api.get("/codemaps/repos/:id/map", async (c) => {
+  const r = codemapRepo(c.req.param("id"));
+  const rev = c.req.query("revision");
+  const revision = rev ? Number(rev) : undefined;
+  if (revision !== undefined && !(Number.isInteger(revision) && revision > 0)) throw new HttpError(400, "Invalid revision");
+  return c.json(await mcpHub.route<CodemapView>("codemap", "get", { repo: r.id, ...(revision ? { revision } : {}) }));
+});
+api.post("/codemaps/repos/:id/rollback", async (c) => {
+  const r = codemapRepo(c.req.param("id"));
+  const { revision } = await body(c, z.object({ revision: z.number().int().min(1) }));
+  if (r.run) throw new HttpError(409, "Cancel the running map first");
+  const res = await mcpHub.route<{ meta: { commit: string } }>("codemap", "rollback", { repo: r.id, revision });
+  saveCodemaps({ repos: settings.raw.codemaps.repos.map((x) => (x.id === r.id ? { ...x, mappedSha: res.meta.commit } : x)) });
+  await envs.pushHubState().catch(() => undefined);
+  return codemapsReply(c);
+});
+
 // --- developer API keys -----------------------------------------------------------
 const keyInput = z.object({
   name: z.string().max(200),
@@ -1340,7 +1530,7 @@ function start(): void {
     envs
       .syncHub()
       .then((r) => {
-        if (r.hubError && settings.raw.ptero.enabled) {
+        if (r.hubError && (settings.raw.ptero.enabled || settings.raw.codemaps.enabled)) {
           // The hub may still be starting: try again for a minute.
           void (async () => {
             for (let i = 0; i < 6; i++) {
@@ -1358,6 +1548,8 @@ function start(): void {
         if (r.failed.length) console.warn(`MCP hub settings not applied to: ${r.failed.map((f) => `${f.env} (${f.error})`).join(", ")}`);
       })
       .catch(() => undefined);
+    // Code maps: poll the tracked repos and keep their maps current.
+    codemapRunner.start();
     // And the sandbox MCP server registration (also removes the old Daytona one).
     envs
       .syncSandbox()

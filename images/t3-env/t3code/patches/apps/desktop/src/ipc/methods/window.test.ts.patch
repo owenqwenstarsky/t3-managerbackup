@@ -1,0 +1,17 @@
+# Local environment (see PATCHING.md → Local environment): it defaults to off, so these upstream tests turn it on to exercise local-mode paths.
+diff --git a/apps/desktop/src/ipc/methods/window.test.ts b/apps/desktop/src/ipc/methods/window.test.ts
+index de202529c4113306abef6f2065658799d067230c..df86e143038dbb5543fbbf4e3cc54aeacb42bd5d 100644
+--- a/apps/desktop/src/ipc/methods/window.test.ts
++++ b/apps/desktop/src/ipc/methods/window.test.ts
+@@ -333,7 +333,10 @@ describe("readMedia", () => {
+ describe("pickProjectFavicon", () => {
+   const pickerLayer = (
+     pickFiles: () => Effect.Effect<Array<string>>,
+-    settings?: DesktopAppSettings.DesktopSettings,
++    settings: DesktopAppSettings.DesktopSettings = {
++      ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
++      localEnvironmentEnabled: true,
++    },
+   ) =>
+     Layer.mergeAll(
+       Layer.mock(ElectronDialog.ElectronDialog)({ pickFiles }),
