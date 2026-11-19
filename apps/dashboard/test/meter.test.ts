@@ -161,7 +161,9 @@ describe("meter", () => {
     expect(a.weekly).toMatchObject({ usedMicros: 3_000_000, resetsAt: T0 + 10 * 60_000 + 7 * 24 * HOUR });
     expect(a.envs).toEqual([{ env: "alice-env", micros: 3_000_000, share: 1 }]);
     expect((await usage(t.admin.id, T0 + HOUR)).fiveHour.usedMicros).toBe(4_000_000);
-    expect(await M.recentUnpricedModels(T0 + HOUR)).toEqual(["mystery"]);
+    expect(await M.recentUnpricedModels(PRICING, T0 + HOUR)).toEqual(["mystery"]);
+    // Priced since: no longer listed, though its old charges keep the flag.
+    expect(await M.recentUnpricedModels([...PRICING, { match: "myst*", input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }], T0 + HOUR)).toEqual([]);
     expect(await db.query("SELECT * FROM usage_charges")).toHaveLength(4);
   });
 
