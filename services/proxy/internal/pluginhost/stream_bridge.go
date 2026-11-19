@@ -224,7 +224,7 @@ func (b *streamBridge) open(ctx context.Context) (string, <-chan pluginapi.Execu
 	b.mu.Lock()
 	b.streams[id] = stream
 	b.mu.Unlock()
-	cleanup := func() {
+	abort := func() {
 		b.mu.Lock()
 		if b.streams[id] == stream {
 			delete(b.streams, id)
@@ -232,14 +232,15 @@ func (b *streamBridge) open(ctx context.Context) (string, <-chan pluginapi.Execu
 		b.mu.Unlock()
 		stream.abortStream()
 	}
-	if ctx != nil && ctx.Done() != nil {
-		// Abort streams canceled before ExecuteStream can install cleanupWhenStreamDone.
-		go func() {
-			<-ctx.Done()
-			cleanup()
-		}()
+	if ctx == nil || ctx.Done() == nil {
+		return id, stream.chunks, abort
 	}
-	return id, stream.chunks, cleanup
+	// Abort streams canceled before ExecuteStream can install cleanupWhenStreamDone.
+	stopAbort := context.AfterFunc(ctx, abort)
+	return id, stream.chunks, func() {
+		stopAbort()
+		abort()
+	}
 }
 
 func (b *streamBridge) emit(ctx context.Context, id string, chunk pluginapi.ExecutorStreamChunk) error {
