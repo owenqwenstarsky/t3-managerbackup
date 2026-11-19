@@ -206,4 +206,99 @@ CREATE TABLE share_connections (
 );
 `,
   },
+  {
+    id: 7,
+    name: "boards",
+    sql: `
+CREATE TABLE boards (
+  id uuid PRIMARY KEY,
+  key text NOT NULL UNIQUE,
+  title text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  item_seq integer NOT NULL DEFAULT 0,
+  automation jsonb NOT NULL DEFAULT '{}',
+  created_by uuid REFERENCES users (id) ON DELETE SET NULL,
+  created_at bigint NOT NULL,
+  updated_at bigint NOT NULL
+);
+CREATE TABLE board_statuses (
+  id uuid PRIMARY KEY,
+  board_id uuid NOT NULL REFERENCES boards (id) ON DELETE CASCADE,
+  name text NOT NULL,
+  color text NOT NULL,
+  category text NOT NULL CHECK (category IN ('todo', 'in_progress', 'review', 'done')),
+  position integer NOT NULL
+);
+CREATE INDEX board_statuses_board ON board_statuses (board_id, position);
+CREATE TABLE board_fields (
+  id uuid PRIMARY KEY,
+  board_id uuid NOT NULL REFERENCES boards (id) ON DELETE CASCADE,
+  name text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('text', 'number', 'select', 'date')),
+  options jsonb NOT NULL DEFAULT '[]',
+  position integer NOT NULL
+);
+CREATE INDEX board_fields_board ON board_fields (board_id, position);
+CREATE TABLE board_items (
+  id uuid PRIMARY KEY,
+  board_id uuid NOT NULL REFERENCES boards (id) ON DELETE CASCADE,
+  number integer NOT NULL,
+  title text NOT NULL,
+  body text NOT NULL DEFAULT '',
+  status_id uuid NOT NULL REFERENCES board_statuses (id),
+  assignee_user_id uuid REFERENCES users (id) ON DELETE SET NULL,
+  priority text NOT NULL DEFAULT 'none' CHECK (priority IN ('none', 'low', 'medium', 'high', 'urgent')),
+  labels text[] NOT NULL DEFAULT '{}',
+  repo text,
+  rank text NOT NULL,
+  custom jsonb NOT NULL DEFAULT '{}',
+  version integer NOT NULL DEFAULT 1,
+  plan_md text,
+  plan_version integer NOT NULL DEFAULT 0,
+  plan_state text NOT NULL DEFAULT 'none' CHECK (plan_state IN ('none', 'planning', 'ready', 'revising', 'approved')),
+  plan_body_hash text,
+  plan_updated_at bigint,
+  manual_move_at bigint,
+  created_by uuid REFERENCES users (id) ON DELETE SET NULL,
+  created_at bigint NOT NULL,
+  updated_at bigint NOT NULL,
+  closed_at bigint,
+  UNIQUE (board_id, number)
+);
+CREATE INDEX board_items_board ON board_items (board_id, status_id, rank);
+CREATE TABLE board_item_links (
+  id uuid PRIMARY KEY,
+  item_id uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('thread', 'pull_request', 'issue')),
+  is_primary boolean NOT NULL DEFAULT false,
+  env text,
+  environment_id text,
+  thread_id text,
+  url text,
+  title text NOT NULL DEFAULT '',
+  state text NOT NULL DEFAULT 'unknown',
+  mode text,
+  created_at bigint NOT NULL,
+  updated_at bigint NOT NULL
+);
+CREATE INDEX board_item_links_item ON board_item_links (item_id);
+CREATE UNIQUE INDEX board_item_links_thread ON board_item_links (env, thread_id) WHERE kind = 'thread';
+CREATE UNIQUE INDEX board_item_links_url ON board_item_links (item_id, url) WHERE url IS NOT NULL AND kind <> 'thread';
+CREATE UNIQUE INDEX board_item_links_primary ON board_item_links (item_id) WHERE is_primary;
+CREATE INDEX board_item_links_open ON board_item_links (kind, state);
+CREATE TABLE board_activity (
+  id uuid PRIMARY KEY,
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  item_id uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  actor_kind text NOT NULL CHECK (actor_kind IN ('user', 'agent', 'system')),
+  actor_user_id uuid REFERENCES users (id) ON DELETE SET NULL,
+  actor_env text,
+  actor_thread_id text,
+  kind text NOT NULL,
+  data jsonb NOT NULL DEFAULT '{}',
+  at bigint NOT NULL
+);
+CREATE INDEX board_activity_item ON board_activity (item_id, seq);
+`,
+  },
 ];

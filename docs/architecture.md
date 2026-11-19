@@ -483,6 +483,43 @@ owner's T3 Code ──proxy key──► dashboard /api/env/shares ◄──prox
 can ask the agent to run commands in the owner's environment. Share Read & send
 only with people you'd let use that environment.
 
+## Boards (`apps/dashboard/server/boards.ts`, `boardstream.ts`, `boardgitea.ts`)
+
+GitHub-Projects-style planning that knows about T3. The dashboard's Postgres is
+the source of truth (migration 7). T3 Code calls workspace folders *projects*,
+so this feature is **Boards** and its items are **cards** (`KEY-12`).
+
+- **Model.** `boards` (key, automation switches), `board_statuses` (each has a
+  **category**: todo, in progress, review, done; automation targets categories
+  so columns can be renamed), `board_fields` (custom text, number, single
+  select, date), `board_items` (core fields, custom values as jsonb, a
+  fractional `rank` within its column, a `version`, and the plan columns),
+  `board_item_links` (threads, PRs, issues) and `board_activity` (history,
+  comments and plan versions in one table, ordered by an identity column).
+- **One write path.** Every card change locks the row, bumps `version`, writes
+  activity and publishes the new card to the board's stream after the
+  transaction commits. Content edits (title, description, repository, custom
+  values) must send the version they started from; a stale one gets `409` with
+  the current card. Moves and quick edits (status, assignee, priority, labels)
+  don't, so dragging never conflicts.
+- **Order.** `rank` is a base-62 string between its neighbours
+  (`shared/boards.ts → rankBetween`), so a move writes one row. Ties sort by
+  card number.
+- **Access.** Every signed-in user may read boards and create, edit, comment on
+  and link cards (the `/api/boards…` entries in `USER_ROUTES`). Creating,
+  deleting and configuring boards is admin-only, checked by the allow-list and
+  again in `boards.ts`. Only a card's creator or an admin may delete it.
+- **Live updates.** `boardstream.ts` is in-process pub/sub with one sequence
+  per board, starting at the clock so a restart never reuses an id. The page
+  opens `GET /api/boards/:key/stream` (SSE) with the board's `seq` from its
+  last fetch; missed events (the last 500) are replayed from `Last-Event-ID`,
+  otherwise the server sends `reset` and the page refetches. Streams end after
+  10 minutes so EventSource reconnects through the session check.
+- **Gitea links.** Pasting an issue or PR URL looks it up with the token saved
+  for that server in Settings → Gitea CLI (`/api/v1/repos/…/issues/<n>`, which
+  answers for PRs too and says whether they're merged). Without a matching
+  server the link is kept with an unknown state.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

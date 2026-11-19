@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, KanbanSquare, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
@@ -10,6 +10,7 @@ import { MeContext } from "./lib/session";
 import { AccountPage } from "./pages/Account";
 import { AccountsPage } from "./pages/Accounts";
 import { AUTHORIZE_DESKTOP, AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
+import { BoardsPage } from "./pages/Boards";
 import { EnvironmentsPage } from "./pages/Environments";
 import { MyUsagePage } from "./pages/MyUsage";
 import { SettingsPage } from "./pages/Settings";
@@ -19,9 +20,10 @@ import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
 
-type Page = "envs" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "users" | "settings";
+type Page = "envs" | "boards" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "users" | "settings";
 const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
+  { id: "boards", label: "Boards", short: "Boards", icon: <KanbanSquare className="size-4" /> },
   // Admins see everyone's limits on the Users page.
   { id: "my-usage", label: "My usage", short: "Usage", icon: <Gauge className="size-4" />, userOnly: true },
   { id: "account", label: "Account", short: "Account", icon: <CircleUserRound className="size-4" /> },
@@ -266,6 +268,7 @@ export function App() {
       <main id="main" tabIndex={-1} className="outline-none mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
         <MeContext.Provider value={me}>
           {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
+          {current === "boards" && <BoardsPage />}
           {current === "my-usage" && <MyUsagePage />}
           {current === "account" && <AccountPage />}
           {current === "accounts" && <AccountsPage />}

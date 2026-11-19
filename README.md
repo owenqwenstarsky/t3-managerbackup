@@ -201,6 +201,13 @@ in `.env` for one version of each language instead. Once the stack is up, the da
 6. **Usage.** Pick a range (1H … 1Y, or custom), an interval, a grouping
    (environment / account / model / provider) and a metric (cost / tokens /
    requests). Select a breakdown row to filter by it.
+7. **Boards.** Plan work the way GitHub Projects does: admins create a board
+   (it starts with Todo, In progress, In review and Done) and can change its
+   statuses, add custom fields (text, number, single select, date) and turn
+   automation rules on or off. Everyone can add cards, drag them on the
+   **Board** view or edit them in the **Table** view, comment, and link Gitea
+   issues and pull requests (their state is read with the token from
+   **Settings → Gitea CLI**). Changes show up live for everyone.
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as

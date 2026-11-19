@@ -21,6 +21,7 @@ import { createDevApi } from "./devapi.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
+import { createBoardsApi } from "./boards.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -515,6 +516,15 @@ const USER_ROUTES: [string, RegExp][] = [
   ["GET", /^\/api\/envs\/[^/]+\/(logs|sessions)$/],
   ["POST", /^\/api\/envs\/[^/]+\/(start|stop|restart|update|pair)$/],
   ["DELETE", /^\/api\/envs\/[^/]+\/sessions\/[^/]+$/],
+  // Boards: everyone views and edits cards; board settings stay admin-only.
+  ["GET", /^\/api\/boards$/],
+  ["GET", /^\/api\/boards\/[A-Z][A-Z0-9]{1,9}(\/stream)?$/],
+  ["POST", /^\/api\/boards\/[A-Z][A-Z0-9]{1,9}\/items$/],
+  ["GET", /^\/api\/boards\/items\/[^/]+$/],
+  ["PATCH", /^\/api\/boards\/items\/[^/]+$/],
+  ["DELETE", /^\/api\/boards\/items\/[^/]+$/],
+  ["POST", /^\/api\/boards\/items\/[^/]+\/(comments|links)$/],
+  ["DELETE", /^\/api\/boards\/items\/[^/]+\/links\/[^/]+$/],
 ];
 api.use("*", async (c, next) => {
   const user = c.get("user");
@@ -559,6 +569,10 @@ api.get("/me/usage", async (c) => {
 });
 
 api.get("/me/shares", async (c) => c.json(await myShares(c.get("user").id)));
+
+// --- boards ----------------------------------------------------------------------
+const boards = createBoardsApi();
+api.route("/boards", boards.api);
 api.post("/me/shares/:id/stop", async (c) => {
   await stopShare(c.req.param("id"), c.get("user"));
   return c.json({ ok: true });
