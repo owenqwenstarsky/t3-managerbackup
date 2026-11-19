@@ -77,12 +77,33 @@ export interface PairedSession {
   sessionId: string;
   method?: string;
   subject?: string;
-  client?: unknown;
+  client?: { label?: string; [key: string]: unknown };
   connected?: boolean;
   issuedAt?: string;
   expiresAt?: string;
   lastConnectedAt?: string | null;
 }
+
+export interface DesktopUser { id: string; username: string; displayName: string; role: "admin" | "user" }
+export interface DesktopMe { user: DesktopUser; dashboardUrl: string; grantId: string }
+export interface DesktopTokenResponse { token: string; expiresAt: number; me: DesktopMe }
+export interface DesktopEnv {
+  name: string;
+  owner: { username: string; displayName: string } | null;
+  mine: boolean;
+  phase: EnvSummary["phase"];
+  running: boolean;
+  url?: string;
+  hidden: boolean;
+}
+export interface DesktopPair { baseUrl: string; credential: string; expiresAt: string }
+export interface DesktopGrant { id: string; deviceName: string; platform: string; appVersion: string; createdAt: number; lastUsedAt: number | null; expiresAt: number }
+export interface DesktopAuthorizeInput {
+  redirectUri: string; state: string; codeChallenge: string; codeChallengeMethod: "S256";
+  deviceName: string; platform: string; appVersion: string;
+  deny?: boolean;
+}
+export interface DesktopAuthorizeResult { redirect: string }
 
 export interface PriceRule {
   /** Model id glob, e.g. "claude-opus-5-5*". First match wins. */

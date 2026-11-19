@@ -1,0 +1,82 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): shared sign-in form (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerSignInForm.tsx b/apps/web/src/t3manager/T3ManagerSignInForm.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..248ba0c9243b84ad1f7fe2921941323cb7f9fca3
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerSignInForm.tsx
+@@ -0,0 +1,75 @@
++import { useId, useState } from "react";
++
++import { Button } from "../components/ui/button";
++import { Input } from "../components/ui/input";
++import { Label } from "../components/ui/label";
++import { Spinner } from "../components/ui/spinner";
++import { cancelSignIn, signIn, useT3Manager } from "./store";
++
++export function T3ManagerSignInForm({
++  size = "default",
++}: {
++  readonly size?: "default" | "compact";
++}) {
++  const { lastDashboardUrl, signingIn, signInError, signedOutReason } = useT3Manager();
++  const [draft, setDraft] = useState<string | null>(null);
++  const url = draft ?? lastDashboardUrl ?? "";
++  const inputId = useId();
++  const errorId = useId();
++  const error = signInError ?? signedOutReason;
++  const compact = size === "compact";
++
++  return (
++    <form
++      className="flex flex-col gap-3"
++      onSubmit={(event) => {
++        event.preventDefault();
++        if (!signingIn && url.trim()) void signIn(url.trim());
++      }}
++    >
++      <div className="flex flex-col gap-1.5">
++        <Label htmlFor={inputId}>Dashboard address</Label>
++        <Input
++          id={inputId}
++          size={compact ? "sm" : "default"}
++          value={url}
++          placeholder="t3-manager.your-tailnet.ts.net"
++          autoComplete="url"
++          spellCheck={false}
++          disabled={signingIn}
++          aria-invalid={error ? true : undefined}
++          aria-describedby={error ? errorId : undefined}
++          onChange={(event) => setDraft(event.target.value)}
++        />
++        {error ? (
++          <p id={errorId} role="alert" className="text-xs text-destructive">
++            {error}
++          </p>
++        ) : null}
++      </div>
++      {signingIn ? (
++        <div className="flex items-center justify-between gap-2" aria-live="polite">
++          <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
++            <Spinner size="sm" />
++            <span className="truncate">Waiting for your browser…</span>
++          </span>
++          <Button
++            type="button"
++            size={compact ? "xs" : "sm"}
++            variant="outline"
++            onClick={() => void cancelSignIn()}
++          >
++            Cancel
++          </Button>
++        </div>
++      ) : (
++        <Button type="submit" size={compact ? "sm" : "default"} disabled={!url.trim()}>
++          Continue in browser
++        </Button>
++      )}
++      <p className="text-xs text-muted-foreground">
++        Hint: this computer needs to be on your tailnet.
++      </p>
++    </form>
++  );
++}

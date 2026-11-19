@@ -1,0 +1,135 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
+diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..656b7e472a6ae9a31b32f5b9a0ccdb46b0160aa6
+--- /dev/null
++++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
+@@ -0,0 +1,128 @@
++// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
++import * as NodeFSP from "node:fs/promises";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import { describe, expect, it } from "vite-plus/test";
++
++import { normalizeDashboardUrl, pkceChallenge, T3ManagerAccountStore } from "./T3ManagerAccount.ts";
++
++const USER = { id: "u1", username: "ada", displayName: "Ada", role: "admin" as const };
++
++function json(status: number, body: unknown): Response {
++  return new Response(JSON.stringify(body), {
++    status,
++    headers: { "Content-Type": "application/json" },
++  });
++}
++
++async function makeStore(fetchImpl: typeof fetch, browser: (url: string) => Promise<void>) {
++  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3m-account-"));
++  const store = new T3ManagerAccountStore({
++    filePath: NodePath.join(dir, "account.json"),
++    encrypt: async (value) => new TextEncoder().encode(value),
++    decrypt: async (value) => new TextDecoder().decode(value),
++    openExternal: async (url) => {
++      void browser(url);
++      return true;
++    },
++    revealWindow: async () => undefined,
++    device: { name: "laptop", platform: "linux", appVersion: "0.1.10" },
++    fetch: fetchImpl,
++  });
++  return { store, dir };
++}
++
++/** Plays the dashboard page: approves and follows the redirect to the app's loopback port. */
++function approvingBrowser(seen: { challenge?: string | undefined }) {
++  return async (authorizeUrl: string) => {
++    const params = new URLSearchParams(authorizeUrl.split("#authorize-desktop?")[1]);
++    seen.challenge = params.get("code_challenge") ?? undefined;
++    const redirect = new URL(params.get("redirect_uri")!);
++    redirect.searchParams.set("code", "the-code");
++    redirect.searchParams.set("state", params.get("state")!);
++    await fetch(redirect);
++  };
++}
++
++describe("normalizeDashboardUrl", () => {
++  it.each([
++    ["t3-manager.example.ts.net", "https://t3-manager.example.ts.net"],
++    ["  https://t3-manager.example.ts.net/#users  ", "https://t3-manager.example.ts.net"],
++    ["http://10.0.0.5:8080/path", "http://10.0.0.5:8080"],
++  ])("%s", (input, expected) => {
++    expect(normalizeDashboardUrl(input)).toBe(expected);
++  });
++
++  it.each(["", "ftp://x", "https://user:pw@x"])("rejects %j", (input) => {
++    expect(() => normalizeDashboardUrl(input)).toThrow();
++  });
++});
++
++describe("T3ManagerAccountStore", () => {
++  it("signs in with PKCE over loopback and signs out when the dashboard revokes it", async () => {
++    const seen: { challenge?: string | undefined } = {};
++    let revoked = false;
++    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
++      const url = new URL(String(input));
++      if (url.pathname === "/api/desktop/token") {
++        const body = JSON.parse(String(init?.body));
++        expect(body.code).toBe("the-code");
++        expect(pkceChallenge(body.code_verifier)).toBe(seen.challenge);
++        return json(200, {
++          token: "t3md_x",
++          expiresAt: 0,
++          me: { user: USER, dashboardUrl: url.origin, grantId: "g1" },
++        });
++      }
++      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer t3md_x");
++      return revoked
++        ? json(401, { error: "Your T3 Manager sign-in has ended.", code: "desktop_token_invalid" })
++        : json(200, []);
++    }) as typeof fetch;
++    const { store, dir } = await makeStore(fetchImpl, approvingBrowser(seen));
++    try {
++      const state = await store.signIn("dash.example.ts.net");
++      expect(state.account).toMatchObject({
++        dashboardUrl: "https://dash.example.ts.net",
++        user: USER,
++        grantId: "g1",
++      });
++      expect(await store.listEnvs()).toEqual([]);
++
++      await store.setLinks({ dev: { environmentId: "env-1", pairedAt: 1 } });
++      revoked = true;
++      await expect(store.listEnvs()).rejects.toMatchObject({ code: "signed_out" });
++      const after = await store.getState();
++      expect(after).toMatchObject({
++        account: null,
++        links: {},
++        lastDashboardUrl: "https://dash.example.ts.net",
++      });
++      expect(after.signedOutReason).toContain("ended");
++    } finally {
++      await NodeFSP.rm(dir, { recursive: true, force: true });
++    }
++  });
++
++  it("reports a cancelled sign-in", async () => {
++    const { store, dir } = await makeStore(
++      (async () => json(500, {})) as unknown as typeof fetch,
++      async (authorizeUrl) => {
++        const params = new URLSearchParams(authorizeUrl.split("#authorize-desktop?")[1]);
++        const redirect = new URL(params.get("redirect_uri")!);
++        redirect.searchParams.set("error", "access_denied");
++        redirect.searchParams.set("state", params.get("state")!);
++        await fetch(redirect);
++      },
++    );
++    try {
++      await expect(store.signIn("https://dash.example.ts.net")).rejects.toMatchObject({
++        code: "cancelled",
++      });
++      expect((await store.getState()).account).toBeNull();
++    } finally {
++      await NodeFSP.rm(dir, { recursive: true, force: true });
++    }
++  });
++});

@@ -2,6 +2,7 @@
  * Dashboard sign-in: session cookies backed by Postgres (see users.ts), roles
  * and the CSRF rules every authenticated route shares.
  */
+import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { dbState } from "./db.js";
@@ -167,4 +168,25 @@ export class LoginThrottle {
     const until = over > 0 ? t + Math.min(1000 * 2 ** (over - 1), 5 * 60_000) : 0;
     this.strikes.set(key, { fails, until, last: t });
   }
+}
+
+/** The socket peer, never a forwarding header. Empty for app.request tests. */
+export function clientPeer(c: Context): string {
+  try { return getConnInfo(c).remote.address ?? ""; } catch { return ""; }
+}
+
+export function isLoopbackPeer(c: Context): boolean {
+  return LOOPBACK.has(clientPeer(c));
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+/**
+ * The client's address for throttling. Forwarding headers are only believed
+ * from loopback (Tailscale Serve inside the container); anyone else could
+ * rotate them to dodge the per-address limit.
+ */
+export function clientIp(c: Context): string {
+  const peer = clientPeer(c);
+  if (peer && !LOOPBACK.has(peer)) return peer;
+  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || peer || "direct";
 }

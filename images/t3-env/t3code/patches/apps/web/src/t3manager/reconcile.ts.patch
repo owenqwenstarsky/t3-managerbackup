@@ -1,0 +1,121 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): decides what to pair, enable, disable or forget (new file).
+diff --git a/apps/web/src/t3manager/reconcile.ts b/apps/web/src/t3manager/reconcile.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..51ade7cd7c3189f829ebcaac9eba5aec269b766f
+--- /dev/null
++++ b/apps/web/src/t3manager/reconcile.ts
+@@ -0,0 +1,114 @@
++import type { T3ManagerEnv, T3ManagerLink } from "@t3tools/contracts";
++
++/** T3 bearer sessions last 30 days and can't be refreshed, so re-pair before they lapse. */
++export const REPAIR_AFTER_MS = 25 * 24 * 3600_000;
++
++export interface ReconcileInput {
++  readonly envs: ReadonlyArray<T3ManagerEnv>;
++  readonly links: Readonly<Record<string, T3ManagerLink>>;
++  /** Saved environments by environment id: whether each is enabled. */
++  readonly catalog: ReadonlyMap<string, boolean>;
++  /** `enabled` as the last sync left each linked environment; absent when it wasn't saved. */
++  readonly previousEnabled: ReadonlyMap<string, boolean>;
++  /** Linked environments whose saved session the server rejected. */
++  readonly authFailed: ReadonlySet<string>;
++  readonly now: number;
++}
++
++export type ReconcileAction =
++  | { readonly kind: "pair"; readonly name: string; readonly expectedEnvironmentId: string | null }
++  | {
++      readonly kind: "setEnabled";
++      readonly name: string;
++      readonly environmentId: string;
++      readonly enabled: boolean;
++    }
++  | { readonly kind: "setHidden"; readonly name: string; readonly hidden: boolean }
++  | { readonly kind: "forget"; readonly name: string; readonly environmentId: string | null };
++
++export function isPairable(env: T3ManagerEnv): boolean {
++  return env.running && env.phase === "ready";
++}
++
++export function reconcile(input: ReconcileInput): ReconcileAction[] {
++  const actions: ReconcileAction[] = [];
++  const byName = new Map(input.envs.map((env) => [env.name, env]));
++
++  for (const [name, link] of Object.entries(input.links)) {
++    if (!byName.has(name)) {
++      // Deleted, or no longer this account's to see.
++      actions.push({
++        kind: "forget",
++        name,
++        environmentId: input.catalog.has(link.environmentId) ? link.environmentId : null,
++      });
++    }
++  }
++
++  for (const env of input.envs) {
++    const link = input.links[env.name];
++    const enabled = link ? input.catalog.get(link.environmentId) : undefined;
++    const previous = link ? input.previousEnabled.get(link.environmentId) : undefined;
++
++    // Changes made in T3 Code's own environment list since the last sync win, and sync back.
++    if (link && previous !== undefined) {
++      if (enabled === undefined) {
++        if (!env.hidden) actions.push({ kind: "setHidden", name: env.name, hidden: true });
++        actions.push({ kind: "forget", name: env.name, environmentId: null });
++        continue;
++      }
++      if (enabled !== previous) {
++        if (env.hidden === enabled) {
++          actions.push({ kind: "setHidden", name: env.name, hidden: !enabled });
++        }
++        continue;
++      }
++    }
++
++    if (env.hidden) {
++      if (link && enabled === true) {
++        actions.push({
++          kind: "setEnabled",
++          name: env.name,
++          environmentId: link.environmentId,
++          enabled: false,
++        });
++      }
++      continue;
++    }
++
++    if (!isPairable(env)) {
++      // Kept enabled, so it reconnects by itself once the environment is back.
++      if (link && enabled === false) {
++        actions.push({
++          kind: "setEnabled",
++          name: env.name,
++          environmentId: link.environmentId,
++          enabled: true,
++        });
++      }
++      continue;
++    }
++
++    const needsPairing =
++      !link ||
++      enabled === undefined ||
++      input.authFailed.has(link.environmentId) ||
++      input.now - link.pairedAt > REPAIR_AFTER_MS;
++    if (needsPairing) {
++      actions.push({
++        kind: "pair",
++        name: env.name,
++        expectedEnvironmentId: link && enabled !== undefined ? link.environmentId : null,
++      });
++    } else if (enabled === false) {
++      actions.push({
++        kind: "setEnabled",
++        name: env.name,
++        environmentId: link.environmentId,
++        enabled: true,
++      });
++    }
++  }
++  return actions;
++}

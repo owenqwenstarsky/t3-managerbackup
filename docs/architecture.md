@@ -378,6 +378,44 @@ Until there is an active admin, every API route answers
   `sessionStorage`, so a reload resumes. After setup, `ADMIN_PASSWORD` isn't
   used; the dashboard warns at start while it's still set.
 
+## Desktop sign-in (`apps/dashboard/server/desktopauth.ts`)
+
+The desktop opens `#authorize-desktop` in the browser. The signed-in user
+approves a loopback callback; a single-use, two-minute code returns to the
+app, which exchanges it with an S256 PKCE verifier at `/api/desktop/token`.
+Only literal IPv4/IPv6 loopback HTTP callbacks at `/t3m/callback` are allowed.
+
+- **Grants.** The app receives a `t3md_` bearer token once. Postgres stores
+  only its SHA-256 hash. Expiry slides 90 days from use, written at most once
+  a minute. Cookie sessions and developer API keys cannot authenticate this API.
+- **Ending sign-in.** Desktop sign-out or revoking a device in the dashboard
+  deletes its grant. Disabling or deleting the user, changing their password,
+  or setting a temporary password revokes all their grants in the same
+  transaction as browser sessions. Expired grants are purged opportunistically.
+- **Environment sessions.** Five-minute pairing links carry
+  `T3 Manager desktop · <device> · g:<grant's first 8 hex digits>` (100 chars
+  maximum). After revocation commits, best-effort cleanup lists sessions on
+  every running environment and revokes those whose `client.label` ends in
+  that tag, without holding up the HTTP response.
+- **Preferences.** Hidden flags live in `desktop_env_prefs`, keyed by user
+  and environment. They are shared across that user's desktop devices.
+
+All `/api/desktop/v1` routes require the desktop bearer token. Users see and
+control only their own environments; admins can access every environment.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/me` | User, dashboard origin and grant id |
+| GET | `/envs` | Visible environments, owners and hidden flags |
+| PUT | `/envs/:name/prefs` | Set the user's hidden flag |
+| POST | `/envs/:name/pair` | One-time pairing credential and HTTPS base URL |
+| POST | `/envs/:name/start` | Start the environment |
+| DELETE | `/session` | Revoke the current grant |
+
+Cookie routes `/api/desktop/authorize` (POST) and `/api/desktop/grants`
+(GET, DELETE `/:id`) require a dashboard session and permit regular users;
+grant listings and revocations are restricted to the current user.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

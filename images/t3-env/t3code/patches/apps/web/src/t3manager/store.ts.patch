@@ -1,0 +1,430 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): account state, sync and actions (new file).
+diff --git a/apps/web/src/t3manager/store.ts b/apps/web/src/t3manager/store.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66e0434b10
+--- /dev/null
++++ b/apps/web/src/t3manager/store.ts
+@@ -0,0 +1,423 @@
++import type {
++  EnvironmentId,
++  T3ManagerBridge,
++  T3ManagerEnv,
++  T3ManagerLink,
++  T3ManagerResult,
++  T3ManagerState,
++} from "@t3tools/contracts";
++import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
++import * as Schema from "effect/Schema";
++import { useSyncExternalStore } from "react";
++
++import { environmentCatalog } from "../connection/catalog";
++import { connectPairing } from "../connection/onboarding";
++import { appAtomRegistry } from "../rpc/atomRegistry";
++import { isPairable, reconcile, type ReconcileAction } from "./reconcile";
++
++const SKIP_KEY = "t3m:welcome-skipped";
++const START_POLL_MS = 3_000;
++const START_TIMEOUT_MS = 2 * 60_000;
++
++export interface T3ManagerUiState {
++  /** False until the first read of the saved account. */
++  readonly loaded: boolean;
++  readonly account: T3ManagerState["account"];
++  readonly lastDashboardUrl: string | null;
++  readonly links: Readonly<Record<string, T3ManagerLink>>;
++  readonly signingIn: boolean;
++  readonly signInError: string | null;
++  /** Why the last sign-in ended without signing out, such as a revoke in the dashboard. */
++  readonly signedOutReason: string | null;
++  readonly envs: ReadonlyArray<T3ManagerEnv>;
++  readonly envsLoaded: boolean;
++  readonly syncing: boolean;
++  readonly lastSyncAt: number | null;
++  readonly syncError: string | null;
++  /** Per dashboard environment name. */
++  readonly envErrors: Readonly<Record<string, string>>;
++  readonly starting: Readonly<Record<string, true>>;
++  readonly welcomeSkipped: boolean;
++}
++
++export class T3ManagerCallError extends Schema.TaggedError<T3ManagerCallError>()(
++  "T3ManagerCallError",
++  { detail: Schema.String, code: Schema.String },
++) {
++  override get message() {
++    return this.detail;
++  }
++}
++const isCallError = Schema.is(T3ManagerCallError);
++
++export function t3ManagerBridge(): T3ManagerBridge | null {
++  return typeof window === "undefined" ? null : (window.desktopBridge?.t3Manager ?? null);
++}
++
++async function unwrap<T>(call: Promise<T3ManagerResult<T>>): Promise<T> {
++  const result = await call;
++  if (!result.ok) throw new T3ManagerCallError({ detail: result.error, code: result.code });
++  return result.value;
++}
++
++function readSkipped(): boolean {
++  try {
++    return window.localStorage.getItem(SKIP_KEY) === "1";
++  } catch {
++    return false;
++  }
++}
++
++let state: T3ManagerUiState = {
++  loaded: false,
++  account: null,
++  lastDashboardUrl: null,
++  links: {},
++  signingIn: false,
++  signInError: null,
++  signedOutReason: null,
++  envs: [],
++  envsLoaded: false,
++  syncing: false,
++  lastSyncAt: null,
++  syncError: null,
++  envErrors: {},
++  starting: {},
++  welcomeSkipped: typeof window === "undefined" ? false : readSkipped(),
++};
++const listeners = new Set<() => void>();
++
++function set(patch: Partial<T3ManagerUiState>): void {
++  state = { ...state, ...patch };
++  for (const listener of listeners) listener();
++}
++
++function subscribe(listener: () => void): () => void {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
++
++export function useT3Manager(): T3ManagerUiState {
++  return useSyncExternalStore(subscribe, () => state);
++}
++
++export function getT3ManagerState(): T3ManagerUiState {
++  return state;
++}
++
++function adoptAccount(next: T3ManagerState): void {
++  const switched = next.account?.grantId !== state.account?.grantId;
++  set({
++    loaded: true,
++    account: next.account,
++    lastDashboardUrl: next.lastDashboardUrl,
++    links: next.links,
++    signedOutReason: next.signedOutReason,
++    ...(switched || !next.account
++      ? { envs: [], envsLoaded: false, envErrors: {}, lastSyncAt: null, syncError: null }
++      : {}),
++  });
++}
++
++/** After a call says the account is gone (revoked or expired in the dashboard). */
++async function handleFailure(error: unknown): Promise<string> {
++  const message = error instanceof Error ? error.message : String(error);
++  if (isCallError(error) && error.code === "signed_out") {
++    await forgetLinkedEnvironments(state.links);
++    await refreshAccount();
++  }
++  return message;
++}
++
++export async function refreshAccount(): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) return;
++  try {
++    adoptAccount(await unwrap(bridge.getState()));
++  } catch {
++    set({ loaded: true });
++  }
++}
++
++export async function signIn(dashboardUrl: string): Promise<boolean> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) return false;
++  set({ signingIn: true, signInError: null });
++  try {
++    adoptAccount(await unwrap(bridge.signIn(dashboardUrl)));
++    set({ signingIn: false });
++    void syncNow();
++    return true;
++  } catch (error) {
++    const cancelled = isCallError(error) && error.code === "cancelled";
++    set({
++      signingIn: false,
++      signInError: cancelled ? null : error instanceof Error ? error.message : String(error),
++    });
++    return false;
++  }
++}
++
++export async function cancelSignIn(): Promise<void> {
++  await t3ManagerBridge()?.cancelSignIn();
++}
++
++export async function signOut(): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) return;
++  const links = state.links;
++  await forgetLinkedEnvironments(links);
++  try {
++    adoptAccount(await unwrap(bridge.signOut()));
++  } catch {
++    await refreshAccount();
++  }
++  previousEnabled.clear();
++}
++
++export async function openDashboard(): Promise<void> {
++  await t3ManagerBridge()?.openDashboard();
++}
++
++export function skipWelcome(): void {
++  try {
++    window.localStorage.setItem(SKIP_KEY, "1");
++  } catch {
++    // Private storage: the welcome shows again next launch.
++  }
++  set({ welcomeSkipped: true });
++}
++
++async function forgetLinkedEnvironments(
++  links: Readonly<Record<string, T3ManagerLink>>,
++): Promise<void> {
++  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
++  for (const link of Object.values(links)) {
++    if (!entries.has(link.environmentId as EnvironmentId)) continue;
++    await runAtomCommand(
++      appAtomRegistry,
++      environmentCatalog.remove,
++      link.environmentId as EnvironmentId,
++      {
++        reportFailure: false,
++      },
++    );
++  }
++}
++
++/** `enabled` as the last sync left each linked environment; spots changes made elsewhere. */
++const previousEnabled = new Map<string, boolean>();
++const authFailed = new Set<string>();
++let inFlight: Promise<void> | null = null;
++let again = false;
++
++export function reportAuthFailure(environmentId: string, failed: boolean): void {
++  const had = authFailed.has(environmentId);
++  if (failed) authFailed.add(environmentId);
++  else authFailed.delete(environmentId);
++  if (failed && !had) void syncNow();
++}
++
++export function syncNow(): Promise<void> {
++  if (inFlight) {
++    again = true;
++    return inFlight;
++  }
++  inFlight = (async () => {
++    try {
++      do {
++        again = false;
++        await syncOnce();
++      } while (again);
++    } finally {
++      inFlight = null;
++    }
++  })();
++  return inFlight;
++}
++
++function catalogEnabled(): Map<string, boolean> {
++  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
++  return new Map([...entries].map(([id, entry]) => [id as string, entry.enabled]));
++}
++
++async function syncOnce(): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge || !state.account) return;
++  set({ syncing: true });
++  let envs: ReadonlyArray<T3ManagerEnv>;
++  try {
++    envs = await unwrap(bridge.listEnvs());
++  } catch (error) {
++    set({ syncing: false, syncError: await handleFailure(error) });
++    return;
++  }
++  set({ envs, envsLoaded: true, syncError: null });
++
++  const links: Record<string, T3ManagerLink> = { ...state.links };
++  const envErrors: Record<string, string> = {};
++  // The catalog atom updates asynchronously, so track what the actions leave behind here.
++  const enabledNow = catalogEnabled();
++  const actions = reconcile({
++    envs,
++    links,
++    catalog: new Map(enabledNow),
++    previousEnabled,
++    authFailed,
++    now: Date.now(),
++  });
++  let hiddenChanged = false;
++  for (const action of actions) {
++    try {
++      hiddenChanged = (await apply(bridge, action, links, enabledNow)) || hiddenChanged;
++    } catch (error) {
++      envErrors[action.name] = await handleFailure(error);
++      if (!state.account) {
++        set({ syncing: false });
++        return;
++      }
++    }
++  }
++
++  previousEnabled.clear();
++  for (const link of Object.values(links)) {
++    const enabled = enabledNow.get(link.environmentId);
++    if (enabled !== undefined) previousEnabled.set(link.environmentId, enabled);
++  }
++  if (JSON.stringify(links) !== JSON.stringify(state.links)) {
++    await unwrap(bridge.setLinks(links)).catch(() => undefined);
++  }
++  set({ links, envErrors, syncing: false, lastSyncAt: Date.now() });
++  if (hiddenChanged) again = true;
++}
++
++async function apply(
++  bridge: T3ManagerBridge,
++  action: ReconcileAction,
++  links: Record<string, T3ManagerLink>,
++  enabledNow: Map<string, boolean>,
++): Promise<boolean> {
++  switch (action.kind) {
++    case "setHidden":
++      await unwrap(bridge.setHidden(action.name, action.hidden));
++      set({
++        envs: state.envs.map((e) => (e.name === action.name ? { ...e, hidden: action.hidden } : e)),
++      });
++      return true;
++    case "forget":
++      if (action.environmentId) {
++        await runAtomCommand(
++          appAtomRegistry,
++          environmentCatalog.remove,
++          action.environmentId as EnvironmentId,
++          {
++            reportFailure: false,
++          },
++        );
++        enabledNow.delete(action.environmentId);
++      }
++      delete links[action.name];
++      return false;
++    case "setEnabled": {
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        environmentCatalog.setEnabled,
++        { environmentId: action.environmentId as EnvironmentId, enabled: action.enabled },
++        { reportFailure: false },
++      );
++      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
++      enabledNow.set(action.environmentId, action.enabled);
++      return false;
++    }
++    case "pair": {
++      const pair = await unwrap(bridge.pair(action.name));
++      const connect = (expectedEnvironmentId: string | null) =>
++        runAtomCommand(
++          appAtomRegistry,
++          connectPairing,
++          {
++            host: pair.baseUrl,
++            pairingCode: pair.credential,
++            ...(expectedEnvironmentId
++              ? { expectedEnvironmentId: expectedEnvironmentId as EnvironmentId }
++              : {}),
++          },
++          { reportFailure: false },
++        );
++      let result = await connect(action.expectedEnvironmentId);
++      if (result._tag === "Failure" && action.expectedEnvironmentId) {
++        // The environment was recreated with a new id; the code is checked before it's spent.
++        await runAtomCommand(
++          appAtomRegistry,
++          environmentCatalog.remove,
++          action.expectedEnvironmentId as EnvironmentId,
++          {
++            reportFailure: false,
++          },
++        );
++        enabledNow.delete(action.expectedEnvironmentId);
++        result = await connect(null);
++      }
++      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
++      links[action.name] = { environmentId: result.value, pairedAt: Date.now() };
++      enabledNow.set(result.value, true);
++      authFailed.delete(result.value);
++      return false;
++    }
++  }
++}
++
++export async function setHidden(name: string, hidden: boolean): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) return;
++  set({ envs: state.envs.map((e) => (e.name === name ? { ...e, hidden } : e)) });
++  try {
++    await unwrap(bridge.setHidden(name, hidden));
++  } catch (error) {
++    set({ envErrors: { ...state.envErrors, [name]: await handleFailure(error) } });
++  }
++  await syncNow();
++}
++
++/** For admins: hide every environment someone else owns. */
++export async function hideAllNotMine(): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) return;
++  const targets = state.envs.filter((e) => !e.mine && !e.hidden).map((e) => e.name);
++  set({ envs: state.envs.map((e) => (e.mine ? e : { ...e, hidden: true })) });
++  for (const name of targets) {
++    try {
++      await unwrap(bridge.setHidden(name, true));
++    } catch (error) {
++      set({ envErrors: { ...state.envErrors, [name]: await handleFailure(error) } });
++      if (!state.account) return;
++    }
++  }
++  await syncNow();
++}
++
++export async function startEnvironment(name: string): Promise<void> {
++  const bridge = t3ManagerBridge();
++  if (!bridge || state.starting[name]) return;
++  set({
++    starting: { ...state.starting, [name]: true },
++    envErrors: { ...state.envErrors, [name]: "" },
++  });
++  try {
++    await unwrap(bridge.start(name));
++    const deadline = Date.now() + START_TIMEOUT_MS;
++    while (Date.now() < deadline) {
++      await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
++      const envs = await unwrap(bridge.listEnvs());
++      set({ envs });
++      const env = envs.find((e) => e.name === name);
++      if (!env || isPairable(env) || env.phase === "error") break;
++    }
++  } catch (error) {
++    set({ envErrors: { ...state.envErrors, [name]: await handleFailure(error) } });
++  } finally {
++    const { [name]: _done, ...rest } = state.starting;
++    set({ starting: rest });
++  }
++  await syncNow();
++}

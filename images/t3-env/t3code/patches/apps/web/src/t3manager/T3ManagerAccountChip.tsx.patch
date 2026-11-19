@@ -1,0 +1,177 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): sidebar account chip and environment popover (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerAccountChip.tsx b/apps/web/src/t3manager/T3ManagerAccountChip.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b91f66a906fd5d15c3fd14455f2a5d9dc6e1d1b
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerAccountChip.tsx
+@@ -0,0 +1,170 @@
++import { useNavigate } from "@tanstack/react-router";
++import { ExternalLinkIcon, LogInIcon, LogOutIcon, RefreshCwIcon, SettingsIcon } from "lucide-react";
++import { useState } from "react";
++
++import { Button } from "../components/ui/button";
++import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
++import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
++import { Spinner } from "../components/ui/spinner";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
++import {
++  hideAllNotMine,
++  openDashboard,
++  signOut,
++  syncNow,
++  t3ManagerBridge,
++  useT3Manager,
++} from "./store";
++import { dashboardHost, groupEnvs, T3ManagerEnvRow } from "./T3ManagerEnvRow";
++import { T3ManagerSignInForm } from "./T3ManagerSignInForm";
++
++export function T3ManagerAccountChip() {
++  const { loaded, account } = useT3Manager();
++  if (!t3ManagerBridge() || !loaded) return null;
++  return (
++    <SidebarMenu>
++      <SidebarMenuItem>{account ? <AccountPopover /> : <SignInPopover />}</SidebarMenuItem>
++    </SidebarMenu>
++  );
++}
++
++function SignInPopover() {
++  return (
++    <Popover>
++      <PopoverTrigger
++        render={
++          <SidebarMenuButton size="sm">
++            <LogInIcon />
++            <span>Sign in to T3 Manager</span>
++          </SidebarMenuButton>
++        }
++      />
++      <PopoverPopup side="top" align="start" width="md">
++        <T3ManagerSignInForm size="compact" />
++      </PopoverPopup>
++    </Popover>
++  );
++}
++
++function AccountPopover() {
++  const { account, envs, envsLoaded, syncing, syncError, envErrors, starting } = useT3Manager();
++  const navigate = useNavigate();
++  const [open, setOpen] = useState(false);
++  if (!account) return null;
++  const { user } = account;
++  const host = dashboardHost(account.dashboardUrl);
++  const isAdmin = user.role === "admin";
++  const { shown, hidden } = groupEnvs(envs);
++  const hasErrors = syncError !== null || Object.values(envErrors).some(Boolean);
++
++  return (
++    <Popover open={open} onOpenChange={setOpen}>
++      <PopoverTrigger
++        render={
++          <SidebarMenuButton size="lg" aria-label={`T3 Manager: ${user.displayName}`}>
++            <span
++              aria-hidden
++              className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-foreground uppercase"
++            >
++              {user.displayName.trim().charAt(0) || user.username.charAt(0)}
++            </span>
++            <span className="flex min-w-0 flex-1 flex-col text-left">
++              <span className="truncate text-sm text-sidebar-foreground">{user.displayName}</span>
++              <span className="truncate text-xs font-normal text-muted-foreground">
++                {host}
++                {isAdmin ? " · Admin" : ""}
++              </span>
++            </span>
++            <span className="grid size-4 shrink-0 place-items-center">
++              {syncing ? (
++                <Spinner size="xs" tone="muted" />
++              ) : hasErrors ? (
++                <span
++                  aria-label="Sync problem"
++                  role="img"
++                  className="size-2 rounded-full bg-destructive"
++                />
++              ) : null}
++            </span>
++          </SidebarMenuButton>
++        }
++      />
++      <PopoverPopup side="top" align="start" width="md" padding="compact">
++        <div className="flex flex-col gap-2">
++          <div className="flex min-w-0 flex-col px-1">
++            <span className="truncate text-sm font-medium">{user.displayName}</span>
++            <span className="truncate text-xs text-muted-foreground">
++              @{user.username} · {host}
++            </span>
++          </div>
++          {syncError ? <p className="px-1 text-xs text-destructive">{syncError}</p> : null}
++          <div className="max-h-96 overflow-y-auto border-y border-border/60 py-1">
++            {!envsLoaded ? (
++              <p className="flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground">
++                <Spinner size="xs" /> Loading environments…
++              </p>
++            ) : envs.length === 0 ? (
++              <p className="px-1 py-2 text-xs text-muted-foreground">No environments yet.</p>
++            ) : (
++              [...shown, ...hidden].map((env) => (
++                <T3ManagerEnvRow
++                  key={env.name}
++                  env={env}
++                  error={envErrors[env.name]}
++                  starting={starting[env.name] === true}
++                />
++              ))
++            )}
++          </div>
++          {isAdmin && shown.some((env) => !env.mine) ? (
++            <Button size="xs" variant="ghost-muted" onClick={() => void hideAllNotMine()}>
++              Hide all that aren't mine
++            </Button>
++          ) : null}
++          <div className="flex items-center gap-1">
++            <Button size="xs" variant="ghost" onClick={() => void openDashboard()}>
++              <ExternalLinkIcon />
++              Dashboard
++            </Button>
++            <Button
++              size="xs"
++              variant="ghost"
++              onClick={() => {
++                setOpen(false);
++                void navigate({ to: "/settings/connections" });
++              }}
++            >
++              <SettingsIcon />
++              Settings
++            </Button>
++            <Tooltip>
++              <TooltipTrigger
++                render={
++                  <Button
++                    size="icon-xs"
++                    variant="ghost"
++                    aria-label="Refresh"
++                    disabled={syncing}
++                    onClick={() => void syncNow()}
++                  />
++                }
++              >
++                <RefreshCwIcon />
++              </TooltipTrigger>
++              <TooltipPopup side="top">Refresh</TooltipPopup>
++            </Tooltip>
++            <Button
++              className="ml-auto"
++              size="xs"
++              variant="ghost-destructive"
++              onClick={() => void signOut()}
++            >
++              <LogOutIcon />
++              Sign out
++            </Button>
++          </div>
++        </div>
++      </PopoverPopup>
++    </Popover>
++  );
++}
