@@ -22,6 +22,7 @@ export const CONFIGURE_MCP_SCRIPT = "/usr/local/lib/t3m/configure-mcp.sh";
 export const AGENT_GUIDANCE_SCRIPT = "/usr/local/lib/t3m/agent-guidance.sh";
 /** Present on images whose configure-mcp.sh knows the hub. */
 export const PTERO_GUIDE = "/usr/local/share/t3m/PTERO.md";
+export const CODEMAP_GUIDE = "/usr/local/share/t3m/CODEMAP.md";
 const DEV_GID = 1000;
 export const MAX_PTERO_SERVERS = 200;
 
@@ -154,10 +155,20 @@ chmod 0640 ${HUB_CONFIG_FILE}`;
 /**
  * Runs as dev in a running container: registers or removes the hub's MCP
  * servers and the agents' notes now. Prints "missing" on images that predate
- * the hub, so the dashboard can say the image needs a rebuild.
+ * the hub, so the dashboard can say the image needs a rebuild. An image that
+ * knows the hub but predates a module the environment now has (code maps) is
+ * still applied (its other modules, e.g. ptero, keep working) and also
+ * prints "missing".
  */
-export const HUB_APPLY_SCRIPT = `if [ -x ${CONFIGURE_MCP_SCRIPT} ] && [ -f ${PTERO_GUIDE} ]; then
-  ${CONFIGURE_MCP_SCRIPT} && ${AGENT_GUIDANCE_SCRIPT} && echo applied
+export function hubApplyScript(modules: string[]): string {
+  const codemapCheck = modules.includes("codemap") ? `\n  [ -f ${CODEMAP_GUIDE} ] || echo missing` : "";
+  return `if [ -x ${CONFIGURE_MCP_SCRIPT} ] && [ -f ${PTERO_GUIDE} ]; then
+  ${CONFIGURE_MCP_SCRIPT} && ${AGENT_GUIDANCE_SCRIPT} || exit 1${codemapCheck}
+  echo applied
 else
   echo missing
 fi`;
+}
+
+/** The apply script for an environment without code maps (kept for older callers and tests). */
+export const HUB_APPLY_SCRIPT = hubApplyScript([]);

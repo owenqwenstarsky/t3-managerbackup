@@ -9,6 +9,8 @@
 #      integration it replaced is always removed.
 #   4. how to use the Pterodactyl tools, when this environment may use the MCP
 #      hub's "ptero" module (Settings → Pterodactyl; /etc/t3m-mcp/hub.json).
+#   5. how to use the shared code maps, when it may use the hub's "codemap"
+#      module (the dashboard's Code maps page).
 # With ptero it also installs the "ptero-servers" skill (share/skills/) for
 # both agents, and removes it again when ptero is turned off.
 # It also installs the global skills edited in the dashboard (Skills), which
@@ -34,6 +36,14 @@ ptero_guide="${T3M_PTERO_GUIDE:-/usr/local/share/t3m/PTERO.md}"
 hub_cfg="${T3M_HUB_CONFIG:-/etc/t3m-mcp/hub.json}"
 ptero_begin='<!-- >>> t3-manager ptero (managed: Settings → Pterodactyl in the dashboard) -->'
 ptero_end='<!-- <<< t3-manager ptero -->'
+codemap_guide="${T3M_CODEMAP_GUIDE:-/usr/local/share/t3m/CODEMAP.md}"
+codemap_begin='<!-- >>> t3-manager codemap (managed: Code maps in the dashboard) -->'
+codemap_end='<!-- <<< t3-manager codemap -->'
+codemap=
+if [ -s "$codemap_guide" ] && [ -r "$hub_cfg" ] &&
+  jq -e '((.token // "") | length > 0) and ((.modules // []) | index("codemap") != null)' "$hub_cfg" >/dev/null 2>&1; then
+  codemap=1
+fi
 ptero=
 if [ -s "$ptero_guide" ] && [ -r "$hub_cfg" ] &&
   jq -e '((.token // "") | length > 0) and ((.modules // []) | index("ptero") != null)' "$hub_cfg" >/dev/null 2>&1; then
@@ -50,9 +60,9 @@ for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
   touch "$file"
   user_part=$(awk -v b1="$tools_begin" -v e1="$tools_end" -v b2="$instr_begin" -v e2="$instr_end" \
     -v b3="$sandbox_begin" -v e3="$sandbox_end" -v b4="$legacy_begin" -v e4="$legacy_end" \
-    -v b5="$ptero_begin" -v e5="$ptero_end" '
-    $0 == b1 || $0 == b2 || $0 == b3 || $0 == b4 || $0 == b5 {skip = 1; next}
-    $0 == e1 || $0 == e2 || $0 == e3 || $0 == e4 || $0 == e5 {skip = 0; next}
+    -v b5="$ptero_begin" -v e5="$ptero_end" -v b6="$codemap_begin" -v e6="$codemap_end" '
+    $0 == b1 || $0 == b2 || $0 == b3 || $0 == b4 || $0 == b5 || $0 == b6 {skip = 1; next}
+    $0 == e1 || $0 == e2 || $0 == e3 || $0 == e4 || $0 == e5 || $0 == e6 {skip = 0; next}
     !skip' "$file")
   {
     wrote=
@@ -76,6 +86,13 @@ for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
       echo "$sandbox_begin"
       cat "$sandbox_guide"
       echo "$sandbox_end"
+      wrote=1
+    fi
+    if [ -n "$codemap" ]; then
+      [ -n "$wrote" ] && echo
+      echo "$codemap_begin"
+      cat "$codemap_guide"
+      echo "$codemap_end"
       wrote=1
     fi
     if [ -n "$ptero" ]; then

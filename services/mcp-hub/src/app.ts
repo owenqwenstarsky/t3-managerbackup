@@ -78,6 +78,17 @@ async function readBody(req: IncomingMessage, limit: number): Promise<unknown> {
   }
 }
 
+/** Tool names a JSON-RPC message (or batch) calls with tools/call. */
+export function calledTools(body: unknown): string[] {
+  const out: string[] = [];
+  for (const msg of Array.isArray(body) ? body : [body]) {
+    if (!msg || typeof msg !== "object") continue;
+    const m = msg as { method?: unknown; params?: { name?: unknown } };
+    if (m.method === "tools/call" && typeof m.params?.name === "string") out.push(m.params.name);
+  }
+  return out;
+}
+
 export function createHub(opts: HubOptions): Hub {
   const log = opts.log ?? ((msg: string) => process.stderr.write(`[mcp-hub] ${msg}\n`));
   const store = new StateStore(opts.dataDir);
@@ -146,7 +157,13 @@ export function createHub(opts: HubOptions): Hub {
         return entry?.tokenHash === env.tokenHash && entry.modules.includes(m.id) &&
           isDeepStrictEqual(state.modules[m.id], current.modules[m.id]);
       });
-      m.registerTools(server, { env: env.name, config, transfers: scopedTransfers, log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`) });
+      m.registerTools(server, {
+        env: env.name,
+        config,
+        transfers: scopedTransfers,
+        log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`),
+        calledTools: calledTools(body),
+      });
       // Stateless: a fresh server and transport per request, so the
       // environment and config are always the current ones.
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });

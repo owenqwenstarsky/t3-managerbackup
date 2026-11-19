@@ -9,6 +9,7 @@ import { config } from "./config.js";
 import { pteroActive, pteroHubConfig } from "./ptero.js";
 import type { EnvRecord } from "./settings.js";
 import type { PteroSettings } from "./ptero.js";
+import { codemapHubConfig, type CodemapSettings } from "./codemaps.js";
 
 export class HubError extends Error {
   constructor(
@@ -58,10 +59,14 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
   return data as T;
 }
 
-/** Modules an environment may use, given the global settings and its opt-ins. */
-export function modulesFor(rec: EnvRecord | undefined, ptero: PteroSettings): string[] {
+/**
+ * Modules an environment may use, given the global settings and its opt-ins.
+ * Code maps are for every environment while they're on.
+ */
+export function modulesFor(rec: EnvRecord | undefined, ptero: PteroSettings, codemaps?: Pick<CodemapSettings, "enabled">): string[] {
   const out: string[] = [];
   if (rec?.features?.ptero && pteroActive(ptero)) out.push("ptero");
+  if (codemaps?.enabled) out.push("codemap");
   return out;
 }
 
@@ -71,12 +76,14 @@ export interface HubState {
   envs: { name: string; tokenHash: string; modules: string[] }[];
 }
 
-export function buildHubState(input: { envs: Record<string, EnvRecord>; ptero: PteroSettings; publicUrl: string }): HubState {
+export function buildHubState(input: { envs: Record<string, EnvRecord>; ptero: PteroSettings; codemaps?: CodemapSettings; publicUrl: string }): HubState {
   const modules: Record<string, unknown> = {};
   const ptero = pteroHubConfig(input.ptero);
   if (ptero) modules.ptero = ptero;
+  // Pushed even while off, so the dashboard can still show and manage stored maps.
+  if (input.codemaps && (input.codemaps.enabled || input.codemaps.repos.length)) modules.codemap = codemapHubConfig(input.codemaps);
   const envs = Object.entries(input.envs)
-    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero) }))
+    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero, input.codemaps) }))
     .filter((e) => e.rec.mcpToken && e.modules.length)
     .map((e) => ({ name: e.name, tokenHash: tokenHash(e.rec.mcpToken as string), modules: e.modules }))
     .sort((a, b) => a.name.localeCompare(b.name));
