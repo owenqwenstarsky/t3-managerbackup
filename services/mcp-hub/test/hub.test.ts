@@ -139,6 +139,16 @@ describe("hub endpoints", () => {
     expect(JSON.stringify(h.json)).not.toContain(KEY);
     const bad = await admin("PUT", "/admin/state", { modules: { ptero: { panelUrl: "nope" } }, envs: [] });
     expect(bad.status).toBe(400);
+    const original = hub.store.get();
+    const duplicate = await admin("PUT", "/admin/state", { ...original, envs: [original.envs[0], { ...original.envs[0], name: "duplicate" }] });
+    expect(duplicate).toEqual({ status: 400, json: { error: "environments share a token" } });
+    expect(hub.store.get()).toBe(original);
+  });
+
+  it("returns a 413 response for an oversized admin request", async () => {
+    const r = await admin("PUT", "/admin/state", "x".repeat(4 * 1024 * 1024));
+    expect(r.status).toBe(413);
+    expect(r.json.error).toMatch(/request body over/);
   });
 
   it("lists every tool with annotations", async () => {
@@ -255,6 +265,15 @@ describe("ptero tools", () => {
     expect(panel.file(LOBBY, "/plugins/Old-1.0.jar")).toBeUndefined();
   });
 
+  it("stops before deleting files if the world configuration cannot be read", async () => {
+    const path = "/plugins/Guarded.jar";
+    panel.setFile(LOBBY, path, "keep this");
+    panel.failures.set("GET /api/client/servers/1a2b3c4d/files/contents", [403]);
+    const r = await call("ptero_delete", { server: "Lobby", paths: [path], confirm: true });
+    expect(r.isError).toBe(true);
+    expect(panel.file(LOBBY, path)).toBe("keep this");
+  });
+
   it("uploads and downloads through one-time links", async () => {
     const r = await call("ptero_upload_file", { server: "Lobby", local_path: "./build/MyPlugin.jar", directory: "/plugins" });
     const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
@@ -275,6 +294,38 @@ describe("ptero tools", () => {
 
     const exists = await call("ptero_upload_file", { server: "Lobby", local_path: "MyPlugin.jar", directory: "/plugins" });
     expect(exists.isError).toBe(true);
+  });
+
+  it("keeps a file added after its upload link was issued", async () => {
+    const path = "/plugins/Concurrent.jar";
+    const r = await call("ptero_upload_file", { server: "Lobby", local_path: "Concurrent.jar", directory: "/plugins" });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    panel.setFile(LOBBY, path, "original");
+    const upload = await fetch(url as string, { method: "PUT", body: "another file" });
+    expect(await upload.json()).toMatchObject({ error: expect.stringMatching(/already exists/) });
+    expect(panel.file(LOBBY, path)).toBe("original");
+  });
+
+  it("preserves quotes in the requested upload filename", async () => {
+    const name = 'Say "hi".txt';
+    const r = await call("ptero_upload_file", { server: "Lobby", local_path: "hello.txt", directory: "/plugins", name });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    const response = await fetch(url as string, { method: "PUT", body: "hello" });
+    expect(await response.json()).toMatchObject({ ok: true, path: "/plugins/" + name });
+  });
+
+  it("downloads files with Unicode names", async () => {
+    const path = "/plugins/日本語.txt";
+    panel.setFile(LOBBY, path, "content");
+    const r = await call("ptero_download_file", { server: "Lobby", path });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    const response = await fetch(url as string);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toContain("filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E.txt");
+    expect(await response.text()).toBe("content");
   });
 
   it("runs console commands and refuses stop", async () => {
@@ -376,5 +427,19 @@ describe("ptero tools", () => {
     await pushState();
     const again = await connect();
     expect((await again.listTools()).tools.length).toBe(TOOL_NAMES.length);
+  });
+
+  it("preserves pending transfers on an unchanged sync and revokes them on opt-out", async () => {
+    const download = await call("ptero_download_file", { server: "Lobby", path: "/server.properties" });
+    expect(download.isError).toBe(false);
+    expect(hub.transfers.pending).toBe(1);
+    try {
+      await pushState();
+      expect(hub.transfers.pending).toBe(1);
+      await pushState([]);
+      expect(hub.transfers.pending).toBe(0);
+    } finally {
+      await pushState();
+    }
   });
 });

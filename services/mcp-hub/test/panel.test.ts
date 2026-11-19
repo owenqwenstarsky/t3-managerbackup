@@ -48,6 +48,19 @@ describe("HttpPanelClient", () => {
     expect((await client.databases("1a2b3c4d", true))[0]?.password).toBe("p@ss:w/rd#1");
   });
 
+  it("reports download length only when it describes the returned bytes", async () => {
+    for (const encoding of ["identity", "gzip"]) {
+      const c = new HttpPanelClient(panel.url, KEY, {
+        fetch: async () => new Response("decoded content", {
+          headers: { "Content-Length": "15", "Content-Encoding": encoding },
+        }),
+      });
+      const result = await c.wingsDownload("https://wings.example/download");
+      expect(result.size).toBe(encoding === "identity" ? 15 : undefined);
+      expect(await new Response(result.body).text()).toBe("decoded content");
+    }
+  });
+
   it("writes raw bodies and sends JSON elsewhere", async () => {
     await client.writeFile("1a2b3c4d", "/a.txt", "raw text\n");
     const w = panel.calls("POST", "/files/write")[0];

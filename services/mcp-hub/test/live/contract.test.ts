@@ -25,7 +25,7 @@ describe.skipIf(!key || !server)("live Pterodactyl contract", () => {
       apiKey: key,
       servers: [{ id: server, name: "ci", mode: "full", readyPattern: process.env.PTERO_READY ?? "Done \\(" }],
     });
-    m = new PteroManager(cfg, "ci", new TransferService({ publicUrl: () => "http://localhost" }));
+    m = new PteroManager(cfg, new TransferService({ publicUrl: () => "http://localhost" }).scope("ci", "ptero", () => true));
   });
 
   afterAll(async () => {

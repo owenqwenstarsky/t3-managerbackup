@@ -21,8 +21,10 @@ import {
 } from "../src/modules/ptero/files.js";
 import { describeError, HttpPanelClient, PanelError, redact, withRetry } from "../src/modules/ptero/panel.js";
 import { resolve } from "../src/modules/ptero/scope.js";
+import { PteroManager } from "../src/modules/ptero/manager.js";
 import { stripAnsi, truncateMiddle } from "../src/output.js";
 import { StateStore } from "../src/state.js";
+import { TransferService } from "../src/transfers.js";
 
 const cfg: PteroConfig = pteroConfigSchema.parse({
   panelUrl: "https://panel.example/",
@@ -234,6 +236,24 @@ describe("errors and retry", () => {
   });
 });
 
+describe("streamed log reads", () => {
+  it("returns a download-stream failure to the caller even with gzip decoding", async () => {
+    const client = new HttpPanelClient(cfg.panelUrl, cfg.apiKey, {
+      fetch: async (url) => new Response(JSON.stringify(
+        String(url).includes("/files/list")
+          ? { data: [{ attributes: { name: "test.log.gz", size: 100, is_file: true } }] }
+          : { attributes: { url: "https://wings.example/download" } },
+      )),
+    });
+    client.wingsDownload = async () => ({
+      body: new ReadableStream({ start: (controller) => controller.error(new Error("download interrupted")) }),
+    });
+    const transfers = new TransferService({ publicUrl: () => "http://localhost" });
+    const m = new PteroManager(cfg, transfers.scope("alice", "ptero", () => true), { clientFor: () => client });
+    await expect(m.readFile("Lobby", "/test.log.gz", { tail: 2 })).rejects.toThrow("download interrupted");
+  });
+});
+
 describe("output", () => {
   it("truncates and strips ANSI", () => {
     expect(truncateMiddle("a".repeat(100), 40)).toContain("bytes omitted");
@@ -262,8 +282,12 @@ describe("auth and state", () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(file, "utf8")).envs[0].name).toBe("alice");
     expect(new StateStore(dir).load().envs).toHaveLength(1);
-    writeFileSync(file, "{nope");
+    writeFileSync(file, JSON.stringify({ ...state, envs: [state.envs[0], state.envs[0]] }));
     expect(new StateStore(dir).load().envs).toHaveLength(0);
+    writeFileSync(file, "fake-secret-from-malformed-file");
+    const errors: string[] = [];
+    expect(new StateStore(dir).load((error) => errors.push(error)).envs).toHaveLength(0);
+    expect(errors).toEqual(["ignoring unreadable state file (invalid state)"]);
     expect(() => store.replace({ modules: {}, envs: [state.envs[0] as never, state.envs[0] as never] })).toThrow(/twice/);
   });
 });

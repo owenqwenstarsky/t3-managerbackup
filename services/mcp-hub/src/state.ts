@@ -30,6 +30,19 @@ export type EnvEntry = z.infer<typeof envEntry>;
 
 export const EMPTY_STATE: HubState = { modules: {}, envs: [] };
 
+export class InvalidStateError extends Error {}
+
+function checkUniqueEnvironments(envs: HubState["envs"]): void {
+  const names = new Set<string>();
+  const hashes = new Set<string>();
+  for (const env of envs) {
+    if (names.has(env.name)) throw new InvalidStateError(`environment "${env.name}" is listed twice`);
+    if (hashes.has(env.tokenHash)) throw new InvalidStateError("environments share a token");
+    names.add(env.name);
+    hashes.add(env.tokenHash);
+  }
+}
+
 export class StateStore {
   private current: HubState = EMPTY_STATE;
 
@@ -44,9 +57,12 @@ export class StateStore {
     const file = this.file;
     if (!file) return this.current;
     try {
-      this.current = hubStateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      const state = hubStateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      checkUniqueEnvironments(state.envs);
+      this.current = state;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`ignoring unreadable state file: ${(e as Error).message}`);
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") log(`ignoring unreadable state file (${code ?? "invalid state"})`);
       this.current = EMPTY_STATE;
     }
     return this.current;
@@ -57,14 +73,7 @@ export class StateStore {
   }
 
   replace(next: HubState): void {
-    const names = new Set<string>();
-    const hashes = new Set<string>();
-    for (const env of next.envs) {
-      if (names.has(env.name)) throw new Error(`environment "${env.name}" is listed twice`);
-      if (hashes.has(env.tokenHash)) throw new Error(`environments share a token`);
-      names.add(env.name);
-      hashes.add(env.tokenHash);
-    }
+    checkUniqueEnvironments(next.envs);
     const state = { ...next, updatedAt: next.updatedAt ?? Date.now() };
     const file = this.file;
     if (file && this.dataDir) {

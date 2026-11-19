@@ -4,37 +4,59 @@
 # and T3CODE_HOME (T3 Code then reads the pool's limits from the dashboard).
 # Only the keys this script owns are touched; other user settings are kept.
 set -euo pipefail
+umask 077
 
 : "${PROXY_URL:?}" "${PROXY_KEY:?}"
 PROXY_URL="${PROXY_URL%/}"
 
 mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.config/t3m"
+exec 9>"$HOME/.config/t3m/agent-config.lock"
+flock 9
+tmp=
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
 
 # Claude Code: settings.json "env" is read by Claude Code and by T3 Code's
 # provider check, which then reports a custom endpoint instead of "log in".
 settings="$HOME/.claude/settings.json"
 [ -s "$settings" ] || echo '{}' > "$settings"
-tmp="$(mktemp)"
-jq --arg url "$PROXY_URL" --arg key "$PROXY_KEY" '
+tmp="$(mktemp "$settings.XXXXXX")"
+if PROXY_KEY="$PROXY_KEY" jq --arg url "$PROXY_URL" '
   .env = ((.env // {}) + {
     ANTHROPIC_BASE_URL: $url,
-    ANTHROPIC_AUTH_TOKEN: $key,
+    ANTHROPIC_AUTH_TOKEN: env.PROXY_KEY,
     DISABLE_AUTOUPDATER: "1"
   }) | del(.env.ANTHROPIC_API_KEY)
-' "$settings" > "$tmp" && mv "$tmp" "$settings"
+' "$settings" > "$tmp"; then
+  mv "$tmp" "$settings"
+else
+  rm -f "$tmp"
+fi
 
 # Skip the interactive first-run screens when someone runs `claude` by hand.
 state="$HOME/.claude.json"
 [ -s "$state" ] || echo '{}' > "$state"
-tmp="$(mktemp)"
-jq '.hasCompletedOnboarding = true' "$state" > "$tmp" && mv "$tmp" "$state"
+tmp="$(mktemp "$state.XXXXXX")"
+if jq '.hasCompletedOnboarding = true' "$state" > "$tmp"; then
+  mv "$tmp" "$state"
+else
+  rm -f "$tmp"
+fi
 
 # Codex: a custom model provider without OpenAI auth, so T3 Code treats Codex
 # as ready. TOML puts every key after a [table] header into that table, so the
 # top-level key goes first and the provider table goes last.
 config="$HOME/.codex/config.toml"
 touch "$config"
-user_part="$(sed -e '/^# >>> t3-manager/,/^# <<< t3-manager/d' -e '/^model_provider[[:space:]]*=/d' "$config")"
+user_part="$(awk '
+  /^# >>> t3-manager/ { managed = 1; next }
+  /^# <<< t3-manager/ { managed = 0; next }
+  managed { next }
+  /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/ { in_table = 1 }
+  !in_table && /^[[:space:]]*(model_provider|"model_provider"|\047model_provider\047)[[:space:]]*=/ { next }
+  { print }
+' "$config")"
+tmp="$(mktemp "$config.XXXXXX")"
+base_url="$(jq -nc --arg url "${PROXY_URL}/v1" '$url')"
 {
   echo '# >>> t3-manager head (managed)'
   echo 'model_provider = "t3proxy"'
@@ -43,18 +65,20 @@ user_part="$(sed -e '/^# >>> t3-manager/,/^# <<< t3-manager/d' -e '/^model_provi
   echo '# >>> t3-manager provider (managed)'
   echo '[model_providers.t3proxy]'
   echo 'name = "T3 Manager proxy"'
-  echo "base_url = \"${PROXY_URL}/v1\""
+  printf 'base_url = %s\n' "$base_url"
   echo 'wire_api = "responses"'
   echo 'env_key = "T3PROXY_API_KEY"'
   echo 'requires_openai_auth = false'
   echo '# <<< t3-manager provider'
-} > "$config.tmp"
-mv "$config.tmp" "$config"
+} > "$tmp"
+mv "$tmp" "$config"
 
 # Interactive shells (T3 terminals) get the key for Codex too.
 envfile="$HOME/.config/t3m/env"
-printf 'export T3PROXY_API_KEY=%q\n' "$PROXY_KEY" > "$envfile"
-chmod 600 "$envfile" "$settings"
+tmp="$(mktemp "$envfile.XXXXXX")"
+printf 'export T3PROXY_API_KEY=%q\n' "$PROXY_KEY" > "$tmp"
+mv "$tmp" "$envfile"
+chmod 600 "$settings"
 if ! grep -q '.config/t3m/env' "$HOME/.bashrc" 2>/dev/null; then
   # shellcheck disable=SC2016 # $HOME must stay literal in .bashrc
   printf '\n[ -f "$HOME/.config/t3m/env" ] && . "$HOME/.config/t3m/env"\n' >> "$HOME/.bashrc"
@@ -67,10 +91,10 @@ if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
   t3settings="$T3CODE_HOME/userdata/settings.json"
   mkdir -p "$(dirname "$t3settings")"
   [ -s "$t3settings" ] || echo '{}' > "$t3settings"
-  tmp="$(mktemp)"
-  if jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" --arg key "$PROXY_KEY" '
+  tmp="$(mktemp "$t3settings.XXXXXX")"
+  if PROXY_KEY="$PROXY_KEY" jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" '
     .usageLimitSources = ((.usageLimitSources // {}) + {
-      t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: $key, enabled: true }
+      t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: env.PROXY_KEY, enabled: true }
     })
   ' "$t3settings" > "$tmp" 2>/dev/null; then
     mv "$tmp" "$t3settings"

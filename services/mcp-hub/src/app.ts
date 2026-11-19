@@ -7,13 +7,14 @@
  *   management secret, since environments can reach this port too.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { authenticate, checkSecret } from "./auth.js";
 import { ToolError } from "./errors.js";
 import type { HubModule } from "./modules/types.js";
-import { hubStateSchema, StateStore, type HubState } from "./state.js";
+import { hubStateSchema, InvalidStateError, StateStore, type HubState } from "./state.js";
 import { sendJson, TransferService } from "./transfers.js";
 import { VERSION } from "./version.js";
 
@@ -53,10 +54,18 @@ function rpcError(res: ServerResponse, status: number, message: string): void {
   sendJson(res, status, { jsonrpc: "2.0", error: { code: -32001, message }, id: null });
 }
 
+function requestPath(req: IncomingMessage): string {
+  try {
+    return new URL(req.url ?? "/", "http://hub").pathname;
+  } catch {
+    throw new HttpError(400, "invalid request URL");
+  }
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += chunk.length;
     if (size > limit) throw new HttpError(413, `request body over ${limit} bytes`);
     chunks.push(chunk);
@@ -90,10 +99,10 @@ export function createHub(opts: HubOptions): Hub {
   }
 
   async function agent(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://hub");
-    const parts = url.pathname.split("/").filter(Boolean);
     try {
-      if (url.pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      const pathname = requestPath(req);
+      const parts = pathname.split("/").filter(Boolean);
+      if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
       if (parts[0] === "transfer" && parts.length === 2 && parts[1]) return await transfers.serve(req, res, parts[1]);
       if (parts[0] !== "mcp" || parts.length !== 2 || !parts[1]) return sendJson(res, 404, { error: "not found" });
 
@@ -131,7 +140,13 @@ export function createHub(opts: HubOptions): Hub {
       }
       const body = await readBody(req, MAX_MCP_BODY);
       const server = new McpServer({ name: `t3m-${m.id}`, version: VERSION }, { instructions: m.instructions });
-      m.registerTools(server, { env: env.name, config, transfers, log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`) });
+      const scopedTransfers = transfers.scope(env.name, m.id, () => {
+        const current = store.get();
+        const entry = current.envs.find((e) => e.name === env.name);
+        return entry?.tokenHash === env.tokenHash && entry.modules.includes(m.id) &&
+          isDeepStrictEqual(state.modules[m.id], current.modules[m.id]);
+      });
+      m.registerTools(server, { env: env.name, config, transfers: scopedTransfers, log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`) });
       // Stateless: a fresh server and transport per request, so the
       // environment and config are always the current ones.
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -142,7 +157,10 @@ export function createHub(opts: HubOptions): Hub {
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
     } catch (e) {
-      if (e instanceof HttpError) return rpcError(res, e.status, e.message);
+      if (e instanceof HttpError) {
+        if (e.status === 413) res.setHeader("Connection", "close");
+        return rpcError(res, e.status, e.message);
+      }
       log(`agent request failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) rpcError(res, 500, "internal error in the MCP hub");
       else res.end();
@@ -150,10 +168,10 @@ export function createHub(opts: HubOptions): Hub {
   }
 
   async function admin(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://hub");
-    const parts = url.pathname.split("/").filter(Boolean);
     try {
-      if (url.pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      const pathname = requestPath(req);
+      const parts = pathname.split("/").filter(Boolean);
+      if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
       if (!opts.managementKey) {
         req.resume();
         return sendJson(res, 503, { error: "The hub has no management password: set MCP_HUB_MANAGEMENT_PASSWORD for the dashboard and the hub (deploy/.env)." });
@@ -189,8 +207,16 @@ export function createHub(opts: HubOptions): Hub {
           const check = m.configSchema.safeParse(raw);
           if (!check.success) throw new HttpError(400, `invalid ${m.title} config: ${z.prettifyError(check.error)}`);
         }
+        const previous = store.get();
         store.replace(parsed.data);
         const s = store.get();
+        const changedModules = new Set([...modules.keys()].filter((id) => !isDeepStrictEqual(previous.modules[id], s.modules[id])));
+        const previousEnvs = new Map(previous.envs.map((env) => [env.name, env]));
+        const nextEnvs = new Map(s.envs.map((env) => [env.name, env]));
+        transfers.revoke((name, id) => {
+          const env = nextEnvs.get(name);
+          return changedModules.has(id) || !env?.modules.includes(id) || env.tokenHash !== previousEnvs.get(name)?.tokenHash;
+        });
         log(`state updated: ${s.envs.length} environment(s), modules: ${Object.keys(s.modules).join(", ") || "none"}`);
         return sendJson(res, 200, { ok: true, envs: s.envs.length, updatedAt: s.updatedAt });
       }
@@ -220,7 +246,11 @@ export function createHub(opts: HubOptions): Hub {
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (e) {
-      if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message });
+      if (e instanceof InvalidStateError) return sendJson(res, 400, { error: e.message });
+      if (e instanceof HttpError) {
+        if (e.status === 413) res.setHeader("Connection", "close");
+        return sendJson(res, e.status, { error: e.message });
+      }
       log(`admin request failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       sendJson(res, 500, { error: "internal error in the MCP hub" });
     }

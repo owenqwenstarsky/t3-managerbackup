@@ -154,7 +154,7 @@ export function createPteroModule(deps: PteroModuleDeps = {}) {
     configSchema: pteroConfigSchema,
     instructions: INSTRUCTIONS,
     registerTools(server, ctx) {
-      const manager = new PteroManager(ctx.config, ctx.env, ctx.transfers, { clientFor, wsFactory: deps.wsFactory, now: deps.now, sessions });
+      const manager = new PteroManager(ctx.config, ctx.transfers, { clientFor, wsFactory: deps.wsFactory, now: deps.now, sessions });
       registerPteroTools(server, manager);
     },
     test,
