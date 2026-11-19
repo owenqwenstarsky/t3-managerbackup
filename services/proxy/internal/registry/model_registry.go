@@ -841,6 +841,10 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 			webSearch := *model.NativeCapabilities.WebSearch
 			copyCapabilities.WebSearch = &webSearch
 		}
+		if model.NativeCapabilities.ToolSearch != nil {
+			toolSearch := *model.NativeCapabilities.ToolSearch
+			copyCapabilities.ToolSearch = &toolSearch
+		}
 		copyModel.NativeCapabilities = &copyCapabilities
 	}
 	if len(model.SupportedGenerationMethods) > 0 {
@@ -864,7 +868,7 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 	}
 	if model.Config != nil {
 		copyConfig := *model.Config
-		if len(model.Config.OverrideHeader) > 0 {
+		if model.Config.OverrideHeader != nil {
 			copyConfig.OverrideHeader = make(map[string]string, len(model.Config.OverrideHeader))
 			for key, value := range model.Config.OverrideHeader {
 				copyConfig.OverrideHeader[key] = value
