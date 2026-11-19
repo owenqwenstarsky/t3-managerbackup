@@ -72,6 +72,31 @@ func TestWatcherReloadsAfterRepeatedAtomicConfigSaves(t *testing.T) {
 	}
 }
 
+func TestStoppedWatcherIgnoresConfigReloads(t *testing.T) {
+	configPath, authDir := newIssue6631ConfigFile(t)
+	if err := writeIssue6631Config(configPath, authDir, 1); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWatcher(configPath, authDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	w.ReloadConfigIfChanged()
+	if w.config != nil {
+		t.Fatal("stopped watcher applied a config reload")
+	}
+	w.scheduleConfigReload()
+	w.configReloadMu.Lock()
+	defer w.configReloadMu.Unlock()
+	if w.configReloadTimer != nil {
+		w.configReloadTimer.Stop()
+		t.Fatal("stopped watcher scheduled a config reload")
+	}
+}
+
 func TestReloadConfigIfChangedReloadsWriteLandingDuringReload_Issue6631(t *testing.T) {
 	configPath, authDir := newIssue6631ConfigFile(t)
 	if errWrite := writeIssue6631Config(configPath, authDir, 1); errWrite != nil {
