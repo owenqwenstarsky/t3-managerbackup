@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): pure lock helpers (new file).
 diff --git a/apps/web/src/state/t3mLocks.logic.ts b/apps/web/src/state/t3mLocks.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ab132e20deb2014d86b2c313f70091976469b17
+index 0000000000000000000000000000000000000000..e69da048318d91be0a336da88d5463344eb0fc11
 --- /dev/null
 +++ b/apps/web/src/state/t3mLocks.logic.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +import {
 +  decodeT3mClientLockValue,
 +  T3M_THEME_LOCK_KEY,
@@ -48,20 +48,21 @@ index 0000000000000000000000000000000000000000..5ab132e20deb2014d86b2c313f700919
 +  return kept as T;
 +}
 +
-+/** The environment whose list applies, and one that may change it, from every connected config. */
++/**
++ * The list that applies and an environment that may change it. Connected environments win over
++ * cached configs from offline ones, which keep their last list only while nothing live has one.
++ */
 +export function pickT3mLocks<Id extends string>(
-+  configs: ReadonlyMap<Id, { readonly t3mLocks?: T3mLocksState | undefined }>,
++  configs: ReadonlyMap<
++    Id,
++    { readonly connected: boolean; readonly t3mLocks?: T3mLocksState | undefined }
++  >,
 +): { readonly state: T3mLocksState; readonly manageEnvironmentId: Id | null } | null {
-+  let state: T3mLocksState | undefined;
-+  let manageEnvironmentId: Id | null = null;
-+  for (const [environmentId, config] of configs) {
-+    const locks = config.t3mLocks;
-+    if (locks === undefined) continue;
-+    state ??= locks;
-+    if (locks.canManage && manageEnvironmentId === null) {
-+      manageEnvironmentId = environmentId;
-+      state = locks;
-+    }
-+  }
-+  return state === undefined ? null : { state, manageEnvironmentId };
++  const candidates = [...configs].filter(([, config]) => config.t3mLocks !== undefined);
++  const live = candidates.filter(([, config]) => config.connected);
++  const pool = live.length > 0 ? live : candidates;
++  const manage = live.find(([, config]) => config.t3mLocks?.canManage === true);
++  const chosen = manage ?? pool[0];
++  if (chosen?.[1].t3mLocks === undefined) return null;
++  return { state: chosen[1].t3mLocks, manageEnvironmentId: manage?.[0] ?? null };
 +}

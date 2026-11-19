@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): lock types, RPC inputs, unlockable keys and value decoding (new file).
 diff --git a/packages/contracts/src/t3mLocks.ts b/packages/contracts/src/t3mLocks.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b02b13158bee01f7a6cf3047f99a1e17f369732e
+index 0000000000000000000000000000000000000000..ebe7aac1d06b787c655a3dd744e0f209469b2694
 --- /dev/null
 +++ b/packages/contracts/src/t3mLocks.ts
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,161 @@
 +import * as Schema from "effect/Schema";
 +
 +import { TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -88,10 +88,20 @@ index 0000000000000000000000000000000000000000..b02b13158bee01f7a6cf3047f99a1e17
 +
 +/**
 + * Settings a lock can't hold: per-device choices, personal state and anything that can carry a
-+ * credential. The server also refuses server locks that upstream's managed policy can't enforce.
++ * credential. Desktop's native side reads `confirmQuit` and SnapShot settings from what the device
++ * saved, so a lock couldn't reach them. The server also refuses server locks that upstream's
++ * managed policy can't enforce.
 + */
 +export const T3M_UNLOCKABLE_CLIENT_KEYS: ReadonlySet<string> = new Set([
 +  "onboardingCompletedAt",
++  "confirmQuit",
++  "snapShotEnabled",
++  "snapShotIncludeAccessibility",
++  "snapShotShortcut",
++  "snapShotPlaySound",
++  "snapShotSound",
++  "snapShotFlash",
++  "snapShotAnimations",
 +  "voiceMicrophone",
 +  "voiceMicrophones",
 +  "browserProfiles",

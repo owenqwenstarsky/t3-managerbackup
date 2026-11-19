@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): lock validation, overlay and catalog (new file).
 diff --git a/apps/server/src/t3m/SettingLocks.test.ts b/apps/server/src/t3m/SettingLocks.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..201f298f135326877f8619522eedf0aadeb9631e
+index 0000000000000000000000000000000000000000..f11cf9f1a92e5d68990e3de3aabd90559d3ed872
 --- /dev/null
 +++ b/apps/server/src/t3m/SettingLocks.test.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,73 @@
 +import { DEFAULT_SERVER_SETTINGS, type T3mLocksState } from "@t3tools/contracts";
 +import { assert, describe, it } from "@effect/vitest";
 +
@@ -55,6 +55,15 @@ index 0000000000000000000000000000000000000000..201f298f135326877f8619522eedf0aa
 +    assert.sameMembers(
 +      [...settings.lockedPaths],
 +      ["storageCleanup.worktreeAfterDays", "worktreeCleanup"],
++    );
++  });
++
++  it("accepts a lock that is only valid next to one already in force", () => {
++    assert.isDefined(lockableReason("server", "storageCleanup.worktreeAfterDays", 7));
++    assert.isUndefined(
++      lockableReason("server", "storageCleanup.worktreeAfterDays", 7, [
++        { scope: "server", key: "worktreeCleanup", value: null },
++      ]),
 +    );
 +  });
 +

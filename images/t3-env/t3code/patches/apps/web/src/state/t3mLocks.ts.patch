@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): the lock store fed by every connected environment's server config (new file).
 diff --git a/apps/web/src/state/t3mLocks.ts b/apps/web/src/state/t3mLocks.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d9f8d5556cd52e9c680489d76489e343f8fa54b
+index 0000000000000000000000000000000000000000..579421dfd2039be957fb9679304be4a04d4af408
 --- /dev/null
 +++ b/apps/web/src/state/t3mLocks.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,127 @@
 +import {
 +  type EnvironmentId,
 +  type T3mLock,
@@ -45,8 +45,19 @@ index 0000000000000000000000000000000000000000..5d9f8d5556cd52e9c680489d76489e34
 +/** Keeps every connected T3 Manager environment's lock list applied to this device. */
 +export function startT3mLockSync(): void {
 +  appAtomRegistry.subscribe(
-+    environmentPresentations.serverConfigsAtom,
-+    (configs) => {
++    environmentPresentations.presentationsAtom,
++    (presentations) => {
++      const configs = new Map(
++        [...presentations]
++          .filter(([, presentation]) => presentation.entry.enabled)
++          .map(([environmentId, presentation]) => [
++            environmentId,
++            {
++              connected: presentation.connection.phase === "connected",
++              t3mLocks: presentation.serverConfig?.t3mLocks,
++            },
++          ]),
++      );
 +      const next = pickT3mLocks(configs);
 +      const signature = JSON.stringify(next);
 +      if (signature === viewSignature) return;

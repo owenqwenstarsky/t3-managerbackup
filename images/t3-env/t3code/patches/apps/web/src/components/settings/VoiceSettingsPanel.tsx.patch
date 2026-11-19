@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba9ffbea12 100644
+index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..03c7560bc4eca316218fd762051372b300eef2fd 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 @@ -585,6 +585,7 @@ function CleanupModelRow() {
@@ -27,7 +27,15 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
            {...searchableSetting("dictation-shortcut-mode")}
            title="Dictation shortcut"
            description={`${SHORTCUT_MODES[settings.voiceShortcutMode].hint}.`}
-@@ -1546,6 +1549,7 @@ export function VoiceSettingsPanel() {
+@@ -1529,6 +1532,7 @@ export function VoiceSettingsPanel() {
+         {(model || destination.cloudProvider) && (
+           <SettingsRow
+             {...searchableSetting("speech-language")}
++            clientSettingKeys={["speechLanguage"]}
+             title="Language"
+             description={
+               destination.cloudProvider
+@@ -1546,6 +1550,7 @@ export function VoiceSettingsPanel() {
          )}
          {model?.supportsTranslation ? (
            <SettingsRow
@@ -35,7 +43,7 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
              title="Translate to English"
              description="Speak any language and get English text."
              control={
-@@ -1560,6 +1564,7 @@ export function VoiceSettingsPanel() {
+@@ -1560,6 +1565,7 @@ export function VoiceSettingsPanel() {
            />
          ) : null}
          <SettingsRow
@@ -43,7 +51,7 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
            {...searchableSetting("speech-silence-filtering")}
            title="Silence filtering"
            description={
-@@ -1579,6 +1584,7 @@ export function VoiceSettingsPanel() {
+@@ -1579,6 +1585,7 @@ export function VoiceSettingsPanel() {
            }
          />
          <SettingsRow
@@ -51,7 +59,7 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
            {...searchableSetting("remove-filler-words")}
            title="Remove filler words"
            description="Drop “um” and “uh” from transcripts."
-@@ -1609,6 +1615,7 @@ export function VoiceSettingsPanel() {
+@@ -1609,6 +1616,7 @@ export function VoiceSettingsPanel() {
  
        <SettingsSection id="voice-dictionary" title="Dictionary">
          <SettingsRow
@@ -59,7 +67,7 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
            {...searchableSetting("speech-dictionary")}
            title="Your dictionary"
            description="Names and terms to spell your way, saved on this device."
-@@ -1638,6 +1645,7 @@ export function VoiceSettingsPanel() {
+@@ -1638,6 +1646,7 @@ export function VoiceSettingsPanel() {
          />
          {cleanupEnabled ? (
            <SettingsRow
@@ -67,7 +75,7 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..deefb213132ea8328c9439ee5cc93aba
              title="Instructions"
              description={
                settings.speechPostProcessingPrompt.mode === "custom"
-@@ -1695,6 +1703,7 @@ export function VoiceSettingsPanel() {
+@@ -1695,6 +1704,7 @@ export function VoiceSettingsPanel() {
          {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
          {cleanupEnabled ? (
            <SettingsRow

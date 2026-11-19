@@ -46,10 +46,11 @@ describe("lock validation and state helpers", () => {
     expect(() => L.validateLockValue({ value: "a".repeat(65534) })).not.toThrow();
     expect(() => L.validateLockValue({ value: "é".repeat(32767) })).not.toThrow();
     expect(() => L.validateLockValue({ value: "é".repeat(32768) })).toThrow(/64 KB/);
+    for (const value of ["a\u0000b", { ["k\u0000"]: 1 }]) expect(() => L.validateLockValue({ value })).toThrow(/NUL/);
   });
   it("trims organization and enforces limits", () => {
     expect(L.validateOrganization("  BloxBlast  ")).toBe("BloxBlast");
-    for (const name of [null, " ", "a".repeat(81)]) expect(() => L.validateOrganization(name)).toThrow();
+    for (const name of [null, " ", "a".repeat(81), "Blox\u0000Blast"]) expect(() => L.validateOrganization(name)).toThrow();
     expect(L.validateOrganization("a".repeat(80))).toHaveLength(80);
   });
   it("upserts uniquely, removes idempotently, and enforces the 500-lock cap", () => {
@@ -70,7 +71,7 @@ describe("lock validation and state helpers", () => {
   });
   it("validates catalog shape and size", () => {
     expect(L.validateCatalog(catalog(), 123).reportedAt).toBe(123);
-    for (const body of [null, {}, { ...catalog(), entries: Array(2001).fill(catalog().entries[0]) }, { ...catalog(), entries: [{ ...catalog().entries[0], scope: "bad" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], key: "bad/key" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: [] }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: null }] }, { ...catalog(), t3codeVersion: 123 }, { ...catalog(), padding: "x".repeat(1024 * 1024) }]) expect(() => L.validateCatalog(body, 123)).toThrow();
+    for (const body of [null, {}, { ...catalog(), entries: [] }, { ...catalog(), entries: Array(2001).fill(catalog().entries[0]) }, { ...catalog(), entries: [{ ...catalog().entries[0], scope: "bad" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], key: "bad/key" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: [] }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: null }] }, { ...catalog(), t3codeVersion: 123 }, { ...catalog(), padding: "x".repeat(1024 * 1024) }]) expect(() => L.validateCatalog(body, 123)).toThrow();
   });
   it("only permits an active admin owner, and fails closed while the DB is unavailable", async () => {
     expect((await L.envLockState("test-env", deps)).canManage).toBe(true);
@@ -138,7 +139,44 @@ describe("environment locks API", () => {
     expect(store.lockCatalog?.entries[0].key).toBe("equal");
     expect((await req("POST", "/catalog", { entries: [] })).status).toBe(400);
     expect((await req("POST", "/catalog", { ...catalog(), padding: "a".repeat(1024 * 1024) })).status).toBe(400);
+    for (const version of ["", "x1", "1".repeat(65), "1 2"]) expect((await req("POST", "/catalog", catalog(version))).status).toBe(400);
     expect(deps.audit).not.toHaveBeenCalled();
+  });
+  it("prefers catalogs from admin-owned environments over newer ones from other environments", async () => {
+    await req("POST", "/catalog", catalog("0.9.0", "admin"));
+    expect(store.lockCatalog).toMatchObject({ fromAdmin: true, entries: [{ key: "admin" }] });
+    owner!.role = "user";
+    await req("POST", "/catalog", catalog("999.0.0", "spoofed"));
+    expect(store.lockCatalog?.entries[0].key).toBe("admin");
+    owner!.role = "admin";
+    await req("POST", "/catalog", catalog("0.8.0", "older"));
+    expect(store.lockCatalog?.entries[0].key).toBe("admin");
+    await req("POST", "/catalog", catalog("0.10.0", "newer"));
+    expect(store.lockCatalog?.entries[0].key).toBe("newer");
+  });
+  it("checks the owner after reading the body, so a revoked admin's slow request is refused", async () => {
+    const json = JSON.stringify({ value: 700 });
+    // The owner is demoted while the body is still arriving.
+    const body = new ReadableStream<Uint8Array>({ pull(controller) {
+      owner = { ...owner!, role: "user" };
+      controller.enqueue(new TextEncoder().encode(json));
+      controller.close();
+    } }, { highWaterMark: 0 });
+    // With a Content-Length the body limit doesn't buffer the body, so the handler reads it.
+    const response = await app.request("/client/chatWidth", { method: "PUT", body, duplex: "half", headers: { Authorization: "Bearer env-secret", "Content-Type": "application/json", "Content-Length": String(json.length) } } as RequestInit);
+    expect(response.status).toBe(403);
+    expect(store.settingLocks).toEqual([]);
+    expect(deps.audit).not.toHaveBeenCalled();
+  });
+  it("applies nothing when the audit record can't be written", async () => {
+    store.settingLocks = [lock("kept")];
+    deps.audit = vi.fn(async () => { throw new Error("audit down"); });
+    app = L.createEnvLocksApi(deps) as unknown as Hono;
+    const before = (await state()).version;
+    expect((await req("PUT", "/client/chatWidth", { value: 700 })).status).toBe(500);
+    expect((await req("DELETE", "/client/kept")).status).toBe(500);
+    expect(store.settingLocks).toEqual([lock("kept")]);
+    expect((await state()).version).toBe(before);
   });
   it("returns immediately for a different since and returns unchanged state at timeout", async () => {
     const first = await state();
@@ -222,7 +260,7 @@ describe("session-authenticated admin lock routes and settings persistence", () 
   afterAll(async () => { vi.restoreAllMocks(); if (db) await db.close(); });
   const adminReq = (method: string, url: string, body?: unknown, cookie = adminCookie) => realApp.request(url, { method, headers: { Cookie: cookie, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   it("requires sessions and admin role", async () => {
-    for (const [method, url] of [["GET", "/api/settings/locks"], ["PUT", "/api/settings/locks/client/chatWidth"], ["DELETE", "/api/settings/locks/client/chatWidth"], ["PUT", "/api/settings/lock-organization"]]) {
+    for (const [method, url] of [["GET", "/api/settings/locks"], ["PUT", "/api/settings/locks/client/chatWidth"], ["DELETE", "/api/settings/locks/client/chatWidth"], ["PUT", "/api/settings/lock-organization"], ["DELETE", "/api/settings/lock-catalog"]]) {
       expect((await adminReq(method, url, undefined, "")).status).toBe(401);
       expect((await adminReq(method, url, undefined, userCookie)).status).toBe(403);
     }
@@ -250,6 +288,15 @@ describe("session-authenticated admin lock routes and settings persistence", () 
       { actor: adminId, action: "lock.organization", target: null, detail: { via: "dashboard", organization: "BloxBlast" } },
       { actor: adminId, action: "lock.remove", target: "client:chatWidth", detail: { via: "dashboard" } },
     ]);
+  });
+  it("lets an admin clear the reported catalog", async () => {
+    S.settings.update({ lockCatalog: { ...catalog(), reportedAt: 1 } });
+    const cleared = await adminReq("DELETE", "/api/settings/lock-catalog");
+    expect(cleared.status).toBe(200);
+    expect(await cleared.json()).toMatchObject({ catalog: null });
+    expect(S.settings.raw.lockCatalog).toBeNull();
+    const records = await db.query<{ action: string }>("SELECT action FROM audit_log");
+    expect(records).toEqual([{ action: "lock.catalog.clear" }]);
   });
   it("mounts the env API and wakes on admin organization and directory changes", async () => {
     const envReq = (url: string) => realApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });

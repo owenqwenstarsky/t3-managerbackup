@@ -1,16 +1,29 @@
 # Setting locks (see PATCHING.md → Setting locks): a T3 Manager theme lock replaces the saved theme while it lasts.
 diff --git a/apps/web/src/hooks/useTheme.ts b/apps/web/src/hooks/useTheme.ts
-index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc3357e5381bb 100644
+index 2467d89091b2441816a02081a50fbe45383f3884..bbfa02b1c74bb4bc18f5a75b3a1b3bc1e05d63bd 100644
 --- a/apps/web/src/hooks/useTheme.ts
 +++ b/apps/web/src/hooks/useTheme.ts
-@@ -1,5 +1,5 @@
+@@ -1,8 +1,9 @@
  import { pipe } from "effect/Function";
 -import type { DesktopBridge } from "@t3tools/contracts";
 +import type { DesktopBridge, T3mThemeLockValue } from "@t3tools/contracts";
  import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
  import * as Schema from "effect/Schema";
  import { useSyncExternalStore } from "react";
-@@ -59,8 +59,36 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
++import { BUILT_IN_THEME_IDS } from "@t3tools/shared/themePalettes";
+ import {
+   applyThemePalette,
+   CUSTOM_THEMES_STORAGE_KEY,
+@@ -15,6 +16,8 @@ import {
+   resolveDesktopTheme,
+   resolveThemeAppearance,
+   resolveThemeHalf,
++  getThemeDefinition,
++  setThemePreviewBlocked,
+   subscribeToThemePreview,
+   THEME_PREVIEW_ID,
+   THEME_APPEARANCE_MODE_STORAGE_KEY,
+@@ -59,8 +62,54 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
    return readStoredThemeHalvesRaw();
  }
  
@@ -32,12 +45,30 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
 +  };
 +}
 +
++const isPortableThemeId = (theme: string) =>
++  theme === "light" ||
++  theme === "dark" ||
++  theme === "system" ||
++  (BUILT_IN_THEME_IDS as ReadonlyArray<string>).includes(getThemeDefinition(theme)?.id ?? "");
++
++/** Why `value` can't be locked: other devices only have the built-in themes. */
++export function themeLockUnportableReason(value: T3mThemeLockValue): string | undefined {
++  const ids = [value.theme, value.halves?.light, value.halves?.dark].filter(
++    (id): id is string => id !== undefined,
++  );
++  return ids.every(isPortableThemeId)
++    ? undefined
++    : "Only built-in themes can be locked. Other devices don't have themes imported here.";
++}
++
 +export function setThemeLock(next: T3mThemeLockValue | null): void {
 +  if (JSON.stringify(next) === JSON.stringify(themeLock)) return;
 +  themeLock = next;
++  setThemePreviewBlocked(next !== null);
 +  if (typeof window === "undefined") return;
 +  lastAppliedTheme = null;
-+  applyTheme(getStored(), { suppressTransitions: true });
++  // An open editor's draft preview yields to the lock.
++  applyTheme(getStored(), { suppressTransitions: true, preservePreview: next === null });
 +  emitChange();
 +}
 +
@@ -47,7 +78,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    try {
      return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
    } catch {
-@@ -70,6 +98,7 @@ function readStoredThemeHalves(): ThemeHalves | null {
+@@ -70,6 +119,7 @@ function readStoredThemeHalves(): ThemeHalves | null {
  
  // Pruning unresolved published palettes would erase their halves when merging.
  function readStoredThemeHalvesRaw(): { light?: string; dark?: string } {
@@ -55,7 +86,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    try {
      const value: unknown = JSON.parse(
        window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
-@@ -160,6 +189,7 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
+@@ -160,6 +210,7 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
  }
  
  export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode {
@@ -63,7 +94,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    if (typeof window !== "undefined") {
      try {
        const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
-@@ -186,6 +216,11 @@ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): voi
+@@ -186,6 +237,11 @@ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): voi
  
  export function readThemePreference(): Theme {
    if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
@@ -75,7 +106,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    let raw: string | null;
    try {
      raw = window.localStorage.getItem(STORAGE_KEY);
-@@ -516,7 +551,7 @@ export function useRenderedAppearance() {
+@@ -516,7 +572,7 @@ export function useRenderedAppearance() {
  }
  
  export function setTheme(next: Theme): boolean {
@@ -84,7 +115,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    try {
      // Save the current mode first; inferring it from the new theme can switch dark to light.
      pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
-@@ -556,7 +591,7 @@ export function setTheme(next: Theme): boolean {
+@@ -556,7 +612,7 @@ export function setTheme(next: Theme): boolean {
  }
  
  export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): boolean {
@@ -93,7 +124,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    try {
      writeAppearanceModePreference(nextAppearanceMode);
    } catch (cause) {
-@@ -581,7 +616,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
+@@ -581,7 +637,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
  }
  
  function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
@@ -102,7 +133,7 @@ index 2467d89091b2441816a02081a50fbe45383f3884..97904afb6aba18da3f0191b1d91dc335
    try {
      const current = readStoredThemeHalvesRaw();
      const next: { light?: string; dark?: string } = { ...current };
-@@ -611,7 +646,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
+@@ -611,7 +667,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
  }
  
  function clearThemeHalves(): boolean {

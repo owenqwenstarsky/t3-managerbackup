@@ -504,8 +504,10 @@ dashboard: one lock list ──long-poll (proxy key)──► each environment's
   are T3 Code server settings (top-level keys or dot paths, upstream's
   managed-policy rules). `client` locks are per-device settings
   (`ClientSettings` keys such as `chatWidth`, plus `theme` for the theme and
-  light/dark mode). Per-device choices, personal state and anything that can
-  carry a credential can't be locked (`T3M_UNLOCKABLE_*_KEYS` in T3 Code's
+  light/dark mode; only built-in themes, since imported ones live on one
+  device). Per-device choices, personal state, anything that can carry a
+  credential, and settings desktop's native side reads from disk (quit
+  confirmation, SnapShot) can't be locked (`T3M_UNLOCKABLE_*_KEYS` in T3 Code's
   `packages/contracts/src/t3mLocks.ts`).
 - **Live, no restart.** Each server long-polls `GET /api/env/locks?since=…`
   (about 25 s per request) with its proxy key and keeps the last list in
@@ -523,11 +525,14 @@ dashboard: one lock list ──long-poll (proxy key)──► each environment's
   unlocking brings back each person's own choice.
 - **Who can lock from T3 Code.** The dashboard answers `canManage` per
   environment: true when the environment's owner is an admin and not disabled.
-  Share sessions never see locks or the lock RPCs. Every change is in the audit
-  log (`lock.set`, `lock.remove`, `lock.organization`, with `via`).
+  Share sessions never see locks or the lock RPCs. Every change is written to
+  the audit log (`lock.set`, `lock.remove`, `lock.organization`, with `via`)
+  before it is applied, so a change that can't be audited never happens.
 - **Catalog.** Each server reports the settings it can lock (key, label, JSON
   Schema, default) to `POST /api/env/locks/catalog` on start. The dashboard
-  keeps the newest build's list for its "Lock a setting" picker.
+  keeps the newest build's list for its "Lock a setting" picker; a report from
+  an admin-owned environment always beats one from any other environment, and
+  admins can clear a list that came from a non-admin environment.
 
 **Not covered.** The hosted app.t3.codes and the mobile app ignore device and
 theme locks (server locks still apply to them). An agent in an admin-owned

@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): lock decoding and patch filtering (new file).
 diff --git a/apps/web/src/state/t3mLocks.logic.test.ts b/apps/web/src/state/t3mLocks.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c4405078a03d72799899baeed3307605db5120a
+index 0000000000000000000000000000000000000000..5b8c27ee8e7d83b42e3485c574df095960df2540
 --- /dev/null
 +++ b/apps/web/src/state/t3mLocks.logic.test.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,79 @@
 +import type { T3mLocksState } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -61,11 +61,26 @@ index 0000000000000000000000000000000000000000..2c4405078a03d72799899baeed330760
 +
 +  it("uses an environment that may change the list when there is one", () => {
 +    const configs = new Map([
-+      ["env-a", {}],
-+      ["env-b", { t3mLocks: state([]) }],
-+      ["env-c", { t3mLocks: state([], true) }],
++      ["env-a", { connected: true }],
++      ["env-b", { connected: true, t3mLocks: state([]) }],
++      ["env-c", { connected: true, t3mLocks: state([], true) }],
 +    ]);
 +    expect(pickT3mLocks(configs)?.manageEnvironmentId).toBe("env-c");
-+    expect(pickT3mLocks(new Map([["env-a", {}]]))).toBeNull();
++    expect(pickT3mLocks(new Map([["env-a", { connected: true }]]))).toBeNull();
++  });
++
++  it("prefers a connected environment's list over an offline one's cached list", () => {
++    const live = state([{ scope: "client", key: "chatWidth", value: "wide" }]);
++    const picked = pickT3mLocks(
++      new Map([
++        ["offline-admin", { connected: false, t3mLocks: state([], true) }],
++        ["live", { connected: true, t3mLocks: live }],
++      ]),
++    );
++    expect(picked).toEqual({ state: live, manageEnvironmentId: null });
++    const offlineOnly = state([{ scope: "client", key: "chatWidth", value: "full" }]);
++    expect(
++      pickT3mLocks(new Map([["offline", { connected: false, t3mLocks: offlineOnly }]]))?.state,
++    ).toBe(offlineOnly);
 +  });
 +});

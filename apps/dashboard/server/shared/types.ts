@@ -692,7 +692,13 @@ export interface CatalogEntry {
   jsonSchema: object;
   default?: unknown;
 }
-export interface LockCatalog { t3codeVersion: string; reportedAt: number; entries: CatalogEntry[] }
+export interface LockCatalog {
+  t3codeVersion: string;
+  reportedAt: number;
+  entries: CatalogEntry[];
+  /** Reported by an environment whose owner is an admin. */
+  fromAdmin?: boolean;
+}
 export interface LockSettings { organization: string; locks: SettingLock[] }
 export interface LockSettingsResponse extends LockSettings { catalog: LockCatalog | null }
 export interface EnvLockState extends LockSettings { version: string; canManage: boolean }

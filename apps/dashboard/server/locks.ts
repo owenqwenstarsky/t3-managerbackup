@@ -33,19 +33,23 @@ export function validateLockValue(body: unknown): unknown {
   } catch { bad("Value must be JSON"); }
   if (json === undefined) bad("Value must be JSON");
   if (Buffer.byteLength(json!) > MAX_LOCK_VALUE_BYTES) bad("Value is limited to 64 KB of JSON");
+  // The audit log stores values as Postgres jsonb, which rejects NUL characters.
+  if (json!.includes("\\u0000")) bad("Value can't contain NUL characters");
   return value;
 }
 
 export function validateOrganization(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.trim().length > 80) bad("Organization must be 1–80 characters");
+  if (/[\u0000-\u001f\u007f]/.test(value as string)) bad("Organization can't contain control characters");
   return (value as string).trim();
 }
 
 export function validateCatalog(body: unknown, now: number): LockCatalog {
   if (!object(body) || typeof body.t3codeVersion !== "string" || !Array.isArray(body.entries)) bad("Invalid settings catalog");
+  if (!/^[0-9][0-9A-Za-z.+-]{0,63}$/.test((body as { t3codeVersion: string }).t3codeVersion)) bad("Invalid T3 Code version");
   const input = body as { t3codeVersion: string; entries: unknown[] };
   if (Buffer.byteLength(JSON.stringify(body)) > MAX_CATALOG_BYTES) bad("Catalog is limited to 1 MB");
-  if (input.entries.length > 2000) bad("Catalog is limited to 2000 entries");
+  if (input.entries.length === 0 || input.entries.length > 2000) bad("Catalog must have 1–2000 entries");
   for (const entry of input.entries) {
     if (!object(entry)) bad("Invalid catalog entry");
     const e = entry as Record<string, unknown>;
@@ -54,6 +58,14 @@ export function validateCatalog(body: unknown, now: number): LockCatalog {
     if ((e.label !== undefined && typeof e.label !== "string") || (e.section !== undefined && typeof e.section !== "string")) bad("Invalid catalog label or section");
   }
   return { t3codeVersion: input.t3codeVersion, entries: input.entries as CatalogEntry[], reportedAt: now };
+}
+
+/** Admin-owned environments' reports outrank the rest, so a user's environment can't pin the picker. */
+export function shouldReplaceCatalog(stored: LockCatalog | null, next: LockCatalog): boolean {
+  if (!stored) return true;
+  const rank = (c: LockCatalog) => c.fromAdmin ? 1 : 0;
+  if (rank(next) !== rank(stored)) return rank(next) > rank(stored);
+  return next.t3codeVersion.localeCompare(stored.t3codeVersion, undefined, { numeric: true }) >= 0;
 }
 
 export function upsertLock(locks: SettingLock[], lock: SettingLock): SettingLock[] {
@@ -128,19 +140,19 @@ export async function envLockState(env: string, deps: LockDeps = defaultLockDeps
 async function setLock(deps: LockDeps, scope: string, key: string, body: unknown, actor: { id: string; displayName: string }, via: string) {
   validateLockKey(scope, key);
   const value = validateLockValue(body);
-  const locks = upsertLock(deps.read().settingLocks, { scope, key, value, lockedBy: actor.displayName, lockedById: actor.id, lockedAt: deps.now() });
-  deps.update({ settingLocks: locks });
-  deps.waiters.wake();
+  const lock: SettingLock = { scope, key, value, lockedBy: actor.displayName, lockedById: actor.id, lockedAt: deps.now() };
+  upsertLock(deps.read().settingLocks, lock); // throws at the lock cap before anything is recorded
+  // Audit first: a change that can't be recorded is never applied.
   await deps.audit(actor.id, "lock.set", `${scope}:${key}`, { via, value });
+  deps.update({ settingLocks: upsertLock(deps.read().settingLocks, lock) });
+  deps.waiters.wake();
 }
 async function deleteLock(deps: LockDeps, scope: string, key: string, actor: { id: string }, via: string) {
   validateLockKey(scope, key);
-  const before = deps.read().settingLocks;
-  const locks = removeLock(before, scope, key);
-  if (before.length === locks.length) return;
-  deps.update({ settingLocks: locks });
-  deps.waiters.wake();
+  if (!deps.read().settingLocks.some((l) => l.scope === scope && l.key === key)) return;
   await deps.audit(actor.id, "lock.remove", `${scope}:${key}`, { via });
+  deps.update({ settingLocks: removeLock(deps.read().settingLocks, scope, key) });
+  deps.waiters.wake();
 }
 const limit = () => bodyLimit({ maxSize: MAX_CATALOG_BYTES, onError: (c) => c.json({ error: "Request is limited to 1 MB" }, 400) });
 
@@ -172,10 +184,12 @@ export function createEnvLocksApi(overrides: Partial<LockDeps> = {}): Hono<EnvAu
   });
   api.put("/:scope/:key", async (c) => {
     const env = c.get("env");
+    // Read the body before checking the owner, so a slow body can't outlast a revoked admin.
+    const body: unknown = await c.req.json().catch(() => null);
     const owner = await lockOwner(env, deps);
     if (!owner) return c.json({ error: "Only an environment owned by an admin can change locks" }, 403);
     // Hono decodes URL-encoded route parameters once.
-    await setLock(deps, c.req.param("scope"), c.req.param("key"), await c.req.json().catch(() => null), owner, `t3code:${env}`);
+    await setLock(deps, c.req.param("scope"), c.req.param("key"), body, owner, `t3code:${env}`);
     return c.json(await envLockState(env, deps));
   });
   api.delete("/:scope/:key", async (c) => {
@@ -187,8 +201,8 @@ export function createEnvLocksApi(overrides: Partial<LockDeps> = {}): Hono<EnvAu
   });
   api.post("/catalog", async (c) => {
     const catalog = validateCatalog(await c.req.json().catch(() => null), deps.now());
-    const stored = deps.read().lockCatalog;
-    if (!stored || catalog.t3codeVersion.localeCompare(stored.t3codeVersion, undefined, { numeric: true }) >= 0) deps.update({ lockCatalog: catalog });
+    if (await lockOwner(c.get("env"), deps)) catalog.fromAdmin = true;
+    if (shouldReplaceCatalog(deps.read().lockCatalog, catalog)) deps.update({ lockCatalog: catalog });
     return c.body(null, 204);
   });
   return api;
@@ -212,12 +226,18 @@ export function createAdminLocksApi(overrides: Partial<LockDeps> = {}): Hono<Aut
   api.put("/lock-organization", async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const organization = validateOrganization(object(body) ? body.organization : undefined);
+    await deps.audit(c.get("user").id, "lock.organization", null, { via: "dashboard", organization });
     if (organization !== deps.read().lockOrganization) {
       deps.update({ lockOrganization: organization });
       deps.waiters.wake();
     }
-    await deps.audit(c.get("user").id, "lock.organization", null, { via: "dashboard", organization });
     return c.json(snapshot(deps));
+  });
+  // Recovery for a catalog reported by an environment no admin owns; the next report refills it.
+  api.delete("/lock-catalog", async (c) => {
+    await deps.audit(c.get("user").id, "lock.catalog.clear", null, { via: "dashboard" });
+    deps.update({ lockCatalog: null });
+    return c.json({ ...snapshot(deps), catalog: null });
   });
   return api;
 }
