@@ -1,10 +1,10 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 # Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
 diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..47c48e000bd6be9816ae04894ec7debf02412fe4 100644
+index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..726ca3e65f462aaaad46b917ef22b3666d984f29 100644
 --- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
-@@ -1,35 +1,64 @@
+@@ -1,40 +1,72 @@
 -import { useAuth } from "@clerk/react";
  import { Link } from "@tanstack/react-router";
 -import { managedCapabilityDenial } from "@t3tools/contracts";
@@ -47,6 +47,7 @@ index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..47c48e000bd6be9816ae04894ec7debf
 +  return (
 +    <SettingsSection id="legacy-features" title="Legacy">
 +      <SettingsRow
++        clientSettingKeys={["planModeEnabled"]}
 +        {...searchableSetting("legacy-plan-mode")}
 +        description="Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode."
 +        control={
@@ -60,6 +61,7 @@ index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..47c48e000bd6be9816ae04894ec7debf
 +        }
 +      />
 +      <SettingsRow
++        clientSettingKeys={["contextWindowMeterEnabled"]}
 +        {...searchableSetting("legacy-context-window-indicator")}
 +        description="Shows context window usage as a circular indicator in the composer."
 +        control={
@@ -79,7 +81,21 @@ index 38be7d611518e038c9e8f328fc4c6bb6ee8323e5..47c48e000bd6be9816ae04894ec7debf
  function BoringSidebarRow() {
    const settings = useScopedSettings();
    const updateSettings = useUpdateScopedSettings();
-@@ -75,66 +104,6 @@ function BoringSidebarMultilineRow() {
+   return (
+     <SettingsRow
++      clientSettingKeys={["boringSidebarEnabled"]}
+       {...searchableSetting("boring-sidebar")}
+       description="Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders."
+       control={
+@@ -59,6 +91,7 @@ function BoringSidebarMultilineRow() {
+   const updateSettings = useUpdateScopedSettings();
+   return (
+     <SettingsRow
++      clientSettingKeys={["boringSidebarMultilineRows"]}
+       {...searchableSetting("boring-sidebar-multiline")}
+       className="px-0 py-2 sm:px-0"
+       description="Show folder threads on two lines: the title, then the branch, pull request, and agent."
+@@ -75,66 +108,6 @@ function BoringSidebarMultilineRow() {
    );
  }
  

@@ -242,6 +242,25 @@ with official T3 Code. Environments are added through upstream's own
 `connectPairing`, so they're ordinary saved environments; hiding one is
 upstream's enable switch.
 
+### Local environment
+
+The T3 Manager desktop app only talks to remote environments: it never starts a
+local T3 Code server, and the user can't turn one on. This reuses upstream's
+"Local environment off" mode (`DesktopApp.ts` skips the backend pool, and the
+web client reads `desktopBridge.getLocalEnvironmentEnabled()`), with the setting
+pinned off. Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `apps/desktop/src/settings/DesktopAppSettings.ts` | `localEnvironmentEnabled` defaults to `false`, ignores a saved `true`, and `setLocalEnvironmentEnabled` can't turn it on |
+| `apps/desktop/src/ipc/methods/localEnvironment.ts` | Turning it on over IPC fails with `LocalEnvironmentLockedError`; nothing relaunches |
+| `apps/web/src/components/settings/LocalEnvironmentSetting.tsx` | Settings → This app shows the row locked off ("Turned off in T3 Manager") with no confirm dialog |
+| `apps/web/src/components/HostedEmptyState.tsx`, `settingsSearch.ts` | The empty home screen and the settings search don't offer to turn it back on |
+| `apps/desktop/src/app/DesktopApp.ts`, `ipc/methods/cliCommand.ts`, `apps/web/src/components/settings/CliCommandSettingsRow.tsx` | The `t3` command runs a local server in `~/.t3manager`, so with the local environment off it isn't installed on first launch, install and add-to-PATH fail with `CliCommandUnavailableError`, and Settings shows it only so an older build's install can be removed |
+
+If upstream adds another way to start a local backend (a new setting, flag,
+IPC method or command), make sure it stays off too.
+
 ## Thread sharing
 
 T3 Manager shares replace upstream's guest links (the dashboard side is
@@ -283,3 +302,27 @@ The reactor reads `plan.updated` (proposed plans that aren't `draft`),
 `run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events
 and `thread.pull-request-link-updated`. When upstream renames one of these or
 changes `OrchestrationV2PlanArtifact`, update `BoardSnapshot.ts` and its test.
+
+## Setting locks
+
+T3 Manager locks settings for every environment (the dashboard side is
+`apps/dashboard/server/locks.ts`; the design is in `docs/architecture.md` →
+Setting locks). Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `packages/contracts/src/t3mLocks.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `server.ts` | Lock types, the two `t3m.locks.*` RPCs (settings-write scope), `t3mLocks` on the server config and on `settingsUpdated` |
+| `apps/server/src/t3m/SettingLocks.ts` (new), `server.ts` | Long-polls the dashboard, caches the list, validates locks and reports the catalog |
+| `apps/server/src/serverSettings.ts` | Lays live server locks over settings (`t3mOverlay`) and vets writes against them, next to the policy file's `managed`. **Keep both overlays** when upstream changes how managed settings apply |
+| `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts` | Lock RPC handlers, `t3mLocks` in config and `settingsUpdated` (stripped for share sessions), `deny` for share sessions |
+| `packages/client-runtime/src/state/serverConfigProjection.ts`, `state/server.ts` | Applies live locks to the cached config; the lock commands |
+| `apps/web/src/state/t3mLocks*.ts` (new), `hooks/useSettings.ts`, `hooks/useTheme.ts`, `themePalette.ts`, `appInit.tsx` | Applies device-setting and theme locks over saved values (connected environments' lists first); writes to locked keys are dropped and theme editor previews pause |
+| `apps/web/src/components/settings/T3mLockButton.tsx` (new), `settingsLayout.tsx` | `SettingsRow`'s `clientSettingKeys`, the admin lock button and "Locked by" |
+| `apps/web/src/components/settings/*` (Appearance, Chat/General/Diffs in `SettingsPanels.tsx`, Typography, Integrations, Labs, Voice, Notifications) | `clientSettingKeys` on rows that show device settings |
+| `apps/web/src/t3manager/SettingLocksPanel.tsx`, `routes/_chat.settings.locks.tsx`, `routeTree.gen.ts`, `SettingsSidebarNav.tsx`, `settingsSearch.ts` | The Server-wide locks page |
+
+When upstream adds a settings row for a device setting, give it
+`clientSettingKeys` so admins can lock it, unless desktop's native side reads
+it from disk (add those to `T3M_UNLOCKABLE_CLIENT_KEYS` instead). A row that only passes
+`settingKeys` (server settings) gets the lock button already.
+

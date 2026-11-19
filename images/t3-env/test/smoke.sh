@@ -76,6 +76,7 @@ echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.jso
 expect "ptero is removed when the environment is opted out" '["sandbox"]' bash -c \
   'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c ".mcpServers | keys" mcphome/.claude.json'
 check "PTERO.md is installed" test -s /usr/local/share/t3m/PTERO.md
+check "CODEMAP.md is installed" test -s /usr/local/share/t3m/CODEMAP.md
 check "the ptero-servers skill is installed in the image" test -s /usr/local/share/t3m/skills/ptero-servers/SKILL.md
 skillhome="$PWD/skillhome"
 mkdir -p "$skillhome"

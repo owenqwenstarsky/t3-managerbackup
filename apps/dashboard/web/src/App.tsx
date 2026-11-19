@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KanbanSquare, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, KanbanSquare, Map as MapIcon, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
@@ -11,6 +11,7 @@ import { AccountPage } from "./pages/Account";
 import { AccountsPage } from "./pages/Accounts";
 import { AUTHORIZE_DESKTOP, AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
 import { BoardsPage } from "./pages/Boards";
+import { CodeMapsPage } from "./pages/CodeMaps";
 import { EnvironmentsPage } from "./pages/Environments";
 import { MyUsagePage } from "./pages/MyUsage";
 import { SettingsPage } from "./pages/Settings";
@@ -20,7 +21,7 @@ import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
 
-type Page = "envs" | "boards" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "users" | "settings";
+type Page = "envs" | "boards" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
 const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
   { id: "boards", label: "Boards", short: "Boards", icon: <KanbanSquare className="size-4" /> },
@@ -30,6 +31,7 @@ const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: bo
   { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" />, admin: true },
   { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" />, admin: true },
   { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" />, admin: true },
+  { id: "codemaps", label: "Code maps", short: "Maps", icon: <MapIcon className="size-4" />, admin: true },
   { id: "users", label: "Users", short: "Users", icon: <UsersIcon className="size-4" />, admin: true },
   { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" />, admin: true },
 ];
@@ -274,6 +276,7 @@ export function App() {
           {current === "accounts" && <AccountsPage />}
           {current === "usage" && <UsageWithEnv />}
           {current === "skills" && <SkillsPage />}
+          {current === "codemaps" && <CodeMapsPage />}
           {current === "users" && <UsersPage />}
           {current === "settings" && <SettingsPage />}
         </MeContext.Provider>

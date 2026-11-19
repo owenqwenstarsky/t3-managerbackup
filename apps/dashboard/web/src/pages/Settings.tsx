@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Boxes, Calculator, GitBranch, KeyRound, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Bot, Boxes, Calculator, GitBranch, KeyRound, Lock, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
@@ -10,6 +10,7 @@ import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, Image
 import { ApiKeyList, ApiKeysSection } from "../components/ApiKeys";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { AgentSyncNotice } from "../components/SyncNotice";
+import { SettingLocksCard } from "../components/SettingLocks";
 import { Button, Card, Field, IconButton, Modal, Notice, PageHeader, RelativeTime, SectionTitle, Select, Skeleton, Spinner, Toggle, inputClass, cx } from "../components/ui";
 import { api } from "../lib/api";
 import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
@@ -28,6 +29,7 @@ const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "git", label: "Git", icon: <GitBranch className="size-4" /> },
   { id: "gitea", label: "Gitea CLI", icon: <SquareTerminal className="size-4" /> },
   { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
+  { id: "locks", label: "Locked settings", icon: <Lock className="size-4" /> },
   { id: "sandbox", label: "Cloud sandboxes", icon: <Boxes className="size-4" /> },
   { id: "ptero", label: "Pterodactyl", icon: <Server className="size-4" /> },
   { id: "api", label: "Developer API", icon: <KeyRound className="size-4" /> },
@@ -131,6 +133,7 @@ export function SettingsPage() {
           <GitCard s={s} />
           <GiteaCard s={s} />
           <AgentInstructionsCard s={s} />
+          <SettingLocksCard />
           <SandboxCard s={s} />
           <PteroCard s={s} />
           <DeveloperApiCard />

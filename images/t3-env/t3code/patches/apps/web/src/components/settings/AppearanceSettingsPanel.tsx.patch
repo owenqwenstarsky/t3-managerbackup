@@ -1,0 +1,108 @@
+# Setting locks (see PATCHING.md → Setting locks): lock keys on appearance rows, and the theme lock row.
+diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+index 00783b085d6099d3c7f18bb29a64dae7bb53c25a..9fb846d3db11c73b914d9657c5f1724b527b64b1 100644
+--- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
++++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
+@@ -1,3 +1,5 @@
++import { T3M_THEME_LOCK_KEY } from "@t3tools/contracts";
++import { findT3mLock, useT3mLocks } from "../../state/t3mLocks";
+ import type { CSSProperties } from "react";
+ import { useState } from "react";
+ import {
+@@ -85,6 +87,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
+ };
+ 
+ export function AppearanceSettingsPanel() {
++  const t3mLocks = useT3mLocks();
+   const {
+     appearanceMode,
+     refreshTheme,
+@@ -142,10 +145,23 @@ export function AppearanceSettingsPanel() {
+     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
+   } as CSSProperties;
+ 
++  const themeLocked = findT3mLock(t3mLocks, "client", T3M_THEME_LOCK_KEY) !== undefined;
++
+   return (
+     <SettingsPageContainer>
+       <SettingsSection id="appearance" title="Colors & themes" variant="plain" hideTitle>
+-        <div id={searchableSetting("theme").id}>
++        {t3mLocks !== null ? (
++          <SettingsRow
++            title="Theme"
++            description="The color theme and light or dark mode."
++            clientSettingKeys={[T3M_THEME_LOCK_KEY]}
++          />
++        ) : null}
++        <div
++          id={searchableSetting("theme").id}
++          inert={themeLocked}
++          className={themeLocked ? "opacity-50" : undefined}
++        >
+           <ThemeLibrary
+             appearanceMode={appearanceMode}
+             customThemes={customThemes}
+@@ -164,6 +180,7 @@ export function AppearanceSettingsPanel() {
+ 
+       <SettingsSection id="appearance-interface" title="Interface">
+         <SettingsRow
++          clientSettingKeys={["appearanceContrast"]}
+           {...searchableSetting("setting-appearance-contrast")}
+           description="Adjust the contrast of colors and borders across the interface."
+           resetAction={
+@@ -212,6 +229,7 @@ export function AppearanceSettingsPanel() {
+         />
+ 
+         <SettingsRow
++          clientSettingKeys={["glassOpacity"]}
+           {...searchableSetting("setting-glass-opacity")}
+           description="Higher values make menus, dialogs, and the composer more solid."
+           resetAction={
+@@ -258,6 +276,7 @@ export function AppearanceSettingsPanel() {
+         />
+ 
+         <SettingsRow
++          clientSettingKeys={["chatWidth"]}
+           {...searchableSetting("chat-width")}
+           description="Set how wide messages and the composer can grow on large screens."
+           resetAction={
+@@ -291,6 +310,7 @@ export function AppearanceSettingsPanel() {
+         />
+         <ThreadDetailsItemsRow />
+         <SettingsRow
++          clientSettingKeys={["effortDisplay"]}
+           {...searchableSetting("effort-display")}
+           description="Show reasoning effort in the composer as its name, such as High, or as bars."
+           resetAction={
+@@ -324,6 +344,7 @@ export function AppearanceSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["mathRenderingEnabled"]}
+           {...searchableSetting("math-rendering")}
+           description="Typeset LaTeX math, such as $x^2$ or \[x^2\], in messages and Markdown previews. The composer keeps TeX source editable."
+           resetAction={
+@@ -358,6 +379,7 @@ export function AppearanceSettingsPanel() {
+           ]}
+         >
+           <SettingsRow
++            clientSettingKeys={["panelAnimationDurationMs"]}
+             {...searchableSetting("panel-animations")}
+             description="Set how fast panels open and close."
+             control={
+@@ -409,6 +431,7 @@ export function AppearanceSettingsPanel() {
+             }
+           />
+           <SettingsRow
++            clientSettingKeys={["environmentIdentificationMode"]}
+             {...searchableSetting("environment-identification")}
+             description={environmentIdentificationDescription}
+             resetAction={
+@@ -451,6 +474,7 @@ export function AppearanceSettingsPanel() {
+             }
+           />
+           <SettingsRow
++            clientSettingKeys={["persistComposerContextStrip"]}
+             {...searchableSetting("composer-context")}
+             description="Keep branch and worktree controls below the composer after a thread starts."
+             resetAction={

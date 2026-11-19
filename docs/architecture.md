@@ -306,6 +306,59 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
   never sends whole files. Uploads and downloads go through single-use links
   that the agent's `curl` streams through the hub to Wings' signed URLs.
 
+## Code maps (`apps/dashboard/server/codemaps.ts`)
+
+Each tracked repository has one shared map that every agent reads with
+`codemap_get` (the MCP hub's `codemap` module, see
+[mcp-hub.md](mcp-hub.md#code-maps-module)), instead of mapping the codebase
+with research agents before it plans. The dashboard keeps the maps current;
+the map itself never passes through it.
+
+- **The Code maps page** lists the tracked repositories (HTTPS clone URL,
+  optional branch) and the settings: on/off, the **mapper environment**
+  runs happen in, the model (Claude with fast mode by default: T3's
+  `modelSelection.options` `fastMode`), the poll interval, the debounce and the
+  run timeout. Settings live in `settings.json` (`codemaps`).
+- **Finding new commits.** Every `pollMinutes` (5) the runner runs `git
+  ls-remote` as dev in the mapper environment, so the tokens from Settings →
+  Git apply to any host. A Gitea webhook (`POST /api/hooks/codemap/<id>`,
+  `X-Gitea-Signature` HMAC with the page's secret, outside session auth) only
+  triggers an immediate poll of that repo. The payload is ignored, so a forged
+  body can't choose a commit.
+- **Coalescing.** A new head waits `debounceSeconds` (120), so a burst of
+  pushes is one run. There's at most one run per repo, and pushes during a run
+  are mapped by one follow-up run aimed at the newest head.
+- **A run.** The runner:
+  1. checks the commit out in a dedicated clone, `/home/dev/codemaps/<id>`
+     (detached, cleaned; nobody else works there, so no worktrees pile up);
+  2. registers the clone as a T3 project (`t3_project_create`);
+  3. asks the hub for a run token (`start-run`);
+  4. starts a thread there through the developer API's `threads.create`,
+     full-access, with the prompt from `codemapPrompt()`.
+
+  An incremental run reads `git diff <mapped>..<target>`, edits only the
+  affected sections with `codemap_edit` and publishes. A first map, an admin's
+  **Rebuild from scratch**, or a mapped commit that's gone after a force push
+  writes the whole map. The prompt forbids subagents and changes to the
+  checkout.
+- **Finishing.** Every 30 s the runner reads the hub's `run-status`. A publish
+  sets `mappedSha`. These count as failures: a thread that goes idle without
+  publishing (after a 90 s grace period), an expired or cancelled run, and the
+  timeout. On a failure the run is cancelled and the old map stays. After 3
+  failures for the same head it waits for a newer head or **Map now**.
+- **Settling.** After a publish the runner settles the mapping thread
+  (`t3_thread_organize`, `settle`) once its last turn has ended, so finished
+  maps don't pile up in the mapper environment's active threads. Settling from
+  outside applies at once, even mid-turn, so it waits for the thread to go idle
+  (`toSettle` on the repo); it stops trying after 6 hours or when the thread is
+  gone. Threads of failed runs stay active for someone to look at.
+- **Hub state.** `buildHubState` pushes the repos and heads (no secrets) and
+  adds `codemap` to every environment's modules while code maps are on.
+  Environments get a hub token at creation for this, and `syncHub` runs when
+  code maps are turned on or off. `agent-guidance.sh` adds `share/CODEMAP.md`
+  to CLAUDE.md/AGENTS.md: call `codemap_get` before exploring, read only the
+  diff since the map's commit, and hand the map to subagents.
+
 ## Users and sessions (`apps/dashboard/server/users.ts`, `auth.ts`, `setup.ts`)
 
 The dashboard has user accounts with two roles. They live in **Postgres**
@@ -636,6 +689,63 @@ a card panel. Board settings stay in the dashboard.
   instead of using the dashboard's SSE stream, which needs a dashboard
   session.
 
+## Setting locks (`apps/dashboard/server/locks.ts`, T3 Code `apps/server/src/t3m/SettingLocks.ts`)
+
+Admins can hard-set T3 Code settings for every environment. A locked
+setting can't be changed by anyone, admins included, until an admin unlocks
+it. Admins lock from the dashboard (**Settings → Locked T3 Code settings**) or
+from T3 Code, with the lock button beside a setting; **Settings → Server-wide
+locks** in T3 Code lists every lock.
+
+```
+dashboard: one lock list ──long-poll (proxy key)──► each environment's T3 Code server
+   ▲                                                   │ enforces server-setting locks
+   └── PUT/DELETE /api/env/locks (owner is an admin) ──┤ sends every lock to its clients
+                                                       ▼
+                         app (env web UI, desktop): lays device-setting and theme locks
+                         over this device's own settings
+```
+
+- **One list, two kinds.** A lock is `{ scope, key, value }`. `server` locks
+  are T3 Code server settings (top-level keys or dot paths, upstream's
+  managed-policy rules). `client` locks are per-device settings
+  (`ClientSettings` keys such as `chatWidth`, plus `theme` for the theme and
+  light/dark mode; only built-in themes, since imported ones live on one
+  device). Per-device choices, personal state, anything that can carry a
+  credential, and settings desktop's native side reads from disk (quit
+  confirmation, SnapShot) can't be locked (`T3M_UNLOCKABLE_*_KEYS` in T3 Code's
+  `packages/contracts/src/t3mLocks.ts`).
+- **Live, no restart.** Each server long-polls `GET /api/env/locks?since=…`
+  (about 25 s per request) with its proxy key and keeps the last list in
+  `<T3 home>/userdata/t3m-locks.json`, so locks hold while the dashboard is
+  down. A change reaches clients on the existing `settingsUpdated` event, which
+  older clients ignore.
+- **Server locks** reuse upstream's managed-policy overlay
+  (`makeManagedSettings`): the value is laid over every read and writes that
+  change it are refused, including per-project overrides. A lock this build
+  can't enforce is skipped and logged, not fatal, since one dashboard serves
+  every image. A policy file (`/etc/t3code/policy.json`), if present, wins.
+- **Client locks** are applied by the patched app: `useSettings` lays them
+  over this device's saved settings and drops writes to locked keys, and
+  `useTheme` does the same for the theme. Saved values are never touched, so
+  unlocking brings back each person's own choice.
+- **Who can lock from T3 Code.** The dashboard answers `canManage` per
+  environment: true when the environment's owner is an admin and not disabled.
+  Share sessions never see locks or the lock RPCs. Every change is written to
+  the audit log (`lock.set`, `lock.remove`, `lock.organization`, with `via`)
+  before it is applied, so a change that can't be audited never happens.
+- **Catalog.** Each server reports the settings it can lock (key, label, JSON
+  Schema, default) to `POST /api/env/locks/catalog` on start. The dashboard
+  keeps the newest build's list for its "Lock a setting" picker; a report from
+  an admin-owned environment always beats one from any other environment, and
+  admins can clear a list that came from a non-admin environment.
+
+**Not covered.** The hosted app.t3.codes and the mobile app ignore device and
+theme locks (server locks still apply to them). An agent in an admin-owned
+environment can read that environment's proxy key, so it could change locks;
+every change is audited. Someone with sudo in a container can edit their own
+server, which bypasses enforcement for that environment only.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:
@@ -755,7 +865,8 @@ The session cookie doesn't work there, and the keys don't work anywhere else.
   records that used tokens (see `services/proxy/T3_PATCHES.md`).
 - **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
   endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
-  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the
+  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read` (plus
+  `t3_thread_organize` for settling code map threads). The first five are the
   tools the `t3 thread` CLI itself uses. `t3mcp.ts` is a small Streamable HTTP
   client for it: `initialize`, keep `Mcp-Session-Id`, `tools/call`, with JSON
   or SSE replies. It starts a new MCP session when T3 forgets one (after a

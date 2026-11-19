@@ -1,0 +1,189 @@
+# Setting locks (see PATCHING.md → Setting locks): the admin lock/unlock button and the locked mark on settings rows (new file).
+diff --git a/apps/web/src/components/settings/T3mLockButton.tsx b/apps/web/src/components/settings/T3mLockButton.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd8f040f8d
+--- /dev/null
++++ b/apps/web/src/components/settings/T3mLockButton.tsx
+@@ -0,0 +1,182 @@
++import {
++  type EnvironmentId,
++  ServerSettings,
++  T3M_THEME_LOCK_KEY,
++  T3M_UNLOCKABLE_CLIENT_KEYS,
++  T3M_UNLOCKABLE_SERVER_KEYS,
++  type T3mLockScope,
++  t3mLockedByMessage,
++} from "@t3tools/contracts";
++import type { ClientSettings } from "@t3tools/contracts/settings";
++import * as Schema from "effect/Schema";
++import { LockIcon, LockOpenIcon } from "lucide-react";
++import { useState } from "react";
++
++import { getClientSettings } from "../../hooks/useSettings";
++import { currentThemeLockValue, themeLockUnportableReason } from "../../hooks/useTheme";
++import { changeT3mLocks, findT3mLock, useT3mLocks } from "../../state/t3mLocks";
++import { Button } from "../ui/button";
++import { toastManager } from "../ui/toast";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++
++export type T3mClientLockKey = keyof ClientSettings | typeof T3M_THEME_LOCK_KEY;
++
++interface LockKey {
++  readonly scope: T3mLockScope;
++  readonly key: string;
++}
++
++export interface T3mRowLock {
++  /** "Locked by <organization>." when the dashboard locks any of the row's settings. */
++  readonly reason: string | undefined;
++  readonly canManage: boolean;
++  readonly environmentId: EnvironmentId | null;
++  readonly keys: ReadonlyArray<LockKey>;
++  readonly lockedKeys: ReadonlyArray<LockKey>;
++  /** The row's current values, as a lock would hold them, or an error message. */
++  readonly currentValues: () => ReadonlyArray<LockKey & { readonly value: unknown }> | string;
++}
++
++const encodeServerSettings = Schema.encodeUnknownSync(ServerSettings);
++
++export function useT3mRowLock(
++  settingKeys: ReadonlyArray<keyof ServerSettings>,
++  clientSettingKeys: ReadonlyArray<T3mClientLockKey>,
++  /** The server settings the row shows, or "mixed" when the selected environments differ. */
++  serverSettings: ServerSettings | "mixed" | undefined,
++): T3mRowLock {
++  const locks = useT3mLocks();
++  const keys: LockKey[] = [
++    ...settingKeys
++      .filter((key) => !T3M_UNLOCKABLE_SERVER_KEYS.has(key))
++      .map((key) => ({ scope: "server" as const, key })),
++    ...clientSettingKeys
++      .filter((key) => !T3M_UNLOCKABLE_CLIENT_KEYS.has(key))
++      .map((key) => ({ scope: "client" as const, key })),
++  ];
++  const lockedKeys = keys.filter((entry) => findT3mLock(locks, entry.scope, entry.key));
++  const environmentId = locks?.manageEnvironmentId ?? null;
++  return {
++    reason:
++      locks !== null && lockedKeys.length > 0
++        ? t3mLockedByMessage(locks.state.organization)
++        : undefined,
++    canManage: environmentId !== null && keys.length > 0,
++    environmentId,
++    keys,
++    lockedKeys,
++    currentValues: () => {
++      const hasServerKeys = keys.some((entry) => entry.scope === "server");
++      if (hasServerKeys && serverSettings === "mixed") {
++        return "The selected environments differ. Select one environment to lock its value.";
++      }
++      if (keys.some((entry) => entry.scope === "client" && entry.key === T3M_THEME_LOCK_KEY)) {
++        const reason = themeLockUnportableReason(currentThemeLockValue());
++        if (reason !== undefined) return reason;
++      }
++      const client = getClientSettings();
++      let encodedServer: Record<string, unknown> | undefined;
++      try {
++        encodedServer =
++          serverSettings === undefined || serverSettings === "mixed"
++            ? undefined
++            : (encodeServerSettings(serverSettings) as Record<string, unknown>);
++      } catch {
++        encodedServer = undefined;
++      }
++      return keys.flatMap((entry) => {
++        if (entry.scope === "client") {
++          return [
++            {
++              ...entry,
++              value:
++                entry.key === T3M_THEME_LOCK_KEY
++                  ? currentThemeLockValue()
++                  : client[entry.key as keyof ClientSettings],
++            },
++          ];
++        }
++        const value = encodedServer?.[entry.key];
++        return value === undefined ? [] : [{ ...entry, value }];
++      });
++    },
++  };
++}
++
++/** Locks the row's current values for everyone, or lifts its locks. Admins only. */
++export function T3mLockButton({ lock, label }: { lock: T3mRowLock; label: string }) {
++  const [busy, setBusy] = useState(false);
++  const locked = lock.lockedKeys.length > 0;
++  const onClick = async () => {
++    if (lock.environmentId === null) return;
++    const values = locked ? [] : lock.currentValues();
++    if (typeof values === "string" || (!locked && values.length < lock.keys.length)) {
++      toastManager.add({
++        type: "error",
++        title: typeof values === "string" ? values : "Couldn't read this setting's current value.",
++      });
++      return;
++    }
++    setBusy(true);
++    const error = await changeT3mLocks(
++      lock.environmentId,
++      locked
++        ? lock.lockedKeys.map((entry) => ({ kind: "remove" as const, ...entry }))
++        : values.map((entry) => ({ kind: "set" as const, ...entry })),
++    );
++    setBusy(false);
++    if (error !== null) {
++      toastManager.add({ type: "error", title: error });
++      return;
++    }
++    toastManager.add({
++      type: "success",
++      title: locked ? `Unlocked ${label} for everyone` : `Locked ${label} for everyone`,
++    });
++  };
++  const tooltip = locked
++    ? `${lock.reason ?? ""} Unlock it for everyone.`.trim()
++    : "Lock this value for everyone, admins included.";
++  return (
++    <Tooltip>
++      <TooltipTrigger
++        render={
++          <Button
++            size="icon-micro"
++            variant="ghost-muted"
++            aria-label={locked ? `Unlock ${label} for everyone` : `Lock ${label} for everyone`}
++            aria-pressed={locked}
++            disabled={busy}
++            onClick={(event) => {
++              event.stopPropagation();
++              void onClick();
++            }}
++          >
++            {locked ? <LockIcon className="size-3" /> : <LockOpenIcon className="size-3" />}
++          </Button>
++        }
++      />
++      <TooltipPopup side="top">{tooltip}</TooltipPopup>
++    </Tooltip>
++  );
++}
++
++/** What everyone else sees beside a locked row's title. */
++export function T3mLockedMark({ reason }: { reason: string }) {
++  return (
++    <Tooltip>
++      <TooltipTrigger
++        render={
++          <span
++            tabIndex={0}
++            aria-label={reason}
++            className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++          />
++        }
++      >
++        <LockIcon aria-hidden="true" className="size-3" />
++      </TooltipTrigger>
++      <TooltipPopup side="top">{reason}</TooltipPopup>
++    </Tooltip>
++  );
++}

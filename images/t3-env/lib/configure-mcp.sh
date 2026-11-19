@@ -8,8 +8,9 @@
 #   (root:dev 0640). Its API key stays in that file: the server reads it
 #   itself, so no agent config holds it. The "daytona" entries of the
 #   integration it replaced are always removed.
-# - MCP hub modules (Streamable HTTP), e.g. "ptero" (Settings → Pterodactyl):
-#   served by the internal MCP hub, which holds their credentials. The
+# - MCP hub modules (Streamable HTTP): "ptero" (Settings → Pterodactyl) and
+#   "codemap" (the Code maps page), served by the internal MCP hub, which
+#   holds their credentials and data. The
 #   dashboard writes /etc/t3m-mcp/hub.json (root:dev 0640) with the hub's URL,
 #   this environment's token and the modules it may use. The token only
 #   identifies the environment to the hub.
@@ -26,16 +27,17 @@ cfg="${T3M_SANDBOX_CONFIG:-/etc/t3m-sandbox/config.json}"
 server="${T3M_SANDBOX_SERVER:-/opt/t3m/sandbox-mcp/server.mjs}"
 node="${T3M_NODE:-/opt/t3m/node/bin/node}"
 hub_cfg="${T3M_HUB_CONFIG:-/etc/t3m-mcp/hub.json}"
-# Modules of the hub this script manages, with the dashboard section that controls each.
-hub_modules=(ptero)
-declare -A hub_titles=([ptero]="Pterodactyl")
+# Modules of the hub this script manages, with where in the dashboard each is controlled.
+# (The ptero marker text must stay as it is: existing config files are matched by it.)
+hub_modules=(ptero codemap)
+declare -A hub_where=([ptero]="Settings → Pterodactyl" [codemap]="Code maps")
 
 begin='# >>> t3m-mcp sandbox (managed: Settings → Cloud sandboxes in the T3 Manager dashboard)'
 end='# <<< t3m-mcp sandbox'
 # The Daytona integration's block, removed wherever it is found.
 legacy_begin='# >>> t3m-mcp daytona (managed: Settings → Daytona in the T3 Manager dashboard)'
 legacy_end='# <<< t3m-mcp daytona'
-hub_begin() { echo "# >>> t3m-mcp $1 (managed: Settings → ${hub_titles[$1]} in the T3 Manager dashboard)"; }
+hub_begin() { echo "# >>> t3m-mcp $1 (managed: ${hub_where[$1]} in the T3 Manager dashboard)"; }
 hub_end() { echo "# <<< t3m-mcp $1"; }
 
 enabled=

@@ -1,0 +1,130 @@
+# Setting locks (see PATCHING.md → Setting locks): lays T3 Manager's live server-setting locks over settings and refuses writes to them, beside the policy file's locks.
+diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
+index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..d849f6a5c4720f702c82e42b15687705bfc17030 100644
+--- a/apps/server/src/serverSettings.ts
++++ b/apps/server/src/serverSettings.ts
+@@ -17,6 +17,7 @@ import {
+   ServerSettingsError,
+   type ServerSettingsPatch,
+   type ManagedPolicySummary,
++  type T3mLocksState,
+   globalIdleCompaction,
+   isSecretReference,
+   type SecretReference,
+@@ -56,6 +57,8 @@ import {
+ } from "@t3tools/shared/serverSettings";
+ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
++import * as ManagedSettings from "./policy/managedSettings.ts";
++import * as SettingLocks from "./t3m/SettingLocks.ts";
+ import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+ import {
+   readSecretFieldValues,
+@@ -260,6 +263,9 @@ export class ServerSettingsService extends Context.Service<
+     /** The administrator's policy as clients see it; absent when unmanaged. */
+     readonly managedPolicy?: ManagedPolicySummary | undefined;
+ 
++    /** T3 Manager setting locks, when the dashboard runs this environment. */
++    readonly t3mLocks?: T3mLocksState | undefined;
++
+     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+ 
+     readonly updateSettings: (
+@@ -676,12 +682,41 @@ const make = Effect.gen(function* () {
+   const {
+     settings: managed,
+     providers: managedProviders,
+-    summary: managedPolicy,
++    summary: policySummary,
++    document: policyDocument,
+   } = yield* ManagedPolicy.ManagedPolicy;
++  // T3 Manager locks arrive from the dashboard while running; the policy file wins where both lock.
++  const settingLocks = yield* Effect.serviceOption(SettingLocks.SettingLocks);
++  let t3mLocks = Option.isSome(settingLocks) ? yield* settingLocks.value.current : undefined;
++  let t3mOverlay = ManagedSettings.unmanagedSettings;
++  let managedPolicy = policySummary;
++  const applyT3mLocks = Effect.fn("ServerSettings.applyT3mLocks")(function* (
++    state: T3mLocksState | undefined,
++  ) {
++    const overlay = SettingLocks.serverLockOverlay(state, policyDocument?.limits?.maxRuntimeMode);
++    if (overlay.skipped.length > 0) {
++      yield* Effect.logWarning("t3m locks: skipped locks this build can't enforce", {
++        keys: overlay.skipped,
++      });
++    }
++    t3mLocks = state;
++    t3mOverlay = overlay.settings;
++    const lockedPaths = overlay.settings.lockedPaths;
++    managedPolicy =
++      lockedPaths.length === 0 || state === undefined
++        ? policySummary
++        : policySummary !== undefined
++          ? {
++              ...policySummary,
++              lockedSettings: [...new Set([...policySummary.lockedSettings, ...lockedPaths])],
++            }
++          : { organization: state.organization, lockedSettings: lockedPaths };
++  });
++  yield* applyT3mLocks(t3mLocks);
+   // Locks are laid over every settings value that leaves this service, never persisted.
+   const toEffective = (settings: ServerSettings) =>
+     resolveTextGenerationProvider(
+-      managedProviders.applyLimits(managed.applyLocks(settings)),
++      managedProviders.applyLimits(managed.applyLocks(t3mOverlay.applyLocks(settings))),
+       managedProviders.isDriverAllowed,
+     );
+   const writeSemaphore = yield* Semaphore.make(1);
+@@ -1210,7 +1245,16 @@ const make = Effect.gen(function* () {
+             managedBy: managedPolicy?.organization,
+           });
+         }
+-        const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
++        const vettedT3m = t3mOverlay.vetWrite(current, vetted.settings, patch);
++        if (vettedT3m._tag === "Locked") {
++          return yield* new ServerSettingsError({
++            settingsPath,
++            operation: "write-managed-setting",
++            managedSetting: vettedT3m.path,
++            managedBy: t3mLocks?.organization,
++          });
++        }
++        const vettedProviders = managedProviders.vetWrite(current, vettedT3m.settings);
+         if (vettedProviders._tag === "Locked") {
+           return yield* new ServerSettingsError({
+             settingsPath,
+@@ -1340,6 +1384,21 @@ const make = Effect.gen(function* () {
+       Effect.forkIn(watcherScope),
+       Effect.asVoid,
+     );
++
++    if (Option.isSome(settingLocks)) {
++      const relock = (state: T3mLocksState | undefined) =>
++        applyT3mLocks(state).pipe(
++          Effect.andThen(invalidateMaterialized),
++          Effect.andThen(revalidateAndEmitSafely),
++        );
++      yield* Stream.runForEach(settingLocks.value.changes, relock).pipe(
++        Effect.ignoreCause({ log: true }),
++        Effect.forkIn(watcherScope),
++      );
++      // A list that arrived between construction and this subscription.
++      const latest = yield* settingLocks.value.current;
++      if (latest !== t3mLocks) yield* relock(latest);
++    }
+   });
+ 
+   const start = Effect.gen(function* () {
+@@ -1363,7 +1422,12 @@ const make = Effect.gen(function* () {
+   });
+ 
+   return {
+-    managedPolicy,
++    get managedPolicy() {
++      return managedPolicy;
++    },
++    get t3mLocks() {
++      return t3mLocks;
++    },
+     start,
+     ready: Deferred.await(startedDeferred),
+     getSettings: getMaterializedSettings,

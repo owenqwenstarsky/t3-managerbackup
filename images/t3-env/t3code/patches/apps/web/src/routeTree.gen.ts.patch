@@ -1,6 +1,7 @@
+# Setting locks (see PATCHING.md → Setting locks): generated route for /settings/locks.
 # Boards (see PATCHING.md → Boards): the generated /boards route (regenerate it rather than merging by hand).
 diff --git a/apps/web/src/routeTree.gen.ts b/apps/web/src/routeTree.gen.ts
-index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e9d89b16d 100644
+index 1b93b3966b4ef79782a61b261c0e217fa7db2300..48eb7c4b579b8ce0d8bdbc0debcff4f99e8034b4 100644
 --- a/apps/web/src/routeTree.gen.ts
 +++ b/apps/web/src/routeTree.gen.ts
 @@ -22,6 +22,7 @@ import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
@@ -11,7 +12,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
  import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
  import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
  import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
-@@ -117,6 +118,11 @@ const ChatNewRoute = ChatNewRouteImport.update({
+@@ -35,6 +36,7 @@ import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settin
+ import { Route as ChatSettingsProjectsRouteImport } from './routes/_chat.settings.projects'
+ import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_chat.settings.open-source-licenses'
+ import { Route as ChatSettingsMaintenanceRouteImport } from './routes/_chat.settings.maintenance'
++import { Route as ChatSettingsLocksRouteImport } from './routes/_chat.settings.locks'
+ import { Route as ChatSettingsLabsRouteImport } from './routes/_chat.settings.labs'
+ import { Route as ChatSettingsKeybindingsRouteImport } from './routes/_chat.settings.keybindings'
+ import { Route as ChatSettingsIntegrationsRouteImport } from './routes/_chat.settings.integrations'
+@@ -117,6 +119,11 @@ const ChatNewRoute = ChatNewRouteImport.update({
    path: '/new',
    getParentRoute: () => ChatRoute,
  } as any)
@@ -23,7 +32,19 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
  const ThreadsEnvironmentIdThreadIdRoute =
    ThreadsEnvironmentIdThreadIdRouteImport.update({
      id: '/threads/$environmentId/$threadId',
-@@ -282,6 +288,7 @@ export interface FileRoutesByFullPath {
+@@ -186,6 +193,11 @@ const ChatSettingsMaintenanceRoute = ChatSettingsMaintenanceRouteImport.update({
+   path: '/maintenance',
+   getParentRoute: () => ChatSettingsRoute,
+ } as any)
++const ChatSettingsLocksRoute = ChatSettingsLocksRouteImport.update({
++  id: '/locks',
++  path: '/locks',
++  getParentRoute: () => ChatSettingsRoute,
++} as any)
+ const ChatSettingsLabsRoute = ChatSettingsLabsRouteImport.update({
+   id: '/labs',
+   path: '/labs',
+@@ -282,6 +294,7 @@ export interface FileRoutesByFullPath {
    '/guest': typeof GuestRoute
    '/pair': typeof PairRoute
    '/welcome': typeof WelcomeRoute
@@ -31,7 +52,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
    '/new': typeof ChatNewRoute
    '/pull-requests': typeof ChatPullRequestsRoute
    '/settings': typeof ChatSettingsRouteWithChildren
-@@ -325,6 +332,7 @@ export interface FileRoutesByTo {
+@@ -304,6 +317,7 @@ export interface FileRoutesByFullPath {
+   '/settings/integrations': typeof ChatSettingsIntegrationsRoute
+   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+   '/settings/labs': typeof ChatSettingsLabsRoute
++  '/settings/locks': typeof ChatSettingsLocksRoute
+   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/settings/projects': typeof ChatSettingsProjectsRoute
+@@ -325,6 +339,7 @@ export interface FileRoutesByTo {
    '/guest': typeof GuestRoute
    '/pair': typeof PairRoute
    '/welcome': typeof WelcomeRoute
@@ -39,7 +68,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
    '/new': typeof ChatNewRoute
    '/pull-requests': typeof ChatPullRequestsRoute
    '/settings': typeof ChatSettingsRouteWithChildren
-@@ -371,6 +379,7 @@ export interface FileRoutesById {
+@@ -348,6 +363,7 @@ export interface FileRoutesByTo {
+   '/settings/integrations': typeof ChatSettingsIntegrationsRoute
+   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+   '/settings/labs': typeof ChatSettingsLabsRoute
++  '/settings/locks': typeof ChatSettingsLocksRoute
+   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/settings/projects': typeof ChatSettingsProjectsRoute
+@@ -371,6 +387,7 @@ export interface FileRoutesById {
    '/guest': typeof GuestRoute
    '/pair': typeof PairRoute
    '/welcome': typeof WelcomeRoute
@@ -47,7 +84,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
    '/_chat/new': typeof ChatNewRoute
    '/_chat/pull-requests': typeof ChatPullRequestsRoute
    '/_chat/settings': typeof ChatSettingsRouteWithChildren
-@@ -418,6 +427,7 @@ export interface FileRouteTypes {
+@@ -394,6 +411,7 @@ export interface FileRoutesById {
+   '/_chat/settings/integrations': typeof ChatSettingsIntegrationsRoute
+   '/_chat/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+   '/_chat/settings/labs': typeof ChatSettingsLabsRoute
++  '/_chat/settings/locks': typeof ChatSettingsLocksRoute
+   '/_chat/settings/maintenance': typeof ChatSettingsMaintenanceRoute
+   '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
+   '/_chat/settings/projects': typeof ChatSettingsProjectsRoute
+@@ -418,6 +436,7 @@ export interface FileRouteTypes {
      | '/guest'
      | '/pair'
      | '/welcome'
@@ -55,7 +100,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
      | '/new'
      | '/pull-requests'
      | '/settings'
-@@ -461,6 +471,7 @@ export interface FileRouteTypes {
+@@ -440,6 +459,7 @@ export interface FileRouteTypes {
+     | '/settings/integrations'
+     | '/settings/keybindings'
+     | '/settings/labs'
++    | '/settings/locks'
+     | '/settings/maintenance'
+     | '/settings/open-source-licenses'
+     | '/settings/projects'
+@@ -461,6 +481,7 @@ export interface FileRouteTypes {
      | '/guest'
      | '/pair'
      | '/welcome'
@@ -63,7 +116,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
      | '/new'
      | '/pull-requests'
      | '/settings'
-@@ -506,6 +517,7 @@ export interface FileRouteTypes {
+@@ -484,6 +505,7 @@ export interface FileRouteTypes {
+     | '/settings/integrations'
+     | '/settings/keybindings'
+     | '/settings/labs'
++    | '/settings/locks'
+     | '/settings/maintenance'
+     | '/settings/open-source-licenses'
+     | '/settings/projects'
+@@ -506,6 +528,7 @@ export interface FileRouteTypes {
      | '/guest'
      | '/pair'
      | '/welcome'
@@ -71,7 +132,15 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
      | '/_chat/new'
      | '/_chat/pull-requests'
      | '/_chat/settings'
-@@ -649,6 +661,13 @@ declare module '@tanstack/react-router' {
+@@ -529,6 +552,7 @@ export interface FileRouteTypes {
+     | '/_chat/settings/integrations'
+     | '/_chat/settings/keybindings'
+     | '/_chat/settings/labs'
++    | '/_chat/settings/locks'
+     | '/_chat/settings/maintenance'
+     | '/_chat/settings/open-source-licenses'
+     | '/_chat/settings/projects'
+@@ -649,6 +673,13 @@ declare module '@tanstack/react-router' {
        preLoaderRoute: typeof ChatNewRouteImport
        parentRoute: typeof ChatRoute
      }
@@ -85,7 +154,37 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
      '/threads/$environmentId/$threadId': {
        id: '/threads/$environmentId/$threadId'
        path: '/threads/$environmentId/$threadId'
-@@ -927,6 +946,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
+@@ -740,6 +771,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof ChatSettingsMaintenanceRouteImport
+       parentRoute: typeof ChatSettingsRoute
+     }
++    '/_chat/settings/locks': {
++      id: '/_chat/settings/locks'
++      path: '/locks'
++      fullPath: '/settings/locks'
++      preLoaderRoute: typeof ChatSettingsLocksRouteImport
++      parentRoute: typeof ChatSettingsRoute
++    }
+     '/_chat/settings/labs': {
+       id: '/_chat/settings/labs'
+       path: '/labs'
+@@ -878,6 +916,7 @@ interface ChatSettingsRouteChildren {
+   ChatSettingsIntegrationsRoute: typeof ChatSettingsIntegrationsRoute
+   ChatSettingsKeybindingsRoute: typeof ChatSettingsKeybindingsRoute
+   ChatSettingsLabsRoute: typeof ChatSettingsLabsRoute
++  ChatSettingsLocksRoute: typeof ChatSettingsLocksRoute
+   ChatSettingsMaintenanceRoute: typeof ChatSettingsMaintenanceRoute
+   ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute
+   ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute
+@@ -908,6 +947,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
+   ChatSettingsIntegrationsRoute: ChatSettingsIntegrationsRoute,
+   ChatSettingsKeybindingsRoute: ChatSettingsKeybindingsRoute,
+   ChatSettingsLabsRoute: ChatSettingsLabsRoute,
++  ChatSettingsLocksRoute: ChatSettingsLocksRoute,
+   ChatSettingsMaintenanceRoute: ChatSettingsMaintenanceRoute,
+   ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,
+   ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
+@@ -927,6 +967,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
  )
  
  interface ChatRouteChildren {
@@ -93,7 +192,7 @@ index 1b93b3966b4ef79782a61b261c0e217fa7db2300..a726bdd5c01b4d6f358f08e00eba619e
    ChatNewRoute: typeof ChatNewRoute
    ChatPullRequestsRoute: typeof ChatPullRequestsRoute
    ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
-@@ -937,6 +957,7 @@ interface ChatRouteChildren {
+@@ -937,6 +978,7 @@ interface ChatRouteChildren {
  }
  
  const ChatRouteChildren: ChatRouteChildren = {

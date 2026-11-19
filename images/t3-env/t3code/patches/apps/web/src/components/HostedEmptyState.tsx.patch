@@ -1,0 +1,19 @@
+# Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
+diff --git a/apps/web/src/components/HostedEmptyState.tsx b/apps/web/src/components/HostedEmptyState.tsx
+index 86427ba736f17223bc539c8f59c7e806527def8a..1d272eb891f83e491b22bcc32d86586a0797b073 100644
+--- a/apps/web/src/components/HostedEmptyState.tsx
++++ b/apps/web/src/components/HostedEmptyState.tsx
+@@ -37,11 +37,11 @@ export function HostedEmptyState() {
+         <Empty className="flex-1">
+           <EmptyHeader>
+             <EmptyTitle>
+-              {localEnvironmentOff ? "This computer is off" : "No computer connected"}
++              {localEnvironmentOff ? "No environment connected" : "No computer connected"}
+             </EmptyTitle>
+             <EmptyDescription>
+               {localEnvironmentOff
+-                ? "Turn it back on, or connect a different computer."
++                ? "Agents run in remote environments. Sign in to T3 Manager or connect one."
+                 : cloudEnabled
+                   ? "Your agents run on your computer."
+                   : "Your agents run on your computer. Start T3 Code there first."}

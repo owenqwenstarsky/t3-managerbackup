@@ -8,7 +8,8 @@ import type { GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import type { ApiKeyRecord } from "./apikeys.js";
-import type { PriceRule, Settings } from "./shared/types.js";
+import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
+import type { LockCatalog, PriceRule, SettingLock, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
   /** Raw proxy client key for this environment (needed to revoke it later). */
@@ -50,6 +51,11 @@ interface StoredSettings {
   ptero: PteroSettings;
   /** Developer API keys. Only their sha256 is stored. */
   apiKeys: ApiKeyRecord[];
+  settingLocks: SettingLock[];
+  lockOrganization: string;
+  lockCatalog: LockCatalog | null;
+  /** Code maps: tracked repos, their map state and the mapping runner's settings. */
+  codemaps: CodemapSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -90,6 +96,10 @@ function load(): StoredSettings {
     sandbox: { ...DEFAULT_SANDBOX, ...stored.sandbox },
     ptero: { ...DEFAULT_PTERO, ...stored.ptero },
     apiKeys: stored.apiKeys ?? [],
+    settingLocks: stored.settingLocks ?? [],
+    lockOrganization: stored.lockOrganization ?? "T3 Manager",
+    lockCatalog: stored.lockCatalog ?? null,
+    codemaps: loadCodemaps(stored.codemaps),
   };
 }
 

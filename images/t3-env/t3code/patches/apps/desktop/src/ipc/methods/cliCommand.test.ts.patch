@@ -1,0 +1,50 @@
+# Local environment (see PATCHING.md → Local environment): the t3 command runs a local server, so it isn't installed or offered while the local environment is off.
+diff --git a/apps/desktop/src/ipc/methods/cliCommand.test.ts b/apps/desktop/src/ipc/methods/cliCommand.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..43dc8ddbbb92b5e08840051098485173a267e142
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/cliCommand.test.ts
+@@ -0,0 +1,43 @@
++import { assert, describe, it } from "@effect/vitest";
++import type { DesktopCliCommandState } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Exit from "effect/Exit";
++import * as Layer from "effect/Layer";
++
++import * as DesktopCliCommand from "../../app/DesktopCliCommand.ts";
++import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
++import {
++  addCliCommandToPath,
++  CliCommandUnavailableError,
++  installCliCommand,
++  uninstallCliCommand,
++} from "./cliCommand.ts";
++
++describe("t3 command IPC", () => {
++  it.effect("refuses install and add-to-PATH while the local environment is off", () => {
++    const calls: Array<string> = [];
++    const record = (name: string) =>
++      Effect.sync(() => {
++        calls.push(name);
++        return {} as DesktopCliCommandState;
++      });
++    const layer = Layer.mergeAll(
++      DesktopAppSettings.layerTest(),
++      Layer.mock(DesktopCliCommand.DesktopCliCommand, {
++        install: record("install"),
++        addToPath: record("addToPath"),
++        uninstall: record("uninstall"),
++      }),
++    );
++    return Effect.gen(function* () {
++      for (const method of [installCliCommand, addCliCommandToPath]) {
++        const exit = yield* Effect.exit(method.handler(undefined));
++        assert(Exit.isFailure(exit));
++        assert.include(String(exit.cause), new CliCommandUnavailableError().message);
++      }
++      // Removing a t3 an older build installed still reaches the service.
++      yield* Effect.exit(uninstallCliCommand.handler(undefined));
++      assert.deepEqual(calls, ["uninstall"]);
++    }).pipe(Effect.provide(layer));
++  });
++});

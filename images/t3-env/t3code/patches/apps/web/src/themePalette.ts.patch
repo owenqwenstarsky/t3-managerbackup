@@ -1,0 +1,27 @@
+# Setting locks (see PATCHING.md → Setting locks): theme editor previews pause while a T3 Manager theme lock holds.
+diff --git a/apps/web/src/themePalette.ts b/apps/web/src/themePalette.ts
+index 5e85922759ddb0c9e08be4d882330d6d7397fa4e..4a743ca8be0bdbc18825ed0cb8c16842a1ae77b1 100644
+--- a/apps/web/src/themePalette.ts
++++ b/apps/web/src/themePalette.ts
+@@ -1653,13 +1653,20 @@ export function getThemeColorVariable(role: ThemeColorRole): string {
+ 
+ export const THEME_PREVIEW_ID = "__preview";
+ 
++let themePreviewBlocked = false;
++
++/** While a T3 Manager theme lock holds, drafts can't repaint the app. */
++export function setThemePreviewBlocked(blocked: boolean): void {
++  themePreviewBlocked = blocked;
++}
++
+ /** Callers must restore the stored theme with refreshTheme when the draft closes. */
+ export function applyThemeColorPreview(
+   colors: ThemeColors,
+   appearance: ThemeAppearance,
+   css?: string,
+ ): void {
+-  if (typeof document === "undefined") return;
++  if (typeof document === "undefined" || themePreviewBlocked) return;
+   const root = document.documentElement;
+   if (!root?.style) return;
+ 

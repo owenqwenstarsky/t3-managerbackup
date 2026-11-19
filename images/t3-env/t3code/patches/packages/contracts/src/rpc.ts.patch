@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
 # Boards (see PATCHING.md → Boards): the t3m.boards.call RPC.
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index e1d392cd080b699ac780cd8c5a167dc01d733661..720bfdf035b5da4c07ef7f9f6792d96d6265c753 100644
+index e1d392cd080b699ac780cd8c5a167dc01d733661..257e7edc38407020417a03ca36a3b3c476f901a5 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -174,6 +174,16 @@ import {
+@@ -174,6 +174,17 @@ import {
    GuestShareCreateInput,
    GuestShareCreateResult,
  } from "./guestShare.ts";
@@ -18,10 +18,11 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..720bfdf035b5da4c07ef7f9f6792d96d
 +  ShareUsersResult,
 +} from "./t3mShare.ts";
 +import { BoardsCallInput, BoardsError } from "./t3mBoards.ts";
++import { T3mLockError, T3mLockRemoveInput, T3mLockSetInput, T3mLocksState } from "./t3mLocks.ts";
  import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
  import {
    PullRequestActionInput,
-@@ -560,6 +570,12 @@ export const WS_METHODS = {
+@@ -560,6 +571,14 @@ export const WS_METHODS = {
    scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
    secretsAnswerRequest: "secrets.answerRequest",
    guestShareCreate: "guestShare.create",
@@ -31,10 +32,12 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..720bfdf035b5da4c07ef7f9f6792d96d
 +  t3mShareListForThread: "t3m.share.listForThread",
 +  t3mShareIncoming: "t3m.share.incoming",
 +  t3mBoardsCall: "t3m.boards.call",
++  t3mLocksSet: "t3m.locks.set",
++  t3mLocksRemove: "t3m.locks.remove",
    scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
    scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
  
-@@ -2068,6 +2084,42 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
+@@ -2068,6 +2087,54 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
    error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
  });
  
@@ -74,10 +77,22 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..720bfdf035b5da4c07ef7f9f6792d96d
 +  error: Schema.Union([BoardsError, EnvironmentAuthorizationError]),
 +});
 +
++const WsT3mLocksSetRpc = Rpc.make(WS_METHODS.t3mLocksSet, {
++  payload: T3mLockSetInput,
++  success: T3mLocksState,
++  error: Schema.Union([T3mLockError, EnvironmentAuthorizationError]),
++});
++
++const WsT3mLocksRemoveRpc = Rpc.make(WS_METHODS.t3mLocksRemove, {
++  payload: T3mLockRemoveInput,
++  success: T3mLocksState,
++  error: Schema.Union([T3mLockError, EnvironmentAuthorizationError]),
++});
++
  const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
    payload: SecretRequestAnswerInput,
    error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
-@@ -2112,6 +2164,12 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
+@@ -2112,6 +2179,14 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
  
  export const WsRpcGroup = RpcGroup.make(
    WsGuestShareCreateRpc,
@@ -87,6 +102,8 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..720bfdf035b5da4c07ef7f9f6792d96d
 +  WsT3mShareListForThreadRpc,
 +  WsT3mShareIncomingRpc,
 +  WsT3mBoardsCallRpc,
++  WsT3mLocksSetRpc,
++  WsT3mLocksRemoveRpc,
    WsServerProbeRpc,
    WsServerGetConfigRpc,
    WsServerRefreshProvidersRpc,

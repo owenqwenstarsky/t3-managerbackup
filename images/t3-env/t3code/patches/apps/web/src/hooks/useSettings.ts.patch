@@ -1,0 +1,89 @@
+# Setting locks (see PATCHING.md → Setting locks): lays T3 Manager's device-setting locks over saved settings and never writes locked keys.
+diff --git a/apps/web/src/hooks/useSettings.ts b/apps/web/src/hooks/useSettings.ts
+index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1d49de0b5 100644
+--- a/apps/web/src/hooks/useSettings.ts
++++ b/apps/web/src/hooks/useSettings.ts
+@@ -54,6 +54,7 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+ import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+ import { useAtomCommand } from "~/state/use-atom-command";
+ import { useTheme } from "./useTheme";
++import { keepLockedKeys, withoutLockedKeys } from "~/state/t3mLocks.logic";
+ import {
+   environmentSession,
+   environmentSessionStatesAtom,
+@@ -94,6 +95,36 @@ function getClientSettingsSnapshot(): ClientSettings {
+   return clientSettingsSnapshot;
+ }
+ 
++// T3 Manager locks are laid over what this device saved; the saved values never change.
++let clientSettingLocks: Partial<ClientSettings> = {};
++let effectiveClientSettings: {
++  readonly saved: ClientSettings;
++  readonly locks: Partial<ClientSettings>;
++  readonly value: ClientSettings;
++} | null = null;
++
++function getEffectiveClientSettings(): ClientSettings {
++  const saved = clientSettingsSnapshot;
++  if (Object.keys(clientSettingLocks).length === 0) return saved;
++  if (
++    effectiveClientSettings?.saved !== saved ||
++    effectiveClientSettings.locks !== clientSettingLocks
++  ) {
++    effectiveClientSettings = {
++      saved,
++      locks: clientSettingLocks,
++      value: { ...saved, ...clientSettingLocks },
++    };
++  }
++  return effectiveClientSettings.value;
++}
++
++export function setClientSettingLocks(locks: Partial<ClientSettings>): void {
++  if (Equal.equals(locks, clientSettingLocks)) return;
++  clientSettingLocks = locks;
++  emitClientSettingsChange();
++}
++
+ function replaceClientSettingsSnapshot(settings: ClientSettings): void {
+   clientSettingsSnapshot = settings;
+   emitClientSettingsChange();
+@@ -207,9 +238,10 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
+ }
+ 
+ export function persistClientSettingsPatch(
+-  patch: ClientSettingsPatch,
++  requestedPatch: ClientSettingsPatch,
+   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+ ): Promise<void> {
++  const patch = withoutLockedKeys(requestedPatch, clientSettingLocks);
+   // Patches queued before hydration must publish before newer optimistic patches.
+   const deferPatch =
+     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
+@@ -255,7 +287,7 @@ export async function persistClientSettingsUpdate(
+     }
+     for (;;) {
+       const current = getClientSettingsSnapshot();
+-      const next = update(current);
++      const next = keepLockedKeys(current, update(current), clientSettingLocks);
+       await persist(next);
+       if (getClientSettingsSnapshot() === current) {
+         replaceClientSettingsSnapshot(next);
+@@ -287,7 +319,7 @@ function splitPatch(patch: UnifiedSettingsPatch): {
+ }
+ 
+ export function getClientSettings(): ClientSettings {
+-  return getClientSettingsSnapshot();
++  return getEffectiveClientSettings();
+ }
+ 
+ export function isClientSettingsHydrated(): boolean {
+@@ -324,7 +356,7 @@ export function useClientSettings<T = ClientSettings>(
+ ): T {
+   return useSyncExternalStoreWithSelector(
+     subscribeClientSettings,
+-    getClientSettingsSnapshot,
++    getEffectiveClientSettings,
+     getDefaultClientSettings,
+     selector ?? (selectWholeClientSettings as (settings: ClientSettings) => T),
+     Equal.equals,
