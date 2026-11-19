@@ -131,7 +131,8 @@ export interface CreateThreadInput {
   scratch?: boolean;
   message: string;
   title?: string;
-  model?: { provider: string; model: string };
+  /** `options` are T3 model options, e.g. [{ id: "fastMode", value: true }]. */
+  model?: { provider: string; model: string; options?: { id: string; value: string | boolean }[] };
   runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   interactionMode?: "default" | "plan";
   worktree?: { baseRef: string; branch?: string; startFromOrigin?: boolean };
@@ -162,6 +163,12 @@ export function makeThreadOps(callTool: ToolCaller) {
       return out;
     },
 
+    /** Registers an existing folder as a T3 project. */
+    async createProject(env: string, input: { title: string; workspaceRoot: string }): Promise<ApiProject> {
+      const p = await callTool<ApiProject>(env, "t3_project_create", { title: input.title, workspaceRoot: input.workspaceRoot });
+      return { id: p.id, title: p.title, workspaceRoot: p.workspaceRoot };
+    },
+
     async list(env: string, input: ListThreadsInput): Promise<{ threads: ApiThread[]; nextCursor: number | null }> {
       const r = await callTool<{ threads: T3Thread[]; nextCursor: number | null }>(env, "t3_thread_list", {
         ...(input.projectId ? { projectId: input.projectId } : { allProjects: true }),
@@ -178,7 +185,9 @@ export function makeThreadOps(callTool: ToolCaller) {
         ...(input.scratch ? { scratch: true } : { projectId: input.projectId }),
         title: input.title?.trim() || titleFromMessage(input.message),
         message: input.message,
-        ...(input.model ? { modelSelection: { instanceId: input.model.provider, model: input.model.model } } : {}),
+        ...(input.model
+          ? { modelSelection: { instanceId: input.model.provider, model: input.model.model, ...(input.model.options?.length ? { options: input.model.options } : {}) } }
+          : {}),
         ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
         ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
         ...(input.worktree

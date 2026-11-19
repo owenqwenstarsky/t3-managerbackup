@@ -12,6 +12,12 @@ environments over Tailscale.
   [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). You add Claude and
   ChatGPT subscription accounts once in the dashboard, and nobody signs in inside
   their environment.
+- **Shared code maps.** Track a repository and every agent can fetch one map of
+  its codebase (layout, components, interfaces, build and test commands, where
+  to start) with one MCP call, instead of sending out research agents first.
+  Each push to the default branch updates the map in place with a fast model.
+  An outdated map still comes back, with the commit it describes, so agents
+  only read what changed since.
 - **Usage analytics.** Every request is recorded with:
   - environment, account and model
   - tokens: input, cache read, cache write, output, reasoning

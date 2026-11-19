@@ -306,6 +306,53 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
   never sends whole files. Uploads and downloads go through single-use links
   that the agent's `curl` streams through the hub to Wings' signed URLs.
 
+## Code maps (`apps/dashboard/server/codemaps.ts`)
+
+Each tracked repository has one shared map that every agent reads with
+`codemap_get` (the MCP hub's `codemap` module, see
+[mcp-hub.md](mcp-hub.md#code-maps-module)), instead of mapping the codebase
+with research agents before it plans. The dashboard keeps the maps current;
+the map itself never passes through it.
+
+- **The Code maps page** lists the tracked repositories (HTTPS clone URL,
+  optional branch) and the settings: on/off, the **mapper environment**
+  runs happen in, the model (Claude with fast mode by default: T3's
+  `modelSelection.options` `fastMode`), the poll interval, the debounce and the
+  run timeout. Settings live in `settings.json` (`codemaps`).
+- **Finding new commits.** Every `pollMinutes` (5) the runner runs `git
+  ls-remote` as dev in the mapper environment, so the tokens from Settings →
+  Git apply to any host. A Gitea webhook (`POST /api/hooks/codemap/<id>`,
+  `X-Gitea-Signature` HMAC with the page's secret, outside session auth) only
+  triggers an immediate poll of that repo. The payload is ignored, so a forged
+  body can't choose a commit.
+- **Coalescing.** A new head waits `debounceSeconds` (120), so a burst of
+  pushes is one run. There's at most one run per repo, and pushes during a run
+  are mapped by one follow-up run aimed at the newest head.
+- **A run.** The runner:
+  1. checks the commit out in a dedicated clone, `/home/dev/codemaps/<id>`
+     (detached, cleaned; nobody else works there, so no worktrees pile up);
+  2. registers the clone as a T3 project (`t3_project_create`);
+  3. asks the hub for a run token (`start-run`);
+  4. starts a thread there through the developer API's `threads.create`,
+     full-access, with the prompt from `codemapPrompt()`.
+
+  An incremental run reads `git diff <mapped>..<target>`, edits only the
+  affected sections with `codemap_edit` and publishes. A first map, an admin's
+  **Rebuild from scratch**, or a mapped commit that's gone after a force push
+  writes the whole map. The prompt forbids subagents and changes to the
+  checkout.
+- **Finishing.** Every 30 s the runner reads the hub's `run-status`. A publish
+  sets `mappedSha`. These count as failures: a thread that goes idle without
+  publishing (after a 90 s grace period), an expired or cancelled run, and the
+  timeout. On a failure the run is cancelled and the old map stays. After 3
+  failures for the same head it waits for a newer head or **Map now**.
+- **Hub state.** `buildHubState` pushes the repos and heads (no secrets) and
+  adds `codemap` to every environment's modules while code maps are on.
+  Environments get a hub token at creation for this, and `syncHub` runs when
+  code maps are turned on or off. `agent-guidance.sh` adds `share/CODEMAP.md`
+  to CLAUDE.md/AGENTS.md: call `codemap_get` before exploring, read only the
+  diff since the map's commit, and hand the map to subagents.
+
 ## Users and sessions (`apps/dashboard/server/users.ts`, `auth.ts`, `setup.ts`)
 
 The dashboard has user accounts with two roles. They live in **Postgres**

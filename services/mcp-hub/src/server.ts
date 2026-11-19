@@ -30,11 +30,12 @@ async function main(): Promise<void> {
   const adminPort = Number(env("ADMIN_PORT", "8319"));
   if (!managementKey) log("MCP_HUB_MANAGEMENT_PASSWORD isn't set: the dashboard can't manage the hub until it is.");
 
+  const dataDir = env("DATA_DIR", "/data");
   const hub = createHub({
-    dataDir: env("DATA_DIR", "/data"),
+    dataDir,
     managementKey,
     publicUrl: env("MCP_HUB_PUBLIC_URL", `http://mcp-hub:${agentPort}`),
-    modules: builtinModules(),
+    modules: builtinModules({ dataDir }),
     log,
   });
   const agent = createServer((req, res) => void hub.agent(req, res));
