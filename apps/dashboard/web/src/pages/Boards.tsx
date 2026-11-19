@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, KanbanSquare, Plus, Search, Settings2, WifiOff } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { type BoardDetail, type BoardItem, type BoardSummary } from "../../../server/shared/boards";
 import { BoardSettings } from "../components/boards/BoardSettings";
 import { BoardTable } from "../components/boards/BoardTable";
-import { ItemPanel, type PlanSectionProps } from "../components/boards/ItemPanel";
+import { ItemPanel } from "../components/boards/ItemPanel";
 import { Kanban } from "../components/boards/Kanban";
 import { errorMessage, useToast } from "../components/feedback";
 import { Button, EmptyState, Field, Modal, Notice, PageHeader, Segmented, Select, Skeleton, Tooltip, cx, inputClass } from "../components/ui";
@@ -14,10 +14,10 @@ import { useDocumentTitle, useHashParams } from "../lib/hooks";
 import { useMe } from "../lib/session";
 
 /** Boards: the list, or one board (`#/boards?b=KEY&view=table&item=<id>`). */
-export function BoardsPage({ planSection }: { planSection?: (p: PlanSectionProps) => ReactNode }) {
+export function BoardsPage() {
   const [params, setParams] = useHashParams();
   const key = params.get("b");
-  if (key) return <BoardPage boardKey={key} params={params} setParams={setParams} planSection={planSection} />;
+  if (key) return <BoardPage boardKey={key} params={params} setParams={setParams} />;
   return <BoardList onOpen={(b) => setParams({ b })} />;
 }
 
@@ -159,12 +159,10 @@ function BoardPage({
   boardKey,
   params,
   setParams,
-  planSection,
 }: {
   boardKey: string;
   params: URLSearchParams;
   setParams: (p: Record<string, string | undefined | null>) => void;
-  planSection?: (p: PlanSectionProps) => ReactNode;
 }) {
   const me = useMe();
   const qc = useQueryClient();
@@ -286,7 +284,7 @@ function BoardPage({
         <Kanban board={b} items={items} onOpen={(id) => setParams({ item: id })} onCreate={create} />
       )}
 
-      {openItem && <ItemPanel key={openItem} board={b} itemId={openItem} onClose={() => setParams({ item: undefined })} planSection={planSection} />}
+      {openItem && <ItemPanel key={openItem} board={b} itemId={openItem} onClose={() => setParams({ item: undefined })} />}
       {adding && (
         <NewCard
           board={b}

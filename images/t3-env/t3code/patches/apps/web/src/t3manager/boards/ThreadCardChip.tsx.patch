@@ -1,0 +1,265 @@
+# Boards (see PATCHING.md → Boards): the thread header chip, Add to board, and the sidebar badge (new file).
+diff --git a/apps/web/src/t3manager/boards/ThreadCardChip.tsx b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..10c021b8406e342f57149f118290a0e6da999d9a
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
+@@ -0,0 +1,258 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { useNavigate } from "@tanstack/react-router";
++import { KanbanSquareIcon, PlusIcon } from "lucide-react";
++import { useState } from "react";
++
++import { Button } from "../../components/ui/button";
++import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
++import { cn } from "../../lib/utils";
++import {
++  CATEGORY_DOT,
++  PLAN_LABEL,
++  boardsErrorMessage,
++  callBoards,
++  changeBoards,
++  threadCardsEnv,
++  usePolled,
++  useBoardsAvailable,
++  useBoardsWritable,
++  useThreadCard,
++  type BoardDetail,
++  type BoardSummary,
++  type ThreadCard,
++} from "./api";
++
++/** "T3M-12 · In review" in a thread's header, or "Add to board" when the thread has no card. */
++export function ThreadCardChip({
++  environmentId,
++  threadId,
++  threadTitle,
++}: {
++  environmentId: EnvironmentId;
++  threadId: string;
++  threadTitle: string;
++}) {
++  const card = useThreadCard(environmentId, threadId);
++  const available = useBoardsAvailable(environmentId);
++  const { writable } = useBoardsWritable();
++  const navigate = useNavigate();
++  if (card) {
++    const plan = PLAN_LABEL[card.planState];
++    return (
++      <Button
++        size="xs"
++        variant="outline"
++        aria-label={`${card.ref}: ${card.title}. Open the card.`}
++        onClick={() =>
++          void navigate({
++            to: "/boards",
++            search: { board: card.boardKey, card: card.itemId, environment: environmentId },
++          })
++        }
++      >
++        <span className={cn("size-2 rounded-full border-2", CATEGORY_DOT[card.category])} />
++        <span className="font-mono">{card.ref}</span>
++        <span className="text-muted-foreground">· {plan ?? card.status}</span>
++      </Button>
++    );
++  }
++  // Putting a thread on a card is the person's change, so it needs their T3 Manager sign-in.
++  if (!available || !writable) return null;
++  return <AddToBoard environmentId={environmentId} threadId={threadId} threadTitle={threadTitle} />;
++}
++
++/** A small badge for sidebar thread rows. */
++export function ThreadCardBadge({ card }: { card: ThreadCard | null }) {
++  if (!card) return null;
++  return (
++    <span
++      className="shrink-0 rounded border px-1 font-mono text-3xs text-muted-foreground"
++      aria-label={`Board card ${card.ref}, ${card.status}`}
++    >
++      {card.ref}
++    </span>
++  );
++}
++
++function AddToBoard({
++  environmentId,
++  threadId,
++  threadTitle,
++}: {
++  environmentId: EnvironmentId;
++  threadId: string;
++  threadTitle: string;
++}) {
++  const [open, setOpen] = useState(false);
++  return (
++    <Popover open={open} onOpenChange={setOpen}>
++      <PopoverTrigger
++        render={
++          <Button
++            size="xs"
++            variant="ghost"
++            aria-label="Create a board card for this thread, or link it to one"
++          />
++        }
++      >
++        <KanbanSquareIcon /> Add to board
++      </PopoverTrigger>
++      <PopoverPopup side="bottom" align="end" className="w-80">
++        {open && (
++          <AddToBoardForm
++            environmentId={environmentId}
++            threadId={threadId}
++            threadTitle={threadTitle}
++            onDone={() => setOpen(false)}
++          />
++        )}
++      </PopoverPopup>
++    </Popover>
++  );
++}
++
++function AddToBoardForm({
++  environmentId,
++  threadId,
++  threadTitle,
++  onDone,
++}: {
++  environmentId: EnvironmentId;
++  threadId: string;
++  threadTitle: string;
++  onDone: () => void;
++}) {
++  const boards = usePolled(
++    `boards:${environmentId}`,
++    () => callBoards<BoardSummary[]>(environmentId, "boards"),
++    60_000,
++  );
++  const [boardKey, setBoardKey] = useState("");
++  const key = boardKey || boards.data?.[0]?.key || "";
++  const board = usePolled(
++    key ? `board:${environmentId}:${key}` : null,
++    () => callBoards<BoardDetail>(environmentId, "board", { key }),
++    60_000,
++  );
++  const [title, setTitle] = useState(threadTitle);
++  const [linkTo, setLinkTo] = useState("");
++  const [error, setError] = useState<string | null>(null);
++  const [busy, setBusy] = useState(false);
++  // Cards that don't have a running thread yet.
++  const linkable = (board.data?.items ?? []).filter(
++    (i) =>
++      !i.links.some(
++        (l) =>
++          l.kind === "thread" && l.primary && !["settled", "archived", "deleted"].includes(l.state),
++      ),
++  );
++  const run = async (op: "create" | "linkThread") => {
++    const env = threadCardsEnv(environmentId);
++    if (!env) {
++      setError("This environment's boards haven't loaded yet. Try again in a moment.");
++      return;
++    }
++    setBusy(true);
++    try {
++      if (op === "create")
++        await changeBoards(environmentId, "create", {
++          key,
++          title: title.trim(),
++          env,
++          threadId,
++          threadTitle,
++        });
++      else
++        await changeBoards(environmentId, "linkThread", {
++          id: linkTo,
++          env,
++          threadId,
++          title: threadTitle,
++        });
++      onDone();
++    } catch (e) {
++      setError(boardsErrorMessage(e));
++    } finally {
++      setBusy(false);
++    }
++  };
++  if (boards.error) return <p className="text-xs text-muted-foreground">{boards.error}</p>;
++  if (boards.data?.length === 0)
++    return (
++      <p className="text-xs text-muted-foreground">
++        No boards yet. An admin creates them in T3 Manager.
++      </p>
++    );
++  return (
++    <div className="space-y-3 text-xs">
++      <p className="text-muted-foreground">
++        One card is one thread and one PR. This thread becomes the card's thread.
++      </p>
++      {(boards.data?.length ?? 0) > 1 && (
++        <select
++          aria-label="Board"
++          className="h-7 w-full rounded-md border bg-background px-2"
++          value={key}
++          onChange={(e) => setBoardKey(e.target.value)}
++        >
++          {boards.data!.map((b) => (
++            <option key={b.key} value={b.key}>
++              {b.key} · {b.title}
++            </option>
++          ))}
++        </select>
++      )}
++      <div className="space-y-1.5">
++        <label className="block font-medium" htmlFor="t3m-new-card-title">
++          New card
++        </label>
++        <div className="flex gap-1.5">
++          <input
++            id="t3m-new-card-title"
++            className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2"
++            value={title}
++            onChange={(e) => setTitle(e.target.value)}
++          />
++          <Button
++            size="xs"
++            disabled={!title.trim() || !key || busy}
++            onClick={() => void run("create")}
++          >
++            <PlusIcon /> Create
++          </Button>
++        </div>
++      </div>
++      {linkable.length > 0 && (
++        <div className="space-y-1.5">
++          <label className="block font-medium" htmlFor="t3m-link-card">
++            Or link to a card
++          </label>
++          <div className="flex gap-1.5">
++            <select
++              id="t3m-link-card"
++              className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2"
++              value={linkTo}
++              onChange={(e) => setLinkTo(e.target.value)}
++            >
++              <option value="">Choose a card…</option>
++              {linkable.map((i) => (
++                <option key={i.id} value={i.id}>
++                  {i.ref} · {i.title}
++                </option>
++              ))}
++            </select>
++            <Button
++              size="xs"
++              variant="outline"
++              disabled={!linkTo || busy}
++              onClick={() => void run("linkThread")}
++            >
++              Link
++            </Button>
++          </div>
++        </div>
++      )}
++      {error && <p className="text-destructive-foreground">{error}</p>}
++    </div>
++  );
++}

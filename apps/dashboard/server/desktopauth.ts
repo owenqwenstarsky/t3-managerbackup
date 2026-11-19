@@ -45,7 +45,7 @@ interface GrantRow {
   expires_at: number;
 }
 interface Principal { user: UserRow; grant: GrantRow }
-type DesktopAuthEnv = { Variables: { desktop: Principal } };
+export type DesktopAuthEnv = { Variables: { desktop: Principal } };
 
 /** The whole grant id, so one grant's cleanup can never match another grant's sessions. */
 export function grantTag(id: string): string { return `g:${id.replaceAll("-", "").toLowerCase()}`; }
@@ -329,8 +329,8 @@ export function requireDesktop(deps: DesktopApiDeps): MiddlewareHandler<DesktopA
   };
 }
 
-/** No cookie authentication: this API accepts only a desktop grant bearer. */
-export function createDesktopApi(deps: DesktopApiDeps): Hono<DesktopAuthEnv> {
+/** No cookie authentication: this API accepts only a desktop grant bearer. `extra` mounts later features' routes. */
+export function createDesktopApi(deps: DesktopApiDeps, extra: ((api: Hono<DesktopAuthEnv>) => void)[] = []): Hono<DesktopAuthEnv> {
   const api = new Hono<DesktopAuthEnv>();
   const now = deps.now ?? Date.now;
   api.use("*", requireDesktop(deps));
@@ -381,6 +381,7 @@ export function createDesktopApi(deps: DesktopApiDeps): Hono<DesktopAuthEnv> {
     await revokeGrant(p.grant.id, p.user.id, deps);
     return c.json({ ok: true });
   });
+  for (const mount of extra) mount(api);
   // Keep unmatched desktop paths from falling through to cookie authentication.
   api.all("*", (c) => c.json({ error: "Not found" }, 404));
   return api;

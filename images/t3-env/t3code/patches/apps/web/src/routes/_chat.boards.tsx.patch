@@ -1,0 +1,40 @@
+# Boards (see PATCHING.md → Boards): the /boards route (new file).
+diff --git a/apps/web/src/routes/_chat.boards.tsx b/apps/web/src/routes/_chat.boards.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..269d226be749f091fa29e54ae312c94a95651f38
+--- /dev/null
++++ b/apps/web/src/routes/_chat.boards.tsx
+@@ -0,0 +1,33 @@
++import { createFileRoute } from "@tanstack/react-router";
++
++import { BoardsPage, type BoardsSearch } from "../t3manager/boards/BoardsPage";
++
++const short = (value: unknown, max: number) =>
++  typeof value === "string" && value.length > 0 ? value.slice(0, max) : undefined;
++
++// T3 Manager boards: the board view inside T3 Code.
++export const Route = createFileRoute("/_chat/boards")({
++  validateSearch: (raw: Record<string, unknown>): BoardsSearch => {
++    const board = short(raw.board, 20);
++    const card = short(raw.card, 64);
++    const environment = short(raw.environment, 200);
++    return {
++      ...(board === undefined ? {} : { board }),
++      ...(card === undefined ? {} : { card }),
++      ...(raw.view === "table" ? { view: "table" as const } : {}),
++      ...(environment === undefined ? {} : { environment }),
++    };
++  },
++  component: BoardsRoute,
++});
++
++function BoardsRoute() {
++  const search = Route.useSearch();
++  const navigate = Route.useNavigate();
++  return (
++    <BoardsPage
++      search={search}
++      onSearch={(next) => void navigate({ search: next, replace: true })}
++    />
++  );
++}

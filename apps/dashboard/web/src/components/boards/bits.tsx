@@ -1,4 +1,7 @@
 import { AlertTriangle, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, Loader2, MessageSquareText, NotebookPen, SignalHigh, SignalLow, SignalMedium, Siren, Minus } from "lucide-react";
+import type { ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { BoardItem, BoardLink, BoardStatus, BoardUser, Priority } from "../../../../server/shared/boards";
 import { PRIORITY_LABELS, colorVar } from "../../lib/boards";
 import { cx } from "../ui";
@@ -102,7 +105,10 @@ export function CardBadges({ item }: { item: BoardItem }) {
   if (p.state === "planning" || p.state === "revising")
     badges.push({ key: "plan", label: p.state === "planning" ? "Planning…" : "Revising plan…", node: <Loader2 className="size-3 animate-spin" style={{ color: "var(--accent)" }} /> });
   else if (p.state === "ready") badges.push({ key: "plan", label: `Plan ready v${p.version}`, node: <NotebookPen className="size-3" style={{ color: "var(--accent)" }} /> });
-  for (const l of item.links.filter((l) => l.kind !== "issue").slice(0, 3)) badges.push({ key: l.id, label: linkLabel(l), node: linkIcon(l, "size-3") });
+  const planning = p.state === "planning" || p.state === "revising";
+  // While planning, the plan badge already says what the thread is doing.
+  for (const l of item.links.filter((l) => l.kind !== "issue" && !(planning && l.kind === "thread" && l.primary)).slice(0, 3))
+    badges.push({ key: l.id, label: linkLabel(l), node: linkIcon(l, "size-3") });
   if (item.warnings.length) badges.push({ key: "warn", label: item.warnings[0], node: <AlertTriangle className="size-3" style={{ color: "var(--warning)" }} /> });
   if (!badges.length) return null;
   return (
@@ -116,3 +122,25 @@ export function CardBadges({ item }: { item: BoardItem }) {
     </div>
   );
 }
+
+export function Section({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2 flex min-h-8 items-center gap-2">
+        <h3 className="text-[13px] font-semibold text-ink">{title}</h3>
+        <span className="flex-1" />
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Markdown({ text }: { text: string }) {
+  return (
+    <div className="md-preview">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+    </div>
+  );
+}
+

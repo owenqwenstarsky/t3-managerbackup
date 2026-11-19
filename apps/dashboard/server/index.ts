@@ -21,7 +21,12 @@ import { createDevApi } from "./devapi.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
-import { createBoardsApi } from "./boards.js";
+import { createBoardsApi, defaultBoardDeps } from "./boards.js";
+import { createEnvBoardsApi } from "./boards-env.js";
+import { agentRoutes } from "./boards-agent.js";
+import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
+import { startGiteaSweep } from "./boards-sync.js";
+import { planRoutes } from "./boardplan.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -467,7 +472,7 @@ const desktopAuth = createDesktopAuth(desktopDeps);
 // The grants' cleanup rows are already committed; this only works through them sooner.
 onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
 app.route("/api/desktop", desktopAuth.tokenApi);
-app.route("/api/desktop/v1", createDesktopApi(desktopDeps));
+app.route("/api/desktop/v1", createDesktopApi(desktopDeps, [desktopBoardRoutes()]));
 
 // --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
 // T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
@@ -489,6 +494,10 @@ app.route(
 );
 
 app.route("/api/env/shares", createEnvSharesApi());
+// T3 Code reports the threads linked to board cards here, its agents use the board tools, and its
+// board view reads. The environment's key never acts as its owner: people change cards from T3 Code
+// through /api/desktop/v1/boards with their own sign-in.
+app.route("/api/env/boards", createEnvBoardsApi({}, [agentRoutes, viewRoutes]));
 
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);
@@ -525,6 +534,9 @@ const USER_ROUTES: [string, RegExp][] = [
   ["DELETE", /^\/api\/boards\/items\/[^/]+$/],
   ["POST", /^\/api\/boards\/items\/[^/]+\/(comments|links)$/],
   ["DELETE", /^\/api\/boards\/items\/[^/]+\/links\/[^/]+$/],
+  // Planning and running a card: environment access is checked per request.
+  ["GET", /^\/api\/boards\/items\/[^/]+\/(targets|projects)$/],
+  ["POST", /^\/api\/boards\/items\/[^/]+\/(plan|plan\/feedback|implement|run)$/],
 ];
 api.use("*", async (c, next) => {
   const user = c.get("user");
@@ -571,7 +583,7 @@ api.get("/me/usage", async (c) => {
 api.get("/me/shares", async (c) => c.json(await myShares(c.get("user").id)));
 
 // --- boards ----------------------------------------------------------------------
-const boards = createBoardsApi();
+const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes()]);
 api.route("/boards", boards.api);
 api.post("/me/shares/:id/stop", async (c) => {
   await stopShare(c.req.param("id"), c.get("user"));
@@ -1306,6 +1318,7 @@ function start(): void {
       void directory.refresh().catch(() => undefined);
     }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
+    startGiteaSweep();
     directory
       .refresh()
       .then(() => {

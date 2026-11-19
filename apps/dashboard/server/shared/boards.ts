@@ -129,7 +129,7 @@ export type ActivityKind = "created" | "comment" | "field_change" | "status_chan
 export interface Actor {
   kind: "user" | "agent" | "system";
   userId: string | null;
-  /** Display name of the user (agents act for their environment's owner). */
+  /** A person's display name; for an agent, its environment owner's (shown as "<name>'s agent", never as the person). */
   name: string;
   env: string | null;
   threadId: string | null;

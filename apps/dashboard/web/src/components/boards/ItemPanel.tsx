@@ -1,8 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Bot, ExternalLink, Link2, MoreHorizontal, Pencil, Trash2, X, Zap } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { BOARD_LIMITS, PRIORITIES, type Activity, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardLink, type CustomValue, type ItemPatch } from "../../../../server/shared/boards";
 import { PRIORITY_LABELS, applyItem, itemKey, patchItem } from "../../lib/boards";
 import { api } from "../../lib/api";
@@ -11,17 +9,15 @@ import { useUnsavedChangesGuard } from "../../lib/hooks";
 import { useMe } from "../../lib/session";
 import { errorMessage, useConfirm, useToast } from "../feedback";
 import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, cx, inputClass } from "../ui";
-import { Avatar, LabelChip, PriorityIcon, StatusDot, linkIcon, linkLabel } from "./bits";
+import { Avatar, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
+import { PlanSection } from "./PlanSection";
+
+export { Markdown, Section } from "./bits";
 
 const MarkdownEditor = lazy(() => import("../MarkdownEditor").then((m) => ({ default: m.MarkdownEditor })));
 
-export interface PlanSectionProps {
-  board: BoardDetail;
-  item: BoardItemDetail;
-}
-
 /** The card panel: fields, description, plan, links and activity. */
-export function ItemPanel({ board, itemId, onClose, planSection }: { board: BoardDetail; itemId: string; onClose: () => void; planSection?: (p: PlanSectionProps) => ReactNode }) {
+export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; itemId: string; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -144,11 +140,7 @@ export function ItemPanel({ board, itemId, onClose, planSection }: { board: Boar
                   </button>
                 )}
               </Section>
-              {planSection ? planSection({ board, item }) : item.planMd ? (
-                <Section title={`Plan v${item.plan.version}`}>
-                  <Markdown text={item.planMd} />
-                </Section>
-              ) : null}
+              <PlanSection board={board} item={item} />
               <Links board={board} item={item} />
               <ActivityList board={board} item={item} />
             </div>
@@ -156,27 +148,6 @@ export function ItemPanel({ board, itemId, onClose, planSection }: { board: Boar
         </div>
       </aside>
     </>
-  );
-}
-
-export function Section({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section>
-      <div className="mb-2 flex min-h-8 items-center gap-2">
-        <h3 className="text-[13px] font-semibold text-ink">{title}</h3>
-        <span className="flex-1" />
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-export function Markdown({ text }: { text: string }) {
-  return (
-    <div className="md-preview">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
-    </div>
   );
 }
 
@@ -560,7 +531,8 @@ function ActivityList({ board, item }: { board: BoardDetail; item: BoardItemDeta
     <Section title="Activity">
       <ol className="space-y-3">
         {item.activity.map((a) => {
-          const user = a.actor.userId ? board.users.find((u) => u.id === a.actor.userId) : undefined;
+          // Only people get their avatar; an agent acting in someone's environment gets a bot.
+          const user = a.actor.kind === "user" && a.actor.userId ? board.users.find((u) => u.id === a.actor.userId) : undefined;
           const withBody = a.kind === "comment" || a.kind === "plan_feedback";
           return (
             <li key={a.id} className="flex gap-2.5 text-[13px]">

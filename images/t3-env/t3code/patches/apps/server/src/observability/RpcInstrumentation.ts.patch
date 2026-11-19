@@ -1,9 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): labels for the share RPCs.
+# Boards (see PATCHING.md → Boards): names the t3m.boards.call RPC for instrumentation.
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index 4549ee8a33c10885b2237fce5375781b9b168df3..334eb03ad3360e658ef63bb4cdcc584cdbd6dcdf 100644
+index 4549ee8a33c10885b2237fce5375781b9b168df3..cdabc7174df85b701fb2a10e39fc816eb1c54d78 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -12,6 +12,12 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
+@@ -12,6 +12,13 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
  
  // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
  const RPC_AGGREGATES = {
@@ -12,6 +13,7 @@ index 4549ee8a33c10885b2237fce5375781b9b168df3..334eb03ad3360e658ef63bb4cdcc584c
 +  [WS_METHODS.t3mShareStop]: "t3mShare",
 +  [WS_METHODS.t3mShareListForThread]: "t3mShare",
 +  [WS_METHODS.t3mShareIncoming]: "t3mShare",
++  [WS_METHODS.t3mBoardsCall]: "t3mBoards",
 +
    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
    [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",

@@ -1,0 +1,119 @@
+# Boards (see PATCHING.md → Boards): sends snapshots of threads linked to board cards to the dashboard (new file).
+diff --git a/apps/server/src/t3m/BoardReactor.ts b/apps/server/src/t3m/BoardReactor.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a96c73326e
+--- /dev/null
++++ b/apps/server/src/t3m/BoardReactor.ts
+@@ -0,0 +1,112 @@
++import { ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Queue from "effect/Queue";
++import * as Ref from "effect/Ref";
++import * as Schedule from "effect/Schedule";
++import * as Schema from "effect/Schema";
++import * as Scope from "effect/Scope";
++import * as Stream from "effect/Stream";
++import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
++import * as BoardDashboard from "./BoardDashboard.ts";
++import { boardThreadSnapshot, type BoardThreadSnapshot } from "./BoardSnapshot.ts";
++
++/**
++ * Keeps T3 Manager's board cards in step with their threads: state, interaction
++ * mode, the finished plan and pull requests. Events only mark a linked thread
++ * dirty; the worker reads the thread and sends a whole snapshot, so a missed
++ * or failed send is repaired by the next one and by the 30 s reconcile.
++ */
++export class BoardReactor extends Context.Service<
++  BoardReactor,
++  { readonly start: () => Effect.Effect<void, never, Scope.Scope> }
++>()("t3/t3m/BoardReactor") {}
++
++const Links = Schema.Struct({ threadIds: Schema.Array(Schema.String) });
++const Ok = Schema.Struct({ ok: Schema.Boolean });
++
++/** Events that can change what the card shows. */
++const BOARD_EVENT_TYPES = new Set<OrchestrationV2DomainEvent["type"]>([
++  "plan.updated",
++  "run.created",
++  "run.updated",
++  "thread.interaction-mode-updated",
++  "thread.pull-request-link-updated",
++  "thread.pull-request-synced",
++  "thread.settled",
++  "thread.unsettled",
++  "thread.archived",
++  "thread.unarchived",
++  "thread.deleted",
++  "thread.metadata-updated",
++]);
++
++export const layer = Layer.effect(
++  BoardReactor,
++  Effect.gen(function* () {
++    const dashboard = yield* BoardDashboard.BoardDashboard;
++    const engine = yield* Orchestrator.OrchestratorV2;
++    const linked = yield* Ref.make<ReadonlySet<string>>(new Set());
++    const deleted = yield* Ref.make<ReadonlySet<string>>(new Set());
++    const dirty = yield* Queue.unbounded<string>();
++
++    const snapshot = Effect.fn("BoardReactor.snapshot")(
++      function* (threadId: string) {
++        if ((yield* Ref.get(deleted)).has(threadId))
++          return {
++            threadId,
++            title: "",
++            mode: "default",
++            state: "deleted",
++            plan: null,
++            pullRequests: [],
++          } satisfies BoardThreadSnapshot;
++        const records = yield* engine.getThreadRecords(ThreadId.make(threadId), ["runs", "plans"]);
++        return boardThreadSnapshot(records);
++      },
++      Effect.orElseSucceed(() => null),
++    );
++
++    const flush = Effect.gen(function* () {
++      const ids = [...new Set(yield* Queue.takeAll(dirty))];
++      const threads = (yield* Effect.forEach(ids, snapshot)).filter((s) => s !== null);
++      if (threads.length === 0) return;
++      yield* dashboard.request("POST", "/links/sync", Ok, { threads });
++      yield* Ref.update(deleted, (set) => new Set([...set].filter((id) => !ids.includes(id))));
++    }).pipe(
++      Effect.catch((error) => Effect.logWarning("t3m.boards.sync-failed", { error: error.reason })),
++    );
++
++    const reconcile = dashboard.request("GET", "/links", Links).pipe(
++      Effect.flatMap((r) =>
++        Ref.set(linked, new Set(r.threadIds)).pipe(
++          Effect.andThen(Queue.offerAll(dirty, r.threadIds)),
++        ),
++      ),
++      Effect.catch(() => Effect.void),
++    );
++
++    const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
++      // Untraced: this runs for every domain event in the environment.
++      if (!BOARD_EVENT_TYPES.has(event.type)) return;
++      if (!(yield* Ref.get(linked)).has(event.threadId)) return;
++      if (event.type === "thread.deleted")
++        yield* Ref.update(deleted, (set) => new Set([...set, event.threadId]));
++      yield* Queue.offer(dirty, event.threadId);
++    });
++
++    return BoardReactor.of({
++      start: Effect.fn("BoardReactor.start")(function* () {
++        if (!dashboard.available) return;
++        yield* Stream.runForEach(engine.streamDomainEvents, onEvent).pipe(
++          Effect.ignore,
++          Effect.forkScoped({ startImmediately: true }),
++        );
++        yield* flush.pipe(Effect.forever, Effect.forkScoped);
++        // A card linked from the dashboard is picked up here within 30 s, then followed live.
++        yield* reconcile.pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
++      }),
++    });
++  }),
++);

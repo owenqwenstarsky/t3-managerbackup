@@ -520,6 +520,122 @@ so this feature is **Boards** and its items are **cards** (`KEY-12`).
   answers for PRs too and says whether they're merged). Without a matching
   server the link is kept with an unknown state.
 
+### Plan → Implement (`boardplan.ts`, `boardprompts.ts`, `boards-env.ts`, `boardauto.ts`, `boards-sync.ts`)
+
+One card is one thread, one branch and one pull request. Nothing splits a
+card into sub-cards, threads or PRs, and every prompt says so.
+
+```
+Todo ──Plan──► planning ──plan ready──► Implement ──► In progress ──PR──► In review ──merged──► Done
+                 ▲            │
+                 └─ Request changes (same thread, still plan mode; the new plan is the next version)
+```
+
+- **Plan** (`POST /api/boards/items/:id/plan`) checks the user may use the
+  environment (`assertEnvAccess`), then calls `t3_thread_launch` through the
+  dashboard's MCP client (`threads.ts`). It uses `interactionMode: "plan"` and a
+  worktree on a new branch named after the card (`t3m-12-short-title`), started
+  from `origin/HEAD` of the project's checkout, or from its branch when there's
+  no remote. The project list in the dialog puts the project whose `origin`
+  matches the card's repository first (`git` runs in the container as `dev`).
+  The thread becomes the card's **primary** link, and the card stays in Todo.
+- **Plans come back through T3 Code.** `BoardReactor` (a T3 Code patch) follows
+  the threads `GET /api/env/boards/links` names and posts **snapshots** to
+  `/links/sync`: thread state, interaction mode, the newest finished proposed
+  plan and the thread's PRs. Events only mark a thread dirty. The reactor
+  then reads the thread and sends the whole snapshot, and reconciles every
+  30 s, so a lost request is repaired. Applying a snapshot is idempotent:
+  - A new plan id is the next plan version, kept in activity. The same plan
+    re-sent, or grown (Codex streams drafts), replaces the text
+    (`plan_source_id`, migration 8).
+  - Leaving plan mode while a plan is ready means it was approved in T3 Code
+    itself.
+- **Request changes** sends the feedback with `t3_thread_send` and
+  `interactionMode: "plan"`. **Implement** sends the implement prompt with
+  `interactionMode: "default"`. That argument is the T3 Code patch to
+  `t3_thread_send`, which switches the thread's mode first and refuses to go
+  above the caller's ceiling. Older images reject it, so they need **Update**.
+- **Automation** (`boardauto.ts`, pure) maps an event and the board's rules to
+  at most one move by status category:
+  - Implementation starting moves a card out of Todo. Planning never moves it.
+  - A PR opening moves it to review, a merge to done, and a close without
+    merging back to in progress.
+  - Settling with no PR moves it to done; this rule is off by default.
+
+  A manual move in the last 10 minutes wins. Moves are written as `system`
+  activity.
+- **Gitea sweep.** Every minute the dashboard re-reads up to 100 open or
+  unreadable PR and issue links with the server's token, so a PR merged on
+  Gitea moves its card even when no thread reports it.
+- **Second PR.** A card with more than one PR that isn't closed shows a
+  warning. Nothing is done automatically.
+
+### Agent board tools (`boards-agent.ts`, T3 Code `mcp/toolkits/board/`)
+
+Agents in T3 Code threads get `board_*` tools in T3's own MCP server (the
+`t3-code` server they already have). They aren't in the MCP hub, because T3
+knows which thread is calling: `board_item_current` needs no ids, and writes
+are attributed to that thread. The tools forward to
+`/api/env/boards/agent/*` with the environment's proxy key.
+
+- **Tools:**
+  - `board_list` and `board_item_search` read across boards.
+  - `board_item_current` and `board_item_read` return one card: description,
+    plan, links, recent comments.
+  - `board_item_update` takes names, not ids. Status is a name or a
+    category, assignee a username, custom fields field name → value. It never
+    touches the plan.
+  - `board_comment` and `board_item_link` default to the calling thread's
+    card.
+- **No card creation or deletion.** One card is one thread and one PR, so
+  agents mention follow-up work in a comment or the PR instead of filing
+  cards. A card's plan only ever comes from its thread's own plan.
+- **Limits:** 60 agent writes per minute per environment, and bodies up to
+  64 KB.
+- **Errors:** the dashboard's 4xx messages are written for the agent ("This
+  board has: Todo, In progress, …"). Other failures become a generic "try
+  again".
+- **Visibility:** the tools are hidden from MCP clients that aren't threads,
+  such as the dashboard's own client.
+
+### Boards inside T3 Code (`boards-ui.ts`, T3 Code `t3manager/boards/`)
+
+T3 Code's web and desktop apps show boards at `/boards`, with Kanban, Table and
+a card panel. Board settings stay in the dashboard.
+
+- **The environment's key never acts as its owner.** Agents can read the
+  proxy key (it's their model key, and they have `sudo`), so anything it
+  authenticates is treated as the environment or its agents:
+  - `/api/env/boards/view/*` only reads (boards, a card, the environment's
+    thread → card map). It shows nothing the agent board tools don't.
+  - Agent tools and reactor snapshots are recorded as "<owner>'s agent", with
+    a bot icon, never as the person.
+- **Reading.** The app calls one RPC, `t3m.boards.call` (`boards`, `board`,
+  `item`, `threadCards`), which the server forwards to `/api/env/boards/view/*`.
+  It needs `orchestration:operate`; share sessions are denied it.
+- **Changing.** Status, assignee, comments, Add to board, Plan, Run, Request
+  changes and Implement are the person's own changes. The desktop app sends
+  them from its main process with its T3 Manager sign-in (the `t3md_` grant,
+  which stays encrypted on the computer) to `/api/desktop/v1/boards/*`.
+  - The renderer names an operation, not a path; the main process maps it to
+    a fixed route.
+  - The dashboard applies the Boards page's rules (`planActions`). Linking a
+    thread or starting Plan or Run also checks that the person may use that
+    environment, whose name the view routes return.
+  - In a browser, or a desktop app that isn't signed in, boards are read-only,
+    with a note saying where to change them.
+- **Threads and cards.**
+  - A thread's header shows its card (`T3M-12 · In review`, or the plan state
+    while planning). A signed-in desktop app shows **Add to board** on a
+    thread without one, which creates a card with the thread as its one
+    thread, or links it to a card that has no running thread.
+  - Sidebar rows show the card ref.
+  - Both read one cached `/view/threads` map per environment, refreshed every
+    15 s by a single shared timer, and right after a change made here.
+- **Not live.** The view polls (the board every 5 s, an open card every 5 s)
+  instead of using the dashboard's SSE stream, which needs a dashboard
+  session.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

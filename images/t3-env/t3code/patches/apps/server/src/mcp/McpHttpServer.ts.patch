@@ -1,0 +1,36 @@
+# Boards (see PATCHING.md → Boards): registers the board_* toolkit for thread agents.
+diff --git a/apps/server/src/mcp/McpHttpServer.ts b/apps/server/src/mcp/McpHttpServer.ts
+index 752702e390a2fead36d90d59d01f8c6df2e7c164..3f11a7a49bdb7448268e62798033694942c6eaf4 100644
+--- a/apps/server/src/mcp/McpHttpServer.ts
++++ b/apps/server/src/mcp/McpHttpServer.ts
+@@ -55,6 +55,10 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
+ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
+ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+ import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
++import * as BoardHandlers from "./toolkits/board/handlers.ts";
++import { BoardToolkit } from "./toolkits/board/tools.ts";
++import * as BoardDashboard from "../t3m/BoardDashboard.ts";
++import { FetchHttpClient } from "effect/http";
+ import { ProjectToolkit } from "./toolkits/project/tools.ts";
+ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
+ import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+@@ -1283,6 +1287,11 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
+ 
+ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
+ 
++// T3 Manager boards: agents read and update the card their thread works on.
++const layerBoardToolkit = toolkitRegistration(BoardToolkit, BoardHandlers.layer).pipe(
++  Layer.provide(BoardDashboard.layer.pipe(Layer.provide(FetchHttpClient.layer))),
++);
++
+ export const layerAttachmentToolkit = toolkitRegistration(
+   AttachmentToolkit,
+   AttachmentHandlers.layer,
+@@ -1347,6 +1356,7 @@ export const layerTools = Layer.mergeAll(
+   layerProjectRegistration,
+   layerEnvironmentToolkit,
+   layerThemeToolkit,
++  layerBoardToolkit,
+   layerPreviewControlsRegistration,
+   layerWorktreeToolkitRegistration,
+   layerPullRequestsToolkit,

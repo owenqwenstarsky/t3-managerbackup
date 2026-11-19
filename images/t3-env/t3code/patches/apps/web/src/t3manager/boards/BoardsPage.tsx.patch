@@ -1,0 +1,693 @@
+# Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
+diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a45907f01b2f
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
+@@ -0,0 +1,686 @@
++import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { useNavigate } from "@tanstack/react-router";
++import {
++  ExternalLinkIcon,
++  HammerIcon,
++  KanbanSquareIcon,
++  LoaderIcon,
++  MessageSquareDiffIcon,
++  NotebookPenIcon,
++  PlayIcon,
++} from "lucide-react";
++import { useState, type DragEvent } from "react";
++import ChatMarkdown from "../../components/ChatMarkdown";
++
++import { Badge } from "../../components/ui/badge";
++import { Button } from "../../components/ui/button";
++import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../components/ui/sheet";
++import { cn } from "../../lib/utils";
++import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
++import {
++  CATEGORY_DOT,
++  PLAN_LABEL,
++  actorName,
++  boardsErrorMessage,
++  callBoards,
++  changeBoards,
++  usePolled,
++  useBoardsWritable,
++  type BoardDetail,
++  type BoardItem,
++  type BoardItemDetail,
++  type BoardSummary,
++} from "./api";
++
++export interface BoardsSearch {
++  board?: string | undefined;
++  card?: string | undefined;
++  view?: "table" | undefined;
++  environment?: string | undefined;
++}
++
++/** T3 Manager's boards inside T3 Code. Board settings stay in the dashboard. */
++export function BoardsPage({
++  search,
++  onSearch,
++}: {
++  search: BoardsSearch;
++  onSearch: (next: BoardsSearch) => void;
++}) {
++  const { environments } = useEnvironments();
++  const primary = usePrimaryEnvironmentId();
++  const environmentId =
++    (search.environment as EnvironmentId | undefined) ??
++    primary ??
++    environments[0]?.environmentId ??
++    null;
++  const boards = usePolled(
++    environmentId ? `boards:${environmentId}` : null,
++    () => callBoards<BoardSummary[]>(environmentId!, "boards"),
++    30_000,
++  );
++  const boardKey = search.board ?? boards.data?.[0]?.key ?? null;
++  const board = usePolled(
++    environmentId && boardKey ? `board:${environmentId}:${boardKey}` : null,
++    () => callBoards<BoardDetail>(environmentId!, "board", { key: boardKey }),
++    5_000,
++  );
++  const view = search.view === "table" ? "table" : "board";
++
++  return (
++    <div className="flex h-full min-h-0 flex-col">
++      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
++        <KanbanSquareIcon className="size-4 text-muted-foreground" />
++        <h1 className="text-sm font-semibold">Boards</h1>
++        {environments.length > 1 && environmentId && (
++          <select
++            aria-label="Environment"
++            className="h-7 rounded-md border bg-background px-2 text-xs"
++            value={environmentId}
++            onChange={(e) => onSearch({ environment: e.target.value })}
++          >
++            {environments.map((env) => (
++              <option key={env.environmentId} value={env.environmentId}>
++                {env.label}
++              </option>
++            ))}
++          </select>
++        )}
++        {boards.data && boards.data.length > 1 && (
++          <select
++            aria-label="Board"
++            className="h-7 rounded-md border bg-background px-2 text-xs"
++            value={boardKey ?? ""}
++            onChange={(e) => onSearch({ ...search, board: e.target.value, card: undefined })}
++          >
++            {boards.data.map((b) => (
++              <option key={b.key} value={b.key}>
++                {b.key} · {b.title}
++              </option>
++            ))}
++          </select>
++        )}
++        {board.data && boards.data?.length === 1 && (
++          <span className="text-sm text-muted-foreground">{board.data.title}</span>
++        )}
++        <span className="flex-1" />
++        <div role="radiogroup" aria-label="View" className="flex rounded-md border p-0.5">
++          {(["board", "table"] as const).map((v) => (
++            <button
++              key={v}
++              type="button"
++              role="radio"
++              aria-checked={view === v}
++              onClick={() => onSearch({ ...search, view: v === "table" ? "table" : undefined })}
++              className={cn(
++                "h-6 rounded px-2 text-xs capitalize",
++                view === v ? "bg-accent text-foreground" : "text-muted-foreground",
++              )}
++            >
++              {v}
++            </button>
++          ))}
++        </div>
++      </header>
++      <div className="min-h-0 flex-1 overflow-auto p-4">
++        {boards.error ? (
++          <p className="text-sm text-muted-foreground">{boards.error}</p>
++        ) : boards.data && boards.data.length === 0 ? (
++          <p className="text-sm text-muted-foreground">
++            No boards yet. An admin creates them on T3 Manager's Boards page.
++          </p>
++        ) : !board.data ? (
++          <p className="flex items-center gap-2 text-sm text-muted-foreground">
++            <LoaderIcon className="size-4 animate-spin" /> Loading…
++          </p>
++        ) : view === "table" ? (
++          <BoardTable board={board.data} onOpen={(card) => onSearch({ ...search, card })} />
++        ) : (
++          <Kanban
++            board={board.data}
++            environmentId={environmentId!}
++            onOpen={(card) => onSearch({ ...search, card })}
++            onChanged={board.refresh}
++          />
++        )}
++      </div>
++      {board.data && search.card && environmentId && (
++        <CardSheet
++          key={search.card}
++          board={board.data}
++          environmentId={environmentId}
++          itemId={search.card}
++          onClose={() => onSearch({ ...search, card: undefined })}
++          onChanged={board.refresh}
++        />
++      )}
++    </div>
++  );
++}
++
++function statusesOf(board: BoardDetail) {
++  return [...board.statuses].sort((a, b) => a.position - b.position);
++}
++
++function CardBadges({ item }: { item: BoardItem }) {
++  const plan = PLAN_LABEL[item.plan.state];
++  const pr = item.links.find((l) => l.kind === "pull_request" && l.state !== "closed");
++  return (
++    <div className="flex flex-wrap gap-1">
++      {plan && (
++        <Badge variant="info" size="sm">
++          {plan}
++          {item.plan.state === "ready" ? ` v${item.plan.version}` : ""}
++        </Badge>
++      )}
++      {pr && (
++        <Badge variant={pr.state === "merged" ? "secondary" : "success"} size="sm">
++          PR {pr.url?.match(/\/(\d+)$/)?.[1] ? `#${pr.url.match(/\/(\d+)$/)![1]}` : ""} {pr.state}
++        </Badge>
++      )}
++      {item.warnings.length > 0 && (
++        <Badge variant="warning" size="sm">
++          {item.warnings[0]}
++        </Badge>
++      )}
++    </div>
++  );
++}
++
++function Kanban({
++  board,
++  environmentId,
++  onOpen,
++  onChanged,
++}: {
++  board: BoardDetail;
++  environmentId: EnvironmentId;
++  onOpen: (id: string) => void;
++  onChanged: () => void;
++}) {
++  const [dragging, setDragging] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const { writable } = useBoardsWritable();
++  const move = async (item: BoardItem, statusId: string) => {
++    if (item.statusId === statusId) return;
++    try {
++      await changeBoards(environmentId, "update", { id: item.id, patch: { statusId } });
++      setError(null);
++      onChanged();
++    } catch (e) {
++      setError(boardsErrorMessage(e));
++    }
++  };
++  return (
++    <div className="space-y-2">
++      {error && <p className="text-sm text-destructive-foreground">{error}</p>}
++      <div className="flex min-h-[60vh] gap-3 overflow-x-auto pb-2">
++        {statusesOf(board).map((s) => {
++          const items = board.items
++            .filter((i) => i.statusId === s.id)
++            .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.number - b.number));
++          return (
++            <section
++              key={s.id}
++              aria-label={`${s.name}, ${items.length} cards`}
++              className="flex w-64 shrink-0 flex-col gap-2 rounded-lg border bg-muted/30 p-2"
++              onDragOver={(e: DragEvent) => dragging && e.preventDefault()}
++              onDrop={(e: DragEvent) => {
++                e.preventDefault();
++                const item = board.items.find((i) => i.id === dragging);
++                setDragging(null);
++                if (item) void move(item, s.id);
++              }}
++            >
++              <header className="flex items-center gap-2 px-1 text-xs font-medium">
++                <span className={cn("size-2.5 rounded-full border-2", CATEGORY_DOT[s.category])} />
++                {s.name}
++                <span className="text-muted-foreground">{items.length}</span>
++              </header>
++              {items.map((item) => (
++                <button
++                  key={item.id}
++                  type="button"
++                  draggable={writable}
++                  onDragStart={(e) => {
++                    e.dataTransfer.effectAllowed = "move";
++                    // Firefox only starts a drag that carries data.
++                    e.dataTransfer.setData("text/plain", item.ref);
++                    setDragging(item.id);
++                  }}
++                  onDragEnd={() => setDragging(null)}
++                  onClick={() => onOpen(item.id)}
++                  className={cn(
++                    "space-y-1.5 rounded-md border bg-background p-2 text-left shadow-xs hover:border-foreground/20",
++                    dragging === item.id && "opacity-40",
++                  )}
++                >
++                  <div className="font-mono text-3xs text-muted-foreground">{item.ref}</div>
++                  <div className="text-sm leading-snug">{item.title}</div>
++                  <CardBadges item={item} />
++                </button>
++              ))}
++            </section>
++          );
++        })}
++      </div>
++    </div>
++  );
++}
++
++function BoardTable({ board, onOpen }: { board: BoardDetail; onOpen: (id: string) => void }) {
++  const statuses = statusesOf(board);
++  const rows = [...board.items].sort(
++    (a, b) =>
++      statuses.findIndex((s) => s.id === a.statusId) -
++        statuses.findIndex((s) => s.id === b.statusId) || a.number - b.number,
++  );
++  return (
++    <table className="w-full text-sm">
++      <thead className="text-left text-xs text-muted-foreground">
++        <tr>
++          <th className="px-2 py-1.5 font-medium">#</th>
++          <th className="px-2 py-1.5 font-medium">Title</th>
++          <th className="px-2 py-1.5 font-medium">Status</th>
++          <th className="px-2 py-1.5 font-medium">Assignee</th>
++          <th className="px-2 py-1.5 font-medium">Priority</th>
++        </tr>
++      </thead>
++      <tbody>
++        {rows.map((item) => {
++          const status = statuses.find((s) => s.id === item.statusId);
++          return (
++            <tr key={item.id} className="border-t hover:bg-accent/40">
++              <td className="px-2 py-1.5 font-mono text-xs text-muted-foreground">{item.ref}</td>
++              <td className="px-2 py-1.5">
++                <button
++                  type="button"
++                  className="text-left hover:underline"
++                  onClick={() => onOpen(item.id)}
++                >
++                  {item.title}
++                </button>
++              </td>
++              <td className="px-2 py-1.5 text-xs">{status?.name}</td>
++              <td className="px-2 py-1.5 text-xs">
++                {board.users.find((u) => u.id === item.assigneeId)?.displayName ?? "Unassigned"}
++              </td>
++              <td className="px-2 py-1.5 text-xs capitalize">
++                {item.priority === "none" ? "None" : item.priority}
++              </td>
++            </tr>
++          );
++        })}
++      </tbody>
++    </table>
++  );
++}
++
++function CardSheet({
++  board,
++  environmentId,
++  itemId,
++  onClose,
++  onChanged,
++}: {
++  board: BoardDetail;
++  environmentId: EnvironmentId;
++  itemId: string;
++  onClose: () => void;
++  onChanged: () => void;
++}) {
++  const detail = usePolled(
++    `item:${environmentId}:${itemId}`,
++    () => callBoards<BoardItemDetail>(environmentId, "item", { id: itemId }),
++    5_000,
++  );
++  const item = detail.data;
++  const [error, setError] = useState<string | null>(null);
++  const [busy, setBusy] = useState<string | null>(null);
++  const [comment, setComment] = useState("");
++  const [feedback, setFeedback] = useState<string | null>(null);
++  const [starting, setStarting] = useState<"plan" | "run" | null>(null);
++  const { writable, reason } = useBoardsWritable();
++  const navigate = useNavigate();
++  const act = async (
++    name: string,
++    op: Parameters<typeof changeBoards>[1],
++    args: Record<string, unknown>,
++  ) => {
++    setBusy(name);
++    try {
++      await changeBoards(environmentId, op, { id: itemId, ...args });
++      setError(null);
++      await detail.refresh();
++      onChanged();
++      return true;
++    } catch (e) {
++      setError(boardsErrorMessage(e));
++      return false;
++    } finally {
++      setBusy(null);
++    }
++  };
++  const thread = item?.links.find((l) => l.kind === "thread" && l.primary) ?? null;
++  // The card's thread may be in someone else's environment; only open it from here if it's here.
++  const threadHere =
++    !!thread?.threadId && thread.env === item?.viewerEnv && thread.state !== "deleted";
++  const ended = !thread || ["settled", "archived", "deleted"].includes(thread.state);
++  const startForm =
++    starting && item ? (
++      <StartForm
++        env={item.viewerEnv}
++        environmentId={environmentId}
++        itemId={itemId}
++        kind={starting}
++        busy={busy !== null}
++        onCancel={() => setStarting(null)}
++        onStart={(projectId) =>
++          void act("start", starting, { projectId, env: item.viewerEnv }).then(
++            (ok) => ok && setStarting(null),
++          )
++        }
++      />
++    ) : null;
++
++  return (
++    <Sheet open onOpenChange={(open) => !open && onClose()}>
++      <SheetPopup side="right" className="w-[min(92vw,34rem)] overflow-y-auto">
++        <SheetHeader>
++          <SheetTitle>
++            <span className="mr-2 font-mono text-xs text-muted-foreground">{item?.ref}</span>
++            {item?.title ?? "Loading…"}
++          </SheetTitle>
++        </SheetHeader>
++        {item && (
++          <div className="space-y-5 px-4 pb-6 text-sm">
++            {error && (
++              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive-foreground">
++                {error}
++              </p>
++            )}
++            {reason && (
++              <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">{reason}</p>
++            )}
++            <div className="grid grid-cols-[90px_1fr] items-center gap-2 text-xs">
++              <span className="text-muted-foreground">Status</span>
++              <select
++                aria-label="Status"
++                className="h-7 rounded-md border bg-background px-2"
++                disabled={!writable}
++                value={item.statusId}
++                onChange={(e) =>
++                  void act("status", "update", { patch: { statusId: e.target.value } })
++                }
++              >
++                {statusesOf(board).map((s) => (
++                  <option key={s.id} value={s.id}>
++                    {s.name}
++                  </option>
++                ))}
++              </select>
++              <span className="text-muted-foreground">Assignee</span>
++              <select
++                aria-label="Assignee"
++                className="h-7 rounded-md border bg-background px-2"
++                disabled={!writable}
++                value={item.assigneeId ?? ""}
++                onChange={(e) =>
++                  void act("assignee", "update", { patch: { assigneeId: e.target.value || null } })
++                }
++              >
++                <option value="">Unassigned</option>
++                {board.users.map((u) => (
++                  <option key={u.id} value={u.id}>
++                    {u.displayName}
++                  </option>
++                ))}
++              </select>
++              {item.repo && (
++                <>
++                  <span className="text-muted-foreground">Repository</span>
++                  <span>{item.repo}</span>
++                </>
++              )}
++            </div>
++            {item.warnings.map((w) => (
++              <p
++                key={w}
++                className="rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs"
++              >
++                {w}: one card should end in one pull request.
++              </p>
++            ))}
++            {item.body.trim() && (
++              <section>
++                <ChatMarkdown text={item.body} cwd={undefined} environmentId={environmentId} />
++              </section>
++            )}
++
++            <section className="space-y-2">
++              <h3 className="text-xs font-semibold">
++                {item.plan.version > 0 ? `Plan v${item.plan.version}` : "Plan"}
++              </h3>
++              {item.plan.state === "none" && ended ? (
++                !writable ? (
++                  <p className="text-xs text-muted-foreground">Not planned yet.</p>
++                ) : (
++                  <div className="space-y-2 rounded-md border border-dashed p-3">
++                    <p className="text-xs text-muted-foreground">
++                      Plan it in a thread here (plan mode, its own branch), then implement it in
++                      that same thread. One card is one thread and one PR.
++                    </p>
++                    {startForm ?? (
++                      <div className="flex gap-2">
++                        <Button size="sm" onClick={() => setStarting("plan")}>
++                          <NotebookPenIcon /> Plan
++                        </Button>
++                        <Button size="sm" variant="ghost" onClick={() => setStarting("run")}>
++                          <PlayIcon /> Run without plan
++                        </Button>
++                      </div>
++                    )}
++                  </div>
++                )
++              ) : (
++                <>
++                  {(item.plan.state === "planning" || item.plan.state === "revising") && (
++                    <p className="flex items-center gap-2 text-xs text-muted-foreground">
++                      <LoaderIcon className="size-3.5 animate-spin" />{" "}
++                      {item.plan.state === "planning"
++                        ? "Planning… the plan shows up here when it's ready."
++                        : `Revising… v${item.plan.version} is shown until the new one arrives.`}
++                    </p>
++                  )}
++                  {item.plan.state === "approved" && (
++                    <p className="flex items-center gap-2 text-xs text-muted-foreground">
++                      <HammerIcon className="size-3.5" /> Implementing plan v{item.plan.version}
++                    </p>
++                  )}
++                  {item.plan.stale && item.plan.state === "ready" && (
++                    <p className="text-xs text-warning-foreground">
++                      The description changed since this plan.
++                    </p>
++                  )}
++                  {item.planMd && (
++                    <div className="rounded-md border p-3">
++                      <ChatMarkdown
++                        text={item.planMd}
++                        cwd={undefined}
++                        environmentId={environmentId}
++                      />
++                    </div>
++                  )}
++                  {writable && item.plan.state === "ready" && feedback === null && (
++                    <div className="flex gap-2">
++                      <Button
++                        size="sm"
++                        disabled={busy !== null}
++                        onClick={() => void act("implement", "implement", {})}
++                      >
++                        <HammerIcon /> Implement
++                      </Button>
++                      <Button size="sm" variant="outline" onClick={() => setFeedback("")}>
++                        <MessageSquareDiffIcon /> Request changes
++                      </Button>
++                    </div>
++                  )}
++                  {writable && item.plan.state === "ready" && feedback !== null && (
++                    <div className="space-y-2">
++                      <textarea
++                        aria-label="Changes to the plan"
++                        className="min-h-24 w-full rounded-md border bg-background p-2 text-sm"
++                        value={feedback}
++                        onChange={(e) => setFeedback(e.target.value)}
++                        placeholder="What should change? The same thread revises the plan."
++                      />
++                      <div className="flex justify-end gap-2">
++                        <Button size="sm" variant="ghost" onClick={() => setFeedback(null)}>
++                          Cancel
++                        </Button>
++                        <Button
++                          size="sm"
++                          disabled={!feedback.trim() || busy !== null}
++                          onClick={() =>
++                            void act("feedback", "feedback", { text: feedback.trim() }).then(
++                              (ok) => ok && setFeedback(null),
++                            )
++                          }
++                        >
++                          Send to the thread
++                        </Button>
++                      </div>
++                    </div>
++                  )}
++                  {writable && ended && thread && item.plan.state !== "approved" && (
++                    <div className="space-y-2 text-xs text-muted-foreground">
++                      <p>The card's thread is {thread.state}.</p>
++                      {startForm ?? (
++                        <Button size="sm" variant="outline" onClick={() => setStarting("plan")}>
++                          <NotebookPenIcon /> Plan again in a new thread
++                        </Button>
++                      )}
++                    </div>
++                  )}
++                </>
++              )}
++              {threadHere && thread?.threadId && (
++                <Button
++                  size="xs"
++                  variant="link"
++                  onClick={() =>
++                    void navigate({
++                      to: "/$environmentId/$threadId",
++                      params: { environmentId, threadId: thread.threadId as ThreadId },
++                    })
++                  }
++                >
++                  <ExternalLinkIcon /> Open the card's thread
++                </Button>
++              )}
++            </section>
++
++            <section className="space-y-2">
++              <h3 className="text-xs font-semibold">Activity</h3>
++              <ol className="space-y-1.5 text-xs text-muted-foreground">
++                {item.activity.slice(-15).map((a) => (
++                  <li key={a.id}>
++                    <span className="font-medium text-foreground">{actorName(a.actor)}</span>{" "}
++                    {a.kind === "comment" ? (
++                      <span className="text-foreground">{String(a.data.body)}</span>
++                    ) : (
++                      a.kind.replace(/_/g, " ")
++                    )}
++                  </li>
++                ))}
++              </ol>
++              {writable && (
++                <div className="flex gap-2">
++                  <input
++                    aria-label="Comment"
++                    className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
++                    value={comment}
++                    onChange={(e) => setComment(e.target.value)}
++                    placeholder="Comment"
++                  />
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={!comment.trim() || busy !== null}
++                    onClick={() =>
++                      void act("comment", "comment", { body: comment.trim() }).then(
++                        (ok) => ok && setComment(""),
++                      )
++                    }
++                  >
++                    Post
++                  </Button>
++                </div>
++              )}
++            </section>
++          </div>
++        )}
++        {detail.error && !item && (
++          <p className="px-4 text-sm text-muted-foreground">{detail.error}</p>
++        )}
++      </SheetPopup>
++    </Sheet>
++  );
++}
++
++function StartForm({
++  env,
++  environmentId,
++  itemId,
++  kind,
++  busy,
++  onCancel,
++  onStart,
++}: {
++  env: string;
++  environmentId: EnvironmentId;
++  itemId: string;
++  kind: "plan" | "run";
++  busy: boolean;
++  onCancel: () => void;
++  onStart: (projectId: string) => void;
++}) {
++  const projects = usePolled(
++    `projects:${environmentId}:${itemId}`,
++    () =>
++      changeBoards<{ projects: { id: string; title: string; matches: boolean }[] }>(
++        environmentId,
++        "projects",
++        { id: itemId, env },
++      ),
++    60_000,
++  );
++  const [projectId, setProjectId] = useState("");
++  const chosen = projectId || projects.data?.projects[0]?.id || "";
++  return (
++    <div className="flex flex-wrap items-center gap-2">
++      <select
++        aria-label="Project"
++        className="h-7 min-w-40 rounded-md border bg-background px-2 text-xs"
++        value={chosen}
++        onChange={(e) => setProjectId(e.target.value)}
++      >
++        {(projects.data?.projects ?? []).map((p) => (
++          <option key={p.id} value={p.id}>
++            {p.matches ? "✓ " : ""}
++            {p.title}
++          </option>
++        ))}
++      </select>
++      <Button size="sm" disabled={!chosen || busy} onClick={() => onStart(chosen)}>
++        {kind === "plan" ? "Start planning" : "Start thread"}
++      </Button>
++      <Button size="sm" variant="ghost" onClick={onCancel}>
++        Cancel
++      </Button>
++      {projects.error && (
++        <span className="text-xs text-destructive-foreground">{projects.error}</span>
++      )}
++    </div>
++  );
++}
