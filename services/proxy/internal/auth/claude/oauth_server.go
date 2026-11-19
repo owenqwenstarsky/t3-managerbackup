@@ -23,7 +23,8 @@ import (
 // and captures the necessary parameters to complete the authentication flow.
 type OAuthServer struct {
 	// server is the underlying HTTP server instance
-	server *http.Server
+	server   *http.Server
+	listener net.Listener
 	// port is the port number on which the server listens
 	port int
 	// resultChan is a channel for sending OAuth results
@@ -100,6 +101,7 @@ func (s *OAuthServer) Start() error {
 	}
 
 	s.server = server
+	s.listener = listener
 	s.running = true
 	go func() {
 		if errServe := server.Serve(listener); errServe != nil && !errors.Is(errServe, http.ErrServerClosed) {
@@ -136,8 +138,11 @@ func (s *OAuthServer) Stop(ctx context.Context) error {
 	defer cancel()
 
 	err := s.server.Shutdown(shutdownCtx)
+	// Shutdown can run before Serve has registered the listener.
+	_ = s.listener.Close()
 	s.running = false
 	s.server = nil
+	s.listener = nil
 
 	return err
 }

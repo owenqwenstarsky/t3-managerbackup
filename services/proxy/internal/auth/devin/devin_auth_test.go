@@ -258,3 +258,15 @@ func TestOAuthServerCallback(t *testing.T) {
 		t.Errorf("res.State = %q, want mock-state", res.State)
 	}
 }
+
+func TestOAuthServerCanRestartImmediately(t *testing.T) {
+	server := NewOAuthServer(0)
+	for range 20 {
+		if _, err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
