@@ -467,6 +467,32 @@ func (h *Handler) persistLocked(c *gin.Context) bool {
 
 // Helper methods for simple types. The setter and the save run under h.mu, so a
 // reload publishing h.cfg cannot replace it between the change and the save.
+// configJSON responds with one value read from the live config under h.mu.
+// Put handlers mutate h.cfg in place under h.mu, so reading it unlocked races.
+// read must not return config storage (copy slices and maps): the value is
+// serialized after the lock is released.
+func (h *Handler) configJSON(c *gin.Context, key string, read func(cfg *config.Config) any) {
+	var value any
+	h.mu.Lock()
+	if h.cfg != nil {
+		value = read(h.cfg)
+	}
+	h.mu.Unlock()
+	c.JSON(http.StatusOK, gin.H{key: value})
+}
+
+// configClone returns a deep copy of the live config taken under h.mu, for
+// code that reads its fields outside the lock while Put handlers may mutate
+// them in place. It is nil when no config is loaded.
+func (h *Handler) configClone() *config.Config {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg.CloneForRuntime()
+}
+
 func (h *Handler) updateBoolField(c *gin.Context, set func(bool)) {
 	var body struct {
 		Value *bool `json:"value"`
