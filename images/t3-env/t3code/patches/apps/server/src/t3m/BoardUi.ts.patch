@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): maps t3m.boards.call operations to the dashboard's /api/env/boards/ui (new file).
 diff --git a/apps/server/src/t3m/BoardUi.ts b/apps/server/src/t3m/BoardUi.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3587daa7cdc4e02d31ca2dec7fc56053803bf185
+index 0000000000000000000000000000000000000000..21ff2cdf06379773ba95bff94fe5605b07e17a59
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardUi.ts
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,95 @@
 +import { BoardsError, type BoardsCallInput } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
 +import * as Schema from "effect/Schema";
@@ -45,7 +45,12 @@ index 0000000000000000000000000000000000000000..3587daa7cdc4e02d31ca2dec7fc56053
 +      return {
 +        method: "POST",
 +        path: `/ui/boards/${str(args, "key")}/items`,
-+        body: { title: args.title, statusId: args.statusId, threadId: args.threadId },
++        body: {
++          title: args.title,
++          statusId: args.statusId,
++          threadId: args.threadId,
++          threadTitle: args.threadTitle,
++        },
 +      };
 +    case "linkThread":
 +      return {

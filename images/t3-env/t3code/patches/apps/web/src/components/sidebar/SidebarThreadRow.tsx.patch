@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
 # Boards (see PATCHING.md → Boards): a card badge on threads linked to board cards.
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index d901418db85a565aa6877c6b54ee86ebe55c0e6e..589b5f765f9c1651e91e4db4c181063b43e35129 100644
+index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5e4c1188a 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -8,6 +8,8 @@ import { requestCustomSnooze } from "../CustomSnoozeDialog";
@@ -66,17 +66,21 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..589b5f765f9c1651e91e4db4c181063b
        isRenaming ||
        event.metaKey ||
        event.ctrlKey ||
-@@ -1040,6 +1065,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1040,6 +1065,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
      isActive: props.isActive,
    });
  
 +  // T3 Manager boards: the card this thread is on.
-+  const boardCard = useThreadCard(thread.environmentId, thread.id);
++  // Threads shared with this user live in someone else's environment, which has no boards here.
++  const boardCard = useThreadCard(
++    props.shareInfo === undefined ? thread.environmentId : null,
++    thread.id,
++  );
 +
    const title = isRenaming ? (
      <ThreadRenameInput
        title={renamingTitle}
-@@ -1282,6 +1310,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1282,6 +1314,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                )}
                {draftIndicator}
                {title}
@@ -84,7 +88,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..589b5f765f9c1651e91e4db4c181063b
                {multiline ? titleLineIcons : null}
                {pinIndicator}
                {multiline ? null : terminalStatusIcon}
-@@ -1303,10 +1332,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1303,10 +1336,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                    <span
                      className={cn(
                        "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
@@ -101,7 +105,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..589b5f765f9c1651e91e4db4c181063b
                        <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                          {/* The clock tells a wake time from an age at a glance. */}
                          <AlarmClockIcon aria-hidden className="size-3" />
-@@ -1469,7 +1502,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1469,7 +1506,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                {/* Left of the status slot, the pin would slide when hover swaps the
                  label for the wider row controls. */}
                {pinIndicator}
@@ -114,7 +118,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..589b5f765f9c1651e91e4db4c181063b
                  <span
                    className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                  >
-@@ -1614,6 +1651,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1614,6 +1655,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
              </div>
              <div className="mt-1 flex min-w-0 items-center gap-1.5">
                {title}

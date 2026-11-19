@@ -82,6 +82,28 @@ describe("T3 Code's board view", () => {
     expect((await req<{ error: string }>("POST", `/ui/items/${other.id}/thread`, { threadId: "thread-1" })).body.error).toContain("already linked to T3M-1");
     expect((await req("POST", `/ui/items/${item.id}/thread`, { threadId: "thread-2" })).status).toBe(409);
     expect((await req("POST", `/ui/items/${other.id}/thread`, { threadId: "thread-2", title: "Two" })).status).toBe(200);
+    // Creating a card for a thread that's already on one makes no card.
+    const before = (await req<BoardDetail>("GET", "/ui/boards/T3M")).body.items.length;
+    const dup = await req<{ error: string }>("POST", "/ui/boards/T3M/items", { title: "Again", threadId: "thread-1" });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error).toContain("already linked to T3M-1");
+    expect((await req<BoardDetail>("GET", "/ui/boards/T3M")).body.items).toHaveLength(before);
+  });
+
+  it("tells T3 Code which environment it's looking from", async () => {
+    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Here", threadId: "thread-h" })).body;
+    const d = (await req<BoardItemDetail & { viewerEnv: string }>("GET", `/ui/items/${item.id}`)).body;
+    expect(d.viewerEnv).toBe("alice-env");
+    expect(d.links[0].env).toBe("alice-env");
+  });
+
+  it("drops a plan that belongs to the card's previous thread when a new thread is linked", async () => {
+    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Replan" })).body;
+    await req("POST", `/ui/items/${item.id}/plan`, { projectId: "p1" });
+    await db.query("UPDATE board_item_links SET state = 'archived' WHERE item_id = $1", [item.id]);
+    const linked = await req<BoardItem>("POST", `/ui/items/${item.id}/thread`, { threadId: "thread-3" });
+    expect(linked.status).toBe(200);
+    expect(linked.body.plan).toMatchObject({ state: "none", version: 0 });
   });
 
   it("plans a card in this environment", async () => {

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e9039614a7d2963
+index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b52a8c5580
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,285 @@
 +import type { BoardsCallOp, EnvironmentId } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useState, useSyncExternalStore } from "react";
@@ -52,6 +52,8 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +  warnings: string[];
 +}
 +export interface BoardItemDetail extends BoardItem {
++  /** The T3 Manager environment asking, to tell whether the card's thread is here. */
++  viewerEnv: string;
 +  body: string;
 +  planMd: string | null;
 +  activity: {
@@ -89,6 +91,8 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +  primary: boolean;
 +}
 +
++const READ_OPS = new Set<BoardsCallOp>(["boards", "board", "item", "threadCards", "projects"]);
++
 +export async function callBoards<T>(
 +  environmentId: EnvironmentId,
 +  op: BoardsCallOp,
@@ -101,7 +105,7 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +    { reportFailure: false },
 +  );
 +  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-+  invalidateThreadCards(environmentId);
++  if (!READ_OPS.has(op)) refreshThreadCards(environmentId);
 +  return result.value as T;
 +}
 +
@@ -146,35 +150,54 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +
 +interface CardsEntry {
 +  cards: Record<string, ThreadCard> | null;
++  /** The last answer, to skip notifying when nothing changed. */
++  json: string;
 +  available: boolean | null;
 +  fetchedAt: number;
 +  inFlight: boolean;
++  /** A change landed while a fetch was in flight: fetch again when it ends. */
++  again: boolean;
 +}
 +const cardsByEnvironment = new Map<EnvironmentId, CardsEntry>();
 +const listeners = new Set<() => void>();
-+let version = 0;
 +const STALE_MS = 15_000;
 +
 +function notify() {
-+  version++;
 +  for (const listener of listeners) listener();
 +}
 +
-+function invalidateThreadCards(environmentId: EnvironmentId) {
++/** Fetches the environment's thread cards now, after a change made from this client. */
++function refreshThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId);
-+  if (entry) entry.fetchedAt = 0;
++  if (!entry) return;
++  entry.fetchedAt = 0;
++  if (entry.inFlight) entry.again = true;
++  else void fetchThreadCards(environmentId);
++}
++
++function isUnavailable(error: unknown): boolean {
++  return (
++    typeof error === "object" &&
++    error !== null &&
++    (error as { _tag?: unknown })._tag === "BoardsError" &&
++    (error as { reason?: unknown }).reason === "unavailable"
++  );
 +}
 +
 +async function fetchThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId) ?? {
 +    cards: null,
++    json: "",
 +    available: null,
 +    fetchedAt: 0,
 +    inFlight: false,
++    again: false,
 +  };
 +  if (entry.inFlight || Date.now() - entry.fetchedAt < STALE_MS) return;
 +  entry.inFlight = true;
++  entry.again = false;
 +  cardsByEnvironment.set(environmentId, entry);
++  let changed = false;
 +  try {
 +    const result = await runAtomCommand(
 +      appAtomRegistry,
@@ -182,16 +205,28 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +      { environmentId, input: { op: "threadCards" } },
 +      { reportFailure: false },
 +    );
-+    // Environments without T3 Manager answer with a failure: show nothing there.
-+    entry.available = result._tag === "Success";
-+    entry.cards =
-+      result._tag === "Success"
-+        ? (result.value as { cards: Record<string, ThreadCard> }).cards
-+        : {};
++    if (result._tag === "Success") {
++      const cards = (result.value as { cards: Record<string, ThreadCard> }).cards;
++      const json = JSON.stringify(cards);
++      changed = entry.available !== true || json !== entry.json;
++      if (json !== entry.json) {
++        entry.cards = cards;
++        entry.json = json;
++      }
++      entry.available = true;
++    } else if (entry.available === null || isUnavailable(squashAtomCommandFailure(result))) {
++      // Environments without T3 Manager answer "unavailable": show nothing there. A passing
++      // failure (T3 Manager restarting) keeps the cards already shown.
++      changed = entry.available !== false;
++      entry.available = false;
++      entry.cards = {};
++      entry.json = "{}";
++    }
 +  } finally {
 +    entry.fetchedAt = Date.now();
 +    entry.inFlight = false;
-+    notify();
++    if (changed) notify();
++    if (entry.again) refreshThreadCards(environmentId);
 +  }
 +}
 +
@@ -220,19 +255,25 @@ index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e903961
 +  };
 +}
 +
-+/** The board card a thread is linked to, refreshed about every 15 s. */
++/**
++ * The board card a thread is linked to, refreshed about every 15 s. A row re-renders only
++ * when its own card changes. `null` environment watches nothing.
++ */
 +export function useThreadCard(environmentId: EnvironmentId | null, threadId: string | null) {
-+  useSyncExternalStore(subscribe, () => version);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches T3 Manager, an external system
 +  useEffect(() => (environmentId ? watchEnvironment(environmentId) : undefined), [environmentId]);
-+  if (!environmentId || !threadId) return null;
-+  return cardsByEnvironment.get(environmentId)?.cards?.[threadId] ?? null;
++  return useSyncExternalStore(subscribe, () =>
++    environmentId && threadId
++      ? (cardsByEnvironment.get(environmentId)?.cards?.[threadId] ?? null)
++      : null,
++  );
 +}
 +
 +/** Whether this environment answers board requests (it's a T3 Manager environment). */
 +export function useBoardsAvailable(environmentId: EnvironmentId | null): boolean | null {
-+  useSyncExternalStore(subscribe, () => version);
-+  return environmentId ? (cardsByEnvironment.get(environmentId)?.available ?? null) : null;
++  return useSyncExternalStore(subscribe, () =>
++    environmentId ? (cardsByEnvironment.get(environmentId)?.available ?? null) : null,
++  );
 +}
 +
 +export const CATEGORY_DOT: Record<StatusCategory, string> = {

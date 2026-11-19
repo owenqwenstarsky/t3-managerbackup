@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d90180b29e2f9ab7bbb416d92e609a4a68c7e9d
+index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba098171ef3508
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,666 @@
 +import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -247,6 +247,8 @@ index 0000000000000000000000000000000000000000..1d90180b29e2f9ab7bbb416d92e609a4
 +                  draggable
 +                  onDragStart={(e) => {
 +                    e.dataTransfer.effectAllowed = "move";
++                    // Firefox only starts a drag that carries data.
++                    e.dataTransfer.setData("text/plain", item.ref);
 +                    setDragging(item.id);
 +                  }}
 +                  onDragEnd={() => setDragging(null)}
@@ -362,8 +364,22 @@ index 0000000000000000000000000000000000000000..1d90180b29e2f9ab7bbb416d92e609a4
 +    }
 +  };
 +  const thread = item?.links.find((l) => l.kind === "thread" && l.primary) ?? null;
-+  const threadHere = thread?.threadId && thread.state !== "deleted";
++  // The card's thread may be in someone else's environment; only open it from here if it's here.
++  const threadHere =
++    !!thread?.threadId && thread.env === item?.viewerEnv && thread.state !== "deleted";
 +  const ended = !thread || ["settled", "archived", "deleted"].includes(thread.state);
++  const startForm = starting ? (
++    <StartForm
++      environmentId={environmentId}
++      itemId={itemId}
++      kind={starting}
++      busy={busy !== null}
++      onCancel={() => setStarting(null)}
++      onStart={(projectId) =>
++        void act("start", starting, { projectId }).then((ok) => ok && setStarting(null))
++      }
++    />
++  ) : null;
 +
 +  return (
 +    <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -444,20 +460,7 @@ index 0000000000000000000000000000000000000000..1d90180b29e2f9ab7bbb416d92e609a4
 +                    Plan it in a thread here (plan mode, its own branch), then implement it in that
 +                    same thread. One card is one thread and one PR.
 +                  </p>
-+                  {starting ? (
-+                    <StartForm
-+                      environmentId={environmentId}
-+                      itemId={itemId}
-+                      kind={starting}
-+                      busy={busy !== null}
-+                      onCancel={() => setStarting(null)}
-+                      onStart={(projectId) =>
-+                        void act("start", starting, { projectId }).then(
-+                          (ok) => ok && setStarting(null),
-+                        )
-+                      }
-+                    />
-+                  ) : (
++                  {startForm ?? (
 +                    <div className="flex gap-2">
 +                      <Button size="sm" onClick={() => setStarting("plan")}>
 +                        <NotebookPenIcon /> Plan
@@ -536,6 +539,16 @@ index 0000000000000000000000000000000000000000..1d90180b29e2f9ab7bbb416d92e609a4
 +                          Send to the thread
 +                        </Button>
 +                      </div>
++                    </div>
++                  )}
++                  {ended && thread && item.plan.state !== "approved" && (
++                    <div className="space-y-2 text-xs text-muted-foreground">
++                      <p>The card's thread is {thread.state}.</p>
++                      {startForm ?? (
++                        <Button size="sm" variant="outline" onClick={() => setStarting("plan")}>
++                          <NotebookPenIcon /> Plan again in a new thread
++                        </Button>
++                      )}
 +                    </div>
 +                  )}
 +                </>
