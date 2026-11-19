@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -21,7 +23,8 @@ import (
 // and captures the necessary parameters to complete the authentication flow.
 type OAuthServer struct {
 	// server is the underlying HTTP server instance
-	server *http.Server
+	server   *http.Server
+	listener net.Listener
 	// port is the port number on which the server listens
 	port int
 	// resultChan is a channel for sending OAuth results
@@ -77,33 +80,37 @@ func (s *OAuthServer) Start() error {
 		return fmt.Errorf("server is already running")
 	}
 
-	// Check if port is available
-	if !s.isPortAvailable() {
-		return fmt.Errorf("port %d is already in use", s.port)
+	addr := fmt.Sprintf("127.0.0.1:%d", s.port)
+	listener, errListen := net.Listen("tcp", addr)
+	if errListen != nil {
+		if errors.Is(errListen, syscall.EADDRINUSE) {
+			return fmt.Errorf("port %d is already in use: %w", s.port, errListen)
+		}
+		return fmt.Errorf("failed to bind OAuth callback server to %s: %w", addr, errListen)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/callback", s.handleCallback)
 	mux.HandleFunc("/success", s.handleSuccess)
 
-	s.server = &http.Server{
-		Addr:         fmt.Sprintf(":%d", s.port),
+	server := &http.Server{
+		Addr:         listener.Addr().String(),
 		Handler:      mux,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
 
+	s.server = server
+	s.listener = listener
 	s.running = true
-
-	// Start server in goroutine
 	go func() {
-		if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.errorChan <- fmt.Errorf("server failed to start: %w", err)
+		if errServe := server.Serve(listener); errServe != nil && !errors.Is(errServe, http.ErrServerClosed) {
+			select {
+			case s.errorChan <- fmt.Errorf("OAuth callback server: %w", errServe):
+			default:
+			}
 		}
 	}()
-
-	// Give server a moment to start
-	time.Sleep(100 * time.Millisecond)
 
 	return nil
 }
@@ -131,8 +138,11 @@ func (s *OAuthServer) Stop(ctx context.Context) error {
 	defer cancel()
 
 	err := s.server.Shutdown(shutdownCtx)
+	// Shutdown can run before Serve has registered the listener.
+	_ = s.listener.Close()
 	s.running = false
 	s.server = nil
+	s.listener = nil
 
 	return err
 }
@@ -238,9 +248,6 @@ func (s *OAuthServer) handleSuccess(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	setupRequired := query.Get("setup_required") == "true"
 	platformURL := query.Get("platform_url")
-	if platformURL == "" {
-		platformURL = "https://console.anthropic.com/"
-	}
 
 	// Generate success page HTML with dynamic content
 	successHTML := s.generateSuccessHTML(setupRequired, platformURL)
@@ -262,6 +269,7 @@ func (s *OAuthServer) handleSuccess(w http.ResponseWriter, r *http.Request) {
 // Returns:
 //   - string: The HTML content for the success page
 func (s *OAuthServer) generateSuccessHTML(setupRequired bool, platformURL string) string {
+	platformURL = auth.EscapeOAuthPlatformURL(platformURL, "https://console.anthropic.com/")
 	html := LoginSuccessHtml
 
 	// Replace platform URL placeholder
@@ -290,23 +298,6 @@ func (s *OAuthServer) sendResult(result *OAuthResult) {
 	default:
 		log.Warn("OAuth result channel is full, result dropped")
 	}
-}
-
-// isPortAvailable checks if the specified port is available.
-// It attempts to listen on the port to determine availability.
-//
-// Returns:
-//   - bool: True if the port is available, false otherwise
-func (s *OAuthServer) isPortAvailable() bool {
-	addr := fmt.Sprintf(":%d", s.port)
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return false
-	}
-	defer func() {
-		_ = listener.Close()
-	}()
-	return true
 }
 
 // IsRunning returns whether the server is currently running.

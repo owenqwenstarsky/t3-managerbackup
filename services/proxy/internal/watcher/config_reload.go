@@ -31,15 +31,24 @@ func (w *Watcher) stopConfigReloadTimer() {
 func (w *Watcher) scheduleConfigReload() {
 	w.configReloadMu.Lock()
 	defer w.configReloadMu.Unlock()
+	if w.stopped.Load() {
+		return
+	}
 	if w.configReloadTimer != nil {
 		w.configReloadTimer.Stop()
 	}
-	w.configReloadTimer = time.AfterFunc(configReloadDebounce, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(configReloadDebounce, func() {
 		w.configReloadMu.Lock()
+		if w.configReloadTimer != timer || w.stopped.Load() {
+			w.configReloadMu.Unlock()
+			return
+		}
 		w.configReloadTimer = nil
 		w.configReloadMu.Unlock()
 		w.reloadConfigIfChanged()
 	})
+	w.configReloadTimer = timer
 }
 
 // ReloadConfigIfChanged runs the same config reload path used by filesystem events.
@@ -55,6 +64,9 @@ func (w *Watcher) reloadConfigIfChanged() {
 	// not apply after a newer one.
 	w.configApplyMu.Lock()
 	defer w.configApplyMu.Unlock()
+	if w.stopped.Load() {
+		return
+	}
 
 	data, err := os.ReadFile(w.configPath)
 	if err != nil {

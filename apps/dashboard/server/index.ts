@@ -11,7 +11,7 @@ import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck,
 import { config } from "./config.js";
 import { connectDb, db, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
-import { directory, owners, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword, onGrantsRevoked } from "./users.js";
+import { directory, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword, onGrantsRevoked } from "./users.js";
 import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
 import { Meter, recentUnpricedModels } from "./meter.js";
 import { Pricer } from "./pricing.js";
@@ -83,11 +83,12 @@ app.onError((err, c) => {
 });
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
-  let raw: unknown = {};
+  let raw: unknown;
   try {
-    raw = await c.req.json();
+    const text = await c.req.text();
+    raw = text === "" ? {} : JSON.parse(text);
   } catch {
-    // empty body
+    throw new HttpError(400, "Send a valid JSON body");
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => i.message).join("; "));
@@ -117,7 +118,9 @@ app.get("/api/session", async (c) => c.json(await sessionInfo(c)));
 
 const throttle = new LoginThrottle();
 const BUSY = "Another sign-in attempt is still running. Try again in a moment.";
-app.post("/api/login", async (c) => {
+const jsonTooLarge = (c: Context) => c.json({ error: "JSON body is too large" }, 413);
+const signInBodyLimit = bodyLimit({ maxSize: 16 * 1024, onError: jsonTooLarge });
+app.post("/api/login", signInBodyLimit, async (c) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
   if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
@@ -150,8 +153,13 @@ async function sessionInfoFor(userId: string): Promise<SessionInfo> {
   return { state: "signed-in", user: selfUser(await users.get(userId), directory.envsOf(userId)) };
 }
 app.post("/api/logout", async (c) => {
+  const csrf = csrfCheck(c);
+  if (csrf) return csrf;
   const token = sessionToken(c);
-  if (token && dbState().state === "ready") await sessions.remove(token).catch(() => undefined);
+  if (token) {
+    if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+    await sessions.remove(token).catch(() => { throw new HttpError(503, "Could not revoke the session. Try signing out again"); });
+  }
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
@@ -166,7 +174,7 @@ setupApi.use("*", async (c, next) => {
   if (!needsSetup()) return c.json({ error: "T3 Manager is already set up" }, 409);
   await next();
 });
-setupApi.post("/verify", async (c) => {
+setupApi.post("/verify", signInBodyLimit, async (c) => {
   const { secret } = await body(c, z.object({ secret: z.string().max(500) }));
   const keys = { user: "(setup)", ip: clientIp(c) };
   const wait = throttle.wait(keys);
@@ -245,7 +253,7 @@ const setupSchema = z.object({
     .max(1000),
   limits: z.object({ enabled: z.boolean(), fiveHourUsd: usdLimit, weeklyUsd: usdLimit }).optional(),
 });
-setupApi.post("/complete", async (c) => {
+setupApi.post("/complete", bodyLimit({ maxSize: 3 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
   const input = await body(c, setupSchema);
   const known = new Set((await existingEnvs()).envs.map((e) => e.name));
   const unknown = input.assignments.filter((a) => !known.has(a.env)).map((a) => a.env);
@@ -255,7 +263,7 @@ setupApi.post("/complete", async (c) => {
     if (limits) await setPolicy(q, { enabled: limits.enabled, fiveHourMicros: toMicros(limits.fiveHourUsd), weeklyMicros: toMicros(limits.weeklyUsd) }, admin.id);
   });
   clearSetupCookie(c);
-  const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"));
+  const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"), result.admin.password_hash);
   setSessionCookie(c, token);
   console.log(`Setup finished: admin ${result.admin.username}, ${result.created.length} new user(s).`);
   if (config.adminPassword) console.warn("ADMIN_PASSWORD is no longer used; you can remove it from .env.");
@@ -362,7 +370,7 @@ api.post("/me/password", async (c) => {
   }
   // Also covers the forced change, where the form doesn't send the temporary password.
   if (await verifyPassword(input.password, u.row.password_hash)) throw new HttpError(400, "Choose a password that differs from the current one");
-  await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId });
+  await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId, expectedHash: u.row.password_hash });
   return c.json(await sessionInfoFor(u.id));
 });
 
@@ -481,10 +489,7 @@ api.post("/envs", async (c) => {
 api.put("/envs/:name/owner", async (c) => {
   const name = c.req.param("name");
   const { userId } = await body(c, z.object({ userId: z.string().uuid().nullable() }));
-  await envs.get(name);
-  await owners.set(name, userId, c.get("user").id);
-  void envs.syncGit().catch(() => undefined);
-  return c.json(await envs.get(name));
+  return c.json(await envs.setOwner(name, userId, c.get("user").id));
 });
 /** Per-environment opt-ins, e.g. { ptero: true } for the Pterodactyl tools. */
 api.put("/envs/:name/features", async (c) => {
@@ -1085,6 +1090,7 @@ function start(): void {
     console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);
     if (!config.proxyManagementKey) console.warn("PROXY_MANAGEMENT_PASSWORD is not set: model proxy features are disabled.");
     if (!config.mcpHubManagementKey) console.warn("MCP_HUB_MANAGEMENT_PASSWORD is not set: the Pterodactyl tools (MCP hub) are disabled.");
+    void envs.recoverBackups().catch((e) => console.warn(`Could not check for unfinished image updates: ${(e as Error).message}`));
     // Bring every environment's git setup in line with the saved settings.
     envs
       .syncGit()

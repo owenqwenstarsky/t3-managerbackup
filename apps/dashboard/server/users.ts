@@ -342,12 +342,23 @@ export const users = {
   },
 
   /** Sets a password. `temporary`: the user must change it at next sign-in. Ends their other sessions. */
-  async setPassword(id: string, password: string, opts: { temporary: boolean; actor: string | null; keepSession?: string }): Promise<void> {
+  async setPassword(
+    id: string,
+    password: string,
+    opts: { temporary: boolean; actor: string | null; keepSession?: string; expectedHash?: string; restoreAdmin?: boolean },
+  ): Promise<void> {
     checkOrThrow(validatePassword(password));
     const hash = await hashPassword(password);
     const revoked = await db().tx(async (q) => {
-      const rows = await q.query("UPDATE users SET password_hash = $2, must_change_password = $3 WHERE id = $1 RETURNING id", [id, hash, opts.temporary]);
+      const rows = await q.query(
+        `UPDATE users SET password_hash = $2, must_change_password = $3
+         WHERE id = $1 AND ($4::text IS NULL OR (password_hash = $4 AND NOT disabled))
+         RETURNING id`,
+        [id, hash, opts.temporary, opts.expectedHash ?? null],
+      );
+      if (!rows.length && opts.expectedHash !== undefined) throw new HttpError(401, "Your sign-in changed. Reload the page and try again");
       if (!rows.length) throw new HttpError(404, "No such user");
+      if (opts.restoreAdmin) await q.query("UPDATE users SET role = 'admin', disabled = false WHERE id = $1", [id]);
       await q.query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", [id, opts.keepSession ?? ""]);
       await audit(q, opts.actor, opts.temporary ? "user.password.reset" : "user.password.change", id);
       return deleteDesktopGrants(q, id, opts.actor);

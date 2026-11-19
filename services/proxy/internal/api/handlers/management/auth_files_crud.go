@@ -35,14 +35,24 @@ func (h *Handler) DownloadAuthFile(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "name must end with .json"})
 		return
 	}
-	full := filepath.Join(h.cfg.AuthDir, name)
-	data, err := os.ReadFile(full)
+	cfg := h.configSnapshot()
+	if cfg == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "configuration unavailable"})
+		return
+	}
+	file, err := os.OpenInRoot(filepath.Clean(cfg.AuthDir), name)
 	if err != nil {
 		if os.IsNotExist(err) {
 			c.JSON(404, gin.H{"error": "file not found"})
 		} else {
-			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to read file: %v", err)})
+			c.JSON(500, gin.H{"error": "failed to read auth file"})
 		}
+		return
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "failed to read auth file"})
 		return
 	}
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", name))
@@ -278,7 +288,11 @@ func (h *Handler) storeUploadedAuthFile(ctx context.Context, file *multipart.Fil
 }
 
 func (h *Handler) writeAuthFile(ctx context.Context, name string, data []byte) error {
-	dst := filepath.Join(h.cfg.AuthDir, filepath.Base(name))
+	cfg := h.configSnapshot()
+	if cfg == nil {
+		return fmt.Errorf("configuration unavailable")
+	}
+	dst := filepath.Join(cfg.AuthDir, filepath.Base(name))
 	if !filepath.IsAbs(dst) {
 		if abs, errAbs := filepath.Abs(dst); errAbs == nil {
 			dst = abs
@@ -305,12 +319,18 @@ func (h *Handler) writeAuthFile(ctx context.Context, name string, data []byte) e
 }
 
 func (h *Handler) writeAuthFileBytes(dst string, data []byte, auth *coreauth.Auth) error {
-	if h.shouldLockCodexAuthFile(auth) {
-		return codex.WithFileLock(dst, func() error {
-			return os.WriteFile(dst, data, 0o600)
-		})
+	write := func() error {
+		root, err := os.OpenRoot(filepath.Dir(dst))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		return root.WriteFile(filepath.Base(dst), data, 0o600)
 	}
-	return os.WriteFile(dst, data, 0o600)
+	if h.shouldLockCodexAuthFile(auth) {
+		return codex.WithFileLock(dst, write)
+	}
+	return write()
 }
 
 func (h *Handler) shouldLockCodexAuthFile(auth *coreauth.Auth) bool {

@@ -3,8 +3,28 @@ package management
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+func TestWriteConfigCreatesPrivateFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix file permissions")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := WriteConfig(path, []byte("api-keys: [fixture-key]\n")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got&0o077 != 0 {
+		t.Fatalf("new config file mode = %04o, want owner-only permissions", got)
+	}
+}
 
 func TestSetLatestReleaseRequestHeaders(t *testing.T) {
 	tests := []struct {

@@ -55,8 +55,9 @@ export function readZip(buf: Buffer, limits: { maxEntryBytes: number; maxTotalBy
     if (size > limits.maxEntryBytes) throw new ZipError(`"${name}" is larger than ${Math.round(limits.maxEntryBytes / 1024)} KB`);
     total += size;
     if (total > limits.maxTotalBytes) throw new ZipError(limits.totalError ?? `The zip unpacks to more than ${Math.round(limits.maxTotalBytes / 1024 / 1024)} MB`);
-    if (buf.readUInt32LE(localOffset) !== 0x04034b50) throw new ZipError("The zip file is damaged");
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) throw new ZipError("The zip file is damaged");
     const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
+    if (start + compSize > buf.length) throw new ZipError(`"${name}" is damaged`);
     const raw = buf.subarray(start, start + compSize);
     let data: Buffer;
     if (method === 0) data = Buffer.from(raw);

@@ -148,6 +148,45 @@ func TestFileTokenStoreSaveExistingMetadataSetsFileAttributes(t *testing.T) {
 	}
 }
 
+func TestFileTokenStoreDeleteNestedCredentialByListedID(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := NewFileTokenStore()
+	store.SetBaseDir(filepath.Join(root, "auth"))
+	id := filepath.Join("nested", "credential.json")
+	savedPath, err := store.Save(ctx, &cliproxyauth.Auth{
+		ID:       id,
+		Metadata: map[string]any{"type": "antigravity"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsidePath := filepath.Join(root, id)
+	if err := os.MkdirAll(filepath.Dir(outsidePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsidePath, []byte("unrelated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	records, err := store.List(ctx)
+	if err != nil || len(records) != 1 || records[0].ID != id {
+		t.Fatalf("List() = %v, %v, want one record with ID %q", records, err, id)
+	}
+	if err := store.Delete(ctx, records[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(savedPath); !os.IsNotExist(err) {
+		t.Errorf("credential still present or unexpected stat error: %v", err)
+	}
+	if err := store.Delete(ctx, filepath.Join("..", id)); err == nil {
+		t.Error("Delete() accepted an ID outside the auth directory")
+	}
+	if _, err := os.Stat(outsidePath); err != nil {
+		t.Errorf("unrelated file is missing: %v", err)
+	}
+}
+
 func TestFileTokenStoreNormalizesLegacyCredentialMetadata(t *testing.T) {
 	t.Run("save", func(t *testing.T) {
 		baseDir := t.TempDir()

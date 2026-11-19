@@ -648,8 +648,11 @@ export class HttpPanelClient implements PanelClient {
       const { detail } = errorDetail(await res.text().catch(() => ""));
       throw new PanelError(res.status, detail, { what: "downloading from the node" });
     }
-    const len = Number(res.headers.get("content-length"));
-    return { body: res.body, size: Number.isFinite(len) && res.headers.has("content-length") ? len : undefined };
+    const length = res.headers.get("content-length");
+    const encoding = res.headers.get("content-encoding")?.toLowerCase();
+    // Fetch decodes compressed responses, but the header describes the wire bytes.
+    const size = length !== null && (!encoding || encoding === "identity") ? Number(length) : NaN;
+    return { body: res.body, size: Number.isSafeInteger(size) && size >= 0 ? size : undefined };
   }
 
   async wingsUpload(url: string, directory: string, name: string, body: Readable | AsyncIterable<Uint8Array>, size: number): Promise<void> {
@@ -657,7 +660,7 @@ export class HttpPanelClient implements PanelClient {
     u.searchParams.set("directory", directory);
     const boundary = `----t3m${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`;
     const head = Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${name.replace(/["\\\r\n]/g, "_")}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${name.replace(/[\r\n]/g, "_").replace(/["\\]/g, "\\$&")}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
     );
     const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
     async function* stream(): AsyncGenerator<Uint8Array> {

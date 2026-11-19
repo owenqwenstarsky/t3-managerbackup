@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -3753,6 +3754,64 @@ func TestDevinExecutor_NoModelSubstitutionWarningForIntentionalMapping_NonStream
 		if entry.Level == log.WarnLevel && strings.Contains(entry.Message, "upstream served model") {
 			t.Fatalf("unexpected model substitution warning for intentional mapping: %s", entry.Message)
 		}
+	}
+}
+
+type devinBlockingResponseBody struct {
+	reading chan struct{}
+	closed  chan struct{}
+	closes  atomic.Int32
+}
+
+func (b *devinBlockingResponseBody) Read([]byte) (int, error) {
+	close(b.reading)
+	<-b.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (b *devinBlockingResponseBody) Close() error {
+	if b.closes.Add(1) == 1 {
+		close(b.closed)
+	}
+	return nil
+}
+
+func TestDevinExecutorCancellationClosesStreamBodyOnce(t *testing.T) {
+	body := &devinBlockingResponseBody{reading: make(chan struct{}), closed: make(chan struct{})}
+	mockRT := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), "cliproxy.roundtripper", mockRT))
+	defer cancel()
+	exec := NewDevinExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{Provider: "devin", Attributes: map[string]string{"api_key": "test-key"}}
+	req := cliproxyexecutor.Request{
+		Model:   "devin/swe-2",
+		Payload: []byte(`{"messages":[{"role":"user","content":"hello"}]}`),
+	}
+	result, err := exec.ExecuteStream(ctx, auth, req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-body.reading:
+	case <-time.After(time.Second):
+		t.Fatal("stream did not start reading the response body")
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		for range result.Chunks {
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("canceling the request did not unblock the stream")
+	}
+	if got := body.closes.Load(); got != 1 {
+		t.Fatalf("response body was closed %d times, want 1", got)
 	}
 }
 

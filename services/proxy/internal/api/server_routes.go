@@ -231,7 +231,6 @@ func (s *Server) setupRoutes() {
 	s.engine.GET("/callback", devinCallbackHandler)
 	s.engine.GET("/devin/callback", devinCallbackHandler)
 
-	// Management routes are registered lazily by registerManagementRoutes when a secret is configured.
 }
 
 func (s *Server) codexAlphaSearchModelRouterHost() handlers.PluginModelRouterHost {

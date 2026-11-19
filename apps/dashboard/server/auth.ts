@@ -23,12 +23,12 @@ export interface AuthUser {
 
 export type AuthEnv = { Variables: { user: AuthUser } };
 
-function secure(c: Context): boolean {
+export function isSecureRequest(c: Context): boolean {
   return new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";
 }
 
 export function setSessionCookie(c: Context, token: string, maxAgeMs = SESSION_TTL_MS): void {
-  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: secure(c), path: "/", maxAge: Math.floor(maxAgeMs / 1000) });
+  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: isSecureRequest(c), path: "/", maxAge: Math.floor(maxAgeMs / 1000) });
 }
 
 export function clearSessionCookie(c: Context): void {
@@ -59,13 +59,19 @@ export async function currentUser(c: Context): Promise<AuthUser | null> {
   };
 }
 
-/** Rejects cross-site mutations and form posts (HTML forms can't send JSON). */
+/** Rejects browser mutations from other origins and non-JSON form posts. */
 export function csrfCheck(c: Context): Response | null {
   if (c.req.method === "GET" || c.req.method === "HEAD") return null;
-  if (c.req.header("sec-fetch-site") === "cross-site") return c.json({ error: "Cross-site request rejected" }, 403);
-  const type = c.req.header("content-type") ?? "";
+  const site = c.req.header("sec-fetch-site");
+  const origin = c.req.header("origin");
+  const target = new URL(c.req.url);
+  if (isSecureRequest(c)) target.protocol = "https:";
+  if (site === "cross-site" || site === "same-site" || (origin !== undefined && origin !== target.origin)) {
+    return c.json({ error: "Cross-origin request rejected" }, 403);
+  }
+  const type = c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   const hasBody = Number(c.req.header("content-length") ?? "0") > 0 || c.req.header("transfer-encoding");
-  if (hasBody && !type.includes("application/json")) return c.json({ error: "JSON body required" }, 415);
+  if ((type || hasBody) && type !== "application/json") return c.json({ error: "JSON body required" }, 415);
   return null;
 }
 

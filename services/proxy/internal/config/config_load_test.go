@@ -12,6 +12,21 @@ import (
 
 const uploadTestPlaintextSecret = "upload-plaintext-secret"
 
+func TestLoadConfigRecordsPersistedVersionAfterRewrite(t *testing.T) {
+	path := writeUploadTestConfig(t, "port: 1111\nserver: {port: 2222}\nmanagement: {secret-key: "+uploadTestPlaintextSecret+"}\n")
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readUploadTestConfig(t, path)
+	if cfg.SourceHash != ComputeSourceHash([]byte(saved)) {
+		t.Fatal("loaded config version does not match the file it just rewrote")
+	}
+	if cfg.Port != 2222 || strings.Contains(saved, uploadTestPlaintextSecret) || strings.Contains(saved, "1111") {
+		t.Fatal("expected the effective port and hashed management key to be persisted")
+	}
+}
+
 func writeUploadTestConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")

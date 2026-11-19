@@ -41,6 +41,26 @@ func canonicalLockPath(authFilePath string) string {
 	return cleaned
 }
 
+// lockFilePath is where the inter-process lock sidecar lives. It follows
+// canonicalLockPath so aliases of one credential share a lock, but never
+// leaves the directory the credential was named in: a credential symlinked to
+// a file elsewhere gets its lock beside the link, not beside the target.
+func lockFilePath(authFilePath string) string {
+	canonical := canonicalLockPath(authFilePath)
+	named := filepath.Clean(strings.TrimSpace(authFilePath))
+	if abs, errAbs := filepath.Abs(named); errAbs == nil {
+		named = abs
+	}
+	dir := filepath.Dir(named)
+	if real, errEval := filepath.EvalSymlinks(dir); errEval == nil {
+		dir = filepath.Clean(real)
+	}
+	if filepath.Dir(canonical) == dir {
+		return canonical + ".lock"
+	}
+	return filepath.Join(dir, filepath.Base(named)) + ".lock"
+}
+
 // WithFileLock executes fn while holding both an in-process mutex and an inter-process lockfile for authFilePath.
 func WithFileLock(authFilePath string, fn func() error) error {
 	mu := lockForFilePath(authFilePath)

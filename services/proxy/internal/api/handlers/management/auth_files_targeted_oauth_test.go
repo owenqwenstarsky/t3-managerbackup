@@ -23,12 +23,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 type targetedTestAntigravityOAuthService struct {
 	email       string
 	accessToken string
@@ -60,10 +54,11 @@ func (s *targetedTestAntigravityOAuthService) FetchProjectID(_ context.Context, 
 }
 
 type targetedTestKimiOAuthService struct {
-	domain       string
-	accessToken  string
-	refreshToken string
-	deviceID     string
+	waitForCancel bool
+	domain        string
+	accessToken   string
+	refreshToken  string
+	deviceID      string
 }
 
 func (s *targetedTestKimiOAuthService) StartDeviceFlow(_ context.Context) (*kimi.DeviceCodeResponse, error) {
@@ -77,7 +72,11 @@ func (s *targetedTestKimiOAuthService) StartDeviceFlow(_ context.Context) (*kimi
 	}, nil
 }
 
-func (s *targetedTestKimiOAuthService) WaitForAuthorization(_ context.Context, _ *kimi.DeviceCodeResponse) (*kimi.KimiAuthBundle, error) {
+func (s *targetedTestKimiOAuthService) WaitForAuthorization(ctx context.Context, _ *kimi.DeviceCodeResponse) (*kimi.KimiAuthBundle, error) {
+	if s.waitForCancel {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &kimi.KimiAuthBundle{
 		TokenData: &kimi.KimiTokenData{
 			AccessToken:  s.accessToken,
@@ -143,9 +142,10 @@ func (s *targetedTestClaudeOAuthService) CreateTokenStorage(bundle *claude.Claud
 }
 
 type targetedTestXAIOAuthService struct {
-	email       string
-	subject     string
-	accessToken string
+	waitForCancel bool
+	email         string
+	subject       string
+	accessToken   string
 }
 
 func (s *targetedTestXAIOAuthService) StartDeviceFlow(_ context.Context) (*xaiauth.DeviceCodeResponse, error) {
@@ -159,7 +159,11 @@ func (s *targetedTestXAIOAuthService) StartDeviceFlow(_ context.Context) (*xaiau
 	}, nil
 }
 
-func (s *targetedTestXAIOAuthService) WaitForAuthorization(_ context.Context, _ *xaiauth.DeviceCodeResponse) (*xaiauth.AuthBundle, error) {
+func (s *targetedTestXAIOAuthService) WaitForAuthorization(ctx context.Context, _ *xaiauth.DeviceCodeResponse) (*xaiauth.AuthBundle, error) {
+	if s.waitForCancel {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &xaiauth.AuthBundle{
 		TokenData: xaiauth.TokenData{
 			AccessToken:  s.accessToken,
@@ -192,8 +196,9 @@ func (s *targetedTestXAIOAuthService) CreateTokenStorage(bundle *xaiauth.AuthBun
 }
 
 type targetedTestMetaOAuthService struct {
-	email       string
-	accessToken string
+	waitForCancel bool
+	email         string
+	accessToken   string
 }
 
 func (s *targetedTestMetaOAuthService) StartDeviceFlow(_ context.Context) (*metaauth.DeviceCodeResponse, error) {
@@ -207,7 +212,11 @@ func (s *targetedTestMetaOAuthService) StartDeviceFlow(_ context.Context) (*meta
 	}, nil
 }
 
-func (s *targetedTestMetaOAuthService) WaitForAuthorization(_ context.Context, _ *metaauth.DeviceCodeResponse) (*metaauth.MetaAuthBundle, error) {
+func (s *targetedTestMetaOAuthService) WaitForAuthorization(ctx context.Context, _ *metaauth.DeviceCodeResponse) (*metaauth.MetaAuthBundle, error) {
+	if s.waitForCancel {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &metaauth.MetaAuthBundle{
 		TokenData: &metaauth.TokenData{
 			AccessToken: s.accessToken,
@@ -241,21 +250,23 @@ func (s *targetedTestMetaOAuthService) CreateTokenStorage(bundle *metaauth.MetaA
 func TestStartOAuthV8TargetedSessionRegistrationAcrossBuiltinProviders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	origTransport := http.DefaultTransport
-	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		rec := httptest.NewRecorder()
-		rec.Header().Set("Content-Type", "application/json")
-		switch {
-		case strings.Contains(req.URL.Path, "openid-configuration"):
-			_, _ = rec.WriteString(`{"device_authorization_endpoint":"https://auth.x.ai/device","token_endpoint":"https://auth.x.ai/token"}`)
-		case strings.Contains(req.URL.Path, "device"):
-			_, _ = rec.WriteString(`{"device_code":"dev-code","user_code":"ABCD-1234","verification_uri":"https://example.test/verify","verification_uri_complete":"https://example.test/verify?code=ABCD-1234","expires_in":600,"interval":5}`)
-		default:
-			_, _ = rec.WriteString(`{"error":"authorization_pending"}`)
-		}
-		return rec.Result(), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = origTransport })
+	origKimiFactory := newKimiOAuthService
+	newKimiOAuthService = func(_ *config.Config, domain string) kimiOAuthService {
+		return &targetedTestKimiOAuthService{domain: domain, waitForCancel: true}
+	}
+	t.Cleanup(func() { newKimiOAuthService = origKimiFactory })
+
+	origXAIFactory := newXAIOAuthService
+	newXAIOAuthService = func(*config.Config, string) xaiOAuthService {
+		return &targetedTestXAIOAuthService{waitForCancel: true}
+	}
+	t.Cleanup(func() { newXAIOAuthService = origXAIFactory })
+
+	origMetaFactory := newMetaOAuthService
+	newMetaOAuthService = func(*config.Config, string) metaOAuthService {
+		return &targetedTestMetaOAuthService{waitForCancel: true}
+	}
+	t.Cleanup(func() { newMetaOAuthService = origMetaFactory })
 
 	origCodexFactory := newCodexOAuthService
 	newCodexOAuthService = func(*config.Config) codexOAuthService {

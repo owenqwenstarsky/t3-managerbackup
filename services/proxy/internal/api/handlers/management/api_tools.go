@@ -315,10 +315,7 @@ func (h *Handler) resolveXAIToken(ctx context.Context, auth *coreauth.Auth, requ
 	if proxyURL == "" {
 		proxyURL = strings.TrimSpace(auth.ProxyURL)
 	}
-	var cfg *config.Config
-	if h != nil {
-		cfg = h.cfg
-	}
+	cfg := h.configClone()
 	svc := xaiauth.NewXAIAuthWithProxyURL(cfg, proxyURL)
 	tokenEndpoint := xaiTokenEndpoint(auth)
 	td, errRefresh := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
@@ -682,10 +679,7 @@ func (h *Handler) resolveMetaToken(ctx context.Context, auth *coreauth.Auth, req
 	if token := metaTokenFromAuth(auth); token != "" {
 		return token, nil
 	}
-	var cfg *config.Config
-	if h != nil {
-		cfg = h.cfg
-	}
+	cfg := h.configClone()
 	preparer := metaManagementPreparer{executor: executor.NewMetaExecutor(cfg), proxyURL: requestProxyURL}
 	if !preparer.ShouldPrepareRequestAuth(auth) {
 		return "", nil
@@ -842,19 +836,20 @@ func (h *Handler) apiCallTransport(auth *coreauth.Auth, requestProxyURL string) 
 		return directAPICallTransport()
 	}
 
+	cfg := h.configClone()
 	var proxyCandidates []string
 	if auth != nil {
 		if proxyStr := strings.TrimSpace(auth.ProxyURL); proxyStr != "" {
 			proxyCandidates = append(proxyCandidates, proxyStr)
 		}
-		if h != nil && h.cfg != nil {
-			if proxyStr := strings.TrimSpace(proxyURLFromAPIKeyConfig(h.cfg, auth)); proxyStr != "" {
+		if cfg != nil {
+			if proxyStr := strings.TrimSpace(proxyURLFromAPIKeyConfig(cfg, auth)); proxyStr != "" {
 				proxyCandidates = append(proxyCandidates, proxyStr)
 			}
 		}
 	}
-	if h != nil && h.cfg != nil {
-		if proxyStr := strings.TrimSpace(h.cfg.ProxyURL); proxyStr != "" {
+	if cfg != nil {
+		if proxyStr := strings.TrimSpace(cfg.ProxyURL); proxyStr != "" {
 			proxyCandidates = append(proxyCandidates, proxyStr)
 		}
 	}

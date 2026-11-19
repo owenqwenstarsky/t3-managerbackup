@@ -68,7 +68,17 @@ func cleanupWhenStreamDone(ctx context.Context, chunks <-chan pluginapi.Executor
 		if ctx != nil {
 			done = ctx.Done()
 		}
-		for chunk := range chunks {
+		for {
+			var chunk pluginapi.ExecutorStreamChunk
+			select {
+			case <-done:
+				return
+			case next, ok := <-chunks:
+				if !ok {
+					return
+				}
+				chunk = next
+			}
 			select {
 			case out <- chunk:
 			case <-done:

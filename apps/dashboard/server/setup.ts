@@ -10,6 +10,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { isSecureRequest } from "./auth.js";
 import { config } from "./config.js";
 import { db, type Queryable } from "./db.js";
 import { HttpError } from "./httperror.js";
@@ -56,7 +57,9 @@ function sign(exp: string): string {
 
 export function issueSetupCookie(c: Context): void {
   const exp = String(Date.now() + SETUP_TTL_MS);
-  setCookie(c, SETUP_COOKIE, `${exp}.${sign(exp)}`, { httpOnly: true, sameSite: "Strict", path: "/api", maxAge: SETUP_TTL_MS / 1000 });
+  setCookie(c, SETUP_COOKIE, `${exp}.${sign(exp)}`, {
+    httpOnly: true, sameSite: "Strict", secure: isSecureRequest(c), path: "/api", maxAge: SETUP_TTL_MS / 1000,
+  });
 }
 
 export function clearSetupCookie(c: Context): void {

@@ -87,9 +87,9 @@ fi
 PROXY_KEY=""
 [ -s /etc/t3m/proxy_key ] && PROXY_KEY="$(cat /etc/t3m/proxy_key)"
 if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
-  setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
-    PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" \
+  HOME="$DEV_HOME" PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" \
     T3M_DASHBOARD_URL="${T3M_DASHBOARD_URL:-}" T3CODE_HOME="$T3CODE_HOME" \
+    setpriv --reuid=dev --regid=dev --init-groups \
     /usr/local/lib/t3m/configure-agents.sh
 else
   log "no proxy configured; Claude Code and Codex need their own login"
@@ -118,10 +118,11 @@ setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
 if [ -r /etc/t3m-gitea/sync ]; then
   (
     for attempt in 1 2 3; do
-      out="$(setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" sh /etc/t3m-gitea/sync 2>&1)"
-      printf '%s attempt %s\n%s\n' "$(date -Is)" "$attempt" "$out" >>/var/log/t3m-gitea.log
-      printf '%s\n' "$out" | grep -q '^fail ' || exit 0
-      sleep 20
+      status=0
+      out="$(setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" sh /etc/t3m-gitea/sync 2>&1)" || status=$?
+      printf '%s attempt %s (exit %s)\n%s\n' "$(date -Is)" "$attempt" "$status" "$out" >>/var/log/t3m-gitea.log
+      if [ "$status" -eq 0 ] && ! grep -q '^fail ' <<<"$out"; then exit 0; fi
+      if [ "$attempt" -lt 3 ]; then sleep 20; fi
     done
     log "gt couldn't log in to every Gitea server; see /var/log/t3m-gitea.log"
   ) &
@@ -133,9 +134,8 @@ cd "$DEV_HOME/workspace"
 # PATH comes from the image: dev's own installs, then mise shims (Node,
 # Python, Java, Go, Ruby, ...), rustup, then the system. T3, claude and codex
 # are wrappers in /usr/local/bin that run on their own pinned Node.
-exec setpriv --reuid=dev --regid=dev --init-groups env \
+T3PROXY_API_KEY="$PROXY_KEY" exec setpriv --reuid=dev --regid=dev --init-groups env \
   HOME="$DEV_HOME" USER=dev LOGNAME=dev SHELL=/bin/bash \
   PATH="$PATH" \
   T3CODE_HOME="$T3CODE_HOME" T3CODE_NO_BROWSER=1 \
-  T3PROXY_API_KEY="$PROXY_KEY" \
   t3 serve --host 127.0.0.1 --port "$T3_PORT" --no-browser
