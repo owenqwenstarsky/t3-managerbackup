@@ -106,8 +106,9 @@ app.onError((err, c) => {
   }
   if (err instanceof ConflictError) return c.json({ error: err.message, conflicts: err.conflicts }, 409);
   const tagged = (err as { status?: unknown }).status;
-  const status =
-    err instanceof HttpError || err instanceof ProxyError || err instanceof HubError ? err.status : tagged === 503 ? 503 : 500;
+  // The proxy or hub refusing the dashboard's own credential isn't the caller's sign-in failing.
+  const upstream = err instanceof ProxyError || err instanceof HubError ? (err.status === 401 || err.status === 403 ? 502 : err.status) : undefined;
+  const status = err instanceof HttpError ? err.status : upstream ?? (tagged === 503 ? 503 : 500);
   if (status >= 500) console.error(err);
   return c.json({ error: err.message }, status as 400);
 });
@@ -758,7 +759,8 @@ api.delete("/envs/:name", async (c) => {
   return c.json({ ok: true });
 });
 api.get("/envs/:name/logs", async (c) => {
-  const tail = Math.min(Number(c.req.query("tail") ?? 300) || 300, 5000);
+  // Docker reads a negative or fractional tail as "everything".
+  const tail = Math.max(1, Math.min(Math.floor(Number(c.req.query("tail") ?? 300)) || 300, 5000));
   return c.text(await envs.logs(envParam(c), tail));
 });
 api.post("/envs/:name/pair", async (c) => {

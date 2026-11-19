@@ -99,25 +99,31 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
     // Pull requests the thread opened.
     const prs = await q.query<LinkRow>("SELECT * FROM board_item_links WHERE item_id = $1 AND kind = 'pull_request'", [row.id]);
     for (const pr of snap.pullRequests) {
+      // Environments are untrusted: only web addresses become links (the dashboard renders them as hrefs).
+      if (!isWebUrl(pr.url)) continue;
       const parsed = parseGiteaLink(pr.url, deps.giteaServers());
       const url = parsed?.url ?? pr.url;
       const existing = prs.find((p) => p.url === url);
       if (!existing) {
+        const id = randomUUID();
         await q.query(
           "INSERT INTO board_item_links (id, item_id, kind, env, thread_id, url, title, state, created_at, updated_at) VALUES ($1,$2,'pull_request',$3,$4,$5,$6,$7,$8,$8)",
-          [randomUUID(), row.id, env, snap.threadId, url, parsed ? `${parsed.owner}/${parsed.repo}#${parsed.number}` : url, pr.state, now],
+          [id, row.id, env, snap.threadId, url, parsed ? `${parsed.owner}/${parsed.repo}#${parsed.number}` : url, pr.state, now],
         );
+        // Two addresses of one PR (/pull/12 and /pulls/12) canonicalize to the same link: insert it once.
+        prs.push({ ...cur, id, kind: "pull_request", is_primary: false, url, state: pr.state, mode: null });
         activity.push({ kind: "link", data: { action: "added", kind: "pull_request", url } });
         events.push({ kind: "pr", state: pr.state });
       } else if (existing.state !== pr.state) {
         await q.query("UPDATE board_item_links SET state = $2, updated_at = $3 WHERE id = $1", [existing.id, pr.state, now]);
+        existing.state = pr.state;
         events.push({ kind: "pr", state: pr.state });
       }
     }
 
     if (cur.is_primary && prevState !== "running" && snap.state === "running") events.push({ kind: "run", mode: snap.mode });
     if (cur.is_primary && prevState !== "settled" && snap.state === "settled") {
-      const all = [...prs.map((p) => p.state), ...snap.pullRequests.map((p) => p.state)];
+      const all = prs.map((p) => p.state);
       events.push({ kind: "settled", hasOpenPr: all.includes("open"), hasMergedPr: all.includes("merged") });
     }
     if (!Object.keys(set).length && !activity.length) {
@@ -128,6 +134,15 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
   });
   for (const e of events) await store.automate(link.item_id, e);
   return true;
+}
+
+function isWebUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 /** Per-environment write budget for this API. */
@@ -201,8 +216,17 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
   api.post("/links/sync", async (c) => {
     const { threads } = parseBody(syncSchema, await readJson(c));
     let applied = 0;
-    for (const snap of threads) if (await applySnapshot(store, deps.board, c.get("env"), c.get("ownerId"), snap)) applied++;
-    return c.json({ ok: true, applied });
+    let failed = 0;
+    for (const snap of threads) {
+      try {
+        if (await applySnapshot(store, deps.board, c.get("env"), c.get("ownerId"), snap)) applied++;
+      } catch (e) {
+        // One card that can't take its snapshot (deleted meanwhile, say) mustn't block the others.
+        failed++;
+        console.warn(`Board snapshot for thread ${snap.threadId} in ${c.get("env")} not applied: ${(e as Error).message}`);
+      }
+    }
+    return c.json({ ok: true, applied, ...(failed ? { failed } : {}) });
   });
 
   for (const add of extra) add(api, { store, deps, limit });

@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..a8fc552f0186be8e430b6ff034ea1f0b8f73a0df 100644
+index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b05f967ad 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
 @@ -11699,11 +11699,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
@@ -20,7 +20,64 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..a8fc552f0186be8e430b6ff034ea1f0b
        });
      }
      yield* ensureGoalCommandSupported(
-@@ -15111,7 +15114,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -11719,6 +11722,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     const emitEvent = emit(events, command);
+     const editedAttachments =
+       command.attachments === undefined ? {} : { attachments: command.attachments };
++    // An edit by someone the thread is shared with is their words, not the owner's.
++    const sharedBy = (yield* DispatchModeLimit)?.sharedBy;
+     yield* emitEvent({
+       type: "message.updated",
+       threadId: command.threadId,
+@@ -11726,13 +11731,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+       providerInstanceId: queuedRun.providerInstanceId,
+       occurredAt: now,
+-      payload: withoutGuestAttribution({
+-        ...queuedMessage,
+-        text: command.text,
+-        ...editedAttachments,
+-        ...(command.context ? { context: command.context } : {}),
+-        updatedAt: now,
+-      }),
++      payload: withoutGuestAttribution(
++        {
++          ...queuedMessage,
++          text: command.text,
++          ...editedAttachments,
++          ...(command.context ? { context: command.context } : {}),
++          updatedAt: now,
++        },
++        sharedBy,
++      ),
+     });
+     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
+       yield* emitEvent({
+@@ -11742,13 +11750,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+         ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+         providerInstanceId: queuedRun.providerInstanceId,
+         occurredAt: now,
+-        payload: withoutGuestAttribution({
+-          ...queuedTurnItem,
+-          text: command.text,
+-          ...editedAttachments,
+-          ...(command.context ? { context: command.context } : {}),
+-          updatedAt: now,
+-        }),
++        payload: withoutGuestAttribution(
++          {
++            ...queuedTurnItem,
++            text: command.text,
++            ...editedAttachments,
++            ...(command.context ? { context: command.context } : {}),
++            updatedAt: now,
++          },
++          sharedBy,
++        ),
+       });
+     }
+     // Thread deletion only cleans files the thread still references.
+@@ -15111,7 +15122,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
          const dispatched =
            guestSend === undefined
@@ -29,7 +86,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..a8fc552f0186be8e430b6ff034ea1f0b
              : {
                  ...command,
                  text: guestSend.text,
-@@ -15428,7 +15431,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15428,7 +15439,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        const shell = yield* projectionStore
          .getThreadShell(threadId)
          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));

@@ -16,10 +16,14 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   });
   const text = await res.text();
   let data: unknown = text;
-  try {
-    data = text ? JSON.parse(text) : undefined;
-  } catch {
-    // plain text response
+  // Plain-text answers (container logs) stay text even when they happen to parse as JSON.
+  const type = res.headers.get("content-type") ?? "";
+  if (!type || /json/i.test(type)) {
+    try {
+      data = text ? JSON.parse(text) : undefined;
+    } catch {
+      // plain text response
+    }
   }
   if (!res.ok) {
     const body = data as { error?: string; code?: string } | undefined;

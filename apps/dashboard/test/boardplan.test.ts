@@ -307,6 +307,49 @@ describe("environment API", () => {
     expect((await envReq("GET", "/links")).status).toBe(403);
   });
 
+  it("links one PR reported under two addresses once, and ignores addresses that aren't web links", async () => {
+    const item = await planned();
+    const r = await sync(
+      snap({
+        mode: "default",
+        pullRequests: [
+          { url: "https://git.example.com/BloxBlast/t3-manager/pull/44", state: "open" },
+          { url: "https://git.example.com/BloxBlast/t3-manager/pulls/44", state: "open" },
+          { url: "javascript:alert(1)", state: "open" },
+        ],
+      }),
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.applied).toBe(1);
+    const prs = (await detail(item.id)).links.filter((l) => l.kind === "pull_request");
+    expect(prs.map((l) => l.url)).toEqual(["https://git.example.com/BloxBlast/t3-manager/pulls/44"]);
+  });
+
+  it("applies the other snapshots when one card can't take its own", async () => {
+    const first = await planned();
+    const second = await newItem("Second");
+    created.mockResolvedValueOnce({ threadId: "thread-2", projectId: "proj-1", runId: "run-2", url: "https://t3.example/t/2" });
+    expect((await req("POST", `/items/${second.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(200);
+    // A card deleted after its links were read (simulated by a failing write on the first card).
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const orig = deps.db;
+    let calls = 0;
+    deps.db = () => {
+      const real = orig();
+      return { ...real, tx: (fn: Parameters<typeof real.tx>[0]) => (calls++ === 0 ? Promise.reject(new Error("boom")) : real.tx(fn)) } as typeof real;
+    };
+    try {
+      const r = await sync(snap({ plan: { id: "p1", markdown: "# One" } }), snap({ threadId: "thread-2", plan: { id: "p2", markdown: "# Two" } }));
+      expect(r.status).toBe(200);
+      expect(r.body.applied).toBe(1);
+    } finally {
+      deps.db = orig;
+      spy.mockRestore();
+    }
+    expect((await detail(first.id)).plan.state).toBe("planning");
+    expect((await detail(second.id)).plan.state).toBe("ready");
+  });
+
   it("marks a deleted thread without touching the plan", async () => {
     const item = await planned();
     await sync(snap({ plan: { id: "p", markdown: "# P" } }));

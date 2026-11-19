@@ -417,6 +417,9 @@ type deviceSession struct {
 	cancel          context.CancelFunc
 }
 
+// deviceSessionKeep is how long a device sign-in stays queryable after its code expires.
+const deviceSessionKeep = time.Hour
+
 func randomID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
@@ -436,7 +439,15 @@ func (h *handler) startDevice(c *gin.Context) {
 		ExpiresAt: code.ExpiresAt, Status: "wait", cancel: cancel,
 	}
 	h.mu.Lock()
+	// Sessions are kept for status polls; drop ones that ended long ago.
+	for id, old := range h.devices {
+		if time.Since(old.ExpiresAt) > deviceSessionKeep {
+			delete(h.devices, id)
+		}
+	}
 	h.devices[sess.ID] = sess
+	// The login goroutine updates sess under h.mu, so answer with a copy.
+	snapshot := *sess
 	h.mu.Unlock()
 
 	go func() {
@@ -462,7 +473,7 @@ func (h *handler) startDevice(c *gin.Context) {
 			}
 		}
 	}()
-	c.JSON(http.StatusOK, sess)
+	c.JSON(http.StatusOK, &snapshot)
 }
 
 func (h *handler) deviceStatus(c *gin.Context) {

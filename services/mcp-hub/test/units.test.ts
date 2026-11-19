@@ -10,6 +10,7 @@ import {
   applyEdit,
   decodeText,
   encodeText,
+  globToRegExp,
   guardPath,
   isBinary,
   levelName,
@@ -21,7 +22,7 @@ import {
 } from "../src/modules/ptero/files.js";
 import { describeError, HttpPanelClient, PanelError, redact, withRetry } from "../src/modules/ptero/panel.js";
 import { resolve } from "../src/modules/ptero/scope.js";
-import { PteroManager } from "../src/modules/ptero/manager.js";
+import { linesOf, PteroManager } from "../src/modules/ptero/manager.js";
 import { stripAnsi, truncateMiddle } from "../src/output.js";
 import { StateStore } from "../src/state.js";
 import { TransferService } from "../src/transfers.js";
@@ -118,6 +119,24 @@ describe("applyEdit", () => {
     expect(() => applyEdit(yml, "a", "a", false, false)).toThrow(/same/);
     expect(() => applyEdit(yml, "nope", "x", false, false)).toThrow(/wasn't found/);
     expect(() => applyEdit(yml, "  debug: false\n\tmotd: hi", "x", false, false)).toThrow(/line 2.*whitespace/);
+  });
+
+  it("numbers multi-line replacements and handles replace_all on big texts quickly", () => {
+    const r = applyEdit("a\nX\nb\nX\nc\nX\n", "X", "1\n2", true, false);
+    expect(r).toMatchObject({ count: 3, lines: [2, 5, 8] });
+    expect(r.text).toBe("a\n1\n2\nb\n1\n2\nc\n1\n2\n");
+    const crlf = applyEdit("a\r\nX\r\nX\r\n", "X\n", "Y\nZ\n", true, true);
+    expect(crlf).toMatchObject({ count: 2, lines: [2, 4], text: "a\r\nY\r\nZ\r\nY\r\nZ\r\n" });
+    const big = "x\n".repeat(500_000);
+    const started = Date.now();
+    const many = applyEdit(big, "x", "y", true, false);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(many.count).toBe(500_000);
+    expect(many.lines[499_999]).toBe(500_000);
+  });
+
+  it("refuses edits whose result would be huge", () => {
+    expect(() => applyEdit("a".repeat(10_000), "a", "b".repeat(10_000), true, false)).toThrow(/limited to/);
   });
 
   it("warns about broken JSON and tabs in YAML", () => {
@@ -251,6 +270,36 @@ describe("streamed log reads", () => {
     const transfers = new TransferService({ publicUrl: () => "http://localhost" });
     const m = new PteroManager(cfg, transfers.scope("alice", "ptero", () => true), { clientFor: () => client });
     await expect(m.readFile("Lobby", "/test.log.gz", { tail: 2 })).rejects.toThrow("download interrupted");
+  });
+});
+
+describe("globToRegExp", () => {
+  it("matches names case-insensitively and in linear time", () => {
+    expect(globToRegExp("*.JAR").test("EssentialsX.jar")).toBe(true);
+    expect(globToRegExp("log?.txt").test("log1.txt")).toBe(true);
+    expect(globToRegExp("a.b").test("axb")).toBe(false);
+    const started = Date.now();
+    expect(globToRegExp(`${"*a".repeat(30)}b`).test("a".repeat(5000))).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("linesOf", () => {
+  async function collect(chunks: string[], maxBytes = 1 << 30, maxLine = 10): Promise<string[]> {
+    async function* src() {
+      for (const c of chunks) yield new TextEncoder().encode(c);
+    }
+    const out: string[] = [];
+    for await (const l of linesOf(src(), maxBytes, maxLine)) out.push(l);
+    return out;
+  }
+
+  it("splits CRLF and LF across chunks", async () => {
+    expect(await collect(["a\r", "\nb\nc"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("cuts lines longer than the cap instead of buffering them", async () => {
+    expect(await collect(["0123456789abc", "defgh", "ij\nnext\n", "z".repeat(50)])).toEqual(["0123456789", "next", "zzzzzzzzzz"]);
   });
 });
 

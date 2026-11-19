@@ -340,7 +340,7 @@ export const userKeys = {
 
   /** Renames a key or changes what it may do. `userId`: only that user's key (null: any, for admins). */
   async update(id: string, userId: string | null, patch: Partial<ApiKeyInput>, ownedEnvs: string[]): Promise<PublicApiKey> {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such key");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, "No such key");
     // Merged with the row as it is now, under a lock, so concurrent edits can't undo each other.
     const next = await db().tx(async (q) => {
       const [row] = await q.query<UserKeyRow>("SELECT * FROM api_keys WHERE id = $1 AND revoked_at IS NULL FOR UPDATE", [id]);
@@ -369,7 +369,7 @@ export const userKeys = {
    * `userId`: only that user's key (null: any).
    */
   async revoke(id: string, userId: string | null, now = Date.now()): Promise<UserKeyRecord> {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such key");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, "No such key");
     const rows = await db().query<UserKeyRow>(
       "UPDATE api_keys SET revoked_at = $3 WHERE id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR user_id = $2::uuid) RETURNING *",
       [id, userId, now],

@@ -1,7 +1,7 @@
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import type Docker from "dockerode";
 import { describe, expect, it, vi } from "vitest";
-import { docker, packFiles, parseToolchains, readTarEntry, removeEnvContainer } from "../server/docker.js";
+import { docker, exec, packFiles, parseToolchains, readTarEntry, removeEnvContainer } from "../server/docker.js";
 
 const sample = {
   built: "2026-11-07T19:00:00Z",
@@ -61,6 +61,16 @@ describe("readTarEntry", () => {
     const tar = await packFiles([{ name: "a.txt", content: "a" }]);
     expect(await readTarEntry(tar, "toolchains.json")).toBeNull();
   });
+
+  it("refuses a matching file over the size limit instead of buffering it", async () => {
+    const tar = await packFiles([
+      { name: "big.txt", content: "x".repeat(5000) },
+      { name: "current", content: "y".repeat(2048) },
+    ]);
+    await expect(readTarEntry(tar, "current", 1024)).rejects.toThrow("larger than 1024 bytes");
+    // Other (larger) entries don't count against it.
+    expect(await readTarEntry(tar, "current", 4096)).toBe("y".repeat(2048));
+  });
 });
 
 describe("parseToolchains", () => {
@@ -82,5 +92,46 @@ describe("parseToolchains", () => {
   it("treats a missing or malformed missing-tools list as empty", () => {
     expect(parseToolchains(JSON.stringify({ built: "x", languages: [] }))?.missing).toEqual([]);
     expect(parseToolchains(JSON.stringify({ built: "x", languages: [], missing: ["tsx", 3, ""] }))?.missing).toEqual(["tsx"]);
+  });
+});
+
+describe("exec", () => {
+  /** A container whose command prints `chunks` on stdout (Docker's multiplexed framing). */
+  function fakeExec(chunks: Buffer[]) {
+    const stream = new PassThrough();
+    const ex = {
+      start: async () => {
+        setImmediate(() => {
+          for (const c of chunks) {
+            const head = Buffer.alloc(8);
+            head[0] = 1;
+            head.writeUInt32BE(c.length, 4);
+            stream.write(Buffer.concat([head, c]));
+          }
+          stream.end();
+        });
+        return stream;
+      },
+      inspect: async () => ({ ExitCode: 0 }),
+    };
+    return vi.spyOn(docker, "getContainer").mockReturnValue({ exec: async () => ex } as unknown as Docker.Container);
+  }
+
+  it("collects output", async () => {
+    const spy = fakeExec([Buffer.from("hello "), Buffer.from("world")]);
+    try {
+      expect(await exec("c1", ["echo"])).toEqual({ exitCode: 0, stdout: "hello world", stderr: "" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stops a command whose output is over the limit instead of buffering it", async () => {
+    const spy = fakeExec([Buffer.alloc(600, 97), Buffer.alloc(600, 98)]);
+    try {
+      await expect(exec("c1", ["tailscale", "status"], { maxOutputBytes: 1000 })).rejects.toThrow("over 1000 bytes");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

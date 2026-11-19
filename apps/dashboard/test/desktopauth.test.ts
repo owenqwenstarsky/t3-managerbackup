@@ -207,6 +207,10 @@ describe("desktop authorization and PKCE", () => {
     expect((await req("POST", "/api/desktop/token", { body: {}, headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
     await invalid(await req("POST", "/api/desktop/token", { body: [] }));
   });
+  it("refuses a large token body before reading it", async () => {
+    const res = await req("POST", "/api/desktop/token", { body: { code: "x".repeat(32 * 1024) } });
+    expect(res.status).toBe(413);
+  });
   it("doesn't let anyone's failed exchanges hold up another sign-in", async () => {
     for (let i = 0; i < 20; i++) await invalid(await exchange("missing"));
     const { code } = await authorize();

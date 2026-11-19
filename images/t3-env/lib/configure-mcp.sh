@@ -40,6 +40,7 @@ legacy_end='# <<< t3m-mcp daytona'
 hub_begin() { echo "# >>> t3m-mcp $1 (managed: ${hub_where[$1]} in the T3 Manager dashboard)"; }
 hub_end() { echo "# <<< t3m-mcp $1"; }
 
+claude_failed=
 enabled=
 if [ -r "$cfg" ] && [ -f "$server" ] &&
   jq -e '.enabled == true and ((.apiKey // "") | length > 0)' "$cfg" >/dev/null 2>&1; then
@@ -72,15 +73,22 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$state" ]; then
   # Everything this script manages goes, then what's enabled comes back.
   managed="$(printf '%s\n' sandbox daytona "${hub_modules[@]}" | jq -R . | jq -sc .)"
   on="$(printf '%s\n' "${hub_on[@]}" | jq -R 'select(length > 0)' | jq -sc .)"
-  T3M_HUB_TOKEN="$hub_token" jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
+  if T3M_HUB_TOKEN="$hub_token" jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
     --arg node "$node" --arg server "$server" --arg url "$hub_url" '
     def without: with_entries(select(.key as $k | $managed | index($k) | not));
     if .mcpServers or $enabled != "" or ($on | length) > 0 then
       .mcpServers = ((.mcpServers // {}) | without)
         + (if $enabled != "" then {sandbox: {type: "stdio", command: $node, args: [$server], env: {}}} else {} end)
         + ($on | map({key: ., value: {type: "http", url: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \(env.T3M_HUB_TOKEN)"}}}) | from_entries)
-    else . end' "$state" >"$tmp"
-  mv "$tmp" "$state"
+    else . end' "$state" >"$tmp"; then
+    mv "$tmp" "$state"
+  else
+    # Left as is (replacing it would drop the user's Claude Code state); Codex
+    # below is still configured.
+    rm -f "$tmp"
+    claude_failed=1
+    echo "t3-env: $state is not valid JSON; the MCP servers aren't registered with Claude Code" >&2
+  fi
 fi
 
 # Codex: marked blocks at the end of config.toml. A table at the end is valid
@@ -132,3 +140,5 @@ if [ -r "$hub_cfg" ]; then
     if is_on "$m"; then echo "$m: registered"; else echo "$m: not enabled"; fi
   done
 fi
+# The dashboard reports a failed apply from the exit status.
+[ -z "$claude_failed" ]

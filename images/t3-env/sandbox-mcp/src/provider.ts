@@ -125,29 +125,40 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 3, baseMs = 
 
 const SETTINGS = "Settings → Cloud sandboxes in the T3 Manager dashboard";
 
+// The provider's own text (error bodies, network errors like "getaddrinfo
+// ENOTFOUND <its host>") can name it; agents must only ever see "the provider".
+const PROVIDER_NAME = /[a-z0-9.-]*\bboat(?:dev|\.dev)?\b[a-z0-9.-]*/gi;
+
+/** Removes the provider's name and hosts from text an agent will see. */
+export function scrubProvider(text: string): string {
+  return text.replace(PROVIDER_NAME, "the sandbox provider");
+}
+
 /** Turns provider errors into text an agent can act on. */
 export function describeError(e: unknown): string {
   if (e instanceof ToolError) return e.message;
-  if (e instanceof ProviderError) {
-    const detail = `${e.message}${e.code ? ` (${e.code})` : ""}`;
-    switch (true) {
-      case e.status === 0:
-        return `Couldn't reach the sandbox provider: ${e.message}`;
-      case e.status === 401:
-        return `The sandbox provider rejected the API key. An admin should check the key under ${SETTINGS}.`;
-      case e.status === 402:
-        return `The sandbox provider account has run out of included time or credit: ${detail}. Tell the user; an admin has to top it up.`;
-      case e.status === 403:
-        return `The sandbox provider refused the request: ${detail}. If this is about permissions, an admin should check the API key under ${SETTINGS}.`;
-      case e.status === 404:
-        return `Not found: ${detail}. A sandbox is deleted once it stops (after its idle timeout) or when the session that created it ends; create a new one.`;
-      case e.status === 429:
-        return `The sandbox provider's rate or start limit was reached: ${detail}. Wait a minute and try again.`;
-      default:
-        return `Sandbox provider error (${e.status}): ${detail}`;
-    }
+  if (e instanceof ProviderError) return scrubProvider(describeProviderError(e));
+  return scrubProvider(e instanceof Error ? e.message : String(e));
+}
+
+function describeProviderError(e: ProviderError): string {
+  const detail = `${e.message}${e.code ? ` (${e.code})` : ""}`;
+  switch (true) {
+    case e.status === 0:
+      return `Couldn't reach the sandbox provider: ${e.message}`;
+    case e.status === 401:
+      return `The sandbox provider rejected the API key. An admin should check the key under ${SETTINGS}.`;
+    case e.status === 402:
+      return `The sandbox provider account has run out of included time or credit: ${detail}. Tell the user; an admin has to top it up.`;
+    case e.status === 403:
+      return `The sandbox provider refused the request: ${detail}. If this is about permissions, an admin should check the API key under ${SETTINGS}.`;
+    case e.status === 404:
+      return `Not found: ${detail}. A sandbox is deleted once it stops (after its idle timeout) or when the session that created it ends; create a new one.`;
+    case e.status === 429:
+      return `The sandbox provider's rate or start limit was reached: ${detail}. Wait a minute and try again.`;
+    default:
+      return `Sandbox provider error (${e.status}): ${detail}`;
   }
-  return e instanceof Error ? e.message : String(e);
 }
 
 /** Converts SDK and fetch errors into ProviderError (reads the JSON error body). */
@@ -191,7 +202,7 @@ function info(s: Sandbox): SandboxInfo {
     memory: s.memoryGB ?? size?.memory ?? 0,
     disk: size?.disk ?? 0,
     createdAt: s.createdAt ? new Date(s.createdAt).toISOString() : undefined,
-    error: s.error ?? undefined,
+    error: s.error ? scrubProvider(s.error) : undefined,
   };
 }
 

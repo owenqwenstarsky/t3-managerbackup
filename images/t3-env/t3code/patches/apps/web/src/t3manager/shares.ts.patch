@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
 diff --git a/apps/web/src/t3manager/shares.ts b/apps/web/src/t3manager/shares.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e071c85bf1596b90588d7d1b886316b78b608b51
+index 0000000000000000000000000000000000000000..f609000bbebe023f5a1fdfdb9fd9e338f5a33577
 --- /dev/null
 +++ b/apps/web/src/t3manager/shares.ts
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,238 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import {
 +  BearerConnectionCredential,
@@ -42,9 +42,12 @@ index 0000000000000000000000000000000000000000..e071c85bf1596b90588d7d1b886316b7
 +const registeredTokens = new Map<string, string>();
 +let inFlight: Promise<void> | null = null;
 +let again = false;
++// The newest caller's sources: a refresh queued behind one in flight must not reuse the old list.
++let latestSources: ReadonlyArray<EnvironmentId> = [];
 +
 +/** Fetches incoming shares from the given environments, then saves or drops share connections. */
 +export function refreshIncomingShares(sources: ReadonlyArray<EnvironmentId>): Promise<void> {
++  latestSources = sources;
 +  if (inFlight) {
 +    again = true;
 +    return inFlight;
@@ -53,7 +56,7 @@ index 0000000000000000000000000000000000000000..e071c85bf1596b90588d7d1b886316b7
 +    try {
 +      do {
 +        again = false;
-+        await refreshOnce(sources);
++        await refreshOnce(latestSources);
 +      } while (again);
 +    } finally {
 +      inFlight = null;

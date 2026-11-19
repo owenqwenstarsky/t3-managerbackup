@@ -109,7 +109,8 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
     if ((code === "ENOENT" || code === "ECONNREFUSED" || code === "EACCES") && String(err.message).includes(".sock")) {
       return c.json({ error: "The dashboard can't reach Docker right now" }, 503);
     }
-    const status = err instanceof HttpError || err instanceof ProxyError ? err.status : 500;
+    // The proxy refusing the dashboard's management password isn't the caller's key being invalid.
+    const status = err instanceof HttpError ? err.status : err instanceof ProxyError ? (err.status === 401 || err.status === 403 ? 502 : err.status) : 500;
     if (status >= 500 && status !== 502 && status !== 503) console.error(err);
     return c.json({ error: status === 500 ? "Internal error" : err.message }, status as 400);
   });

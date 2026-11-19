@@ -22,11 +22,18 @@ export interface ExecResult {
   stderr: string;
 }
 
+/**
+ * Most output exec collects. Environments are untrusted (people have root in
+ * them and can replace any command we run), so a command can't make the
+ * dashboard buffer without bound.
+ */
+export const MAX_EXEC_OUTPUT = 16 * 1024 * 1024;
+
 /** Runs a command in a container and collects its output. */
 export async function exec(
   containerId: string,
   cmd: string[],
-  opts: { user?: string; env?: string[]; timeoutMs?: number } = {},
+  opts: { user?: string; env?: string[]; timeoutMs?: number; maxOutputBytes?: number } = {},
 ): Promise<ExecResult> {
   const container = docker.getContainer(containerId);
   const ex = await container.exec({
@@ -41,14 +48,27 @@ export async function exec(
   const err = new PassThrough();
   const chunks: Buffer[] = [];
   const errChunks: Buffer[] = [];
-  out.on("data", (c: Buffer) => chunks.push(c));
-  err.on("data", (c: Buffer) => errChunks.push(c));
+  const max = opts.maxOutputBytes ?? MAX_EXEC_OUTPUT;
+  let size = 0;
+  let tooLarge: (() => void) | undefined;
+  const collect = (into: Buffer[]) => (c: Buffer) => {
+    size += c.length;
+    if (size > max) tooLarge?.();
+    else into.push(c);
+  };
+  out.on("data", collect(chunks));
+  err.on("data", collect(errChunks));
   docker.modem.demuxStream(stream, out, err);
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       stream.destroy();
       reject(new Error(`Command timed out: ${cmd.join(" ")}`));
     }, opts.timeoutMs ?? 30_000);
+    tooLarge = () => {
+      clearTimeout(timer);
+      stream.destroy();
+      reject(new Error(`Command output is over ${max} bytes: ${cmd.join(" ")}`));
+    };
     stream.on("end", () => {
       clearTimeout(timer);
       resolve();
@@ -263,16 +283,26 @@ export async function removeEnvContainer(name: string, purgeVolumes: boolean): P
 
 export const TOOLCHAINS_FILE = "/usr/local/share/t3m/toolchains.json";
 
+/** Largest file readContainerFile reads (environments control what's there). */
+export const MAX_CONTAINER_FILE = 4 * 1024 * 1024;
+
 /**
  * Returns the content of the first regular file in a tar archive whose path is
- * `name` or ends in `/name`, or null when there is none.
+ * `name` or ends in `/name`, or null when there is none. A matching file over
+ * `maxBytes` throws instead of being buffered.
  */
-export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name: string): Promise<string | null> {
+export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name: string, maxBytes = Infinity): Promise<string | null> {
   const extract = tar.extract();
   let found: string | null = null;
   extract.on("entry", (header, stream, next) => {
     const path = header.name.replace(/^(\.\/)+/, "");
     const match = found === null && header.type === "file" && (path === name || path.endsWith(`/${name}`));
+    if (match && (header.size ?? 0) > maxBytes) {
+      // The entry stream is destroyed with the archive's error too.
+      stream.on("error", () => undefined);
+      next(new Error(`${name} is larger than ${maxBytes} bytes`));
+      return;
+    }
     const chunks: Buffer[] = [];
     stream.on("data", (c: unknown) => {
       if (match) chunks.push(c as Buffer);
@@ -288,11 +318,11 @@ export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name
   return found;
 }
 
-/** Reads a small file from a container, running or stopped; null when it's missing. */
-export async function readContainerFile(containerId: string, path: string): Promise<string | null> {
+/** Reads a small file from a container, running or stopped; null when it's missing (or too large). */
+export async function readContainerFile(containerId: string, path: string, maxBytes = MAX_CONTAINER_FILE): Promise<string | null> {
   try {
     const archive = (await docker.getContainer(containerId).getArchive({ path })) as NodeJS.ReadableStream;
-    return await readTarEntry(archive, path.split("/").pop()!);
+    return await readTarEntry(archive, path.split("/").pop()!, maxBytes);
   } catch {
     return null;
   }

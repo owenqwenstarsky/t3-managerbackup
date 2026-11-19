@@ -349,6 +349,7 @@ describe("ptero tools", () => {
     expect(r.text).toContain("There are 0 of a max of 20 players online");
     expect(r.text).not.toContain("\u001b");
     expect((await call("ptero_send_command", { server: "Lobby", command: "stop" })).text).toMatch(/ptero_power/);
+    expect((await call("ptero_send_command", { server: "Lobby", command: "minecraft:stop" })).text).toMatch(/ptero_power/);
   });
 
   it("restarts and waits for the ready line; kill needs confirm", async () => {
@@ -413,6 +414,18 @@ describe("ptero tools", () => {
     const del = await call("ptero_delete_database", { server: "Lobby", database: "luckperms", confirm: true });
     expect(del.text).toMatch(/Deleted database s1_luckperms/);
     expect(panel.srv(LOBBY).databases).toHaveLength(0);
+  });
+
+  it("refuses a database name that matches more than one database", async () => {
+    await call("ptero_create_database", { server: "Lobby", name: "luckperms" });
+    await call("ptero_create_database", { server: "Lobby", name: "old_luckperms" });
+    const amb = await call("ptero_delete_database", { server: "Lobby", database: "luckperms", confirm: true });
+    expect(amb.isError).toBe(true);
+    expect(amb.text).toMatch(/more than one database.*nothing was deleted/);
+    expect(panel.srv(LOBBY).databases).toHaveLength(2);
+    const exact = await call("ptero_delete_database", { server: "Lobby", database: "s1_luckperms", confirm: true });
+    expect(exact.text).toMatch(/Deleted database s1_luckperms/);
+    expect(panel.srv(LOBBY).databases.map((d) => d.name)).toEqual(["s1_old_luckperms"]);
   });
 
   it("reads and sets startup variables", async () => {

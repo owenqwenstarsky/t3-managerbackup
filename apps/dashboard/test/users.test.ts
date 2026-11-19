@@ -182,6 +182,14 @@ describe("users and sessions", () => {
     await U.users.remove(u.id, admin.id);
     expect(U.directory.user(u.id)).toBeUndefined();
   });
+
+  it("answers 404 for ids that aren't uuids instead of failing the query", async () => {
+    for (const id of ["nope", "-".repeat(36)]) {
+      await expect(U.users.update(id, { displayName: "X" }, null)).rejects.toMatchObject({ status: 404 });
+      await expect(U.users.remove(id, null)).rejects.toMatchObject({ status: 404 });
+      await expect(U.users.setPassword(id, "password-1", { temporary: true, actor: null })).rejects.toMatchObject({ status: 404 });
+    }
+  });
 });
 
 describe("login throttle", () => {

@@ -542,15 +542,15 @@ describe("CodemapRunner", () => {
     await h.runner.cancel("a-b");
     gate.release();
     await pass;
-    expect(h.ops("hub:start-run")).toHaveLength(1);
-    expect(h.ops("hub:cancel-run")[0]?.args).toMatchObject({ repo: "a-b", runId: "run1" });
+    // Cancelled during the checkout: no hub run and no thread are started at all.
+    expect(h.ops("hub:start-run")).toHaveLength(0);
+    expect(h.ops("create")).toHaveLength(0);
     expect(h.repo.run).toBeUndefined();
     expect(h.repo).toMatchObject({ failures: MAX_FAILURES, failedSha: SHA1, forceNext: false });
     expect(h.repo.runs.map((r) => r.result)).toEqual(["cancelled"]);
-    expect(h.repo.runs[0]).toMatchObject({ threadUrl: "https://t3/x" });
     h.advance(10 * 60_000);
     await h.runner.tick();
-    expect(h.ops("hub:start-run")).toHaveLength(1);
+    expect(h.ops("hub:start-run")).toHaveLength(0);
   });
 
   it("clears Map now on a map that is already current, so the next push still waits out the debounce", async () => {

@@ -21,6 +21,9 @@ T3_PORT="${T3_PORT:-3773}"
 DEV_HOME=/home/dev
 
 mkdir -p /var/lib/tailscale /var/run/tailscale
+# T3 starts in ~/workspace (below); recreate it if someone deleted it, or the
+# `cd` under `set -e` would stop the container on every start.
+mkdir -p "$DEV_HOME/workspace"
 chown dev:dev "$DEV_HOME" "$DEV_HOME/workspace" 2>/dev/null || true
 
 # --- Tailscale -------------------------------------------------------------
@@ -35,8 +38,12 @@ for _ in $(seq 1 50); do
 done
 
 backend_state() {
-  # Never fail: this runs in command substitutions under `set -e`.
-  tailscale --socket="$TS_SOCKET" status --json 2>/dev/null | jq -r '.BackendState // "Unknown"' 2>/dev/null || echo Unknown
+  # Never fail: this runs in command substitutions under `set -e`. One line
+  # only: with pipefail, a non-zero `status` after jq printed the state would
+  # otherwise append a second "Unknown" line and never compare equal.
+  local s
+  s="$(tailscale --socket="$TS_SOCKET" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)" || true
+  echo "${s:-Unknown}"
 }
 
 up_args=(--socket="$TS_SOCKET" up --hostname="$TS_HOSTNAME" --accept-dns=false)
@@ -90,7 +97,7 @@ if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
   HOME="$DEV_HOME" PROXY_URL="$PROXY_URL" PROXY_KEY="$PROXY_KEY" \
     T3M_DASHBOARD_URL="${T3M_DASHBOARD_URL:-}" T3CODE_HOME="$T3CODE_HOME" \
     setpriv --reuid=dev --regid=dev --init-groups \
-    /usr/local/lib/t3m/configure-agents.sh
+    /usr/local/lib/t3m/configure-agents.sh || log "couldn't point the agents at the proxy"
 else
   log "no proxy configured; Claude Code and Codex need their own login"
 fi

@@ -251,6 +251,11 @@ function checkOrThrow(err: string | null): void {
   if (err) throw new HttpError(400, err);
 }
 
+/** Ids are uuids: anything else would fail the query (a 500) instead of finding no one. */
+function mustBeUserId(id: string): void {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, "No such user");
+}
+
 /** Validates and inserts a user (inside the caller's transaction, if any). */
 export async function insertUser(q: Queryable, input: NewUser, actor: string | null): Promise<UserRow> {
   const username = normalizeUsername(input.username);
@@ -294,7 +299,7 @@ export const users = {
   },
 
   async get(id: string): Promise<UserRow> {
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such user");
+    mustBeUserId(id);
     const [row] = await db().query<UserRow>("SELECT * FROM users WHERE id = $1", [id]);
     if (!row) throw new HttpError(404, "No such user");
     return row;
@@ -307,6 +312,7 @@ export const users = {
   },
 
   async update(id: string, patch: UserPatch, actor: string | null): Promise<UserRow> {
+    mustBeUserId(id);
     let revoked: string[] = [];
     let shareSessions: ShareSession[] = [];
     const row = await db().tx(async (q) => {
@@ -352,6 +358,7 @@ export const users = {
     password: string,
     opts: { temporary: boolean; actor: string | null; keepSession?: string; expectedHash?: string; restoreAdmin?: boolean },
   ): Promise<void> {
+    mustBeUserId(id);
     checkOrThrow(validatePassword(password));
     const hash = await hashPassword(password);
     let shareSessions: ShareSession[] = [];
@@ -377,6 +384,7 @@ export const users = {
 
   /** Deletes a user who owns no environments. The last admin can't be deleted. */
   async remove(id: string, actor: string | null): Promise<void> {
+    mustBeUserId(id);
     let shareSessions: ShareSession[] = [];
     const revoked = await db().tx(async (q) => {
       await lockShares(q);

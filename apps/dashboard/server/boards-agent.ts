@@ -146,7 +146,7 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
     const board = c.req.query("board")?.trim().toUpperCase();
     const status = c.req.query("status")?.trim().toLowerCase();
     const assignee = c.req.query("assignee")?.trim().toLowerCase();
-    const limitN = Math.min(50, Math.max(1, Number(c.req.query("limit")) || 20));
+    const limitN = Math.min(50, Math.max(1, Math.floor(Number(c.req.query("limit"))) || 20));
     const rows = await db().query<ItemRow & { status_name: string; category: string; username: string | null }>(
       `SELECT i.id, i.number, i.title, i.labels, i.repo, i.priority, b.key AS board_key, s.name AS status_name, s.category, u.username
        FROM board_items i JOIN boards b ON b.id = i.board_id JOIN board_statuses s ON s.id = i.status_id LEFT JOIN users u ON u.id = i.assignee_user_id

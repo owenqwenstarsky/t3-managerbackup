@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
 diff --git a/apps/server/src/t3m/ShareGrants.ts b/apps/server/src/t3m/ShareGrants.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fccf77cedef9d85f7afb6b4bd932cffebe3c7c9
+index 0000000000000000000000000000000000000000..5b5b709d1336c812da8a6b5dcf97e830d6c8bcbf
 --- /dev/null
 +++ b/apps/server/src/t3m/ShareGrants.ts
 @@ -0,0 +1,614 @@
@@ -510,8 +510,8 @@ index 0000000000000000000000000000000000000000..3fccf77cedef9d85f7afb6b4bd932cff
 +      stop: Effect.fn("ShareGrants.stop")(function* (shareId) {
 +        const item = grants.get(shareId);
 +        if (!item) return yield* new ShareError({ reason: "not_found" });
-+        yield* dashboard.request(`/${encodeURIComponent(shareId)}/end`, Ok, { reason: "stopped" });
-+        yield* drop([item]);
++        // Revoke here first: a dashboard outage must not keep a stopped share working.
++        yield* drop([item], "stopped");
 +      }, lock.withPermit),
 +      grantsForSession,
 +      grant,

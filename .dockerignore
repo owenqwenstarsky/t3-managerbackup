@@ -1,0 +1,13 @@
+# Build context of apps/dashboard/Dockerfile (the repository root). Keeps local
+# installs, builds, dashboard data (settings.json holds secrets), .env files
+# and the T3 Code checkout out of the context and the image layers.
+.git
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/*.log
+deploy/data
+apps/dashboard/data
+images/t3-env/t3code/.build
+images/t3-env/t3code/dist-desktop

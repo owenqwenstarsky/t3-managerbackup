@@ -1,6 +1,7 @@
 /** Desktop authorization codes, hashed grants and the cookie-free bearer API. */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { bearerToken } from "./apikeys.js";
 import { assertEnvAccess, canSeeEnv, csrfCheck, isLoopbackPeer, type AuthEnv } from "./auth.js";
@@ -256,7 +257,9 @@ export function createDesktopAuth(deps: DesktopApiDeps) {
   });
 
   const tokenApi = new Hono();
-  tokenApi.post("/token", async (c) => {
+  // Unauthenticated: stop a large body before it's buffered.
+  const tokenBodyLimit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "JSON body is too large", code: "invalid_request" }, 413) });
+  tokenApi.post("/token", tokenBodyLimit, async (c) => {
     const csrf = csrfCheck(c);
     if (csrf) return csrf;
     if (!(c.req.header("content-type") ?? "").includes("application/json")) return c.json({ error: "JSON body required" }, 415);

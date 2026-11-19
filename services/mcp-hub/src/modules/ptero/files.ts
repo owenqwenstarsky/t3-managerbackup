@@ -1,7 +1,7 @@
 /** Pure file helpers for the ptero tools: paths, text detection, line views, edits and guards. */
 import { ToolError } from "../../errors.js";
 import { applyTextEdit, numbered, splitLines, type EditResult } from "../../textedit.js";
-import type { LineMatcher } from "./regex.js";
+import { compileLinear, type LineMatcher } from "./regex.js";
 
 export { MAX_LINE_CHARS, numbered, snippet, splitLines, type EditResult } from "../../textedit.js";
 
@@ -39,10 +39,13 @@ export function joinPath(dir: string, name: string): string {
   return normalizePath(`${dir}/${name}`);
 }
 
-/** Simple glob (*, ?) to a case-insensitive RegExp for file names. */
-export function globToRegExp(glob: string): RegExp {
-  const re = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${re}$`, "i");
+/**
+ * Simple glob (*, ?) to a case-insensitive matcher for file names. It runs on
+ * the linear-time engine: "*a*a*a…b" would backtrack exponentially otherwise.
+ */
+export function globToRegExp(glob: string): LineMatcher {
+  const re = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*").replace(/\?/g, ".");
+  return compileLinear(`^${re}$`, "pattern") as LineMatcher;
 }
 
 // ----------------------------------------------------------------- text --

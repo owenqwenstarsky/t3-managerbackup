@@ -6,6 +6,8 @@
 import { ToolError } from "./errors.js";
 
 export const MAX_LINE_CHARS = 2000;
+/** Largest text an edit may produce (callers enforce their own, smaller caps). */
+export const MAX_EDIT_RESULT_CHARS = 32 * 1024 * 1024;
 
 export function splitLines(text: string): string[] {
   const lines = text.split(/\r?\n/);
@@ -40,6 +42,13 @@ export interface EditToolNames {
 function lineOf(text: string, index: number): number {
   let n = 1;
   for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) n++;
+  return n;
+}
+
+/** Newlines in text[from, to). */
+function countBreaks(text: string, from: number, to: number): number {
+  let n = 0;
+  for (let i = text.indexOf("\n", from); i !== -1 && i < to; i = text.indexOf("\n", i + 1)) n++;
   return n;
 }
 
@@ -101,17 +110,26 @@ export function applyTextEdit(
         "Add surrounding lines to make it unique, or set replace_all to change every one.",
     );
   }
+  const projected = text.length + at.length * (newS.length - oldS.length);
+  if (projected > MAX_EDIT_RESULT_CHARS) {
+    throw new ToolError(`That edit would make the text ${projected} characters long; edits are limited to ${MAX_EDIT_RESULT_CHARS}. Change fewer occurrences at once.`);
+  }
+  // Line numbers are counted incrementally: recounting from the start for
+  // every match is quadratic, and replace_all on a big file would stall the hub.
+  const newBreaks = countBreaks(newS, 0, newS.length);
   const lines: number[] = [];
-  let out = "";
+  const parts: string[] = [];
+  let line = 1;
   let last = 0;
   for (const i of at) {
-    out += text.slice(last, i);
-    lines.push(lineOf(out, out.length));
-    out += newS;
+    line += countBreaks(text, last, i);
+    lines.push(line);
+    parts.push(text.slice(last, i), newS);
+    line += newBreaks;
     last = i + oldS.length;
   }
-  out += text.slice(last);
-  return { text: out, count: at.length, lines };
+  parts.push(text.slice(last));
+  return { text: parts.join(""), count: at.length, lines };
 }
 
 /** Numbered lines around the given (1-based) lines, for showing an edit. */

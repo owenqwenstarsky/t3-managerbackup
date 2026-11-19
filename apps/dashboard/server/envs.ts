@@ -766,7 +766,15 @@ export const envs = {
     const res = await exec(c.Id, ["t3", "auth", "session", "list", "--json"], { user: "dev", env: T3_ENV, timeoutMs: 30_000 });
     const start = res.stdout.indexOf("[");
     if (res.exitCode !== 0 || start < 0) return [];
-    return JSON.parse(res.stdout.slice(start)) as PairedSession[];
+    // The environment prints this (people have root there): keep only well-formed entries.
+    let list: unknown;
+    try {
+      list = JSON.parse(res.stdout.slice(start));
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(list)) return [];
+    return list.filter((s): s is PairedSession => !!s && typeof s === "object" && typeof (s as PairedSession).sessionId === "string");
   },
 
   async revokeSession(name: string, sessionId: string): Promise<void> {

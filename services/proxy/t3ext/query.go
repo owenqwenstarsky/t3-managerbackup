@@ -108,7 +108,14 @@ type Query struct {
 	Limit       int               // max series; the rest are merged into "other"
 }
 
+// maxQueryTime bounds query times (unix ms, year 9999), so window arithmetic
+// can't overflow into a huge or negative bucket count.
+const maxQueryTime = 253402300799999
+
 func (q *Query) validate() error {
+	if q.From < 0 || q.To > maxQueryTime {
+		return errors.New("from/to out of range")
+	}
 	if q.To <= q.From {
 		return errors.New("to must be after from")
 	}

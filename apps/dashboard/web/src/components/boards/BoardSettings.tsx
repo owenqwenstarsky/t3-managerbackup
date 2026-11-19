@@ -39,17 +39,18 @@ function useSave(board: BoardDetail) {
   const qc = useQueryClient();
   const toast = useToast();
   const [saving, setSaving] = useState(false);
-  const save = async (path: string, method: "PATCH" | "PUT", body: unknown, done = "Saved") => {
+  /** Saves and returns the board as the server now has it (null on failure). */
+  const save = async (path: string, method: "PATCH" | "PUT", body: unknown, done = "Saved"): Promise<BoardDetail | null> => {
     setSaving(true);
     try {
       const next = await api<BoardDetail>(`/boards/${board.key}${path}`, { method, body });
       qc.setQueryData(boardKey(board.key), next);
       void qc.invalidateQueries({ queryKey: ["boards"] });
       toast.success(done);
-      return true;
+      return next;
     } catch (e) {
       toast.error("Could not save", errorMessage(e));
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
@@ -140,9 +141,12 @@ interface StatusDraft {
   category: StatusCategory;
 }
 
+const statusDrafts = (board: BoardDetail): StatusDraft[] =>
+  [...board.statuses].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
+
 function Statuses({ board }: { board: BoardDetail }) {
   const { save, saving } = useSave(board);
-  const initial: StatusDraft[] = [...board.statuses].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
+  const initial = statusDrafts(board);
   const [list, setList] = useState<StatusDraft[]>(initial);
   const dirty = JSON.stringify(list) !== JSON.stringify(initial);
   const counts = (id?: string) => (id ? board.items.filter((i) => i.statusId === id).length : 0);
@@ -190,7 +194,11 @@ function Statuses({ board }: { board: BoardDetail }) {
           variant="primary"
           loading={saving}
           disabled={!dirty || list.some((s) => !s.name.trim())}
-          onClick={() => void save("/statuses", "PUT", { statuses: list.map((s) => ({ ...s, name: s.name.trim() })) }, "Statuses saved")}
+          onClick={async () => {
+            // Take the saved statuses (with the new ones' ids), or saving again would add them twice.
+            const next = await save("/statuses", "PUT", { statuses: list.map((s) => ({ ...s, name: s.name.trim() })) }, "Statuses saved");
+            if (next) setList(statusDrafts(next));
+          }}
         >
           Save statuses
         </Button>
@@ -208,9 +216,11 @@ interface FieldDraft {
 
 const KIND_LABELS: Record<FieldKind, string> = { text: "Text", number: "Number", select: "Single select", date: "Date" };
 
+const fieldDrafts = (board: BoardDetail): FieldDraft[] => board.fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options.map((o) => ({ ...o })) }));
+
 function Fields({ board }: { board: BoardDetail }) {
   const { save, saving } = useSave(board);
-  const initial: FieldDraft[] = board.fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options.map((o) => ({ ...o })) }));
+  const initial = fieldDrafts(board);
   const [list, setList] = useState<FieldDraft[]>(initial);
   const dirty = JSON.stringify(list) !== JSON.stringify(initial);
   const set = (i: number, patch: Partial<FieldDraft>) => setList(list.map((f, j) => (j === i ? { ...f, ...patch } : f)));
@@ -266,15 +276,17 @@ function Fields({ board }: { board: BoardDetail }) {
         <Button
           variant="primary"
           loading={saving}
-          disabled={!dirty || list.some((f) => !f.name.trim() || f.options.some((o) => !o.name.trim()))}
-          onClick={() =>
-            void save(
+          disabled={!dirty || list.some((f) => !f.name.trim() || (f.kind === "select" && f.options.some((o) => !o.name.trim())))}
+          onClick={async () => {
+            const next = await save(
               "/fields",
               "PUT",
               { fields: list.map((f) => ({ ...(f.id ? { id: f.id } : {}), name: f.name.trim(), kind: f.kind, ...(f.kind === "select" ? { options: f.options.map((o) => ({ ...o, name: o.name.trim() })) } : {}) })) },
               "Fields saved",
-            )
-          }
+            );
+            // New fields and options get their ids from the server: without them, saving again would add them twice.
+            if (next) setList(fieldDrafts(next));
+          }}
         >
           Save fields
         </Button>

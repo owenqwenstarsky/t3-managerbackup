@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): what a card learns about its thread: state, mode, finished plan, PRs (new file).
 diff --git a/apps/server/src/t3m/BoardSnapshot.ts b/apps/server/src/t3m/BoardSnapshot.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b3083ab63d3171501adf9f4434efcdc0a93b60b
+index 0000000000000000000000000000000000000000..274246d7f368a9ce6be342f63f651cf95e0c53db
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardSnapshot.ts
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,76 @@
 +import type {
 +  OrchestrationV2AppThread,
 +  OrchestrationV2PlanArtifact,
@@ -40,6 +40,7 @@ index 0000000000000000000000000000000000000000..0b3083ab63d3171501adf9f4434efcdc
 +    | "title"
 +    | "interactionMode"
 +    | "archivedAt"
++    | "deletedAt"
 +    | "settledAt"
 +    | "settledOverride"
 +    | "pullRequests"
@@ -56,13 +57,18 @@ index 0000000000000000000000000000000000000000..0b3083ab63d3171501adf9f4434efcdc
 +    )
 +    .at(-1);
 +  const running = records.runs.some((run) => LIVE_RUN.has(run.status));
-+  const state = running
-+    ? "running"
-+    : thread.archivedAt !== null
-+      ? "archived"
-+      : thread.settledAt !== null || thread.settledOverride === "settled"
-+        ? "settled"
-+        : "idle";
++  // A thread deleted while the reactor didn't follow it (before a restart, or before its card was
++  // linked) still reads back, with deletedAt set.
++  const state =
++    thread.deletedAt !== null
++      ? "deleted"
++      : running
++        ? "running"
++        : thread.archivedAt !== null
++          ? "archived"
++          : thread.settledAt !== null || thread.settledOverride === "settled"
++            ? "settled"
++            : "idle";
 +  return {
 +    threadId: thread.id,
 +    title: thread.title,

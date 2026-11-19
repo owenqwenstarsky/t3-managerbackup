@@ -20,6 +20,7 @@
  */
 import { envKeyAuth } from "./envauth.js";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { Account, AccountLimits, LimitWindow, LimitsResponse, UserUsage } from "./shared/types.js";
 
 export interface EnvLimitsDeps {
@@ -197,6 +198,8 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
   api.notFound((c) => c.json({ error: "Not found" }, 404));
 
   api.use("*", envKeyAuth(deps));
+  // Environments are untrusted: these requests are a few hundred bytes.
+  api.use("*", bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "Request is too large" }, 413) }));
 
   const plan = async (c: Context<Env>): Promise<AccountLimits | null> => {
     if (!deps.planFor) return null;

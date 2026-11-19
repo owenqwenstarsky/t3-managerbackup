@@ -280,6 +280,8 @@ function QuickAdd({ status, onCreate }: { status: BoardStatus; onCreate: (status
       await onCreate(status.id, title.trim());
       setTitle("");
       ref.current?.focus();
+    } catch {
+      // onCreate already showed the error; keep the title so it can be tried again
     } finally {
       setBusy(false);
     }
