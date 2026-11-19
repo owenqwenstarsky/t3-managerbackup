@@ -282,8 +282,12 @@ describe("auth and state", () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(file, "utf8")).envs[0].name).toBe("alice");
     expect(new StateStore(dir).load().envs).toHaveLength(1);
-    writeFileSync(file, "{nope");
+    writeFileSync(file, JSON.stringify({ ...state, envs: [state.envs[0], state.envs[0]] }));
     expect(new StateStore(dir).load().envs).toHaveLength(0);
+    writeFileSync(file, "fake-secret-from-malformed-file");
+    const errors: string[] = [];
+    expect(new StateStore(dir).load((error) => errors.push(error)).envs).toHaveLength(0);
+    expect(errors).toEqual(["ignoring unreadable state file (invalid state)"]);
     expect(() => store.replace({ modules: {}, envs: [state.envs[0] as never, state.envs[0] as never] })).toThrow(/twice/);
   });
 });

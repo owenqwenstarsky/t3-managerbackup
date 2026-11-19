@@ -139,6 +139,10 @@ describe("hub endpoints", () => {
     expect(JSON.stringify(h.json)).not.toContain(KEY);
     const bad = await admin("PUT", "/admin/state", { modules: { ptero: { panelUrl: "nope" } }, envs: [] });
     expect(bad.status).toBe(400);
+    const original = hub.store.get();
+    const duplicate = await admin("PUT", "/admin/state", { ...original, envs: [original.envs[0], { ...original.envs[0], name: "duplicate" }] });
+    expect(duplicate).toEqual({ status: 400, json: { error: "environments share a token" } });
+    expect(hub.store.get()).toBe(original);
   });
 
   it("returns a 413 response for an oversized admin request", async () => {

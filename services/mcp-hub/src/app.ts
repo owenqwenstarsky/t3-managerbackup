@@ -14,7 +14,7 @@ import { z } from "zod";
 import { authenticate, checkSecret } from "./auth.js";
 import { ToolError } from "./errors.js";
 import type { HubModule } from "./modules/types.js";
-import { hubStateSchema, StateStore, type HubState } from "./state.js";
+import { hubStateSchema, InvalidStateError, StateStore, type HubState } from "./state.js";
 import { sendJson, TransferService } from "./transfers.js";
 import { VERSION } from "./version.js";
 
@@ -246,6 +246,7 @@ export function createHub(opts: HubOptions): Hub {
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (e) {
+      if (e instanceof InvalidStateError) return sendJson(res, 400, { error: e.message });
       if (e instanceof HttpError) {
         if (e.status === 413) res.setHeader("Connection", "close");
         return sendJson(res, e.status, { error: e.message });
