@@ -1,13 +1,13 @@
 # Boards (see PATCHING.md → Boards): tests for the board view's pure helpers (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.test.ts b/apps/web/src/t3manager/boards/boards.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec5f7530c90d1493662c22a1932d849370813e00
+index 0000000000000000000000000000000000000000..d6b0b60ec4cd643839ce9fa2399f2359310f6bf0
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.test.ts
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,44 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
-+import { activityText, prNumber } from "./boards.logic";
++import { activityText, latestPr, prNumber } from "./boards.logic";
 +
 +describe("boards logic", () => {
 +  it("reads PR numbers from Gitea and GitHub URLs with trailing paths", () => {
@@ -17,6 +17,18 @@ index 0000000000000000000000000000000000000000..ec5f7530c90d1493662c22a1932d8493
 +    expect(prNumber("https://github.com/o/r/pull/7/")).toBe("7");
 +    expect(prNumber("https://git.example.com/o/r/issues/3")).toBeNull();
 +    expect(prNumber(null)).toBeNull();
++  });
++
++  it("shows the newest PR that isn't closed", () => {
++    const pr = (url: string, state: string) => ({ kind: "pull_request", url, state });
++    const links = [
++      { kind: "thread", url: null, state: "idle" },
++      pr("a/1", "merged"),
++      pr("a/2", "open"),
++      pr("a/3", "closed"),
++    ];
++    expect(latestPr(links)?.url).toBe("a/2");
++    expect(latestPr([pr("a/3", "closed")])).toBeNull();
 +  });
 +
 +  it("says what each activity did, with from and to", () => {
