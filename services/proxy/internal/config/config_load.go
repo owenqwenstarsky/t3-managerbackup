@@ -41,6 +41,7 @@ func ComputeSourceHash(data []byte) string {
 // copies stay identical. When the plaintext cannot be removed it returns an error and
 // leaves configFile untouched, so every later attempt refuses the file again.
 func PrepareConfigFileForUpload(configFile string) error {
+	defer lockConfigFile(configFile)()
 	data, errRead := os.ReadFile(configFile)
 	if errRead != nil {
 		return errRead
@@ -346,16 +347,24 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 		return nil, errLayout
 	}
 	if !bytes.Equal(cleaned, data) {
+		// Hold the file lock from the re-read to the write, so a concurrent save
+		// is either seen (and this rewrite skipped) or waits for it.
+		unlock := lockConfigFile(configFile)
 		current, errRead := os.ReadFile(configFile)
 		if errRead != nil {
+			unlock()
 			return nil, errRead
 		}
 		if bytes.Equal(current, data) {
-			if errWrite := os.WriteFile(configFile, cleaned, 0600); errWrite == nil {
+			errWrite := os.WriteFile(configFile, cleaned, 0600)
+			unlock()
+			if errWrite == nil {
 				data = cleaned
 			} else if layoutChanged {
 				return nil, fmt.Errorf("clean conflicting config fields: %w", errWrite)
 			}
+		} else {
+			unlock()
 		}
 	}
 
