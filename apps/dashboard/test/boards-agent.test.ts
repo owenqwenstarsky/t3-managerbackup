@@ -95,7 +95,7 @@ describe("agent board endpoints", () => {
     expect(d.activity.find((a) => a.kind === "status_change")?.actor).toMatchObject({ kind: "agent", env: "alice-env", threadId: "thread-1", name: "Alice" });
   });
 
-  it("comment and search, but never create or delete cards", async () => {
+  it("comment and search, but never delete cards", async () => {
     expect((await req("POST", "/agent/items/current/comments", { threadId: "thread-1", body: "Step 1 done" })).status).toBe(200);
     expect((await store.getItem(cardId)).activity.at(-1)).toMatchObject({ kind: "comment", data: { body: "Step 1 done" }, actor: { kind: "agent" } });
     const found = await req<{ cards: AgentCard[] }>("GET", "/agent/search?query=banner");
@@ -112,5 +112,56 @@ describe("agent board endpoints", () => {
     for (let i = 0; i < 5; i++) expect((await req("POST", "/agent/items/T3M-1/comments", { body: `c${i}` })).status).toBe(200);
     expect((await req("POST", "/agent/items/T3M-1/comments", { body: "too many" })).status).toBe(429);
     expect((await req("GET", "/agent/items/T3M-1")).status).toBe(200);
+  });
+
+  it("edit the title and description on top of the current card", async () => {
+    // A person's comment and move in between don't make the agent's edit conflict.
+    await store.comment(cardId, "Also the dark theme", { kind: "user", userId: alice.id });
+    const r = await req<{ card: AgentCard }>("POST", "/agent/items/current/update", { threadId: "thread-1", title: "Usage banner at 80%", description: "Show it at 80%, in both themes." });
+    expect(r.status).toBe(200);
+    expect(r.body.card).toMatchObject({ title: "Usage banner at 80%", contentVersion: 1, watching: false });
+    expect((await store.getItem(cardId)).body).toBe("Show it at 80%, in both themes.");
+    // With a stale contentVersion it's refused with a message the agent can act on.
+    const stale = await req<{ error: string }>("POST", "/agent/items/current/update", { threadId: "thread-1", description: "old", contentVersion: 0 });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toContain("Read the card again");
+    expect((await req<{ error: string }>("POST", "/agent/items/T3M-1/update", {})).body.error).toContain("Nothing to change");
+  });
+
+  it("create a card for the calling thread, which links and watches it", async () => {
+    const r = await req<{ card: AgentCard }>("POST", "/agent/boards/t3m/items", {
+      threadId: "thread-2", title: "Dark theme banner", description: "Follow-up", status: "In progress", assignee: "@alice", priority: "high", labels: ["ui"],
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.card).toMatchObject({ ref: "T3M-2", status: "In progress", assignee: "alice", priority: "high", watching: true, links: [{ kind: "thread", primary: true, thisThread: true }] });
+    const again = await req<{ error: string }>("POST", "/agent/boards/T3M/items", { threadId: "thread-2", title: "Another" });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain("already on T3M-2");
+    expect((await req<{ error: string }>("POST", "/agent/boards/NOPE/items", { threadId: "thread-3", title: "x" })).body.error).toContain("Boards: T3M");
+    expect((await req<{ error: string }>("POST", "/agent/boards/T3M/items", { threadId: "thread-3", title: "x", assignee: "bob" })).body.error).toContain("Usernames: alice, root");
+    // Nothing was left behind by the refused calls.
+    expect((await store.get("T3M")).items).toHaveLength(2);
+  });
+
+  it("watch and unwatch a card", async () => {
+    // thread-1 is the card's running thread, so another thread can't take it over.
+    expect((await req<{ error: string }>("POST", "/agent/items/T3M-1/watch", { threadId: "thread-9" })).status).toBe(409);
+    expect((await req<{ card: AgentCard }>("POST", "/agent/items/current/watch", { threadId: "thread-1" })).body.card.watching).toBe(true);
+    expect((await req<{ card: AgentCard }>("POST", "/agent/items/current/unwatch", { threadId: "thread-1" })).body.card).toMatchObject({ watching: false, links: [{ thisThread: true }] });
+    // Once the thread settled, a new thread can attach itself and watch.
+    await db.query("UPDATE board_item_links SET state = 'settled' WHERE thread_id = 'thread-1'");
+    const r = await req<{ card: AgentCard }>("POST", "/agent/items/T3M-1/watch", { threadId: "thread-9" });
+    expect(r.body.card).toMatchObject({ watching: true, plan: { state: "approved" } });
+    expect(r.body.card.links.find((l) => l.thisThread)).toMatchObject({ primary: true });
+  });
+
+  it("search errors name what exists", async () => {
+    expect((await req<{ error: string }>("GET", "/agent/search?board=NOPE")).body.error).toContain("Boards: T3M");
+    expect((await req<{ error: string }>("GET", "/agent/search?status=shipped")).body.error).toContain("Todo");
+    expect((await req<{ cards: AgentCard[] }>("GET", "/agent/search?status=To%20do")).body.cards).toHaveLength(1);
+    expect((await req<{ cards: AgentCard[] }>("GET", "/agent/search?query=%25zz")).body.cards).toHaveLength(0);
+    expect((await req<{ cards: AgentCard[] }>("GET", "/agent/search?query=80%25")).body.cards).toHaveLength(1);
+    const boards = await req<{ users: { username: string }[] }>("GET", "/agent/boards");
+    expect(boards.body.users.map((u) => u.username)).toEqual(["alice", "root"]);
   });
 });

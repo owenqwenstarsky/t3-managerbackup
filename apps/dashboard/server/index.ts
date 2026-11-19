@@ -34,7 +34,8 @@ import {
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
-import { createBoardsApi, defaultBoardDeps } from "./boards.js";
+import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps } from "./boards.js";
+import { createBoardWatcher } from "./boardwatch.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
 import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
@@ -105,6 +106,8 @@ app.onError((err, c) => {
     }
   }
   if (err instanceof ConflictError) return c.json({ error: err.message, conflicts: err.conflicts }, 409);
+  // A stale card edit (the desktop app's boards routes): send the current card so the app can show it.
+  if (err instanceof BoardConflictError) return c.json({ error: err.message, item: err.item }, 409);
   const tagged = (err as { status?: unknown }).status;
   // The proxy or hub refusing the dashboard's own credential isn't the caller's sign-in failing.
   const upstream = err instanceof ProxyError || err instanceof HubError ? (err.status === 401 || err.status === 403 ? 502 : err.status) : undefined;
@@ -579,8 +582,9 @@ const USER_ROUTES: [string, RegExp][] = [
   ["DELETE", /^\/api\/envs\/[^/]+\/sessions\/[^/]+$/],
   // Boards: everyone views and edits cards; board settings stay admin-only.
   ["GET", /^\/api\/boards$/],
-  ["GET", /^\/api\/boards\/[A-Z][A-Z0-9]{1,9}(\/stream)?$/],
-  ["POST", /^\/api\/boards\/[A-Z][A-Z0-9]{1,9}\/items$/],
+  // Board keys are case-insensitive (the store uppercases them).
+  ["GET", /^\/api\/boards\/[A-Za-z][A-Za-z0-9]{1,9}(\/stream)?$/],
+  ["POST", /^\/api\/boards\/[A-Za-z][A-Za-z0-9]{1,9}\/items$/],
   ["GET", /^\/api\/boards\/items\/[^/]+$/],
   ["PATCH", /^\/api\/boards\/items\/[^/]+$/],
   ["DELETE", /^\/api\/boards\/items\/[^/]+$/],
@@ -635,6 +639,16 @@ api.get("/me/usage", async (c) => {
 api.get("/me/shares", async (c) => c.json(await myShares(c.get("user").id)));
 
 // --- boards ----------------------------------------------------------------------
+// Card watches: wake a card's thread when someone else changes the card (every board store shares these deps).
+const boardWatcher = createBoardWatcher({
+  db: () => defaultBoardDeps.db(),
+  send: async (env, threadId, input) => {
+    await threads.send(env, threadId, { message: input.message, mode: "auto", ...(input.notification ? { notification: input.notification } : {}) });
+  },
+  userName: (id) => (id ? (directory.user(id)?.displayName ?? "Someone") : "Someone"),
+});
+defaultBoardDeps.onItemChange = (item, actor, activity) => void boardWatcher.changed(item, actor, activity);
+defaultBoardDeps.onThreadLinked = (env, threadId, info) => void boardWatcher.linked(env, threadId, info);
 const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes()]);
 api.route("/boards", boards.api);
 api.post("/me/shares/:id/stop", async (c) => {

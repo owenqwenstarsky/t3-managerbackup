@@ -16,7 +16,7 @@ import { z } from "zod";
 import { assertEnvAccess } from "./auth.js";
 import { defaultPlanDeps, feedbackSchema, planActions, startSchema, type PlanDeps, type PlanUser } from "./boardplan.js";
 import { parseBody, readJson, type EnvBoardRoutes } from "./boards-env.js";
-import { RESET_PLAN, THREAD_PLAN_STATES, createBoardStore, defaultBoardDeps, itemCreateSchema, itemPatchSchema, commentSchema, type BoardDeps, type BoardStore } from "./boards.js";
+import { createBoardStore, defaultBoardDeps, itemCreateSchema, itemPatchSchema, commentSchema, type BoardDeps, type BoardStore } from "./boards.js";
 import type { Queryable } from "./db.js";
 import type { DesktopAuthEnv } from "./desktopauth.js";
 import { HttpError } from "./httperror.js";
@@ -25,6 +25,8 @@ import { itemRef } from "./shared/boards.js";
 const envName = z.string().min(1).max(100);
 const createSchema = itemCreateSchema.extend({ env: envName.optional(), threadId: z.string().min(1).max(200).optional(), threadTitle: z.string().max(300).optional() });
 const linkThreadSchema = z.object({ env: envName, threadId: z.string().min(1).max(200), title: z.string().max(300).optional() });
+const threadRefSchema = z.object({ env: envName, threadId: z.string().min(1).max(200) });
+const watchSchema = threadRefSchema.extend({ watching: z.boolean() });
 
 /** What a thread row or header shows about its card. */
 export interface ThreadCard {
@@ -37,6 +39,8 @@ export interface ThreadCard {
   color: string;
   planState: string;
   primary: boolean;
+  /** T3 Code wakes the thread when someone else changes the card. */
+  watching: boolean;
 }
 
 /** The card a thread in `env` is already linked to, if any. */
@@ -49,27 +53,10 @@ async function linkedCard(q: Queryable, env: string, threadId: string): Promise<
   return other;
 }
 
-/** Links a thread in `env` to a card as its one thread. */
-export async function linkThread(store: BoardStore, env: string, userId: string, itemId: string, threadId: string, title: string): Promise<void> {
-  await store.withItem(itemId, { kind: "user", userId }, async (q, row) => {
-    const other = await linkedCard(q, env, threadId);
-    if (other && other.item_id !== row.id) throw new HttpError(409, `This thread is already linked to ${other.ref}`);
-    if (other) return null;
-    const [active] = await q.query<{ id: string }>(
-      "SELECT id FROM board_item_links WHERE item_id = $1 AND is_primary AND state NOT IN ('settled', 'archived', 'deleted')",
-      [row.id],
-    );
-    if (active) throw new HttpError(409, `${itemRef((await q.query<{ key: string }>("SELECT key FROM boards WHERE id = $1", [row.board_id]))[0].key, row.number)} already has a thread. One card has one thread.`);
-    const now = Date.now();
-    await q.query("UPDATE board_item_links SET is_primary = false WHERE item_id = $1 AND is_primary", [row.id]);
-    await q.query(
-      "INSERT INTO board_item_links (id, item_id, kind, is_primary, env, thread_id, title, state, mode, created_at, updated_at) VALUES ($1,$2,'thread',true,$3,$4,$5,'idle','default',$6,$6)",
-      [randomUUID(), row.id, env, threadId, title, now],
-    );
-    // A plan in progress or waiting for Implement lives in the old thread; this one starts without it.
-    const set = THREAD_PLAN_STATES.has(row.plan_state) ? RESET_PLAN : {};
-    return { set, activity: [{ kind: "link", data: { action: "added", kind: "thread", title, threadId } }] };
-  });
+/** Links a thread in `env` to a card as its one thread, watching it, and tells the thread. */
+export async function linkThread(store: BoardStore, env: string, userId: string, itemId: string, threadId: string, title: string, created = false): Promise<void> {
+  const { linked } = await store.attachThread(itemId, env, threadId, title, { kind: "user", userId });
+  if (linked) await store.notifyLinked(itemId, env, threadId, userId, created);
 }
 
 /** Read-only routes for T3 Code's server (proxy key). `env` tells T3 Code which environment it is. */
@@ -80,15 +67,15 @@ export const viewRoutes: EnvBoardRoutes = (api, { store, deps }) => {
   api.get("/view/items/:id", async (c) => c.json({ ...(await store.getItem(c.req.param("id"))), viewerEnv: env(c) }));
   /** Every thread here that's linked to a card, for header chips and sidebar badges. */
   api.get("/view/threads", async (c) => {
-    const rows = await deps.board.db().query<{ thread_id: string; item_id: string; number: number; title: string; key: string; status: string; category: string; color: string; plan_state: string; is_primary: boolean }>(
-      `SELECT l.thread_id, l.item_id, l.is_primary, i.number, i.title, i.plan_state, b.key, s.name AS status, s.category, s.color
+    const rows = await deps.board.db().query<{ thread_id: string; item_id: string; number: number; title: string; key: string; status: string; category: string; color: string; plan_state: string; is_primary: boolean; watching: boolean }>(
+      `SELECT l.thread_id, l.item_id, l.is_primary, l.watching, i.number, i.title, i.plan_state, b.key, s.name AS status, s.category, s.color
        FROM board_item_links l JOIN board_items i ON i.id = l.item_id JOIN boards b ON b.id = i.board_id JOIN board_statuses s ON s.id = i.status_id
        WHERE l.kind = 'thread' AND l.env = $1 AND l.state <> 'deleted'`,
       [env(c)],
     );
     const cards: Record<string, ThreadCard> = {};
     for (const r of rows)
-      cards[r.thread_id] = { itemId: r.item_id, ref: itemRef(r.key, r.number), title: r.title, boardKey: r.key, status: r.status, category: r.category, color: r.color, planState: r.plan_state, primary: r.is_primary };
+      cards[r.thread_id] = { itemId: r.item_id, ref: itemRef(r.key, r.number), title: r.title, boardKey: r.key, status: r.status, category: r.category, color: r.color, planState: r.plan_state, primary: r.is_primary, watching: r.watching };
     return c.json({ env: env(c), cards });
   });
 };
@@ -128,7 +115,7 @@ export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, plan
       }
       const item = await store.createItem(c.req.param("key"), card, actor(user));
       if (threadId && env)
-        await linkThread(store, env, user.id, item.id, threadId, threadTitle ?? card.title).catch(async (error: unknown) => {
+        await linkThread(store, env, user.id, item.id, threadId, threadTitle ?? card.title, true).catch(async (error: unknown) => {
           // Don't leave a card behind for a thread that couldn't be linked.
           await store.deleteItem(item.id, user).catch(() => undefined);
           throw error;
@@ -141,6 +128,20 @@ export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, plan
       assertEnvAccess(user, input.env);
       await linkThread(store, input.env, user.id, c.req.param("id"), input.threadId, input.title ?? "Thread");
       return c.json(await store.itemById(boardDeps.db(), c.req.param("id")));
+    });
+    /** The thread chip's Watch / Stop watching. */
+    api.post("/boards/items/:id/watch", async (c) => {
+      const user = person(c);
+      const input = parseBody(watchSchema, await readJson(c));
+      assertEnvAccess(user, input.env);
+      return c.json(await store.setWatching(c.req.param("id"), input.env, input.threadId, input.watching, actor(user)));
+    });
+    /** The thread chip's Remove from card. */
+    api.delete("/boards/items/:id/thread", async (c) => {
+      const user = person(c);
+      const input = parseBody(threadRefSchema, await readJson(c));
+      assertEnvAccess(user, input.env);
+      return c.json(await store.detachThread(c.req.param("id"), input.env, input.threadId, actor(user)));
     });
     api.get("/boards/items/:id/projects", async (c) => c.json(await actions.projects(person(c), c.req.query("env") ?? "", c.req.param("id"))));
     api.post("/boards/items/:id/plan", async (c) => c.json(await actions.start("plan", person(c), c.req.param("id"), parseBody(startSchema, await readJson(c)))));

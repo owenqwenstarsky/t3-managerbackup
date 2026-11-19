@@ -33,16 +33,21 @@ export const defaultEnvBoardDeps: EnvBoardDeps = {
 
 const MAX_BODY = 512 * 1024;
 
+/** Text limits are cut to size rather than refused, so one long plan or title never blocks a thread's sync. */
+const cut = (max: number) => z.string().transform((s) => (s.length > max ? s.slice(0, max) : s));
 const snapshotSchema = z.object({
   threadId: z.string().min(1).max(200),
-  title: z.string().max(500).default(""),
+  title: cut(500).default(""),
   mode: z.enum(["plan", "default"]),
   state: z.enum(["running", "idle", "settled", "archived", "deleted"]),
-  plan: z.object({ id: z.string().min(1).max(200), markdown: z.string().max(64_000) }).nullable(),
-  pullRequests: z.array(z.object({ url: z.string().max(500), state: z.enum(["open", "closed", "merged"]) })).max(20),
+  plan: z.object({ id: z.string().min(1).max(200), markdown: cut(64_000) }).nullable(),
+  pullRequests: z
+    .array(z.object({ url: z.string().max(500), state: z.enum(["open", "closed", "merged"]) }))
+    .transform((prs) => prs.slice(0, 20)),
 });
 export type ThreadSnapshot = z.infer<typeof snapshotSchema>;
-const syncSchema = z.object({ threads: z.array(snapshotSchema).max(200) });
+/** Each snapshot is checked on its own (see /links/sync), so a bad one doesn't block the others. */
+const syncSchema = z.object({ threads: z.array(z.unknown()).max(200) });
 
 export type EnvHono = Hono<EnvAuth & { Variables: { ownerId: string | null } }>;
 
@@ -81,8 +86,9 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
           plan_source_id: snap.plan.id,
           plan_body_hash: bodyHash(row.body ?? ""),
           plan_updated_at: now,
-          // A plan that arrives after Implement (someone planned again in T3) needs approving again.
-          plan_state: snap.mode === "plan" || row.plan_state !== "approved" || !sameSource ? "ready" : row.plan_state,
+          // A new plan after Implement (someone planned again in T3) needs approving again. The approved
+          // plan re-sent or grown (a snapshot taken just before Implement) stays approved.
+          plan_state: sameSource && row.plan_state === "approved" ? "approved" : "ready",
         });
         if (!sameSource) activity.push({ kind: "plan", data: { version, markdown: snap.plan.markdown } });
       }
@@ -132,7 +138,13 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
     }
     return { set, activity };
   });
-  for (const e of events) await store.automate(link.item_id, e);
+  for (const e of events) {
+    try {
+      await store.automate(link.item_id, e);
+    } catch (err) {
+      console.error(`[boards] automation for thread ${snap.threadId} in ${env} failed: ${(err as Error).message}`);
+    }
+  }
   return true;
 }
 
@@ -207,7 +219,8 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
   /** Threads in this environment that are linked to cards (the reactor follows these). */
   api.get("/links", async (c) => {
     const rows = await deps.board.db().query<{ thread_id: string }>(
-      "SELECT thread_id FROM board_item_links WHERE kind = 'thread' AND env = $1 AND state <> 'deleted'",
+      // A card's thread, plus earlier threads still running (they may still open its PR).
+      "SELECT thread_id FROM board_item_links WHERE kind = 'thread' AND env = $1 AND state <> 'deleted' AND (is_primary OR state = 'running')",
       [c.get("env")],
     );
     return c.json({ threadIds: rows.map((r) => r.thread_id) });
@@ -216,17 +229,22 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
   api.post("/links/sync", async (c) => {
     const { threads } = parseBody(syncSchema, await readJson(c));
     let applied = 0;
-    let failed = 0;
-    for (const snap of threads) {
+    const rejected: { threadId: string | null; error: string }[] = [];
+    for (const raw of threads) {
+      const threadId = typeof (raw as { threadId?: unknown })?.threadId === "string" ? (raw as { threadId: string }).threadId : null;
+      const parsed = snapshotSchema.safeParse(raw);
+      if (!parsed.success) {
+        rejected.push({ threadId, error: parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ") });
+        continue;
+      }
       try {
-        if (await applySnapshot(store, deps.board, c.get("env"), c.get("ownerId"), snap)) applied++;
+        if (await applySnapshot(store, deps.board, c.get("env"), c.get("ownerId"), parsed.data)) applied++;
       } catch (e) {
-        // One card that can't take its snapshot (deleted meanwhile, say) mustn't block the others.
-        failed++;
-        console.warn(`Board snapshot for thread ${snap.threadId} in ${c.get("env")} not applied: ${(e as Error).message}`);
+        rejected.push({ threadId, error: (e as Error).message });
+        if (!(e instanceof HttpError)) console.error(`[boards] snapshot for thread ${threadId} in ${c.get("env")} failed:`, e);
       }
     }
-    return c.json({ ok: true, applied, ...(failed ? { failed } : {}) });
+    return c.json({ ok: true, applied, rejected });
   });
 
   for (const add of extra) add(api, { store, deps, limit });

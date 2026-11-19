@@ -54,6 +54,8 @@ export interface BoardDeps {
   db(): Db;
   /** Called after every committed card change (card watches wake threads from here). */
   onItemChange?: (item: BoardItem, actor: ActorInput, activity: ItemChange["activity"]) => void;
+  /** Called after a person links a card to a thread (Add to board), so the thread is told. */
+  onThreadLinked?: (env: string, threadId: string, info: ThreadLinkedInfo) => void;
   directory: Pick<typeof directory, "ensureLoaded" | "users" | "user">;
   streams: BoardStreams;
   giteaServers(): GiteaServer[];
@@ -68,6 +70,16 @@ export const defaultBoardDeps: BoardDeps = {
   giteaServers: () => settings.raw.giteaServers,
   now: Date.now,
 };
+
+/** What a thread is told when a person links a card to it. */
+export interface ThreadLinkedInfo {
+  who: string;
+  ref: string;
+  title: string;
+  board: string;
+  status: string;
+  created: boolean;
+}
 
 /** Who made a change. Agents act for their environment's owner. */
 export type ActorInput =
@@ -248,6 +260,7 @@ function automationOf(r: Pick<BoardRow, "automation">): BoardAutomation {
 // --- input schemas --------------------------------------------------------------
 
 const color = z.enum(COLORS);
+const uniqueNames = (names: string[]) => new Set(names.map((n) => n.trim().toLowerCase())).size === names.length;
 const title = z.string().trim().min(1, "Give it a title").max(BOARD_LIMITS.title);
 const labels = z
   .array(z.string().trim().min(1).max(BOARD_LIMITS.label))
@@ -275,7 +288,8 @@ export const statusesSchema = z.object({
   statuses: z
     .array(z.object({ id: z.uuid().optional(), name: z.string().trim().min(1).max(60), color, category: z.enum(STATUS_CATEGORIES) }))
     .min(1, "A board needs at least one status")
-    .max(BOARD_LIMITS.statuses),
+    .max(BOARD_LIMITS.statuses)
+    .refine((list) => uniqueNames(list.map((s) => s.name)), "Two statuses have the same name; agents and filters pick statuses by name"),
   /** Where cards in a removed status go, by the removed status's id. Default: the first kept status of the same category. */
   moveTo: z.record(z.string(), z.uuid()).optional(),
 });
@@ -289,10 +303,12 @@ export const fieldsSchema = z.object({
         options: z
           .array(z.object({ id: z.string().min(1).max(40).optional(), name: z.string().trim().min(1).max(60), color }))
           .max(BOARD_LIMITS.options)
-          .optional(),
+          .optional()
+          .refine((o) => !o || uniqueNames(o.map((x) => x.name)), "Two options of a field have the same name"),
       }),
     )
-    .max(BOARD_LIMITS.fields),
+    .max(BOARD_LIMITS.fields)
+    .refine((list) => uniqueNames(list.map((f) => f.name)), "Two fields have the same name; agents set fields by name"),
 });
 export const itemCreateSchema = z.object({
   title,
@@ -342,7 +358,7 @@ export class ConflictError extends HttpError {
 }
 
 /** Validates custom field values against the board's fields; unknown fields are dropped. */
-export function cleanCustom(fields: Pick<BoardField, "id" | "kind" | "options">[], input: Record<string, CustomValue>): Record<string, CustomValue> {
+export function cleanCustom(fields: (Pick<BoardField, "id" | "kind" | "options"> & { name?: string })[], input: Record<string, CustomValue>): Record<string, CustomValue> {
   const out: Record<string, CustomValue> = {};
   for (const [id, v] of Object.entries(input)) {
     const f = fields.find((x) => x.id === id);
@@ -353,13 +369,13 @@ export function cleanCustom(fields: Pick<BoardField, "id" | "kind" | "options">[
     }
     if (f.kind === "number") {
       const n = typeof v === "number" ? v : Number(v);
-      if (!Number.isFinite(n)) throw new HttpError(400, "Number fields take a number");
+      if (!Number.isFinite(n)) throw new HttpError(400, `${f.name ?? "This field"} takes a number`);
       out[id] = n;
     } else if (f.kind === "select") {
-      if (!f.options.some((o) => o.id === v)) throw new HttpError(400, "Pick one of the field's options");
+      if (!f.options.some((o) => o.id === v)) throw new HttpError(400, `Pick one of ${f.name ?? "the field"}'s options: ${f.options.map((o) => o.name).join(", ")}`);
       out[id] = String(v);
     } else if (f.kind === "date") {
-      if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, "Dates look like 2026-12-31");
+      if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, `${f.name ?? "This field"} takes a date like 2026-12-31`);
       out[id] = v;
     } else {
       out[id] = String(v).slice(0, BOARD_LIMITS.textValue);
@@ -584,6 +600,7 @@ export function createBoardStore(deps: BoardDeps) {
       const now = deps.now();
       const id = randomUUID();
       await q0().tx(async (q) => {
+        await q.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`board:${input.key}`]);
         const [taken] = await q.query("SELECT 1 FROM boards WHERE key = $1", [input.key]);
         if (taken) throw new HttpError(409, `There is already a board with the key ${input.key}`);
         await q.query(
@@ -640,8 +657,24 @@ export function createBoardStore(deps: BoardDeps) {
         for (const gone of current.filter((c) => !keepIds.has(c.id))) {
           const explicit = input.moveTo?.[gone.id];
           const target = (explicit && kept.find((k) => k.id === explicit)) || kept.find((k) => k.category === gone.category) || kept[0];
-          await q.query("UPDATE board_items SET status_id = $2, version = version + 1, updated_at = $3 WHERE status_id = $1", [gone.id, target.id, deps.now()]);
+          const now = deps.now();
+          const targetName = input.statuses[kept.indexOf(target)]?.name ?? "";
+          const moved = await q.query<{ id: string }>(
+            `UPDATE board_items SET status_id = $2, version = version + 1, updated_at = $3,
+               closed_at = CASE WHEN $4 = 'done' THEN COALESCE(closed_at, $3) ELSE NULL END
+             WHERE status_id = $1 RETURNING id`,
+            [gone.id, target.id, now, target.category],
+          );
+          for (const m of moved) await addActivity(q, m.id, { kind: "user", userId: actor }, "status_change", { from: gone.name, to: targetName, reason: "status removed" }, now);
           await q.query("DELETE FROM board_statuses WHERE id = $1", [gone.id]);
+        }
+        // A status whose category changed to or from done opens or closes its cards.
+        for (const k of kept) {
+          await q.query(
+            `UPDATE board_items SET closed_at = CASE WHEN $2 = 'done' THEN COALESCE(closed_at, $3) ELSE NULL END
+             WHERE status_id = $1 AND (closed_at IS NULL) = ($2 = 'done')`,
+            [k.id, k.category, deps.now()],
+          );
         }
         await audit(q, actor, "board.statuses", b.id, { count: input.statuses.length });
         return b.id;
@@ -854,6 +887,86 @@ export function createBoardStore(deps: BoardDeps) {
       // Re-linking a PR that's already there changes nothing, so it doesn't re-run automation either.
       if (added && info.kind === "pull_request" && (info.state === "open" || info.state === "merged" || info.state === "closed")) return store.automate(id, { kind: "pr", state: info.state });
       return item;
+    },
+
+    /**
+     * Makes a thread in `env` the card's one thread, watching it (Add to board, an agent's
+     * board_item_create / board_item_watch). A thread already on this card just starts
+     * watching again. Returns whether a new link was made.
+     */
+    async attachThread(id: string, env: string, threadId: string, title: string, actor: ActorInput): Promise<{ item: BoardItem; linked: boolean }> {
+      let linked = false;
+      try {
+        const item = await withItem(id, actor, async (q, row) => {
+          const [other] = await q.query<{ item_id: string; ref: string; id: string; is_primary: boolean; watching: boolean }>(
+            `SELECT l.id, l.item_id, l.is_primary, l.watching, b.key || '-' || i.number AS ref FROM board_item_links l JOIN board_items i ON i.id = l.item_id JOIN boards b ON b.id = i.board_id
+             WHERE l.kind = 'thread' AND l.env = $1 AND l.thread_id = $2`,
+            [env, threadId],
+          );
+          if (other && other.item_id !== row.id) throw new HttpError(409, `This thread is already on ${other.ref}. One thread works on one card.`);
+          if (other) {
+            if (!other.is_primary) throw new HttpError(409, `This thread was ${itemRef(row.board_key, row.number)}'s thread before; the card has another thread now.`);
+            if (!other.watching) await q.query("UPDATE board_item_links SET watching = true, updated_at = $2 WHERE id = $1", [other.id, deps.now()]);
+            return null;
+          }
+          const [active] = await q.query<{ id: string }>(
+            "SELECT id FROM board_item_links WHERE item_id = $1 AND is_primary AND state NOT IN ('settled', 'archived', 'deleted')",
+            [row.id],
+          );
+          if (active) throw new HttpError(409, `${itemRef(row.board_key, row.number)} already has a thread. One card has one thread.`);
+          const now = deps.now();
+          await q.query("UPDATE board_item_links SET is_primary = false, watching = false WHERE item_id = $1 AND is_primary", [row.id]);
+          await q.query(
+            "INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, env, thread_id, title, state, mode, created_at, updated_at) VALUES ($1,$2,'thread',true,true,$3,$4,$5,'idle','default',$6,$6)",
+            [randomUUID(), row.id, env, threadId, title.slice(0, 500) || "Thread", now],
+          );
+          linked = true;
+          // A plan in progress or waiting for Implement lives in the old thread; this one starts without it.
+          const set = THREAD_PLAN_STATES.has(row.plan_state) ? RESET_PLAN : {};
+          return { set, activity: [{ kind: "link", data: { action: "added", kind: "thread", title, threadId } }] };
+        });
+        return { item, linked };
+      } catch (e) {
+        // Two links for one thread at once: the unique index wins.
+        if ((e as { code?: string }).code === "23505") throw new HttpError(409, "This thread was just linked to a card. Read it again.");
+        throw e;
+      }
+    },
+
+    /** Turns a thread's watch of its card on or off. */
+    async setWatching(id: string, env: string, threadId: string, watching: boolean, actor: ActorInput): Promise<BoardItem> {
+      return withItem(id, actor, async (q, row) => {
+        const [l] = await q.query<{ id: string; is_primary: boolean }>("SELECT id, is_primary FROM board_item_links WHERE item_id = $1 AND kind = 'thread' AND env = $2 AND thread_id = $3", [row.id, env, threadId]);
+        if (!l) throw new HttpError(404, `This thread isn't on ${itemRef(row.board_key, row.number)}.`);
+        if (watching && !l.is_primary) throw new HttpError(409, `This thread is no longer ${itemRef(row.board_key, row.number)}'s thread, so it can't watch it.`);
+        await q.query("UPDATE board_item_links SET watching = $2, updated_at = $3 WHERE id = $1", [l.id, watching, deps.now()]);
+        return null;
+      });
+    },
+
+    /** Takes a thread off its card. A plan that lived in it goes with it. */
+    async detachThread(id: string, env: string, threadId: string, actor: ActorInput): Promise<BoardItem> {
+      return withItem(id, actor, async (q, row) => {
+        const [l] = await q.query<LinkRow>("DELETE FROM board_item_links WHERE item_id = $1 AND kind = 'thread' AND env = $2 AND thread_id = $3 RETURNING *", [row.id, env, threadId]);
+        if (!l) throw new HttpError(404, `This thread isn't on ${itemRef(row.board_key, row.number)}.`);
+        const set = l.is_primary && THREAD_PLAN_STATES.has(row.plan_state) ? RESET_PLAN : {};
+        return { set, activity: [{ kind: "link", data: { action: "removed", kind: "thread", title: l.title, threadId } }] };
+      });
+    },
+
+    /** Tells a thread a person just linked a card to it (deps.onThreadLinked). Never throws. */
+    async notifyLinked(id: string, env: string, threadId: string, userId: string, created: boolean): Promise<void> {
+      if (!deps.onThreadLinked) return;
+      try {
+        const q = q0();
+        const r = await itemRow(q, id);
+        const [b] = await q.query<{ title: string }>("SELECT title FROM boards WHERE id = $1", [r.board_id]);
+        const status = (await statusesOf(q, r.board_id)).find((s) => s.id === r.status_id);
+        await deps.directory.ensureLoaded();
+        deps.onThreadLinked(env, threadId, { who: userName(userId), ref: itemRef(r.board_key, r.number), title: r.title, board: b?.title ?? r.board_key, status: status?.name ?? "", created });
+      } catch (e) {
+        console.error("[boards] couldn't tell a thread about its card:", e);
+      }
     },
 
     async removeLink(id: string, linkId: string, actor: ActorInput): Promise<BoardItem> {

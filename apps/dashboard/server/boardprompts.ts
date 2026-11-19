@@ -16,7 +16,8 @@ const ONE_PR = [
   "Rules for this card:",
   "- This card is one change: one thread (this one), one branch (this thread's), and exactly one pull request.",
   "- Don't split the work into several pull requests, and don't delegate parts of it to other threads or subagents that open their own branches or pull requests.",
-  "- This thread is linked to the card: `board_item_current` reads it, `board_comment` posts progress or questions on it. The card moves on its own as you work and open the PR.",
+  "- This thread is linked to the card: `board_item_current` reads it, `board_comment` posts progress or questions on it, `board_item_update` changes its status or description. The card moves on its own as you work and open the PR.",
+  "- T3 Code watches the card for you: when someone else comments on it or changes it, you get an update in this thread.",
 ].join("\n");
 
 function context(card: PromptCard): string {

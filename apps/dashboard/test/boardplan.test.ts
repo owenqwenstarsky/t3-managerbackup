@@ -362,6 +362,75 @@ describe("environment API", () => {
   });
 });
 
+describe("hardening", () => {
+  it("sends Implement once when it's clicked twice", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "p", markdown: "# P" } }));
+    sent.mockClear();
+    const [a, b] = await Promise.all([req("POST", `/items/${item.id}/implement`), req("POST", `/items/${item.id}/implement`)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts one thread when Plan is clicked twice, and the thread watches its card", async () => {
+    const item = await newItem();
+    created.mockClear();
+    const [a, b] = await Promise.all([
+      req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" }),
+      req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(created).toHaveBeenCalledTimes(1);
+    expect((await detail(item.id)).links[0]).toMatchObject({ kind: "thread", primary: true, watching: true });
+  });
+
+  it("applies the good snapshots when one in the batch is bad, and cuts long text", async () => {
+    const item = await planned();
+    const r = await envReq<{ applied: number; rejected: { threadId: string | null }[] }>("POST", "/links/sync", {
+      threads: [{ threadId: "thread-x", mode: "weird" }, snap({ title: "T".repeat(900), plan: { id: "p", markdown: "# P" } })],
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ applied: 1, rejected: [{ threadId: "thread-x" }] });
+    const d = await detail(item.id);
+    expect(d.plan.state).toBe("ready");
+    expect(d.links[0].title).toHaveLength(500);
+  });
+
+  it("keeps an approved plan approved when a late snapshot re-sends it in plan mode", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "p", markdown: "# P" } }));
+    await req("POST", `/items/${item.id}/implement`);
+    await sync(snap({ plan: { id: "p", markdown: "# P, grown" } }));
+    expect((await detail(item.id)).plan.state).toBe("approved");
+  });
+
+  it("doesn't make a description edit conflict because of a comment or a move", async () => {
+    const item = await newItem();
+    await req("POST", `/items/${item.id}/comments`, { body: "first" });
+    await req("PATCH", `/items/${item.id}`, { statusId: (await req<BoardDetail>("GET", "/T3M")).body.statuses[1].id });
+    const ok = await req<BoardItem>("PATCH", `/items/${item.id}`, { body: "New text", contentVersion: item.contentVersion });
+    expect(ok.status).toBe(200);
+    expect(ok.body.contentVersion).toBe(item.contentVersion + 1);
+    const stale = await req<{ item: BoardItem }>("PATCH", `/items/${item.id}`, { body: "Older text", contentVersion: item.contentVersion });
+    expect(stale.status).toBe(409);
+    expect(stale.body.item.contentVersion).toBe(item.contentVersion + 1);
+  });
+
+  it("refuses duplicate status names and closes cards moved into a done status", async () => {
+    const b = (await req<BoardDetail>("GET", "/T3M", undefined, admin.id)).body;
+    const dup = await req<{ error: string }>("PUT", "/T3M/statuses", { statuses: [...b.statuses.map(({ id, name, color, category }) => ({ id, name, color, category })), { name: "todo", color: "gray", category: "todo" }] }, admin.id);
+    expect(dup.status).toBe(400);
+    const item = await newItem();
+    const [todo, ...rest] = b.statuses;
+    const done = rest.find((s) => s.category === "done")!;
+    const r = await req("PUT", "/T3M/statuses", { statuses: rest.map(({ id, name, color, category }) => ({ id, name, color, category })), moveTo: { [todo.id]: done.id } }, admin.id);
+    expect(r.status).toBe(200);
+    const d = await detail(item.id);
+    expect(d.closedAt).not.toBeNull();
+    expect(d.activity.at(-1)).toMatchObject({ kind: "status_change", data: { to: done.name, reason: "status removed" } });
+  });
+});
+
 describe("Gitea sweep", () => {
   it("moves a card whose PR was merged outside T3", async () => {
     const item = await planned();

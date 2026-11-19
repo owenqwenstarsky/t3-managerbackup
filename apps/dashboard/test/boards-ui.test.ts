@@ -159,4 +159,17 @@ describe("boards inside T3 Code", () => {
     expect(linked.status).toBe(200);
     expect(linked.body.plan).toMatchObject({ state: "none", version: 0 });
   });
+
+  it("watches, unwatches and removes a thread from its card", async () => {
+    const card = await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Banner", env: "alice-env", threadId: "t-1", threadTitle: "Banner thread" });
+    expect(card.status).toBe(201);
+    expect(card.body.links[0]).toMatchObject({ kind: "thread", primary: true, watching: true });
+    const threads = await env<{ cards: Record<string, { watching: boolean }> }>("GET", "/view/threads");
+    expect(threads.body.cards["t-1"].watching).toBe(true);
+    const off = await desk<BoardItem>("POST", `/boards/items/${card.body.id}/watch`, { env: "alice-env", threadId: "t-1", watching: false });
+    expect(off.body.links[0].watching).toBe(false);
+    expect((await desk("POST", `/boards/items/${card.body.id}/watch`, { env: "bob-env", threadId: "t-1", watching: true })).status).toBe(404);
+    const gone = await desk<BoardItem>("DELETE", `/boards/items/${card.body.id}/thread`, { env: "alice-env", threadId: "t-1" });
+    expect(gone.body.links).toEqual([]);
+  });
 });
