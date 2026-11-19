@@ -52,6 +52,30 @@ func TestManagementRoutesStayRegisteredAcrossSecretReload(t *testing.T) {
 	request(http.StatusNotFound)
 }
 
+func TestLocalManagementPasswordWorksWithoutConfiguredSecret(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	// Even with remote management enabled, this password is local only.
+	cfg.RemoteManagement.AllowRemote = true
+	cfg.Plugins.Dir = t.TempDir()
+	s := NewServer(cfg, nil, nil, filepath.Join(t.TempDir(), "config.yaml"), WithLocalManagementPassword("local-test-key"))
+	request := func(remote string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v8/management/plugins", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("Authorization", "Bearer local-test-key")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("remote %s: status = %d, want %d, body = %s", remote, rec.Code, want, rec.Body.String())
+		}
+	}
+	request("127.0.0.1:1234", http.StatusOK)
+	request("192.0.2.1:1234", http.StatusForbidden)
+	s.UpdateClients(cfg)
+	request("127.0.0.1:1234", http.StatusOK)
+}
+
 func TestManagementV8RoutesShareAccessControl(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
