@@ -1,0 +1,72 @@
+# Boards (see PATCHING.md → Boards): t3_thread_send interactionMode, including the ceiling check.
+diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
+index f49bcc7c9412f95f0fdacf307311a748552c89c4..52664f58ec38532048363c37ac8550bf810cc6c0 100644
+--- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
++++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
+@@ -4611,6 +4611,66 @@ describe("OrchestratorMcpService thread lookup", () => {
+     }),
+   );
+ 
++  it.effect("switches the interaction mode before sending, never above the caller's", () =>
++    Effect.gen(function* () {
++      const target = {
++        ...liveThreadShell(ThreadId.make("thread:planning")),
++        interactionMode: "plan" as const,
++      };
++      const sendWith = (scope: McpInvocationScope, interactionMode: "plan" | "default") =>
++        Effect.gen(function* () {
++          const steps: Array<string> = [];
++          const sent = yield* Ref.make(0);
++          const result = yield* Effect.gen(function* () {
++            const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
++            return yield* mcp.sendToThread(scope, {
++              threadId: target.id,
++              message: "go",
++              interactionMode,
++            });
++          }).pipe(
++            Effect.provide(
++              service([target], sent, {
++                getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
++                dispatch: (command) => {
++                  steps.push(
++                    command.type === "thread.interaction-mode.set"
++                      ? `mode:${command.interactionMode}`
++                      : command.type,
++                  );
++                  return Effect.succeed({} as never);
++                },
++                sendToThread: () => {
++                  steps.push("send");
++                  return Effect.succeed({
++                    run: { id: RunId.make("run:sent"), status: "running" },
++                    delivery: "started",
++                  } as never);
++                },
++              }),
++            ),
++            Effect.result,
++          );
++          return { steps, result };
++        });
++
++      assert.deepStrictEqual((yield* sendWith(client, "default")).steps, ["mode:default", "send"]);
++      assert.deepStrictEqual((yield* sendWith(client, "plan")).steps, ["send"]);
++      const planOnly: McpInvocationScope = {
++        ...client,
++        client: {
++          ...client.client!,
++          narrowedTo: { runtimeMode: "full-access", interactionMode: "plan" },
++        },
++      };
++      const denied = yield* sendWith(planOnly, "default");
++      assert.deepStrictEqual(denied.steps, []);
++      assert.isTrue(Result.isFailure(denied.result));
++      if (Result.isFailure(denied.result))
++        assert.equal(denied.result.failure.code, "interaction_mode_escalation_denied");
++    }),
++  );
++
+   it.effect("refuses waiting without orchestration capability before reading the target", () =>
+     Effect.gen(function* () {
+       const sent = yield* Ref.make(0);

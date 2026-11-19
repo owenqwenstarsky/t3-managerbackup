@@ -208,6 +208,14 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    **Board** view or edit them in the **Table** view, comment, and link Gitea
    issues and pull requests (their state is read with the token from
    **Settings → Gitea CLI**). Changes show up live for everyone.
+   On a card, **Plan** starts a thread in one of your environments in plan
+   mode, on a new branch named after the card. The agent's plan lands on the
+   card. Then **Implement** builds it in that same thread, or **Request
+   changes** has the thread revise it. One card is one thread, one branch and
+   one pull request. The card moves to In progress, In review and Done on its
+   own as the thread works and its PR is opened and merged (each rule can be
+   switched off per board). Environments need an image with this feature
+   (**Update** on the Environments page).
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as

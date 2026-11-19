@@ -520,6 +520,56 @@ so this feature is **Boards** and its items are **cards** (`KEY-12`).
   answers for PRs too and says whether they're merged). Without a matching
   server the link is kept with an unknown state.
 
+### Plan → Implement (`boardplan.ts`, `boardprompts.ts`, `boards-env.ts`, `boardauto.ts`, `boards-sync.ts`)
+
+One card is one thread, one branch and one pull request. Nothing splits a
+card into sub-cards, threads or PRs, and every prompt says so.
+
+```
+Todo ──Plan──► planning ──plan ready──► Implement ──► In progress ──PR──► In review ──merged──► Done
+                 ▲            │
+                 └─ Request changes (same thread, still plan mode; the new plan is the next version)
+```
+
+- **Plan** (`POST /api/boards/items/:id/plan`) checks the user may use the
+  environment (`assertEnvAccess`), then calls `t3_thread_launch` through the
+  dashboard's MCP client (`threads.ts`). It uses `interactionMode: "plan"` and a
+  worktree on a new branch named after the card (`t3m-12-short-title`), started
+  from `origin/HEAD` of the project's checkout, or from its branch when there's
+  no remote. The project list in the dialog puts the project whose `origin`
+  matches the card's repository first (`git` runs in the container as `dev`).
+  The thread becomes the card's **primary** link, and the card stays in Todo.
+- **Plans come back through T3 Code.** `BoardReactor` (a T3 Code patch) follows
+  the threads `GET /api/env/boards/links` names and posts **snapshots** to
+  `/links/sync`: thread state, interaction mode, the newest finished proposed
+  plan and the thread's PRs. Events only mark a thread dirty. The reactor
+  then reads the thread and sends the whole snapshot, and reconciles every
+  30 s, so a lost request is repaired. Applying a snapshot is idempotent:
+  - A new plan id is the next plan version, kept in activity. The same plan
+    re-sent, or grown (Codex streams drafts), replaces the text
+    (`plan_source_id`, migration 8).
+  - Leaving plan mode while a plan is ready means it was approved in T3 Code
+    itself.
+- **Request changes** sends the feedback with `t3_thread_send` and
+  `interactionMode: "plan"`. **Implement** sends the implement prompt with
+  `interactionMode: "default"`. That argument is the T3 Code patch to
+  `t3_thread_send`, which switches the thread's mode first and refuses to go
+  above the caller's ceiling. Older images reject it, so they need **Update**.
+- **Automation** (`boardauto.ts`, pure) maps an event and the board's rules to
+  at most one move by status category:
+  - Implementation starting moves a card out of Todo. Planning never moves it.
+  - A PR opening moves it to review, a merge to done, and a close without
+    merging back to in progress.
+  - Settling with no PR moves it to done; this rule is off by default.
+
+  A manual move in the last 10 minutes wins. Moves are written as `system`
+  activity.
+- **Gitea sweep.** Every minute the dashboard re-reads up to 100 open or
+  unreadable PR and issue links with the server's token, so a PR merged on
+  Gitea moves its card even when no thread reports it.
+- **Second PR.** A card with more than one PR that isn't closed shows a
+  warning. Nothing is done automatically.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

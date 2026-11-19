@@ -1,0 +1,339 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuthEnv } from "../server/auth";
+import { decide, MANUAL_GRACE_MS } from "../server/boardauto";
+import type { PlanDeps } from "../server/boardplan";
+import { branchFor, feedbackPrompt, implementPrompt, planPrompt } from "../server/boardprompts";
+import type { BoardDeps } from "../server/boards";
+import { BoardStreams } from "../server/boardstream";
+import type { Db } from "../server/db";
+import { DEFAULT_AUTOMATION, type BoardDetail, type BoardItem, type BoardItemDetail } from "../server/shared/boards";
+
+process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-boardplan-"));
+let db: Db;
+let U: typeof import("../server/users");
+let B: typeof import("../server/boards");
+let P: typeof import("../server/boardplan");
+let E: typeof import("../server/boards-env");
+let S: typeof import("../server/boards-sync");
+let app: Hono;
+let envApp: Hono;
+let deps: BoardDeps;
+let planDeps: PlanDeps;
+let admin: import("../server/users").UserRow;
+let alice: typeof admin;
+let bob: typeof admin;
+let now: number;
+let fetcher: ReturnType<typeof vi.fn>;
+let created: ReturnType<typeof vi.fn>;
+let sent: ReturnType<typeof vi.fn>;
+
+beforeAll(async () => {
+  const D = await import("../server/db");
+  db = await D.pgliteDb();
+  await D.migrate(db);
+  D.useDb(db);
+  U = await import("../server/users");
+  B = await import("../server/boards");
+  P = await import("../server/boardplan");
+  E = await import("../server/boards-env");
+  S = await import("../server/boards-sync");
+}, 60_000);
+afterAll(async () => {
+  vi.restoreAllMocks();
+  await db.close();
+});
+
+beforeEach(async () => {
+  await db.exec("DELETE FROM boards; DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log;");
+  now = 1_800_000_000_000;
+  admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+  alice = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);
+  bob = await U.users.create({ username: "bob", displayName: "Bob", password: "password-1", role: "user" }, admin.id);
+  await U.owners.set("alice-env", alice.id, admin.id);
+  await U.owners.set("bob-env", bob.id, admin.id);
+  fetcher = vi.fn();
+  deps = {
+    db: () => db,
+    directory: U.directory,
+    streams: new BoardStreams(),
+    giteaServers: () => [{ url: "https://git.example.com", token: "tok", updatedAt: 0, isDefault: true }],
+    fetcher: fetcher as unknown as BoardDeps["fetcher"],
+    now: () => now,
+  };
+  created = vi.fn(async () => ({ threadId: "thread-1", projectId: "proj-1", runId: "run-1", url: "https://alice-env.ts.net/thread-1" }));
+  sent = vi.fn(async () => ({ runId: "run-2", delivery: "queued" }));
+  planDeps = {
+    threads: {
+      projects: async () => [
+        { id: "proj-other", title: "Other", workspaceRoot: "/home/dev/workspace/other" },
+        { id: "proj-1", title: "t3-manager", workspaceRoot: "/home/dev/workspace/t3-manager" },
+      ],
+      create: created as unknown as PlanDeps["threads"]["create"],
+      send: sent as unknown as PlanDeps["threads"]["send"],
+    },
+    repoInfo: async () => ({
+      "/home/dev/workspace/t3-manager": { remote: "https://git.example.com/BloxBlast/t3-manager.git", defaultRef: "origin/master", head: "master" },
+      "/home/dev/workspace/other": { remote: "git@github.com:someone/else.git", defaultRef: "origin/main", head: "main" },
+    }),
+    envOwners: () => U.directory.owners(),
+    userName: (id) => U.directory.user(id)?.displayName,
+    defaultGiteaServer: () => "https://git.example.com",
+  };
+  const { api } = B.createBoardsApi(deps, {}, [P.planRoutes(planDeps)]);
+  const wrap = new Hono<AuthEnv>();
+  wrap.use("*", async (c, next) => {
+    const id = c.req.header("x-user") ?? alice.id;
+    const u = [admin, alice, bob].find((x) => x.id === id)!;
+    c.set("user", { id: u.id, role: u.role } as AuthEnv["Variables"]["user"]);
+    await next();
+  });
+  wrap.route("/", api);
+  app = wrap as unknown as Hono;
+  envApp = E.createEnvBoardsApi({
+    board: deps,
+    directory: U.directory,
+    envKeys: () => ["alice-env", "bob-env"].map((env) => ({ env, key: `key-${env}` })),
+  }) as unknown as Hono;
+  await req("POST", "/", { key: "T3M", title: "T3 Manager" }, admin.id);
+});
+
+async function req<T = unknown>(method: string, url: string, body?: unknown, user = alice.id): Promise<{ status: number; body: T }> {
+  const r = await app.request(url, { method, headers: { "x-user": user, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: r.status, body: (await r.json()) as T };
+}
+async function envReq<T = unknown>(method: string, url: string, body?: unknown, env = "alice-env", key = `key-${env}`): Promise<{ status: number; body: T }> {
+  const r = await envApp.request(url, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: r.status, body: (await r.json()) as T };
+}
+async function newItem(title = "Usage banner", extra: Record<string, unknown> = {}): Promise<BoardItem> {
+  return (await req<BoardItem>("POST", "/T3M/items", { title, body: "Show a banner at 80%.", repo: "BloxBlast/t3-manager", ...extra })).body;
+}
+const detail = async (id: string) => (await req<BoardItemDetail>("GET", `/items/${id}`)).body;
+async function category(id: string): Promise<string> {
+  const b = (await req<BoardDetail>("GET", "/T3M")).body;
+  const item = b.items.find((i) => i.id === id)!;
+  return b.statuses.find((s) => s.id === item.statusId)!.category;
+}
+function snap(over: Record<string, unknown> = {}) {
+  return { threadId: "thread-1", title: "T3M-1: Usage banner", mode: "plan", state: "idle", plan: null, pullRequests: [], ...over };
+}
+const sync = (...threads: Record<string, unknown>[]) => envReq<{ applied: number }>("POST", "/links/sync", { threads });
+async function planned(): Promise<BoardItem> {
+  const item = await newItem();
+  expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(200);
+  return item;
+}
+
+describe("automation rules", () => {
+  const ctx = { category: "todo" as const, manualMoveAt: null, now: 1_000_000 };
+  it("never moves a card for planning", () => {
+    expect(decide({ kind: "run", mode: "plan" }, DEFAULT_AUTOMATION, ctx)).toBeNull();
+    expect(decide({ kind: "run", mode: "default" }, DEFAULT_AUTOMATION, ctx)?.to).toBe("in_progress");
+    expect(decide({ kind: "run", mode: "default" }, DEFAULT_AUTOMATION, { ...ctx, category: "review" })).toBeNull();
+  });
+  it("follows the pull request", () => {
+    expect(decide({ kind: "pr", state: "open" }, DEFAULT_AUTOMATION, { ...ctx, category: "in_progress" })?.to).toBe("review");
+    expect(decide({ kind: "pr", state: "open" }, DEFAULT_AUTOMATION, { ...ctx, category: "done" })).toBeNull();
+    expect(decide({ kind: "pr", state: "merged" }, DEFAULT_AUTOMATION, { ...ctx, category: "review" })?.to).toBe("done");
+    expect(decide({ kind: "pr", state: "closed" }, DEFAULT_AUTOMATION, { ...ctx, category: "review" })?.to).toBe("in_progress");
+    expect(decide({ kind: "pr", state: "closed" }, DEFAULT_AUTOMATION, { ...ctx, category: "done" })).toBeNull();
+  });
+  it("settles to done only when switched on and there's no PR", () => {
+    const e = { kind: "settled", hasOpenPr: false, hasMergedPr: false } as const;
+    expect(decide(e, DEFAULT_AUTOMATION, ctx)).toBeNull();
+    expect(decide(e, { ...DEFAULT_AUTOMATION, settledToDone: true }, ctx)?.to).toBe("done");
+    expect(decide({ ...e, hasOpenPr: true }, { ...DEFAULT_AUTOMATION, settledToDone: true }, ctx)).toBeNull();
+  });
+  it("respects switched-off rules and a recent manual move", () => {
+    expect(decide({ kind: "pr", state: "merged" }, { ...DEFAULT_AUTOMATION, mergedToDone: false }, ctx)).toBeNull();
+    expect(decide({ kind: "pr", state: "merged" }, DEFAULT_AUTOMATION, { ...ctx, manualMoveAt: ctx.now - MANUAL_GRACE_MS + 1 })).toBeNull();
+    expect(decide({ kind: "pr", state: "merged" }, DEFAULT_AUTOMATION, { ...ctx, manualMoveAt: ctx.now - MANUAL_GRACE_MS })?.to).toBe("done");
+  });
+});
+
+describe("prompts", () => {
+  const card = { ref: "T3M-12", title: "Usage banner", body: "Show it at 80%.", repo: "BloxBlast/t3-manager", links: [] };
+  it("always say one thread, one branch, one PR", () => {
+    for (const p of [planPrompt(card), implementPrompt(card, 2)]) {
+      expect(p).toContain("exactly one pull request");
+      expect(p).toMatch(/don't delegate parts of it to other threads/i);
+    }
+    expect(planPrompt(card)).toContain("plan mode");
+    expect(implementPrompt(card, 2)).toContain("Implement the approved plan for T3M-12 in this thread, on this branch, as one PR.");
+    expect(feedbackPrompt(card, 2, "Use SSE")).toContain("Changes requested to plan v2");
+  });
+  it("names branches after the card", () => {
+    expect(branchFor("T3M-12", "Show usage-limit warnings in the T3 Code composer!")).toBe("t3m-12-show-usage-limit-warnings-in-the-t3-code");
+    expect(branchFor("T3M-3", "!!!")).toBe("t3m-3");
+  });
+  it("parses repository info", () => {
+    expect(P.parseRepoInfo("/a\thttps://x/o/r.git\torigin/main\tmain\n/b\t\t\tHEAD\n")).toEqual({
+      "/a": { remote: "https://x/o/r.git", defaultRef: "origin/main", head: "main" },
+      "/b": { remote: null, defaultRef: null, head: null },
+    });
+  });
+});
+
+describe("plan → implement", () => {
+  it("lists the matching project first, with the prompts", async () => {
+    const item = await newItem();
+    const r = await req<{ projects: { id: string; matches: boolean }[]; prompts: { plan: string } }>("GET", `/items/${item.id}/projects?env=alice-env`);
+    expect(r.body.projects.map((p) => [p.id, p.matches])).toEqual([["proj-1", true], ["proj-other", false]]);
+    expect(r.body.prompts.plan).toContain("T3M-1");
+    expect((await req("GET", `/items/${item.id}/projects?env=bob-env`)).status).toBe(404);
+    const targets = await req<{ envs: { name: string }[] }>("GET", `/items/${item.id}/targets`);
+    expect(targets.body.envs.map((e) => e.name)).toEqual(["alice-env"]);
+  });
+
+  it("starts the card's thread in plan mode on its own branch", async () => {
+    const item = await planned();
+    expect(created).toHaveBeenCalledWith("alice-env", expect.objectContaining({
+      projectId: "proj-1",
+      interactionMode: "plan",
+      worktree: { baseRef: "origin/master", startFromOrigin: true, branch: "t3m-1-usage-banner" },
+      title: "T3M-1: Usage banner",
+    }));
+    const d = await detail(item.id);
+    expect(d.plan.state).toBe("planning");
+    expect(d.links).toEqual([expect.objectContaining({ kind: "thread", primary: true, env: "alice-env", threadId: "thread-1", mode: "plan", state: "running" })]);
+    expect(await category(item.id)).toBe("todo");
+    // One thread per card.
+    expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(409);
+    // Only in environments you may use.
+    const other = await newItem("Other");
+    expect((await req("POST", `/items/${other.id}/plan`, { env: "bob-env", projectId: "proj-1" })).status).toBe(404);
+  });
+
+  it("saves the plan, revises it in the same thread, then implements it there", async () => {
+    const item = await planned();
+    expect((await envReq<{ threadIds: string[] }>("GET", "/links")).body.threadIds).toEqual(["thread-1"]);
+    expect((await sync(snap({ state: "running" }))).body.applied).toBe(1);
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    let d = await detail(item.id);
+    expect(d.plan).toMatchObject({ state: "ready", version: 1, stale: false });
+    expect(d.planMd).toBe("# Plan A");
+    expect(d.activity.filter((a) => a.kind === "plan").map((a) => a.actor)).toEqual([expect.objectContaining({ kind: "agent", env: "alice-env", name: "Alice" })]);
+    // Re-sent: no new version.
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    expect((await detail(item.id)).plan.version).toBe(1);
+
+    const fb = await req<BoardItem>("POST", `/items/${item.id}/plan/feedback`, { text: "Use SSE, not polling" });
+    expect(fb.status).toBe(200);
+    expect(fb.body.plan.state).toBe("revising");
+    expect(sent).toHaveBeenLastCalledWith("alice-env", "thread-1", expect.objectContaining({ interactionMode: "plan", message: expect.stringContaining("Use SSE, not polling") }));
+
+    await sync(snap({ plan: { id: "plan-b", markdown: "# Plan B" } }));
+    d = await detail(item.id);
+    expect(d.plan).toMatchObject({ state: "ready", version: 2 });
+    expect(d.planMd).toBe("# Plan B");
+
+    const impl = await req<BoardItem>("POST", `/items/${item.id}/implement`);
+    expect(impl.status).toBe(200);
+    expect(impl.body.plan.state).toBe("approved");
+    expect(sent).toHaveBeenLastCalledWith("alice-env", "thread-1", expect.objectContaining({ interactionMode: "default", message: expect.stringContaining("as one PR") }));
+    expect(await category(item.id)).toBe("in_progress");
+    expect((await req("POST", `/items/${item.id}/implement`)).status).toBe(409);
+    expect((await req("POST", `/items/${item.id}/plan/feedback`, { text: "late" })).status).toBe(409);
+    // Bob can't steer Alice's thread.
+    expect((await req("POST", `/items/${item.id}/plan/feedback`, { text: "x" }, bob.id)).status).toBe(404);
+  });
+
+  it("follows T3 Code's own Implement, and flags a description edited after the plan", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "plan-a", markdown: "# A" } }));
+    const d = await detail(item.id);
+    await req("PATCH", `/items/${item.id}`, { version: d.version, body: "Something else now" });
+    expect((await detail(item.id)).plan.stale).toBe(true);
+    await sync(snap({ mode: "default", state: "running", plan: { id: "plan-a", markdown: "# A" } }));
+    const after = await detail(item.id);
+    expect(after.plan.state).toBe("approved");
+    expect(after.activity.at(-2)).toMatchObject({ kind: "implement", data: { via: "T3 Code" } });
+    expect(await category(item.id)).toBe("in_progress");
+  });
+
+  it("moves through review to done with the thread's PR, and warns about a second one", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "p", markdown: "# P" } }));
+    await req("POST", `/items/${item.id}/implement`);
+    const pr = "https://git.example.com/BloxBlast/t3-manager/pulls/44";
+    await sync(snap({ mode: "default", state: "running", pullRequests: [{ url: pr, state: "open" }] }));
+    expect(await category(item.id)).toBe("review");
+    let d = await detail(item.id);
+    expect(d.links.find((l) => l.kind === "pull_request")).toMatchObject({ url: pr, state: "open" });
+    await sync(snap({ mode: "default", pullRequests: [{ url: pr, state: "open" }, { url: `${pr.slice(0, -2)}45`, state: "open" }] }));
+    expect((await detail(item.id)).warnings).toEqual(["2 PRs linked, expected one"]);
+    await sync(snap({ mode: "default", state: "settled", pullRequests: [{ url: pr, state: "merged" }, { url: `${pr.slice(0, -2)}45`, state: "closed" }] }));
+    expect(await category(item.id)).toBe("done");
+    d = await detail(item.id);
+    expect(d.warnings).toEqual([]);
+    expect(d.activity.filter((a) => a.kind === "status_change").map((a) => [a.actor.kind, a.data.reason])).toEqual([
+      ["system", "implementation started"], ["system", "PR opened"], ["system", "PR merged"],
+    ]);
+  });
+
+  it("runs without a plan, moving the card to In progress right away", async () => {
+    const item = await newItem();
+    const r = await req<BoardItem>("POST", `/items/${item.id}/run`, { env: "alice-env", projectId: "proj-1" });
+    expect(r.status).toBe(200);
+    expect(created).toHaveBeenLastCalledWith("alice-env", expect.objectContaining({ interactionMode: "default" }));
+    expect(r.body.plan.state).toBe("none");
+    expect(await category(item.id)).toBe("in_progress");
+  });
+
+  it("leaves a card someone just moved by hand alone", async () => {
+    const item = await planned();
+    const b = (await req<BoardDetail>("GET", "/T3M")).body;
+    await req("PATCH", `/items/${item.id}`, { statusId: b.statuses.find((s) => s.category === "todo")!.id, move: { afterId: null } });
+    await req("PATCH", `/items/${item.id}`, { statusId: b.statuses.find((s) => s.category === "in_progress")!.id });
+    await sync(snap({ mode: "default", pullRequests: [{ url: "https://git.example.com/a/b/pulls/1", state: "open" }] }));
+    expect(await category(item.id)).toBe("in_progress");
+    now += MANUAL_GRACE_MS;
+    await sync(snap({ mode: "default", pullRequests: [{ url: "https://git.example.com/a/b/pulls/1", state: "merged" }] }));
+    expect(await category(item.id)).toBe("done");
+  });
+});
+
+describe("environment API", () => {
+  it("needs the environment's key and an active owner, and only sees its own threads", async () => {
+    expect((await envReq("GET", "/links", undefined, "alice-env", "wrong")).status).toBe(401);
+    await planned();
+    expect((await envReq<{ threadIds: string[] }>("GET", "/links", undefined, "bob-env")).body.threadIds).toEqual([]);
+    expect((await envReq<{ applied: number }>("POST", "/links/sync", { threads: [snap()] }, "bob-env")).body.applied).toBe(0);
+    await U.users.update(alice.id, { disabled: true }, admin.id);
+    expect((await envReq("GET", "/links")).status).toBe(403);
+  });
+
+  it("marks a deleted thread without touching the plan", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "p", markdown: "# P" } }));
+    await sync({ threadId: "thread-1", title: "", mode: "default", state: "deleted", plan: null, pullRequests: [] });
+    const d = await detail(item.id);
+    expect(d.plan.state).toBe("ready");
+    expect(d.links[0]).toMatchObject({ state: "deleted", mode: "plan" });
+    expect((await envReq<{ threadIds: string[] }>("GET", "/links")).body.threadIds).toEqual([]);
+    expect((await req("POST", `/items/${item.id}/implement`)).status).toBe(409);
+  });
+});
+
+describe("Gitea sweep", () => {
+  it("moves a card whose PR was merged outside T3", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "p", markdown: "# P" } }));
+    await req("POST", `/items/${item.id}/implement`);
+    await sync(snap({ mode: "default", pullRequests: [{ url: "https://git.example.com/BloxBlast/t3-manager/pulls/44", state: "open" }] }));
+    expect(await category(item.id)).toBe("review");
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ title: "Usage banner", state: "closed", pull_request: { merged: true } }) });
+    expect(await S.sweepGitea(deps)).toEqual({ checked: 0, changed: 0 });
+    now += 60_000;
+    expect(await S.sweepGitea(deps)).toEqual({ checked: 1, changed: 1 });
+    expect(await category(item.id)).toBe("done");
+    const pr = (await detail(item.id)).links.find((l) => l.kind === "pull_request")!;
+    expect(pr).toMatchObject({ state: "merged", title: "Usage banner" });
+    now += 60_000;
+    expect(await S.sweepGitea(deps)).toEqual({ checked: 0, changed: 0 });
+  });
+});

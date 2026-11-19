@@ -12,6 +12,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AuthEnv } from "./auth.js";
+import { decide, type AutoEvent } from "./boardauto.js";
 import { fetchGiteaLink, parseGiteaLink, type Fetcher } from "./boardgitea.js";
 import { boardStreams, type BoardStreams } from "./boardstream.js";
 import { db, type Db, type Queryable } from "./db.js";
@@ -131,6 +132,7 @@ export interface ItemRow {
   plan_state: PlanState;
   plan_body_hash: string | null;
   plan_updated_at: number | null;
+  plan_source_id: string | null;
   manual_move_at: number | null;
   created_by: string | null;
   created_at: number;
@@ -173,7 +175,7 @@ export const bodyHash = (body: string) => createHash("md5").update(body, "utf8")
 
 /** Card columns without the large text ones; `body_hash` drives "changed since plan". */
 const ITEM_COLUMNS = `i.id, i.board_id, i.number, i.title, i.status_id, i.assignee_user_id, i.priority, i.labels, i.repo, i.rank,
-  i.custom, i.version, i.plan_version, i.plan_state, i.plan_body_hash, i.plan_updated_at, i.manual_move_at, i.created_by,
+  i.custom, i.version, i.plan_version, i.plan_state, i.plan_body_hash, i.plan_updated_at, i.plan_source_id, i.manual_move_at, i.created_by,
   i.created_at, i.updated_at, i.closed_at, md5(i.body) AS body_hash, b.key AS board_key`;
 
 function toStatus(r: StatusRow): BoardStatus {
@@ -758,6 +760,17 @@ export function createBoardStore(deps: BoardDeps) {
       };
     },
 
+    /** Applies the board's automation rules to an event on a card (as the system). */
+    async automate(id: string, event: AutoEvent): Promise<BoardItem> {
+      return withItem(id, { kind: "system" }, async (q, row) => {
+        const [b] = await q.query<Pick<BoardRow, "automation">>("SELECT automation FROM boards WHERE id = $1", [row.board_id]);
+        const statuses = await statusesOf(q, row.board_id);
+        const category = statuses.find((s) => s.id === row.status_id)?.category ?? "todo";
+        const m = decide(event, automationOf(b), { category, manualMoveAt: row.manual_move_at === null ? null : Number(row.manual_move_at), now: deps.now() });
+        return m ? store.moveToCategory(q, row, m.to, m.reason) : null;
+      });
+    },
+
     async deleteItem(id: string, user: { id: string; role: string }): Promise<void> {
       const boardId = await q0().tx(async (q) => {
         const r = await itemRow(q, id, true);
@@ -785,7 +798,7 @@ export function createBoardStore(deps: BoardDeps) {
         lookupError = (e as Error).message;
       }
       const canonical = info.kind === parsed.kind ? parsed.url : parsed.url.replace(/\/(issues|pulls)\/(\d+)$/, `/${info.kind === "issue" ? "issues" : "pulls"}/$2`);
-      return withItem(id, actor, async (q, row) => {
+      const item = await withItem(id, actor, async (q, row) => {
         const [exists] = await q.query("SELECT 1 FROM board_item_links WHERE item_id = $1 AND url = $2 AND kind <> 'thread'", [row.id, canonical]);
         if (exists) return null;
         const now = deps.now();
@@ -795,6 +808,8 @@ export function createBoardStore(deps: BoardDeps) {
         );
         return { set: {}, activity: [{ kind: "link", data: { action: "added", kind: info.kind, url: canonical, title: info.title, ...(lookupError ? { lookupError } : {}) } }] };
       });
+      if (info.kind === "pull_request" && (info.state === "open" || info.state === "merged" || info.state === "closed")) return store.automate(id, { kind: "pr", state: info.state });
+      return item;
     },
 
     async removeLink(id: string, linkId: string, actor: ActorInput): Promise<BoardItem> {

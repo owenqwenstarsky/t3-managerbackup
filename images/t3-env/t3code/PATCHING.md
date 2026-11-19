@@ -260,3 +260,20 @@ Thread sharing). Keep these when merging upstream:
 When upstream adds an RPC a thread view calls on connect, check a shared
 thread still loads: a denial there shows up as a disabled composer or an
 empty panel, not as an error.
+
+## Boards
+
+T3 Manager's boards link a card to one thread (the dashboard side is
+`apps/dashboard/server/boards*.ts` and `boardplan.ts`; the design is in
+`docs/architecture.md` → Boards). Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/mcp/OrchestratorMcpService.ts` | Optional `interactionMode` on `t3_thread_send`: Implement leaves plan mode in the same thread, Request changes stays in it. Capped at the caller's mode like everything else |
+| `apps/server/src/t3m/Board*.ts` (new) | The dashboard client (`/api/env/boards`, proxy key) and the reactor that sends snapshots (state, mode, finished plan, PRs) of linked threads |
+| `apps/server/src/server.ts` | Starts the reactor |
+
+The reactor reads `plan.updated` (proposed plans that aren't `draft`),
+`run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events
+and `thread.pull-request-link-updated`. When upstream renames one of these or
+changes `OrchestrationV2PlanArtifact`, update `BoardSnapshot.ts` and its test.

@@ -1,0 +1,229 @@
+/**
+ * Plan → Implement for board cards. One card is one thread, one branch and one
+ * pull request:
+ *
+ * - Plan starts the card's thread in plan mode on a new branch (a worktree from
+ *   the repository's default branch). Its finished plan reaches the card through
+ *   T3 Code's BoardReactor (boards-env.ts).
+ * - Request changes sends feedback to that same thread, still in plan mode.
+ * - Implement sends to that same thread with plan mode turned off.
+ * - Run without plan starts the thread in normal mode.
+ *
+ * Only someone who may use the environment can start or steer its thread
+ * (admins: any environment; users: their own).
+ */
+import { randomUUID } from "node:crypto";
+import type { Context, Hono } from "hono";
+import { z } from "zod";
+import { assertEnvAccess, type AuthEnv } from "./auth.js";
+import { sameRepo } from "./boardgitea.js";
+import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } from "./boardprompts.js";
+import type { BoardRoutes, BoardStore, ItemChange, LinkRow } from "./boards.js";
+import { exec } from "./docker.js";
+import { envs, HttpError } from "./envs.js";
+import { settings } from "./settings.js";
+import type { CreateThreadInput } from "./threads.js";
+import { threads as threadOps } from "./threads.js";
+import { directory } from "./users.js";
+import type { ApiProject } from "./shared/types.js";
+import type { BoardItemDetail } from "./shared/boards.js";
+
+export interface RepoInfo {
+  /** origin's URL. */
+  remote: string | null;
+  /** e.g. "origin/master": what the card's branch starts from. */
+  defaultRef: string | null;
+  /** The checked-out branch, for repositories without a remote. */
+  head: string | null;
+}
+
+export interface PlanDeps {
+  threads: {
+    projects(env: string): Promise<ApiProject[]>;
+    create(env: string, input: CreateThreadInput): Promise<{ threadId: string; projectId: string; runId: string | null; url?: string }>;
+    send(env: string, threadId: string, input: { message: string; mode?: "queue" | "auto"; interactionMode?: "default" | "plan" }): Promise<unknown>;
+  };
+  repoInfo(env: string, roots: string[]): Promise<Record<string, RepoInfo>>;
+  /** Environments with an owner, and who owns them. */
+  envOwners(): ReadonlyMap<string, string>;
+  userName(id: string): string | undefined;
+  defaultGiteaServer(): string | undefined;
+}
+
+const REPO_INFO_SCRIPT = `for root in "$@"; do
+  printf '%s\\t%s\\t%s\\t%s\\n' "$root" \\
+    "$(git -C "$root" remote get-url origin 2>/dev/null)" \\
+    "$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" \\
+    "$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+done`;
+
+export function parseRepoInfo(stdout: string): Record<string, RepoInfo> {
+  const out: Record<string, RepoInfo> = {};
+  for (const line of stdout.split("\n")) {
+    const [root, remote, defaultRef, head] = line.split("\t");
+    if (!root) continue;
+    out[root] = { remote: remote || null, defaultRef: defaultRef || null, head: head && head !== "HEAD" ? head : null };
+  }
+  return out;
+}
+
+export const defaultPlanDeps: PlanDeps = {
+  threads: threadOps,
+  async repoInfo(env, roots) {
+    if (!roots.length) return {};
+    const { id } = await envs.apiTarget(env);
+    const res = await exec(id, ["sh", "-c", REPO_INFO_SCRIPT, "sh", ...roots], { user: "dev", timeoutMs: 20_000 });
+    return parseRepoInfo(res.stdout);
+  },
+  envOwners: () => directory.owners(),
+  userName: (id) => directory.user(id)?.displayName,
+  defaultGiteaServer: () => (settings.raw.giteaServers.find((s) => s.isDefault) ?? settings.raw.giteaServers[0])?.url,
+};
+
+const ENDED = new Set(["settled", "archived", "deleted"]);
+const runtimeMode = z.enum(["approval-required", "auto-accept-edits", "auto", "full-access"]);
+const startSchema = z.object({
+  env: z.string().min(1).max(100),
+  projectId: z.string().min(1).max(200),
+  prompt: z.string().trim().min(1).max(60_000).optional(),
+  runtimeMode: runtimeMode.optional(),
+});
+const feedbackSchema = z.object({ text: z.string().trim().min(1, "Say what should change").max(16_000) });
+
+async function json(c: Context): Promise<unknown> {
+  try {
+    const text = await c.req.text();
+    return text === "" ? {} : JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Send a valid JSON body");
+  }
+}
+function parse<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const r = schema.safeParse(raw);
+  if (!r.success) throw new HttpError(400, r.error.issues.map((i) => i.message).join("; "));
+  return r.data;
+}
+
+function primaryThread(item: BoardItemDetail) {
+  return item.links.find((l) => l.kind === "thread" && l.primary) ?? null;
+}
+
+function promptCard(item: BoardItemDetail) {
+  return { ref: item.ref, title: item.title, body: item.body, repo: item.repo, links: item.links };
+}
+
+/** The cookie routes for planning and running cards (mounted into /api/boards). */
+export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
+  return (api: Hono<AuthEnv>, store: BoardStore) => {
+    /** Environments the signed-in user may start the card's thread in. */
+    api.get("/items/:id/targets", async (c) => {
+      const user = c.get("user");
+      await store.getItem(c.req.param("id"));
+      const owners = deps.envOwners();
+      const names = user.role === "admin" ? [...new Set([...Object.keys(settings.raw.envs), ...owners.keys()])] : [...owners.entries()].filter(([, u]) => u === user.id).map(([e]) => e);
+      return c.json({
+        envs: names.sort().map((name) => ({ name, mine: owners.get(name) === user.id, owner: owners.get(name) ? (deps.userName(owners.get(name)!) ?? null) : null })),
+      });
+    });
+
+    /** An environment's T3 projects, the one matching the card's repository first, plus the default prompts. */
+    api.get("/items/:id/projects", async (c) => {
+      const env = c.req.query("env") ?? "";
+      assertEnvAccess(c.get("user"), env);
+      const item = await store.getItem(c.req.param("id"));
+      const projects = await deps.threads.projects(env);
+      const info = await deps.repoInfo(env, projects.map((p) => p.workspaceRoot)).catch(() => ({}) as Record<string, RepoInfo>);
+      const rows = projects.map((p) => {
+        const r = (info as Record<string, RepoInfo>)[p.workspaceRoot];
+        return { ...p, remote: r?.remote ?? null, matches: !!(item.repo && r?.remote && sameRepo(item.repo, r.remote, deps.defaultGiteaServer())) };
+      });
+      rows.sort((a, b) => Number(b.matches) - Number(a.matches) || a.title.localeCompare(b.title));
+      return c.json({ projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item)) } });
+    });
+
+    const start = (kind: "plan" | "run") => async (c: Context<AuthEnv>) => {
+      const user = c.get("user");
+      const input = parse(startSchema, await json(c));
+      assertEnvAccess(user, input.env);
+      const id = c.req.param("id")!;
+      const item = await store.getItem(id);
+      const current = primaryThread(item);
+      if (current && !ENDED.has(current.state))
+        throw new HttpError(409, `${item.ref} already has a thread${current.env ? ` in ${current.env}` : ""}. Open it, or unlink it to start over.`);
+      const project = (await deps.threads.projects(input.env)).find((p) => p.id === input.projectId);
+      if (!project) throw new HttpError(404, "That project isn't in this environment");
+      const info = (await deps.repoInfo(input.env, [project.workspaceRoot]).catch(() => ({}) as Record<string, RepoInfo>))[project.workspaceRoot];
+      const branch = branchFor(item.ref, item.title);
+      const worktree = info?.defaultRef
+        ? { baseRef: info.defaultRef, startFromOrigin: true, branch }
+        : info?.head
+          ? { baseRef: info.head, startFromOrigin: false, branch }
+          : undefined;
+      const mode = kind === "plan" ? "plan" : "default";
+      const launched = await deps.threads.create(input.env, {
+        projectId: project.id,
+        title: `${item.ref}: ${item.title}`.slice(0, 200),
+        message: input.prompt ?? (kind === "plan" ? planPrompt(promptCard(item)) : runPrompt(promptCard(item))),
+        interactionMode: mode,
+        ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
+        ...(worktree ? { worktree } : {}),
+        clientRequestId: `board-${randomUUID()}`,
+      });
+      let next = await store.withItem(id, { kind: "user", userId: user.id }, async (q, row) => {
+        const now = Date.now();
+        await q.query("UPDATE board_item_links SET is_primary = false WHERE item_id = $1 AND is_primary", [row.id]);
+        await q.query(
+          `INSERT INTO board_item_links (id, item_id, kind, is_primary, env, thread_id, url, title, state, mode, created_at, updated_at)
+           VALUES ($1,$2,'thread',true,$3,$4,$5,$6,'running',$7,$8,$8)
+           ON CONFLICT (env, thread_id) WHERE kind = 'thread' DO UPDATE SET item_id = EXCLUDED.item_id, is_primary = true, state = 'running', mode = EXCLUDED.mode`,
+          [randomUUID(), row.id, input.env, launched.threadId, launched.url ?? null, `${item.ref}: ${item.title}`, mode, now],
+        );
+        const change: ItemChange = {
+          set: kind === "plan" ? { plan_state: "planning", plan_md: null, plan_version: 0, plan_source_id: null, plan_body_hash: null } : {},
+          activity: [{ kind: "run", data: { mode, env: input.env, project: project.title, threadId: launched.threadId, url: launched.url ?? null, branch: worktree ? branch : null } }],
+        };
+        return change;
+      });
+      if (kind === "run") next = await store.automate(id, { kind: "run", mode: "default" });
+      return c.json(next);
+    };
+    api.post("/items/:id/plan", start("plan"));
+    api.post("/items/:id/run", start("run"));
+
+    /** Loads the card and its primary thread, checking the user may use that thread's environment. */
+    const withThread = async (c: Context<AuthEnv>) => {
+      const item = await store.getItem(c.req.param("id")!);
+      const thread = primaryThread(item);
+      if (!thread?.env || !thread.threadId) throw new HttpError(409, `${item.ref} has no thread yet. Start one with Plan.`);
+      if (thread.state === "deleted") throw new HttpError(409, `${item.ref}'s thread was deleted. Start a new one with Plan.`);
+      assertEnvAccess(c.get("user"), thread.env);
+      return { item, thread };
+    };
+
+    api.post("/items/:id/plan/feedback", async (c) => {
+      const { text } = parse(feedbackSchema, await json(c));
+      const { item, thread } = await withThread(c);
+      if (!["planning", "ready", "revising"].includes(item.plan.state)) throw new HttpError(409, "This card's plan was already approved; its thread is implementing it.");
+      await deps.threads.send(thread.env!, thread.threadId!, { message: feedbackPrompt(item, item.plan.version, text), mode: "queue", interactionMode: "plan" });
+      return c.json(
+        await store.withItem(item.id, { kind: "user", userId: c.get("user").id }, async () => ({
+          set: { plan_state: "revising" },
+          activity: [{ kind: "plan_feedback", data: { body: text, version: item.plan.version } }],
+        })),
+      );
+    });
+
+    api.post("/items/:id/implement", async (c) => {
+      const { item, thread } = await withThread(c);
+      if (item.plan.state !== "ready") throw new HttpError(409, item.plan.state === "approved" ? "This plan is already being implemented." : "There's no finished plan to implement yet.");
+      await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version), mode: "queue", interactionMode: "default" });
+      await store.withItem(item.id, { kind: "user", userId: c.get("user").id }, async (q) => {
+        await q.query("UPDATE board_item_links SET mode = 'default', state = 'running', updated_at = $2 WHERE id = $1", [thread.id, Date.now()]);
+        return { set: { plan_state: "approved" }, activity: [{ kind: "implement", data: { version: item.plan.version } }] };
+      });
+      return c.json(await store.automate(item.id, { kind: "run", mode: "default" }));
+    });
+  };
+}
+
+export type { LinkRow };

@@ -301,4 +301,12 @@ CREATE TABLE board_activity (
 CREATE INDEX board_activity_item ON board_activity (item_id, seq);
 `,
   },
+  {
+    id: 8,
+    name: "board plan sources",
+    sql: `
+-- The T3 plan a card's plan came from, so a re-sent or growing plan updates its version instead of adding one.
+ALTER TABLE board_items ADD COLUMN plan_source_id text;
+`,
+  },
 ];

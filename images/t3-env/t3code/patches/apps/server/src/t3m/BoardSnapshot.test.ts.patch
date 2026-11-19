@@ -1,0 +1,89 @@
+# Boards (see PATCHING.md → Boards): snapshot tests (new file).
+diff --git a/apps/server/src/t3m/BoardSnapshot.test.ts b/apps/server/src/t3m/BoardSnapshot.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..be365723646055722d839c0cc0c43aae285b3a2a
+--- /dev/null
++++ b/apps/server/src/t3m/BoardSnapshot.test.ts
+@@ -0,0 +1,82 @@
++import { describe, expect, it } from "vitest";
++import { PlanId, ThreadId, type OrchestrationV2PlanArtifact } from "@t3tools/contracts";
++import { boardThreadSnapshot } from "./BoardSnapshot.ts";
++
++const thread = {
++  id: ThreadId.make("thread:card"),
++  title: "T3M-12: Usage banner",
++  interactionMode: "plan" as const,
++  archivedAt: null,
++  settledAt: null,
++  settledOverride: null,
++  pullRequests: [],
++};
++const plan = (id: string, status: OrchestrationV2PlanArtifact["status"], markdown: string) =>
++  ({ id: PlanId.make(id), kind: "proposed_plan", status, markdown }) as OrchestrationV2PlanArtifact;
++
++describe("boardThreadSnapshot", () => {
++  it("sends the newest finished plan, never a draft or a todo list", () => {
++    const snap = boardThreadSnapshot({
++      thread,
++      runs: [{ status: "completed", ordinal: 1 }],
++      plans: [
++        plan("plan:1", "completed", "# v1"),
++        plan("plan:2", "superseded", "# v2"),
++        {
++          id: PlanId.make("plan:todo"),
++          kind: "todo_list",
++          status: "active",
++          steps: [],
++        } as OrchestrationV2PlanArtifact,
++        plan("plan:3", "draft", "# half-written"),
++      ],
++    });
++    expect(snap).toMatchObject({
++      mode: "plan",
++      state: "idle",
++      plan: { id: "plan:2", markdown: "# v2" },
++    });
++  });
++
++  it("reports running before archived or settled, and each PR's state", () => {
++    const settled = {
++      ...thread,
++      interactionMode: "default" as const,
++      settledAt: new Date("2026-11-01T00:00:00Z") as never,
++    };
++    expect(
++      boardThreadSnapshot({ thread: settled, runs: [{ status: "waiting", ordinal: 2 }], plans: [] })
++        .state,
++    ).toBe("running");
++    expect(boardThreadSnapshot({ thread: settled, runs: [], plans: [] })).toMatchObject({
++      state: "settled",
++      mode: "default",
++      plan: null,
++    });
++    expect(
++      boardThreadSnapshot({
++        thread: { ...thread, settledOverride: "settled" },
++        runs: [],
++        plans: [],
++      }).state,
++    ).toBe("settled");
++    expect(
++      boardThreadSnapshot({
++        thread: { ...settled, archivedAt: new Date("2026-11-02T00:00:00Z") as never },
++        runs: [],
++        plans: [],
++      }).state,
++    ).toBe("archived");
++    const withPrs = {
++      ...thread,
++      pullRequests: [
++        { url: "https://git.example.com/o/r/pulls/1", snapshot: { state: "merged" } },
++        { url: "https://git.example.com/o/r/pulls/2", snapshot: null },
++      ] as never,
++    };
++    expect(boardThreadSnapshot({ thread: withPrs, runs: [], plans: [] }).pullRequests).toEqual([
++      { url: "https://git.example.com/o/r/pulls/1", state: "merged" },
++      { url: "https://git.example.com/o/r/pulls/2", state: "open" },
++    ]);
++  });
++});

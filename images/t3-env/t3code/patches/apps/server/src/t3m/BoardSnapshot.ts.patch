@@ -1,0 +1,77 @@
+# Boards (see PATCHING.md → Boards): what a card learns about its thread: state, mode, finished plan, PRs (new file).
+diff --git a/apps/server/src/t3m/BoardSnapshot.ts b/apps/server/src/t3m/BoardSnapshot.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b3083ab63d3171501adf9f4434efcdc0a93b60b
+--- /dev/null
++++ b/apps/server/src/t3m/BoardSnapshot.ts
+@@ -0,0 +1,70 @@
++import type {
++  OrchestrationV2AppThread,
++  OrchestrationV2PlanArtifact,
++  OrchestrationV2Run,
++} from "@t3tools/contracts";
++
++/** What T3 Manager's board learns about a card's thread (POST /api/env/boards/links/sync). */
++export interface BoardThreadSnapshot {
++  readonly threadId: string;
++  readonly title: string;
++  readonly mode: "plan" | "default";
++  readonly state: "running" | "idle" | "settled" | "archived" | "deleted";
++  /** The newest finished proposed plan. */
++  readonly plan: { readonly id: string; readonly markdown: string } | null;
++  readonly pullRequests: ReadonlyArray<{
++    readonly url: string;
++    readonly state: "open" | "closed" | "merged";
++  }>;
++}
++
++const LIVE_RUN = new Set<OrchestrationV2Run["status"]>([
++  "preparing",
++  "queued",
++  "starting",
++  "running",
++  "waiting",
++]);
++
++export function boardThreadSnapshot(records: {
++  readonly thread: Pick<
++    OrchestrationV2AppThread,
++    | "id"
++    | "title"
++    | "interactionMode"
++    | "archivedAt"
++    | "settledAt"
++    | "settledOverride"
++    | "pullRequests"
++  >;
++  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "ordinal">>;
++  readonly plans: ReadonlyArray<OrchestrationV2PlanArtifact>;
++}): BoardThreadSnapshot {
++  const { thread } = records;
++  // Codex streams drafts of a plan; only a finished one belongs on the card.
++  const plan = records.plans
++    .filter(
++      (p): p is Extract<OrchestrationV2PlanArtifact, { kind: "proposed_plan" }> =>
++        p.kind === "proposed_plan" && p.status !== "draft" && p.markdown.trim().length > 0,
++    )
++    .at(-1);
++  const running = records.runs.some((run) => LIVE_RUN.has(run.status));
++  const state = running
++    ? "running"
++    : thread.archivedAt !== null
++      ? "archived"
++      : thread.settledAt !== null || thread.settledOverride === "settled"
++        ? "settled"
++        : "idle";
++  return {
++    threadId: thread.id,
++    title: thread.title,
++    mode: thread.interactionMode === "plan" ? "plan" : "default",
++    state,
++    plan: plan === undefined ? null : { id: plan.id, markdown: plan.markdown },
++    pullRequests: (thread.pullRequests ?? []).map((pr) => ({
++      url: pr.url,
++      state: pr.snapshot?.state ?? "open",
++    })),
++  };
++}
