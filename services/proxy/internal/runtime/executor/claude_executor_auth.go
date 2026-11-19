@@ -34,14 +34,11 @@ func isClaudeSetupToken(auth *cliproxyauth.Auth, apiKey string) bool {
 	if !isClaudeOAuthToken(apiKey) || auth == nil {
 		return false
 	}
-	if skip, _ := auth.Metadata["skip_account_profile"].(bool); skip {
-		return true
-	}
-	if isSetup, _ := auth.Metadata["is_setup_token"].(bool); isSetup {
-		return true
-	}
-	if isSetup, _ := auth.Metadata["setup_token"].(bool); isSetup {
-		return true
+	// Auth.Metadata is shared with the account-profile path, so read it under its lock.
+	for _, key := range []string{"skip_account_profile", "is_setup_token", "setup_token"} {
+		if claudeauth.ReadMetadataBool(&auth.Metadata, key) {
+			return true
+		}
 	}
 	if kind := strings.ToLower(auth.Attributes["auth_kind"]); kind == "setup_token" || kind == "setup-token" {
 		return true
