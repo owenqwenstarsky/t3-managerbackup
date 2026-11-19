@@ -62,6 +62,27 @@ func TestConvertOpenAIResponseToInteractionsCompletesOnDoneWithoutUsage(t *testi
 	}
 }
 
+func TestConvertOpenAIResponseToInteractionsPreservesUsageAcrossNullChunks(t *testing.T) {
+	var param any
+	ctx := context.Background()
+	frames := []string{
+		`data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`,
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}`,
+		`data: {"choices":[],"usage":null}`,
+	}
+	for _, frame := range frames {
+		out := ConvertOpenAIResponseToInteractions(ctx, "gpt-test", nil, nil, []byte(frame), &param)
+		if got := countInteractionsEvents(out, "interaction.completed"); got != 0 {
+			t.Fatalf("completed before [DONE] after %s", frame)
+		}
+	}
+	out := ConvertOpenAIResponseToInteractions(ctx, "gpt-test", nil, nil, []byte("data: [DONE]"), &param)
+	payload := findInteractionsEventPayload(out, "interaction.completed")
+	if got := ojson.GetBytesNoCopy(payload, "interaction.usage.total_tokens").Int(); got != 7 {
+		t.Fatalf("total_tokens = %d, want 7. Payload: %s", got, payload)
+	}
+}
+
 func TestConvertOpenAIResponseToInteractionsStreamCreatedUsesChunkIdentity(t *testing.T) {
 	var param any
 	raw := []byte(`data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}`)

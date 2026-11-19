@@ -107,13 +107,14 @@ func convertOpenAIChatStreamToInteractions(modelName string, rawJSON []byte, st 
 	if !root.Exists() {
 		return nil
 	}
-	if usage := root.Get("usage"); usage.Exists() {
+	usage := root.Get("usage")
+	if usage.IsObject() {
 		st.Usage = ojson.Parse(strings.Clone(usage.Raw))
 	}
 	out := make([][]byte, 0)
 	if choices := root.Get("choices"); choices.Exists() && choices.IsArray() {
 		if len(choices.Array()) == 0 {
-			if root.Get("usage").Exists() {
+			if usage.IsObject() {
 				out = appendInteractionsStepStop(out, st)
 				out = appendInteractionsCompleted(out, st, modelName, root)
 			}
@@ -277,7 +278,7 @@ func appendInteractionsCompleted(out [][]byte, st *openAIToInteractionsStreamSta
 	_ = payloadDoc.Set("interaction.updated", now)
 	_ = payloadDoc.Set("interaction.model", firstNonEmpty(modelName, root.Get("model").String()))
 	usage := root.Get("usage")
-	if !usage.Exists() {
+	if !usage.IsObject() {
 		usage = st.Usage
 	}
 	setInteractionsUsageFromOpenAIChatDoc(payloadDoc, "interaction.usage", usage)
