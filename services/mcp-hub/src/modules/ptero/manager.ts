@@ -3,7 +3,7 @@
  * the server through the allowlist first (scope.resolve), so unlisted servers
  * can't be reached and read-only ones can't be changed.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { compose, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -32,6 +32,7 @@ import {
   syntaxWarning,
   WORLD_MARKERS,
   worldNames,
+  holdsWorld,
 } from "./files.js";
 import { describeError, HttpPanelClient, PanelError, type FileEntry, type PanelClient, type PowerSignal } from "./panel.js";
 import { resolve, type Need } from "./scope.js";
@@ -634,6 +635,12 @@ export class PteroManager {
         await this.ensureDir(s.id, dir);
         const url = await this.client.uploadUrl(s.id);
         await checkTarget();
+        if (!overwrite) {
+          // Wings has no conditional upload, but its rename refuses an existing
+          // target: upload under a temporary name, then rename into place.
+          await this.uploadNoClobber(s.id, url, dir, fileName, body, size);
+          return { ok: true, server: s.name, path, size };
+        }
         await this.client.wingsUpload(url, dir, fileName, body, size);
         const after = await this.stat(s.id, path);
         if (!after) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
@@ -648,6 +655,33 @@ export class PteroManager {
       "",
       'It prints {"ok": true, ...} when the file is on the server.',
     ].join("\n");
+  }
+
+  private async uploadNoClobber(id: string, url: string, dir: string, fileName: string, body: Parameters<PanelClient["wingsUpload"]>[3], size: number): Promise<void> {
+    // Not *.jar, so a server scanning /plugins never loads the partial file.
+    const tmpName = `.${fileName}.${randomUUID().slice(0, 8)}.t3m-upload`;
+    const tmpPath = joinPath(dir, tmpName);
+    const path = joinPath(dir, fileName);
+    const discard = () => this.client.deleteFiles(id, dir, [tmpName]).catch(() => undefined);
+    try {
+      await this.client.wingsUpload(url, dir, tmpName, body, size);
+      const uploaded = await this.stat(id, tmpPath);
+      if (!uploaded) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
+      if (uploaded.size !== size) throw new ToolError(`Uploaded ${size} bytes but the node has ${uploaded.size}; try again.`);
+      try {
+        await this.client.rename(id, dir, [{ from: tmpName, to: fileName }]);
+      } catch (e) {
+        const existing = await this.stat(id, path).catch(() => undefined);
+        if (existing) throw new ToolError(`${path} was created while uploading (${formatBytes(existing.size)}), so it was kept. Pass overwrite: true to replace it.`);
+        throw e;
+      }
+    } catch (e) {
+      await discard();
+      throw e;
+    }
+    const after = await this.stat(id, path);
+    if (!after) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
+    if (after.size !== size) throw new ToolError(`Uploaded ${size} bytes but ${path} is ${after.size} bytes; try again.`);
   }
 
   async pullUrl(ref: string, url: string, directory: string, filename: string | undefined): Promise<string> {
@@ -699,8 +733,7 @@ export class PteroManager {
     const isWorldDir = async (p: string) => {
       const entry = await this.stat(id, p);
       if (!entry || entry.isFile) return false;
-      const entries = await this.client.listFiles(id, p);
-      return entries.some((f) => WORLD_MARKERS.includes(f.name));
+      return holdsWorld(p, (dir) => this.client.listFiles(id, dir));
     };
     return (p) => guardPath(p, names, isWorldDir);
   }

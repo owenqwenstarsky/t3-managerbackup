@@ -354,6 +354,39 @@ export function worldNames(serverProperties: string | undefined): Set<string> {
   return new Set([...DEFAULT_WORLD_NAMES, level, `${level}_nether`, `${level}_the_end`].map((n) => n.toLowerCase()));
 }
 
+/** How far below a folder the world check looks, and how many folders it lists. */
+export const WORLD_SCAN_DEPTH = 3;
+export const WORLD_SCAN_MAX_DIRS = 100;
+
+/**
+ * Whether `dir` or a folder up to WORLD_SCAN_DEPTH levels below it holds
+ * world markers, so moving or deleting a parent can't take a world with it.
+ * Symlinks aren't followed. A tree too large to check is refused rather than
+ * assumed safe.
+ */
+export async function holdsWorld(
+  dir: string,
+  list: (path: string) => Promise<{ name: string; isFile: boolean; isSymlink: boolean }[]>,
+): Promise<boolean> {
+  let level = [normalizePath(dir)];
+  let listed = 0;
+  for (let depth = 0; depth <= WORLD_SCAN_DEPTH && level.length; depth++) {
+    const next: string[] = [];
+    for (const p of level) {
+      if (++listed > WORLD_SCAN_MAX_DIRS) {
+        throw new ToolError(
+          `${normalizePath(dir)} has too many sub-folders to check for worlds. Delete or move its sub-folders individually, or ask the user to do it in the panel.`,
+        );
+      }
+      const entries = await list(p);
+      if (entries.some((f) => WORLD_MARKERS.includes(f.name))) return true;
+      for (const f of entries) if (!f.isFile && !f.isSymlink) next.push(p === "/" ? `/${f.name}` : `${p}/${f.name}`);
+    }
+    level = next;
+  }
+  return false;
+}
+
 const GUARD_MESSAGE =
   "World data and the server root can't be deleted or moved through these tools. Ask the user to do it in the panel (after taking a backup).";
 

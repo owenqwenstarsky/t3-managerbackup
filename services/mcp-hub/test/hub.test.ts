@@ -307,6 +307,22 @@ describe("ptero tools", () => {
     expect(panel.file(LOBBY, path)).toBe("original");
   });
 
+  it("keeps a file created while the upload is being written", async () => {
+    const path = "/plugins/Racing.jar";
+    const r = await call("ptero_upload_file", { server: "Lobby", local_path: "Racing.jar", directory: "/plugins" });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    panel.afterWingsUpload = () => panel.setFile(LOBBY, path, "original");
+    try {
+      const upload = await fetch(url as string, { method: "PUT", body: "another file" });
+      expect(await upload.json()).toMatchObject({ error: expect.stringMatching(/created while uploading/) });
+    } finally {
+      panel.afterWingsUpload = undefined;
+    }
+    expect(panel.file(LOBBY, path)).toBe("original");
+    expect([...panel.srv(LOBBY).files.keys()].filter((k) => k.includes("t3m-upload"))).toEqual([]);
+  });
+
   it("preserves quotes in the requested upload filename", async () => {
     const name = 'Say "hi".txt';
     const r = await call("ptero_upload_file", { server: "Lobby", local_path: "hello.txt", directory: "/plugins", name });

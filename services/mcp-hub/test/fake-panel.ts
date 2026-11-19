@@ -66,6 +66,9 @@ export class FakePanel {
   private wss!: WebSocketServer;
   url = "";
 
+  /** Runs after Wings stores an upload, e.g. to race another writer. */
+  afterWingsUpload?: (id: string, name: string) => void;
+
   addServer(s: Partial<FakeServer> & { id: string; name: string }): FakeServer {
     const srv: FakeServer = {
       uuid: `${s.id}-0000-4000-8000-000000000000`,
@@ -372,6 +375,8 @@ export class FakePanel {
         for (const f of b.files) {
           const from = norm(`${b.root}/${f.from}`);
           const to = norm(`${b.root}/${f.to}`);
+          // Like Wings, refuse to rename onto an existing file or folder.
+          if (s.files.has(to)) return this.send(res, 500, { errors: [{ code: "InternalServerError", detail: "file exists" }] });
           for (const k of [...s.files.keys()]) {
             if (k === from || k.startsWith(`${from}/`)) {
               const v = s.files.get(k) as Uint8Array | typeof DIR;
@@ -479,6 +484,7 @@ export class FakePanel {
       const end = raw.lastIndexOf(Buffer.from(`\r\n--${boundary}--`));
       if (!name || headEnd < 0 || end < 0) return this.err(res, 400, "bad multipart");
       this.setFile(s.id, `${url.searchParams.get("directory") ?? "/"}/${name}`, new Uint8Array(raw.subarray(headEnd + 4, end)), Date.now());
+      this.afterWingsUpload?.(s.id, name);
       return this.send(res, 200, "");
     }
     return this.err(res, 403, "bad signature");

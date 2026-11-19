@@ -318,3 +318,26 @@ describe("compileLinear", () => {
     expect(() => compileLinear("(", "grep")).toThrow(/isn't a valid regular expression/);
   });
 });
+
+describe("holdsWorld", () => {
+  const tree: Record<string, { name: string; isFile: boolean; isSymlink: boolean }[]> = {
+    "/maps": [{ name: "arenas", isFile: false, isSymlink: false }, { name: "readme.txt", isFile: true, isSymlink: false }],
+    "/maps/arenas": [{ name: "duel", isFile: false, isSymlink: false }, { name: "link", isFile: false, isSymlink: true }],
+    "/maps/arenas/duel": [{ name: "level.dat", isFile: true, isSymlink: false }],
+    "/plugins": [{ name: "Foo", isFile: false, isSymlink: false }],
+    "/plugins/Foo": [{ name: "config.yml", isFile: true, isSymlink: false }],
+  };
+  const list = async (p: string) => tree[p] ?? [];
+
+  it("finds a world nested below the selected folder", async () => {
+    const { holdsWorld } = await import("../src/modules/ptero/files.js");
+    await expect(holdsWorld("/maps", list)).resolves.toBe(true);
+    await expect(holdsWorld("/plugins", list)).resolves.toBe(false);
+  });
+
+  it("refuses trees too large to check", async () => {
+    const { holdsWorld, WORLD_SCAN_MAX_DIRS } = await import("../src/modules/ptero/files.js");
+    const wide = async (p: string) => (p === "/big" ? Array.from({ length: WORLD_SCAN_MAX_DIRS + 1 }, (_, i) => ({ name: `d${i}`, isFile: false, isSymlink: false })) : []);
+    await expect(holdsWorld("/big", wide)).rejects.toThrow(/too many sub-folders/);
+  });
+});
