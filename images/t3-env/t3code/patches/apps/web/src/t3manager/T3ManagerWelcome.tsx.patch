@@ -1,0 +1,37 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): first-run welcome screen (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerWelcome.tsx b/apps/web/src/t3manager/T3ManagerWelcome.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f3b13c0a392a2180e36fac341eb53aa223b5308
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerWelcome.tsx
+@@ -0,0 +1,30 @@
++import { Button } from "../components/ui/button";
++import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
++import { skipWelcome, t3ManagerBridge, useT3Manager } from "./store";
++import { T3ManagerSignInForm } from "./T3ManagerSignInForm";
++
++export function T3ManagerWelcome() {
++  const { loaded, account, welcomeSkipped } = useT3Manager();
++  if (!t3ManagerBridge() || !loaded || account || welcomeSkipped) return null;
++  return (
++    <div
++      className="fixed inset-0 z-50"
++      role="dialog"
++      aria-modal="true"
++      aria-label="Sign in to T3 Manager"
++    >
++      <div className="drag-region absolute inset-x-0 top-0 h-[var(--workspace-topbar-height)]" />
++      <StandalonePage>
++        <StandalonePageHeader title="T3 Manager" description="Sign in to see your environments." />
++        <div className="mt-6">
++          <T3ManagerSignInForm />
++        </div>
++        <div className="mt-4 flex justify-center">
++          <Button size="sm" variant="ghost-muted" onClick={skipWelcome}>
++            Skip and use T3 Code without T3 Manager
++          </Button>
++        </div>
++      </StandalonePage>
++    </div>
++  );
++}

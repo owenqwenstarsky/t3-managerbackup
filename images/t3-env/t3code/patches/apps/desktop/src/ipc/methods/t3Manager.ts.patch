@@ -1,0 +1,138 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): IPC method wiring the account store to safeStorage, the shell and the window (new file).
+diff --git a/apps/desktop/src/ipc/methods/t3Manager.ts b/apps/desktop/src/ipc/methods/t3Manager.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a68b95b4c5db01d28f003b0ae16e9943cb82971
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/t3Manager.ts
+@@ -0,0 +1,131 @@
++import * as NodeOS from "node:os";
++
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++
++import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
++import * as ElectronSafeStorage from "../../electron/ElectronSafeStorage.ts";
++import * as ElectronShell from "../../electron/ElectronShell.ts";
++import * as ElectronWindow from "../../electron/ElectronWindow.ts";
++import { isT3ManagerError, T3ManagerAccountStore } from "../../t3manager/T3ManagerAccount.ts";
++import * as IpcChannels from "../channels.ts";
++import * as DesktopIpc from "../DesktopIpc.ts";
++
++const Request = Schema.Struct({
++  op: Schema.Literals([
++    "getState",
++    "signIn",
++    "cancelSignIn",
++    "signOut",
++    "listEnvs",
++    "setHidden",
++    "pair",
++    "start",
++    "setLinks",
++    "openDashboard",
++  ]),
++  args: Schema.optional(Schema.Unknown),
++});
++
++// Failures come back as values: Electron flattens a rejected invoke into one message string.
++const Result = Schema.Union([
++  Schema.Struct({ ok: Schema.Literal(true), value: Schema.Unknown }),
++  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String, code: Schema.String }),
++]);
++
++let store: T3ManagerAccountStore | null = null;
++
++const getStore = Effect.fn("desktop.ipc.t3Manager.store")(function* () {
++  if (store) return store;
++  const environment = yield* DesktopEnvironment.DesktopEnvironment;
++  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
++  const shell = yield* ElectronShell.ElectronShell;
++  const windows = yield* ElectronWindow.ElectronWindow;
++  const context = yield* Effect.context<
++    | ElectronSafeStorage.ElectronSafeStorage
++    | ElectronShell.ElectronShell
++    | ElectronWindow.ElectronWindow
++  >();
++  const run = Effect.runPromiseWith(context);
++  store = new T3ManagerAccountStore({
++    filePath: environment.path.join(environment.stateDir, "t3manager-account.json"),
++    encrypt: (value) =>
++      run(
++        safeStorage.isEncryptionAvailable.pipe(
++          Effect.flatMap((available) =>
++            available ? safeStorage.encryptString(value) : Effect.succeed(null),
++          ),
++          Effect.orElseSucceed(() => null),
++        ),
++      ),
++    decrypt: (value) =>
++      run(safeStorage.decryptString(value).pipe(Effect.orElseSucceed(() => null))),
++    openExternal: (url) => run(shell.openExternal(url)),
++    revealWindow: () =>
++      run(
++        windows.currentMainOrFirst.pipe(
++          Effect.flatMap((window) =>
++            Option.isSome(window) ? windows.reveal(window.value) : Effect.void,
++          ),
++        ),
++      ),
++    device: {
++      name: NodeOS.hostname(),
++      platform: environment.platform,
++      appVersion: environment.appVersion,
++    },
++  });
++  return store;
++});
++
++const str = (value: unknown): string => (typeof value === "string" ? value : "");
++
++export const t3Manager = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.T3_MANAGER_CHANNEL,
++  payload: Request,
++  result: Result,
++  handler: Effect.fn("desktop.ipc.t3Manager")(function* ({ op, args }) {
++    const account = yield* getStore();
++    const a = (args ?? {}) as Record<string, unknown>;
++    return yield* Effect.promise(async () => {
++      try {
++        const value = await (async (): Promise<unknown> => {
++          switch (op) {
++            case "getState":
++              return account.getState();
++            case "signIn":
++              return account.signIn(str(a.dashboardUrl));
++            case "cancelSignIn":
++              return account.cancelSignIn();
++            case "signOut":
++              return account.signOut();
++            case "listEnvs":
++              return account.listEnvs();
++            case "setHidden":
++              return account.setHidden(str(a.name), a.hidden === true);
++            case "pair":
++              return account.pair(str(a.name));
++            case "start":
++              return account.start(str(a.name));
++            case "setLinks":
++              return account.setLinks(
++                typeof a.links === "object" && a.links !== null
++                  ? (a.links as Parameters<T3ManagerAccountStore["setLinks"]>[0])
++                  : {},
++              );
++            case "openDashboard":
++              return account.openDashboard();
++          }
++        })();
++        return { ok: true as const, value: value ?? null };
++      } catch (e) {
++        return {
++          ok: false as const,
++          error: e instanceof Error ? e.message : String(e),
++          code: isT3ManagerError(e) ? e.code : "error",
++        };
++      }
++    });
++  }),
++});

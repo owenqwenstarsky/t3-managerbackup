@@ -1,0 +1,21 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): the T3 Manager account section at the top of Settings → Environments.
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 9d309a8b90fa2882b5d50f12db3f977be2e83ac5..2eabc5382b016946a45978b9e250a4d606e10fba 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -47,6 +47,7 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
+ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
+ import { usePeerLinkHosts } from "~/state/peerLinks";
+ import { LoadBalancingSettings } from "./LoadBalancingSettings";
++import { T3ManagerAccountSection } from "~/t3manager/T3ManagerAccountSection";
+ import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
+ import { Input } from "../ui/input";
+ import {
+@@ -1674,6 +1675,7 @@ function ConnectionsSettingsContent({
+ 
+   return (
+     <SettingsPageContainer>
++      <T3ManagerAccountSection />
+       {desktopBridge ? (
+         <SettingsSection id="this-app" title="This app">
+           <LocalEnvironmentSetting />

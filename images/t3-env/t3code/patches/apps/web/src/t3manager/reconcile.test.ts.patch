@@ -1,0 +1,151 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the sync decisions (new file).
+diff --git a/apps/web/src/t3manager/reconcile.test.ts b/apps/web/src/t3manager/reconcile.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..40f2879f20d495f73b99b0c30f1d5106c99598a0
+--- /dev/null
++++ b/apps/web/src/t3manager/reconcile.test.ts
+@@ -0,0 +1,144 @@
++import type { T3ManagerEnv } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { planPairing, REPAIR_AFTER_MS, reconcile, type ReconcileInput } from "./reconcile";
++
++const NOW = 1_000 * REPAIR_AFTER_MS;
++
++function env(name: string, patch: Partial<T3ManagerEnv> = {}): T3ManagerEnv {
++  return { name, owner: null, mine: true, phase: "ready", running: true, hidden: false, ...patch };
++}
++
++function input(patch: Partial<ReconcileInput>): ReconcileInput {
++  return {
++    envs: [],
++    links: {},
++    catalog: new Map(),
++    previousEnabled: new Map(),
++    authFailed: new Set(),
++    now: NOW,
++    ...patch,
++  };
++}
++
++const linked = { a: { environmentId: "env-a", pairedAt: NOW - 1000 } };
++
++describe("reconcile", () => {
++  it.each([
++    [
++      "pairs a new running environment",
++      input({ envs: [env("a")] }),
++      [{ kind: "pair", name: "a", expectedEnvironmentId: null }],
++    ],
++    [
++      "leaves a healthy linked environment alone",
++      input({ envs: [env("a")], links: linked, catalog: new Map([["env-a", true]]) }),
++      [],
++    ],
++    [
++      "skips a stopped, unlinked environment",
++      input({ envs: [env("a", { running: false, phase: "stopped" })] }),
++      [],
++    ],
++    ["skips a hidden, unlinked environment", input({ envs: [env("a", { hidden: true })] }), []],
++    [
++      "re-pairs after a rejected session, keeping the environment id",
++      input({
++        envs: [env("a")],
++        links: linked,
++        catalog: new Map([["env-a", true]]),
++        authFailed: new Set(["env-a"]),
++      }),
++      [{ kind: "pair", name: "a", expectedEnvironmentId: "env-a" }],
++    ],
++    [
++      "re-pairs before the session lapses",
++      input({
++        envs: [env("a")],
++        links: { a: { environmentId: "env-a", pairedAt: NOW - REPAIR_AFTER_MS - 1 } },
++        catalog: new Map([["env-a", true]]),
++      }),
++      [{ kind: "pair", name: "a", expectedEnvironmentId: "env-a" }],
++    ],
++    [
++      "disables a hidden environment",
++      input({
++        envs: [env("a", { hidden: true })],
++        links: linked,
++        catalog: new Map([["env-a", true]]),
++      }),
++      [{ kind: "setEnabled", name: "a", environmentId: "env-a", enabled: false }],
++    ],
++    [
++      "re-enables an environment shown again",
++      input({ envs: [env("a")], links: linked, catalog: new Map([["env-a", false]]) }),
++      [{ kind: "setEnabled", name: "a", environmentId: "env-a", enabled: true }],
++    ],
++    [
++      "keeps a stopped linked environment enabled so it reconnects",
++      input({
++        envs: [env("a", { running: false, phase: "stopped" })],
++        links: linked,
++        catalog: new Map([["env-a", false]]),
++      }),
++      [{ kind: "setEnabled", name: "a", environmentId: "env-a", enabled: true }],
++    ],
++    [
++      "forgets an environment the dashboard no longer lists",
++      input({ links: linked, catalog: new Map([["env-a", true]]) }),
++      [{ kind: "forget", name: "a", environmentId: "env-a" }],
++    ],
++    [
++      "syncs a disable made in the environment list back as hidden",
++      input({
++        envs: [env("a")],
++        links: linked,
++        catalog: new Map([["env-a", false]]),
++        previousEnabled: new Map([["env-a", true]]),
++      }),
++      [{ kind: "setHidden", name: "a", hidden: true }],
++    ],
++    [
++      "syncs an enable made in the environment list back as shown",
++      input({
++        envs: [env("a", { hidden: true })],
++        links: linked,
++        catalog: new Map([["env-a", true]]),
++        previousEnabled: new Map([["env-a", false]]),
++      }),
++      [{ kind: "setHidden", name: "a", hidden: false }],
++    ],
++    [
++      "treats removing a linked environment as hiding it",
++      input({ envs: [env("a")], links: linked, previousEnabled: new Map([["env-a", true]]) }),
++      [
++        { kind: "setHidden", name: "a", hidden: true },
++        { kind: "forget", name: "a", environmentId: null },
++      ],
++    ],
++  ])("%s", (_name, given, expected) => {
++    expect(reconcile(given)).toEqual(expected);
++  });
++});
++
++describe("planPairing", () => {
++  it("keeps the saved environment when it can't be reached", async () => {
++    await expect(
++      planPairing("env-a", () => Promise.reject(new Error("unreachable"))),
++    ).rejects.toThrow("unreachable");
++  });
++
++  it.each([
++    ["the same environment", "env-a", { expectedEnvironmentId: "env-a", forget: null }],
++    ["a recreated environment", "env-b", { expectedEnvironmentId: null, forget: "env-a" }],
++  ])("%s", async (_name, actual, expected) => {
++    expect(await planPairing("env-a", async () => actual)).toEqual(expected);
++  });
++
++  it("doesn't read anything for a first pairing", async () => {
++    expect(await planPairing(null, () => Promise.reject(new Error("unused")))).toEqual({
++      expectedEnvironmentId: null,
++      forget: null,
++    });
++  });
++});

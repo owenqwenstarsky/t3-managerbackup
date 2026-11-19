@@ -1,0 +1,33 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): exposes desktopBridge.t3Manager.
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index ba9c17aae269503f2539b09fd76f7b015dbe1bc2..a440110ae2e0e05aa767372250d25663989208f8 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -103,6 +103,10 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
+   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
+ }
+ 
++function t3Manager(op: string, args?: unknown) {
++  return ipcRenderer.invoke(IpcChannels.T3_MANAGER_CHANNEL, { op, args });
++}
++
+ contextBridge.exposeInMainWorld("desktopBridge", {
+   getAppBranding: () => {
+     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
+@@ -525,4 +529,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+     },
+   },
++  t3Manager: {
++    getState: () => t3Manager("getState"),
++    signIn: (dashboardUrl) => t3Manager("signIn", { dashboardUrl }),
++    cancelSignIn: () => t3Manager("cancelSignIn"),
++    signOut: () => t3Manager("signOut"),
++    listEnvs: () => t3Manager("listEnvs"),
++    setHidden: (name, hidden) => t3Manager("setHidden", { name, hidden }),
++    pair: (name) => t3Manager("pair", { name }),
++    start: (name) => t3Manager("start", { name }),
++    setLinks: (links) => t3Manager("setLinks", { links }),
++    openDashboard: () => t3Manager("openDashboard"),
++  },
+ } satisfies DesktopBridge);

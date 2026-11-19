@@ -1,6 +1,7 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
+# T3 Manager sign-in: a search entry for the account section in Settings → Environments.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..1fa4891af1ed7dd621e35fd193f36c5e2f6d2ce8 100644
+index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e906f4bf39549cf1fffd0dc835b86084d5cf4115 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -931,6 +931,18 @@ export const SETTINGS_SEARCH_ITEMS = [
@@ -22,7 +23,21 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..1fa4891af1ed7dd621e35fd193f36c5e
    {
      id: "keybindings",
      title: "Keybindings",
-@@ -1422,6 +1434,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1332,6 +1344,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+     targetId: "linked-environments",
+     searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
+   },
++  {
++    id: "t3-manager",
++    title: "T3 Manager",
++    to: "/settings/connections",
++    searchTerms: ["account sign in out dashboard team environments tailnet hide show start admin"],
++    desktopOnly: true,
++  },
+   {
+     id: "remote-environments",
+     title: "Environments",
+@@ -1422,6 +1441,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

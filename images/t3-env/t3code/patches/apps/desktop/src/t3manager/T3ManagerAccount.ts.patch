@@ -1,0 +1,480 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
+diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7749ef4fd
+--- /dev/null
++++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
+@@ -0,0 +1,473 @@
++// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
++/**
++ * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
++ * browser, received on loopback because `t3code://` is shared with official T3 Code. The token
++ * stays in the main process, encrypted with safeStorage.
++ */
++import * as NodeCrypto from "node:crypto";
++import * as NodeFSP from "node:fs/promises";
++import * as NodeHttp from "node:http";
++import * as NodePath from "node:path";
++import * as Schema from "effect/Schema";
++
++import type {
++  T3ManagerAccount,
++  T3ManagerEnv,
++  T3ManagerLink,
++  T3ManagerPair,
++  T3ManagerState,
++  T3ManagerUser,
++} from "@t3tools/contracts";
++
++export const CALLBACK_PATH = "/t3m/callback";
++const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
++const REQUEST_TIMEOUT_MS = 30_000;
++
++export class T3ManagerError extends Schema.TaggedError<T3ManagerError>()("T3ManagerError", {
++  detail: Schema.String,
++  code: Schema.String,
++}) {
++  override get message() {
++    return this.detail;
++  }
++}
++
++const fail = (detail: string, code = "error") => new T3ManagerError({ detail, code });
++export const isT3ManagerError = Schema.is(T3ManagerError);
++
++export interface T3ManagerDeps {
++  readonly filePath: string;
++  readonly encrypt: (value: string) => Promise<Uint8Array | null>;
++  readonly decrypt: (value: Uint8Array) => Promise<string | null>;
++  readonly openExternal: (url: string) => Promise<boolean>;
++  readonly revealWindow: () => Promise<void>;
++  readonly device: {
++    readonly name: string;
++    readonly platform: string;
++    readonly appVersion: string;
++  };
++  readonly fetch?: typeof fetch;
++  readonly now?: () => number;
++}
++
++interface StoredFile {
++  readonly version: 1;
++  readonly account: (T3ManagerAccount & { readonly token: string }) | null;
++  readonly lastDashboardUrl: string | null;
++  readonly links: Record<string, T3ManagerLink>;
++}
++
++const EMPTY: StoredFile = { version: 1, account: null, lastDashboardUrl: null, links: {} };
++
++/**
++ * What someone typed into the URL field, as an origin. A bare host gets https; a path, query or
++ * fragment is dropped (the dashboard is served at its root).
++ */
++export function normalizeDashboardUrl(input: string): string {
++  const raw = input.trim();
++  if (!raw) throw fail("Enter your T3 Manager's address.", "invalid_url");
++  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
++  let url: URL;
++  try {
++    url = new URL(withScheme);
++  } catch {
++    throw fail(`"${raw}" isn't a web address.`, "invalid_url");
++  }
++  if (url.protocol !== "https:" && url.protocol !== "http:") {
++    throw fail("Use an https:// address.", "invalid_url");
++  }
++  if (url.username || url.password) {
++    throw fail("Leave the user name and password out of the address.", "invalid_url");
++  }
++  return url.origin;
++}
++
++export function base64Url(bytes: Uint8Array): string {
++  return Buffer.from(bytes).toString("base64url");
++}
++
++export function pkceChallenge(verifier: string): string {
++  return base64Url(NodeCrypto.createHash("sha256").update(verifier).digest());
++}
++
++export function authorizeUrl(input: {
++  readonly dashboardUrl: string;
++  readonly redirectUri: string;
++  readonly state: string;
++  readonly codeChallenge: string;
++  readonly device: T3ManagerDeps["device"];
++}): string {
++  const params = new URLSearchParams({
++    redirect_uri: input.redirectUri,
++    state: input.state,
++    code_challenge: input.codeChallenge,
++    code_challenge_method: "S256",
++    device: input.device.name,
++    platform: input.device.platform,
++    version: input.device.appVersion,
++  });
++  return `${input.dashboardUrl}/#authorize-desktop?${params.toString()}`;
++}
++
++function callbackPage(title: string, detail: string): string {
++  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
++  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
++<style>body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#fafafa;color:#18181b}
++@media(prefers-color-scheme:dark){body{background:#09090b;color:#fafafa}p{color:#a1a1aa}}main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .5rem}p{color:#52525b;margin:0}</style>
++</head><body><main><h1>${esc(title)}</h1><p>${esc(detail)}</p></main></body></html>`;
++}
++
++interface PendingSignIn {
++  readonly cancel: () => void;
++}
++
++export class T3ManagerAccountStore {
++  private file: StoredFile | null = null;
++  private pending: PendingSignIn | null = null;
++  private signedOutReason: string | null = null;
++  private writes: Promise<void> = Promise.resolve();
++  private readonly deps: T3ManagerDeps;
++  private readonly fetchImpl: typeof fetch;
++  private readonly now: () => number;
++
++  constructor(deps: T3ManagerDeps) {
++    this.deps = deps;
++    this.fetchImpl = deps.fetch ?? fetch;
++    this.now = deps.now ?? Date.now;
++  }
++
++  private async load(): Promise<StoredFile> {
++    if (this.file) return this.file;
++    let raw: Buffer;
++    try {
++      raw = await NodeFSP.readFile(this.deps.filePath);
++    } catch {
++      this.file = EMPTY;
++      return this.file;
++    }
++    try {
++      const text = await this.deps.decrypt(new Uint8Array(raw));
++      const parsed = text === null ? null : (JSON.parse(text) as Partial<StoredFile>);
++      this.file =
++        parsed && parsed.version === 1
++          ? {
++              version: 1,
++              account: parsed.account ?? null,
++              lastDashboardUrl: parsed.lastDashboardUrl ?? null,
++              links: parsed.links ?? {},
++            }
++          : EMPTY;
++    } catch {
++      // Unreadable (another machine's keychain, corrupt): start signed out.
++      this.file = EMPTY;
++    }
++    return this.file;
++  }
++
++  /** Writes run one at a time, in call order, so the file ends up as the last state saved. */
++  private save(next: StoredFile): Promise<void> {
++    this.file = next;
++    const write = this.writes.then(() => this.write(next));
++    this.writes = write.catch(() => undefined);
++    return write;
++  }
++
++  private async write(next: StoredFile): Promise<void> {
++    const encrypted = await this.deps.encrypt(JSON.stringify(next));
++    if (encrypted === null) {
++      throw fail(
++        "This computer's keychain isn't available, so the sign-in can't be saved securely.",
++        "storage_unavailable",
++      );
++    }
++    await NodeFSP.mkdir(NodePath.dirname(this.deps.filePath), { recursive: true, mode: 0o700 });
++    const tmp = `${this.deps.filePath}.${NodeCrypto.randomUUID()}.tmp`;
++    await NodeFSP.writeFile(tmp, encrypted, { mode: 0o600 });
++    await NodeFSP.rename(tmp, this.deps.filePath);
++  }
++
++  async getState(): Promise<T3ManagerState> {
++    const file = await this.load();
++    const account = file.account
++      ? {
++          dashboardUrl: file.account.dashboardUrl,
++          user: file.account.user,
++          grantId: file.account.grantId,
++          signedInAt: file.account.signedInAt,
++        }
++      : null;
++    return {
++      account,
++      lastDashboardUrl: file.lastDashboardUrl,
++      links: file.links,
++      signInPending: this.pending !== null,
++      signedOutReason: account ? null : this.signedOutReason,
++    };
++  }
++
++  async setLinks(links: Readonly<Record<string, T3ManagerLink>>): Promise<void> {
++    const file = await this.load();
++    if (!file.account) return;
++    await this.save({ ...file, links: { ...links } });
++  }
++
++  cancelSignIn(): void {
++    this.pending?.cancel();
++  }
++
++  async signIn(dashboardInput: string): Promise<T3ManagerState> {
++    const dashboardUrl = normalizeDashboardUrl(dashboardInput);
++    this.pending?.cancel();
++    const state = base64Url(NodeCrypto.randomBytes(24));
++    const verifier = base64Url(NodeCrypto.randomBytes(48));
++    const { code, redirectUri } = await this.receiveCode(
++      dashboardUrl,
++      state,
++      pkceChallenge(verifier),
++    );
++    const res = await this.call<{
++      token: string;
++      expiresAt: number;
++      me: { user: T3ManagerUser; dashboardUrl: string; grantId: string };
++    }>(
++      dashboardUrl,
++      "POST",
++      "/api/desktop/token",
++      {
++        grant_type: "authorization_code",
++        code,
++        code_verifier: verifier,
++        redirect_uri: redirectUri,
++      },
++      null,
++    );
++    const prev = await this.load();
++    // Links belong to one account on one dashboard.
++    const sameAccount =
++      prev.account?.dashboardUrl === dashboardUrl && prev.account.user.id === res.me.user.id;
++    await this.save({
++      version: 1,
++      account: {
++        dashboardUrl,
++        user: res.me.user,
++        grantId: res.me.grantId,
++        signedInAt: this.now(),
++        token: res.token,
++      },
++      lastDashboardUrl: dashboardUrl,
++      links: sameAccount ? prev.links : {},
++    });
++    this.signedOutReason = null;
++    return this.getState();
++  }
++
++  /** Listens on a loopback port, opens the browser and waits for the dashboard's redirect. */
++  private receiveCode(
++    dashboardUrl: string,
++    state: string,
++    codeChallenge: string,
++  ): Promise<{ code: string; redirectUri: string }> {
++    return new Promise((resolve, reject) => {
++      let settled = false;
++      const server = NodeHttp.createServer();
++      const finish = (error: Error | null, value?: { code: string; redirectUri: string }) => {
++        if (settled) return;
++        settled = true;
++        clearTimeout(timer);
++        this.pending = null;
++        // Let the browser's response flush before closing.
++        setTimeout(() => server.close(), 100).unref?.();
++        server.closeIdleConnections?.();
++        if (error) reject(error);
++        else resolve(value!);
++      };
++      const timer = setTimeout(
++        () => finish(fail("The sign-in timed out. Try again.", "timeout")),
++        SIGN_IN_TIMEOUT_MS,
++      );
++      this.pending = {
++        cancel: () => finish(fail("Sign-in cancelled.", "cancelled")),
++      };
++      let redirectUri = "";
++      server.on("request", (req, res) => {
++        const url = new URL(req.url ?? "/", "http://127.0.0.1");
++        if (url.pathname !== CALLBACK_PATH) {
++          res.writeHead(404).end();
++          return;
++        }
++        const send = (status: number, title: string, detail: string) => {
++          res.writeHead(status, {
++            "Content-Type": "text/html; charset=utf-8",
++            "Cache-Control": "no-store",
++          });
++          res.end(callbackPage(title, detail));
++        };
++        if (url.searchParams.get("state") !== state) {
++          send(400, "Sign-in link expired", "Start the sign-in again from T3 Manager.");
++          return;
++        }
++        const error = url.searchParams.get("error");
++        if (error) {
++          send(200, "Sign-in cancelled", "You can close this tab.");
++          finish(
++            fail(
++              error === "access_denied"
++                ? "Sign-in cancelled in the browser."
++                : `Sign-in failed: ${error}`,
++              error === "access_denied" ? "cancelled" : "denied",
++            ),
++          );
++          return;
++        }
++        const code = url.searchParams.get("code");
++        if (!code) {
++          send(400, "Sign-in failed", "The dashboard didn't send a code. Try again.");
++          return;
++        }
++        send(200, "Signed in to T3 Manager", "You can close this tab and return to the app.");
++        void this.deps.revealWindow().catch(() => undefined);
++        finish(null, { code, redirectUri });
++      });
++      server.on("error", (cause) =>
++        finish(fail(`Couldn't listen for the sign-in: ${cause.message}`, "listen_failed")),
++      );
++      server.listen(0, "127.0.0.1", () => {
++        const address = server.address();
++        if (!address || typeof address === "string") {
++          finish(fail("Couldn't listen for the sign-in.", "listen_failed"));
++          return;
++        }
++        redirectUri = `http://127.0.0.1:${address.port}${CALLBACK_PATH}`;
++        const url = authorizeUrl({
++          dashboardUrl,
++          redirectUri,
++          state,
++          codeChallenge,
++          device: this.deps.device,
++        });
++        this.deps.openExternal(url).then(
++          (opened) => {
++            if (!opened) finish(fail("Couldn't open your browser.", "browser_failed"));
++          },
++          () => finish(fail("Couldn't open your browser.", "browser_failed")),
++        );
++      });
++    });
++  }
++
++  async signOut(): Promise<T3ManagerState> {
++    const file = await this.load();
++    if (file.account) {
++      // Best effort: the dashboard also revokes the environment sessions this sign-in made.
++      await this.call(
++        file.account.dashboardUrl,
++        "DELETE",
++        "/api/desktop/v1/session",
++        undefined,
++        file.account.token,
++      ).catch(() => undefined);
++    }
++    await this.save({ ...file, account: null, links: {} });
++    this.signedOutReason = null;
++    return this.getState();
++  }
++
++  async openDashboard(): Promise<void> {
++    const file = await this.load();
++    const url = file.account?.dashboardUrl ?? file.lastDashboardUrl;
++    if (url) await this.deps.openExternal(`${url}/`);
++  }
++
++  private async authed<T>(method: string, path: string, body?: unknown): Promise<T> {
++    const file = await this.load();
++    if (!file.account) throw fail("Not signed in to T3 Manager.", "signed_out");
++    try {
++      return await this.call<T>(
++        file.account.dashboardUrl,
++        method,
++        `/api/desktop/v1${path}`,
++        body,
++        file.account.token,
++      );
++    } catch (e) {
++      if (isT3ManagerError(e) && e.code === "desktop_token_invalid") {
++        const current = await this.load();
++        if (current.account?.token === file.account.token) {
++          this.signedOutReason = e.message;
++          // Signed out in memory either way; the renderer must still hear "signed_out".
++          await this.save({ ...current, account: null, links: {} }).catch(() => undefined);
++        }
++        throw fail(e.message, "signed_out");
++      }
++      throw e;
++    }
++  }
++
++  listEnvs(): Promise<readonly T3ManagerEnv[]> {
++    return this.authed("GET", "/envs");
++  }
++
++  async setHidden(name: string, hidden: boolean): Promise<void> {
++    await this.authed("PUT", `/envs/${encodeURIComponent(name)}/prefs`, { hidden });
++  }
++
++  pair(name: string): Promise<T3ManagerPair> {
++    return this.authed("POST", `/envs/${encodeURIComponent(name)}/pair`, {});
++  }
++
++  async start(name: string): Promise<void> {
++    await this.authed("POST", `/envs/${encodeURIComponent(name)}/start`, {});
++  }
++
++  private async call<T>(
++    origin: string,
++    method: string,
++    path: string,
++    body: unknown,
++    token: string | null,
++  ): Promise<T> {
++    const headers: Record<string, string> = { Accept: "application/json" };
++    if (body !== undefined) headers["Content-Type"] = "application/json";
++    if (token) headers.Authorization = `Bearer ${token}`;
++    let res: Response;
++    try {
++      res = await this.fetchImpl(`${origin}${path}`, {
++        method,
++        headers,
++        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
++        redirect: "error",
++      });
++    } catch {
++      const host = new URL(origin).host;
++      throw fail(
++        `Can't reach ${host}. Check the address, and that Tailscale is connected on this computer.`,
++        "unreachable",
++      );
++    }
++    const text = await res.text();
++    let json: unknown = null;
++    try {
++      json = text ? JSON.parse(text) : null;
++    } catch {
++      // not JSON
++    }
++    if (!res.ok) {
++      const err = (json ?? {}) as { error?: unknown; code?: unknown };
++      const message =
++        typeof err.error === "string"
++          ? err.error
++          : res.status === 404
++            ? `${new URL(origin).host} doesn't look like a T3 Manager dashboard (or it needs updating).`
++            : `The dashboard answered ${res.status}.`;
++      throw fail(message, typeof err.code === "string" ? err.code : `http_${res.status}`);
++    }
++    if (json === null && text) {
++      throw fail(
++        `${new URL(origin).host} doesn't look like a T3 Manager dashboard.`,
++        "not_dashboard",
++      );
++    }
++    return json as T;
++  }
++}

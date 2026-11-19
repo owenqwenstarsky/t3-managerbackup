@@ -111,4 +111,42 @@ CREATE TABLE meter_state (
 );
 `,
   },
+  {
+    id: 3,
+    name: "desktop sign-in",
+    sql: `
+CREATE TABLE desktop_grants (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
+  device_name text NOT NULL,
+  platform text NOT NULL,
+  app_version text NOT NULL,
+  created_at bigint NOT NULL,
+  last_used_at bigint,
+  expires_at bigint NOT NULL
+);
+CREATE INDEX desktop_grants_user_id ON desktop_grants (user_id);
+CREATE TABLE desktop_env_prefs (
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  env_name text NOT NULL,
+  hidden boolean NOT NULL,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (user_id, env_name)
+);
+`,
+  },
+  {
+    id: 4,
+    name: "desktop session cleanup queue",
+    sql: `
+-- T3 sessions a deleted desktop grant left in environments; env_name '*' means not yet expanded to every environment.
+CREATE TABLE desktop_session_cleanup (
+  grant_id uuid NOT NULL,
+  env_name text NOT NULL,
+  created_at bigint NOT NULL,
+  PRIMARY KEY (grant_id, env_name)
+);
+`,
+  },
 ];

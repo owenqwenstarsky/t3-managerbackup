@@ -1,0 +1,100 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager.
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..2ece1e1effda1e780d356a4454e7e8a42c9ec88d 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -1191,6 +1191,8 @@ export interface DesktopBridge {
+     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
+   };
+   preview: DesktopPreviewBridge;
++  /** T3 Manager builds only. */
++  t3Manager?: T3ManagerBridge;
+ }
+ 
+ /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
+@@ -1379,3 +1381,85 @@ export interface LocalApi {
+     setClientSettings: (settings: ClientSettings) => Promise<void>;
+   };
+ }
++
++export interface T3ManagerUser {
++  readonly id: string;
++  readonly username: string;
++  readonly displayName: string;
++  readonly role: "admin" | "user";
++}
++
++export interface T3ManagerAccount {
++  /** The dashboard's origin, e.g. `https://t3-manager.example.ts.net`. */
++  readonly dashboardUrl: string;
++  readonly user: T3ManagerUser;
++  readonly grantId: string;
++  readonly signedInAt: number;
++}
++
++/** A dashboard environment this app paired with: dashboard name → T3 environment. */
++export interface T3ManagerLink {
++  readonly environmentId: string;
++  readonly pairedAt: number;
++}
++
++export interface T3ManagerState {
++  readonly account: T3ManagerAccount | null;
++  /** Prefills the sign-in form. */
++  readonly lastDashboardUrl: string | null;
++  readonly links: Readonly<Record<string, T3ManagerLink>>;
++  readonly signInPending: boolean;
++  /** Why the last session ended without the user signing out, e.g. revoked in the dashboard. */
++  readonly signedOutReason: string | null;
++}
++
++export type T3ManagerEnvPhase =
++  | "creating"
++  | "starting"
++  | "connecting"
++  | "ready"
++  | "stopped"
++  | "error"
++  | (string & {});
++
++export interface T3ManagerEnv {
++  readonly name: string;
++  readonly owner: { readonly username: string; readonly displayName: string } | null;
++  readonly mine: boolean;
++  readonly phase: T3ManagerEnvPhase;
++  readonly running: boolean;
++  readonly url?: string;
++  readonly hidden: boolean;
++}
++
++export interface T3ManagerPair {
++  readonly baseUrl: string;
++  readonly credential: string;
++  readonly expiresAt: string;
++}
++
++/** Failures are values: Electron's context bridge keeps only an error's message. */
++export type T3ManagerResult<T> =
++  | { readonly ok: true; readonly value: T }
++  | {
++      readonly ok: false;
++      readonly error: string;
++      /** `signed_out` when there is no account or it was just revoked; `cancelled` for sign-in. */
++      readonly code: string;
++    };
++
++export interface T3ManagerBridge {
++  readonly getState: () => Promise<T3ManagerResult<T3ManagerState>>;
++  /** Opens the browser and resolves once the dashboard hands back a sign-in. */
++  readonly signIn: (dashboardUrl: string) => Promise<T3ManagerResult<T3ManagerState>>;
++  readonly cancelSignIn: () => Promise<T3ManagerResult<null>>;
++  readonly signOut: () => Promise<T3ManagerResult<T3ManagerState>>;
++  readonly listEnvs: () => Promise<T3ManagerResult<readonly T3ManagerEnv[]>>;
++  readonly setHidden: (name: string, hidden: boolean) => Promise<T3ManagerResult<null>>;
++  readonly pair: (name: string) => Promise<T3ManagerResult<T3ManagerPair>>;
++  readonly start: (name: string) => Promise<T3ManagerResult<null>>;
++  readonly setLinks: (
++    links: Readonly<Record<string, T3ManagerLink>>,
++  ) => Promise<T3ManagerResult<null>>;
++  readonly openDashboard: () => Promise<T3ManagerResult<null>>;
++}

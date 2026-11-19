@@ -1,0 +1,106 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): shared environment row (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerEnvRow.tsx b/apps/web/src/t3manager/T3ManagerEnvRow.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..baae5583fb92a324567fd417de440f33780bfe7a
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerEnvRow.tsx
+@@ -0,0 +1,99 @@
++import type { T3ManagerEnv } from "@t3tools/contracts";
++
++import { cn } from "~/lib/utils";
++import { Button } from "../components/ui/button";
++import { Spinner } from "../components/ui/spinner";
++import { Switch } from "../components/ui/switch";
++import { setHidden, startEnvironment } from "./store";
++
++export function dashboardHost(url: string): string {
++  try {
++    return new URL(url).host;
++  } catch {
++    return url;
++  }
++}
++
++/** Shown before hidden, yours before others', then by name. */
++export function groupEnvs(envs: ReadonlyArray<T3ManagerEnv>) {
++  const sorted = envs.toSorted(
++    (a, b) => Number(b.mine) - Number(a.mine) || a.name.localeCompare(b.name),
++  );
++  return {
++    shown: sorted.filter((env) => !env.hidden),
++    hidden: sorted.filter((env) => env.hidden),
++  };
++}
++
++function phaseDotClassName(phase: string): string {
++  switch (phase) {
++    case "ready":
++      return "bg-success";
++    case "creating":
++    case "starting":
++    case "connecting":
++      return "bg-warning";
++    case "error":
++      return "bg-destructive";
++    default:
++      return "bg-muted-foreground/40";
++  }
++}
++
++export function T3ManagerEnvRow({
++  env,
++  error,
++  starting,
++  density = "compact",
++}: {
++  readonly env: T3ManagerEnv;
++  readonly error: string | undefined;
++  readonly starting: boolean;
++  readonly density?: "compact" | "comfortable";
++}) {
++  const owner = env.mine
++    ? density === "comfortable"
++      ? "You"
++      : null
++    : (env.owner?.displayName ?? "Unknown owner");
++  const detail = [owner, density === "comfortable" ? env.phase : null].filter(Boolean).join(" · ");
++  const canStart = env.phase === "stopped" || starting;
++  return (
++    <div
++      className={cn(
++        "flex min-w-0 flex-col gap-0.5",
++        density === "compact" ? "px-1 py-1.5" : "px-3 py-2.5 sm:px-4",
++      )}
++    >
++      <div className="flex min-w-0 items-center gap-2">
++        <span
++          aria-label={env.phase}
++          role="img"
++          className={cn("size-2 shrink-0 rounded-full", phaseDotClassName(env.phase))}
++        />
++        <div className={cn("flex min-w-0 flex-1 flex-col", env.hidden && "opacity-56")}>
++          <span className="truncate text-sm">{env.name}</span>
++          {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
++        </div>
++        {canStart ? (
++          <Button
++            size="xs"
++            variant="outline"
++            disabled={starting}
++            onClick={() => void startEnvironment(env.name)}
++          >
++            {starting ? <Spinner size="xs" /> : null}
++            {starting ? "Starting" : "Start"}
++          </Button>
++        ) : null}
++        <Switch
++          size="sm"
++          aria-label={`Show ${env.name}`}
++          checked={!env.hidden}
++          onCheckedChange={(checked) => void setHidden(env.name, !checked)}
++        />
++      </div>
++      {error ? <span className="pl-4 text-xs break-words text-destructive">{error}</span> : null}
++    </div>
++  );
++}

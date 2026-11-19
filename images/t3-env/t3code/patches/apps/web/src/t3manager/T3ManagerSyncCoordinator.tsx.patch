@@ -1,0 +1,77 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): keeps the account's environments paired and in step (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerSyncCoordinator.tsx b/apps/web/src/t3manager/T3ManagerSyncCoordinator.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e76ebca83cfde85c1742e4f4b2b97d1c271c04b
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerSyncCoordinator.tsx
+@@ -0,0 +1,70 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { AsyncResult } from "effect/reactivity";
++import { useAtomValue } from "@effect/atom-react";
++import { useEffect } from "react";
++
++import { environmentCatalog } from "../connection/catalog";
++import {
++  getT3ManagerState,
++  refreshAccount,
++  reportAuthFailure,
++  syncNow,
++  t3ManagerBridge,
++  useT3Manager,
++} from "./store";
++
++const SYNC_INTERVAL_MS = 2 * 60_000;
++const FOCUS_MIN_GAP_MS = 60_000;
++
++/** Keeps the environments of a T3 Manager sign-in paired and in step with the dashboard. */
++export function T3ManagerSyncCoordinator() {
++  if (!t3ManagerBridge()) return null;
++  return <T3ManagerSync />;
++}
++
++function T3ManagerSync() {
++  const { account, links } = useT3Manager();
++  // Keeps the catalog atom mounted, so the sync reads current entries.
++  useAtomValue(environmentCatalog.catalogValueAtom);
++  const grantId = account?.grantId ?? null;
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the saved account from the main process once
++  useEffect(() => {
++    void refreshAccount();
++  }, []);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the dashboard and syncs on window focus while signed in
++  useEffect(() => {
++    if (!grantId) return;
++    void syncNow();
++    const timer = window.setInterval(() => void syncNow(), SYNC_INTERVAL_MS);
++    const onFocus = () => {
++      const last = getT3ManagerState().lastSyncAt;
++      if (last === null || Date.now() - last > FOCUS_MIN_GAP_MS) void syncNow();
++    };
++    window.addEventListener("focus", onFocus);
++    return () => {
++      window.clearInterval(timer);
++      window.removeEventListener("focus", onFocus);
++    };
++  }, [grantId]);
++
++  return (
++    <>
++      {Object.values(links).map((link) => (
++        <LinkedEnvironmentWatcher key={link.environmentId} environmentId={link.environmentId} />
++      ))}
++    </>
++  );
++}
++
++function LinkedEnvironmentWatcher({ environmentId }: { readonly environmentId: string }) {
++  const result = useAtomValue(environmentCatalog.stateAtom(environmentId as EnvironmentId));
++  const failure = AsyncResult.isSuccess(result) ? result.value.lastFailure : null;
++  const rejected = failure !== null && "reason" in failure && failure.reason === "authentication";
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the sync loop to re-pair when the environment rejects its session
++  useEffect(() => {
++    reportAuthFailure(environmentId, rejected);
++  }, [environmentId, rejected]);
++  return null;
++}

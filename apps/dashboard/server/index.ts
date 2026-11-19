@@ -1,5 +1,4 @@
 import { serve } from "@hono/node-server";
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -8,14 +7,15 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
 import { apiKeys } from "./apikeys.js";
-import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
+import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, clientIp, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
 import { connectDb, db, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
-import { directory, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
+import { directory, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword, onGrantsRevoked } from "./users.js";
 import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
 import { Meter, recentUnpricedModels } from "./meter.js";
 import { Pricer } from "./pricing.js";
+import { createDesktopApi, createDesktopAuth, forgetDesktopEnvPrefs, startDesktopSessionSweeper, sweepAfterStart, sweepDesktopSessions, type DesktopApiDeps } from "./desktopauth.js";
 import { createDevApi } from "./devapi.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -117,22 +117,6 @@ async function refreshDirectorySoon(): Promise<void> {
 app.get("/api/session", async (c) => c.json(await sessionInfo(c)));
 
 const throttle = new LoginThrottle();
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-/**
- * The client's address for throttling. Forwarding headers are only believed
- * from loopback (Tailscale Serve inside the container); anyone else could
- * rotate them to dodge the per-address limit.
- */
-function clientIp(c: Context): string {
-  let peer = "";
-  try {
-    peer = getConnInfo(c).remote.address ?? "";
-  } catch {
-    // No socket (app.request in tests).
-  }
-  if (peer && !LOOPBACK.has(peer)) return peer;
-  return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || peer || "direct";
-}
 const BUSY = "Another sign-in attempt is still running. Try again in a moment.";
 const jsonTooLarge = (c: Context) => c.json({ error: "JSON body is too large" }, 413);
 const signInBodyLimit = bodyLimit({ maxSize: 16 * 1024, onError: jsonTooLarge });
@@ -301,6 +285,20 @@ app.route(
   }),
 );
 
+// Desktop codes and bearer tokens never pass through cookie authentication.
+const desktopDeps: DesktopApiDeps = {
+  listEnvs: () => envs.list(),
+  pair: (name, opts) => envs.pair(name, opts),
+  start: (name) => envs.action(name, "start"),
+  sessions: (name) => envs.sessions(name),
+  revokeSession: (name, sessionId) => envs.revokeSession(name, sessionId),
+};
+const desktopAuth = createDesktopAuth(desktopDeps);
+// The grants' cleanup rows are already committed; this only works through them sooner.
+onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
+app.route("/api/desktop", desktopAuth.tokenApi);
+app.route("/api/desktop/v1", createDesktopApi(desktopDeps));
+
 // --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
 // T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
 app.route(
@@ -328,6 +326,9 @@ api.use("*", requireAuth);
  * route is safe by default. Environment routes also check ownership.
  */
 const USER_ROUTES: [string, RegExp][] = [
+  ["POST", /^\/api\/desktop\/authorize$/],
+  ["GET", /^\/api\/desktop\/grants$/],
+  ["DELETE", /^\/api\/desktop\/grants\/[^/]+$/],
   ["GET", /^\/api\/me$/],
   ["POST", /^\/api\/me\/password$/],
   ["GET", /^\/api\/me\/usage$/],
@@ -351,6 +352,8 @@ function envParam(c: Context<AuthEnv>): string {
   assertEnvAccess(c.get("user"), name);
   return name;
 }
+
+api.route("/desktop", desktopAuth.cookieApi);
 
 // --- me ----------------------------------------------------------------------
 api.get("/me", (c) => {
@@ -477,7 +480,10 @@ api.post("/envs", async (c) => {
       features: z.object({ ptero: z.boolean().optional() }).optional(),
     }),
   );
-  return c.json(await envs.create({ ...input, actor: c.get("user").id }), 201);
+  const created = await envs.create({ ...input, actor: c.get("user").id });
+  // Covers an environment removed without the dashboard, whose flags were never cleared.
+  await forgetDesktopEnvPrefs(input.name);
+  return c.json(created, 201);
 });
 /** Gives an environment to a user (null: unassigned, admins only). */
 api.put("/envs/:name/owner", async (c) => {
@@ -493,11 +499,13 @@ api.put("/envs/:name/features", async (c) => {
 api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
   await envs.action(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
+  if (c.req.param("action") !== "stop") sweepAfterStart(desktopDeps);
   return c.json({ ok: true });
 });
 api.post("/envs/:name/update", async (c) => c.json(await envs.update(envParam(c))));
 api.delete("/envs/:name", async (c) => {
   await envs.remove(c.req.param("name"), c.req.query("purge") === "1");
+  await forgetDesktopEnvPrefs(c.req.param("name"));
   return c.json({ ok: true });
 });
 api.get("/envs/:name/logs", async (c) => {
@@ -1064,6 +1072,7 @@ function start(): void {
   void connectDb(config.databaseUrl);
   onDbReady(() => {
     if (config.proxyManagementKey) meter.start();
+    startDesktopSessionSweeper(desktopDeps);
     directory
       .refresh()
       .then(() => {

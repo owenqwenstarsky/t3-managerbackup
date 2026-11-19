@@ -223,3 +223,21 @@ Codex sign-in hand-off use it too. The cost: the OS sends `t3code://` links to
 whichever of the two apps registered last. Also shared: the icons, the
 snapshot helpers under `~/.local/share/t3code`, and the managed-policy file
 location.
+
+### T3 Manager sign-in
+
+The desktop app can sign in to a T3 Manager dashboard and pair every environment
+the account can see (the dashboard side is `apps/dashboard/server/desktopauth.ts`).
+Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `apps/desktop/src/t3manager/T3ManagerAccount.ts` (new) | Browser sign-in (authorization code + PKCE, loopback callback), the safeStorage-encrypted account file `<stateDir>/t3manager-account.json`, and the dashboard's desktop API |
+| `apps/desktop/src/ipc/methods/t3Manager.ts` (new), `ipc/channels.ts`, `ipc/DesktopIpcHandlers.ts`, `preload.ts`, `packages/contracts/src/ipc.ts` | One IPC channel, `desktop:t3-manager`, exposed as the optional `desktopBridge.t3Manager` |
+| `apps/web/src/t3manager/` (new) | The store and sync (`reconcile.ts` decides what to pair, enable, disable or forget), the welcome screen, the sidebar account chip and the Settings → Environments section |
+| `apps/web/src/routes/__root.tsx`, `components/sidebar/SidebarChrome.tsx`, `components/settings/ConnectionsSettings.tsx`, `settingsSearch.ts` | Mount points |
+
+The callback is loopback rather than `t3code://` because that scheme is shared
+with official T3 Code. Environments are added through upstream's own
+`connectPairing`, so they're ordinary saved environments; hiding one is
+upstream's enable switch.

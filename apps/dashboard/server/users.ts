@@ -139,6 +139,38 @@ export async function audit(q: Queryable, actor: string | null, action: string, 
   ]);
 }
 
+// Environment-session cleanup runs after commit, without importing envs.ts here.
+const grantRevokedListeners = new Set<(ids: string[]) => Promise<void>>();
+export function onGrantsRevoked(cb: (ids: string[]) => Promise<void>): () => void {
+  grantRevokedListeners.add(cb);
+  return () => { grantRevokedListeners.delete(cb); };
+}
+
+function grantsRevoked(ids: string[]): void {
+  if (!ids.length) return;
+  for (const cb of grantRevokedListeners) {
+    void Promise.resolve().then(() => cb(ids)).catch((e) => console.warn("Desktop session cleanup failed:", (e as Error).message));
+  }
+}
+
+async function deleteDesktopGrants(q: Queryable, userId: string, actor: string | null): Promise<string[]> {
+  const rows = await q.query<{ id: string }>("DELETE FROM desktop_grants WHERE user_id = $1 RETURNING id", [userId]);
+  for (const { id } of rows) await audit(q, actor, "desktop.revoke", id);
+  const ids = rows.map((r) => r.id);
+  await queueDesktopSessionCleanup(q, ids);
+  return ids;
+}
+
+/**
+ * Records, in the transaction that deletes the grants, that their T3 sessions still need
+ * revoking in every environment, so a stopped environment is cleaned up once it runs again.
+ */
+export async function queueDesktopSessionCleanup(q: Queryable, ids: string[], now = Date.now()): Promise<void> {
+  for (const id of ids) {
+    await q.query("INSERT INTO desktop_session_cleanup (grant_id, env_name, created_at) VALUES ($1, '*', $2) ON CONFLICT DO NOTHING", [id, now]);
+  }
+}
+
 // --- directory (in-memory mirror) -------------------------------------------
 
 interface DirUser {
@@ -274,6 +306,7 @@ export const users = {
   },
 
   async update(id: string, patch: UserPatch, actor: string): Promise<UserRow> {
+    let revoked: string[] = [];
     const row = await db().tx(async (q) => {
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
       if (!cur) throw new HttpError(404, "No such user");
@@ -296,10 +329,14 @@ export const users = {
           patch.limits ? patch.limits.weeklyMicros : cur.limit_week_micros,
         ],
       );
-      if (patch.disabled === true && !cur.disabled) await q.query("DELETE FROM sessions WHERE user_id = $1", [id]);
+      if (patch.disabled === true && !cur.disabled) {
+        await q.query("DELETE FROM sessions WHERE user_id = $1", [id]);
+        revoked = await deleteDesktopGrants(q, id, actor);
+      }
       await audit(q, actor, "user.update", id, patch);
       return next;
     });
+    grantsRevoked(revoked);
     await directory.refresh();
     return row;
   },
@@ -312,7 +349,7 @@ export const users = {
   ): Promise<void> {
     checkOrThrow(validatePassword(password));
     const hash = await hashPassword(password);
-    await db().tx(async (q) => {
+    const revoked = await db().tx(async (q) => {
       const rows = await q.query(
         `UPDATE users SET password_hash = $2, must_change_password = $3
          WHERE id = $1 AND ($4::text IS NULL OR (password_hash = $4 AND NOT disabled))
@@ -324,20 +361,25 @@ export const users = {
       if (opts.restoreAdmin) await q.query("UPDATE users SET role = 'admin', disabled = false WHERE id = $1", [id]);
       await q.query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", [id, opts.keepSession ?? ""]);
       await audit(q, opts.actor, opts.temporary ? "user.password.reset" : "user.password.change", id);
+      return deleteDesktopGrants(q, id, opts.actor);
     });
+    grantsRevoked(revoked);
   },
 
   /** Deletes a user who owns no environments. The last admin can't be deleted. */
   async remove(id: string, actor: string): Promise<void> {
-    await db().tx(async (q) => {
+    const revoked = await db().tx(async (q) => {
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
       if (!cur) throw new HttpError(404, "No such user");
       if (cur.role === "admin" && !cur.disabled && (await activeAdmins(q, id)) === 0) throw new HttpError(409, "This is the last admin and can't be deleted");
       const owned = await q.query<{ env_name: string }>("SELECT env_name FROM env_owners WHERE user_id = $1", [id]);
       if (owned.length) throw new HttpError(409, `Give ${owned.map((o) => o.env_name).join(", ")} to someone else first`);
+      const ids = await deleteDesktopGrants(q, id, actor);
       await q.query("DELETE FROM users WHERE id = $1", [id]);
       await audit(q, actor, "user.delete", id, { username: cur.username });
+      return ids;
     });
+    grantsRevoked(revoked);
     await directory.refresh();
   },
 

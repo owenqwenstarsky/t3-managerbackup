@@ -378,6 +378,57 @@ Until there is an active admin, every API route answers
   `sessionStorage`, so a reload resumes. After setup, `ADMIN_PASSWORD` isn't
   used; the dashboard warns at start while it's still set.
 
+## Desktop sign-in (`apps/dashboard/server/desktopauth.ts`)
+
+The desktop opens `#authorize-desktop` in the browser. The signed-in user
+approves a loopback callback; a single-use, two-minute code returns to the
+app, which exchanges it with an S256 PKCE verifier at `/api/desktop/token`.
+Only literal IPv4/IPv6 loopback HTTP callbacks at `/t3m/callback` are allowed.
+The token exchange isn't throttled: codes are 256 random bits and spent on
+first use, and behind Tailscale Serve every client shares one address, so a
+throttle would let anyone block everyone's sign-in. Each user keeps at most 10
+pending codes.
+
+- **Grants.** The app receives a `t3md_` bearer token once. Postgres stores
+  only its SHA-256 hash. Expiry slides 90 days from use, written at most once
+  a minute. Cookie sessions and developer API keys cannot authenticate this API.
+- **Ending sign-in.** Desktop sign-out or revoking a device in the dashboard
+  deletes its grant. Disabling or deleting the user, changing their password,
+  or setting a temporary password revokes all their grants in the same
+  transaction as browser sessions. Expired grants are purged opportunistically.
+- **Environment sessions.** Five-minute pairing links carry
+  `T3 Manager desktop · <device> · g:<grant id without dashes>` (100 chars
+  maximum). Pairing first revokes that grant's earlier session in the
+  environment, since the app only pairs again to replace it.
+- **Cleanup after revocation.** The transaction that deletes a grant also
+  queues it in `desktop_session_cleanup`. A sweep (after each revocation,
+  every minute, and shortly after a dashboard start) expands the queue to one
+  row per environment, revokes matching `client.label`s in running ones and
+  deletes their rows. Stopped or failing environments keep theirs, so a laptop
+  that's signed out while an environment is stopped loses access once it runs.
+  Rows for deleted environments are dropped, and rows older than 31 days
+  expire, since T3 sessions last at most 30.
+- **Preferences.** Hidden flags live in `desktop_env_prefs`, keyed by user
+  and environment name. They are shared across that user's desktop devices,
+  and cleared when the dashboard creates or deletes an environment of that
+  name.
+
+All `/api/desktop/v1` routes require the desktop bearer token. Users see and
+control only their own environments; admins can access every environment.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/me` | User, dashboard origin and grant id |
+| GET | `/envs` | Visible environments, owners and hidden flags |
+| PUT | `/envs/:name/prefs` | Set the user's hidden flag |
+| POST | `/envs/:name/pair` | One-time pairing credential and HTTPS base URL |
+| POST | `/envs/:name/start` | Start the environment |
+| DELETE | `/session` | Revoke the current grant |
+
+Cookie routes `/api/desktop/authorize` (POST) and `/api/desktop/grants`
+(GET, DELETE `/:id`) require a dashboard session and permit regular users;
+grant listings and revocations are restricted to the current user.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

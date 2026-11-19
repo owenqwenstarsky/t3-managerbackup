@@ -67,3 +67,9 @@ export function timeLabel(t: number, stepMs: number, windowMs: number): string {
 export function dateTime(t: number): string {
   return new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
+
+/** Node's `process.platform` as people know it: darwin → macOS. */
+export function platformName(p: string | null | undefined): string {
+  if (!p) return "Unknown platform";
+  return ({ darwin: "macOS", win32: "Windows", linux: "Linux" } as Record<string, string>)[p] ?? p;
+}

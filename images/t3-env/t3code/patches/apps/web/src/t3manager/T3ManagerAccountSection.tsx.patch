@@ -1,0 +1,152 @@
+# T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): Settings → Environments account section (new file).
+diff --git a/apps/web/src/t3manager/T3ManagerAccountSection.tsx b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e974b7c2e72d9d225069969d4d30b4830df90a2b
+--- /dev/null
++++ b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
+@@ -0,0 +1,145 @@
++import type { T3ManagerEnv } from "@t3tools/contracts";
++import { type ReactNode, useSyncExternalStore } from "react";
++
++import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
++import { searchableSetting } from "../components/settings/settingsSearch";
++import { Badge } from "../components/ui/badge";
++import { Button } from "../components/ui/button";
++import { formatRelativeElapsed } from "../timestampFormat";
++import {
++  hideAllNotMine,
++  openDashboard,
++  signOut,
++  syncNow,
++  t3ManagerBridge,
++  useT3Manager,
++} from "./store";
++import { dashboardHost, groupEnvs, T3ManagerEnvRow } from "./T3ManagerEnvRow";
++import { T3ManagerSignInForm } from "./T3ManagerSignInForm";
++
++const MINUTE_MS = 60_000;
++
++function subscribeMinutes(onChange: () => void) {
++  const timer = setInterval(onChange, MINUTE_MS);
++  return () => clearInterval(timer);
++}
++
++function useMinuteNow(): number {
++  return useSyncExternalStore(
++    subscribeMinutes,
++    () => Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS,
++  );
++}
++
++function syncedLabel(lastSyncAt: number | null, now: number): string {
++  if (lastSyncAt === null) return "Not synced yet";
++  const { value, suffix } = formatRelativeElapsed(Math.max(0, now - lastSyncAt));
++  return `Last synced ${suffix ? `${value} ${suffix}` : value}`;
++}
++
++export function T3ManagerAccountSection() {
++  const ui = useT3Manager();
++  const now = useMinuteNow();
++  if (!t3ManagerBridge() || !ui.loaded) return null;
++  const { account } = ui;
++
++  if (!account) {
++    return (
++      <SettingsSection {...searchableSetting("t3-manager")}>
++        <SettingsRow
++          title="Sign in to T3 Manager"
++          description="Your dashboard's environments appear here and in the sidebar, paired automatically."
++        />
++        <div className="max-w-md px-3 py-3 sm:px-4">
++          <T3ManagerSignInForm size="compact" />
++        </div>
++      </SettingsSection>
++    );
++  }
++
++  const isAdmin = account.user.role === "admin";
++  const { shown, hidden } = groupEnvs(ui.envs);
++  const renderRows = (envs: ReadonlyArray<T3ManagerEnv>) =>
++    envs.map((env) => (
++      <T3ManagerEnvRow
++        key={env.name}
++        env={env}
++        error={ui.envErrors[env.name]}
++        starting={ui.starting[env.name] === true}
++        density="comfortable"
++      />
++    ));
++
++  return (
++    <SettingsSection {...searchableSetting("t3-manager")}>
++      <SettingsRow
++        title={
++          <span className="flex min-w-0 items-center gap-2">
++            <span className="truncate">Signed in to T3 Manager as {account.user.displayName}</span>
++            {isAdmin ? (
++              <Badge size="sm" variant="secondary">
++                Admin
++              </Badge>
++            ) : null}
++          </span>
++        }
++        description={
++          <>
++            {dashboardHost(account.dashboardUrl)} ·{" "}
++            {ui.syncing ? "Syncing…" : syncedLabel(ui.lastSyncAt, now)}
++            {ui.syncError ? <span className="block text-destructive">{ui.syncError}</span> : null}
++          </>
++        }
++        control={
++          <div className="flex flex-wrap items-center gap-1">
++            <Button
++              size="xs"
++              variant="outline"
++              disabled={ui.syncing}
++              onClick={() => void syncNow()}
++            >
++              Refresh
++            </Button>
++            <Button size="xs" variant="outline" onClick={() => void openDashboard()}>
++              Open dashboard
++            </Button>
++            <Button size="xs" variant="ghost-destructive" onClick={() => void signOut()}>
++              Sign out
++            </Button>
++          </div>
++        }
++      />
++      {!ui.envsLoaded ? null : ui.envs.length === 0 ? (
++        <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">No environments yet.</p>
++      ) : (
++        <>
++          <GroupHeading label="Shown">
++            {isAdmin && shown.some((env) => !env.mine) ? (
++              <Button size="xs" variant="ghost-muted" onClick={() => void hideAllNotMine()}>
++                Hide all that aren't mine
++              </Button>
++            ) : null}
++          </GroupHeading>
++          {renderRows(shown)}
++          {hidden.length > 0 ? <GroupHeading label="Hidden" /> : null}
++          {renderRows(hidden)}
++        </>
++      )}
++    </SettingsSection>
++  );
++}
++
++function GroupHeading({
++  label,
++  children,
++}: {
++  readonly label: string;
++  readonly children?: ReactNode;
++}) {
++  return (
++    <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
++      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
++      {children}
++    </div>
++  );
++}

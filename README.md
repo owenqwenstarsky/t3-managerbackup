@@ -203,6 +203,21 @@ so very long prompts are underestimated. Models with no published price (e.g.
 gpt-oss) stay unpriced rather than getting an invented number; add a rule to
 include them.
 
+### Sign in from the desktop app
+
+The T3 Manager desktop app (see [Operations](#operations) to build it) can
+sign in to the dashboard instead of pairing one environment at a time. On
+first launch, or from the account button at the bottom of the sidebar, enter
+the dashboard's address (`t3-manager.<tailnet>.ts.net`) and choose **Continue
+in browser**. Sign in there, or click **Authorize** if you already are, and
+the app lists and connects every environment you can see: your own, or all of
+them for admins. Hide the ones you don't need from the sidebar account menu or
+**Settings → Environments**. Hiding only disconnects that app, and the choice
+follows your account to your other computers. A stopped environment shows a
+**Start** button. The computer must be on the tailnet. **Account → Desktop
+apps** in the dashboard lists the apps signed in to your account and signs
+them out. Disabling a user or changing a password signs out their apps too.
+
 ### Open in VS Code
 
 A thread's **Open → VS Code** button opens its folder in VS Code on your own

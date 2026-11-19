@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
@@ -7,7 +7,9 @@ import { Button, Card, IconButton, Menu, Modal, Skeleton, Spinner, cx } from "./
 import { api } from "./lib/api";
 import { buildHash, pendingNavigationBlock, splitHash, useDocumentTitle, useHashParams } from "./lib/hooks";
 import { MeContext } from "./lib/session";
+import { AccountPage } from "./pages/Account";
 import { AccountsPage } from "./pages/Accounts";
+import { AUTHORIZE_DESKTOP, AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
 import { EnvironmentsPage } from "./pages/Environments";
 import { MyUsagePage } from "./pages/MyUsage";
 import { SettingsPage } from "./pages/Settings";
@@ -17,11 +19,12 @@ import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
 
-type Page = "envs" | "my-usage" | "accounts" | "usage" | "skills" | "users" | "settings";
+type Page = "envs" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "users" | "settings";
 const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
   // Admins see everyone's limits on the Users page.
   { id: "my-usage", label: "My usage", short: "Usage", icon: <Gauge className="size-4" />, userOnly: true },
+  { id: "account", label: "Account", short: "Account", icon: <CircleUserRound className="size-4" /> },
   { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" />, admin: true },
   { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" />, admin: true },
   { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" />, admin: true },
@@ -39,9 +42,13 @@ function navFor(user: PublicUser) {
   return NAV.filter((n) => (n.admin ? admin : n.userOnly ? !admin : true));
 }
 
-function readHash(): Page {
-  const h = splitHash(window.location.hash).path.replace(/^\//, "") as Page;
-  return NAV.some((n) => n.id === h) ? h : "envs";
+/** A NAV page, or the desktop app's sign-in prompt (shown on its own, without the app chrome). */
+type Route = Page | typeof AUTHORIZE_DESKTOP;
+
+function readHash(): Route {
+  const h = splitHash(window.location.hash).path.replace(/^\//, "");
+  if (h === AUTHORIZE_DESKTOP) return AUTHORIZE_DESKTOP;
+  return NAV.some((n) => n.id === h) ? (h as Page) : "envs";
 }
 
 function useTheme() {
@@ -75,7 +82,7 @@ export function App() {
     // While the database is down, check back on its own.
     refetchInterval: (q) => (q.state.data?.state === "db-unavailable" ? 5000 : false),
   });
-  const [page, setPage] = useState<Page>(readHash);
+  const [page, setPage] = useState<Route>(readHash);
   const [signingOut, setSigningOut] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   /** Set once setup is finished, so the one-time passwords stay up until dismissed even though the session is now signed in. */
@@ -173,8 +180,10 @@ export function App() {
   if (s.state !== "signed-in") return null; // setup is handled above
   const me = s.user;
   if (me.mustChangePassword) return <ChangePasswordScreen user={me} onDone={adopt} onSignOut={signOut} />;
+  // After every gate above, so a signed-out person signs in first and lands back here (the hash is left alone).
+  if (page === AUTHORIZE_DESKTOP) return <AuthorizeDesktopPage key={me.id} me={me} />;
   const nav = navFor(me);
-  const current = nav.some((n) => n.id === page) ? page : "envs";
+  const current: Page = nav.find((n) => n.id === page)?.id ?? "envs";
 
   return (
     // Keyed by user, so nothing open (a pairing token, a form) carries over to someone else.
@@ -258,6 +267,7 @@ export function App() {
         <MeContext.Provider value={me}>
           {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
           {current === "my-usage" && <MyUsagePage />}
+          {current === "account" && <AccountPage />}
           {current === "accounts" && <AccountsPage />}
           {current === "usage" && <UsageWithEnv />}
           {current === "skills" && <SkillsPage />}

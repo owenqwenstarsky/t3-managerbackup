@@ -1,21 +1,26 @@
 # Multi-repo projects: mount the multi-repo project dialog host.
+# T3 Manager sign-in: mounts its sync coordinator and welcome screen.
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 19c69c8c07088c2900fa9d4675419f403ef624cf..67302bdea99da9b93bc04c200af722a464498f4b 100644
+index 19c69c8c07088c2900fa9d4675419f403ef624cf..652cc24d8d494e1cee6c6374f76c76bb26190f5f 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -19,6 +19,7 @@ import { CommandPalette } from "../components/CommandPalette";
+@@ -19,6 +19,9 @@ import { CommandPalette } from "../components/CommandPalette";
  import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
  import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
  import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 +import { MultiRepoProjectDialogHost } from "../components/MultiRepoProjectDialog";
++import { T3ManagerSyncCoordinator } from "../t3manager/T3ManagerSyncCoordinator";
++import { T3ManagerWelcome } from "../t3manager/T3ManagerWelcome";
  import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
  import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
  import { DevReplayHost } from "../components/DevReplayHost";
-@@ -196,6 +197,7 @@ function RootRouteBranch() {
+@@ -196,6 +199,9 @@ function RootRouteBranch() {
        <ConnectDeviceApprovalCoordinator />
        <AddProjectToMachineDialogHost />
        <UseInAnotherAppDialogHost />
 +      <MultiRepoProjectDialogHost />
++      <T3ManagerSyncCoordinator />
++      <T3ManagerWelcome />
        {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
      </>
    );
