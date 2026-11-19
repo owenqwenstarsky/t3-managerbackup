@@ -242,6 +242,7 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 
 	// Hash remote management key if plaintext is detected (nested)
 	// We consider a value to be already hashed if it looks like a bcrypt hash ($2a$, $2b$, or $2y$ prefix).
+	rewritten := data
 	if cfg.RemoteManagement.SecretKey != "" && !looksLikeBcrypt(cfg.RemoteManagement.SecretKey) {
 		hashed, errHash := hashSecret(cfg.RemoteManagement.SecretKey)
 		if errHash != nil {
@@ -251,7 +252,9 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 
 		// Persist the hashed value back to the config file to avoid re-hashing on next startup.
 		// Preserve YAML comments and ordering; update only the nested key.
-		_ = SaveConfigPreserveCommentsUpdateNestedScalar(configFile, managementSecretKeyPath(data), hashed)
+		if updated, errUpdate := updateNestedScalarYAML(data, managementSecretKeyPath(data), hashed); errUpdate == nil {
+			rewritten = updated
+		}
 	}
 
 	cfg.RemoteManagement.PanelGitHubRepository = strings.TrimSpace(cfg.RemoteManagement.PanelGitHubRepository)
@@ -338,22 +341,25 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 
 	// Only conflicting legacy fields are removed on load. A legacy-only document
 	// stays legacy until a v8 configuration write explicitly migrates it.
-	current, errRead := os.ReadFile(configFile)
-	if errRead != nil {
-		return nil, errRead
-	}
-	cleaned, changed, errLayout := NormalizeConfigLayout(current, false)
+	cleaned, layoutChanged, errLayout := NormalizeConfigLayout(rewritten, false)
 	if errLayout != nil {
 		return nil, errLayout
 	}
-	if changed {
-		if errWrite := os.WriteFile(configFile, cleaned, 0600); errWrite != nil {
-			return nil, fmt.Errorf("clean conflicting config fields: %w", errWrite)
+	if !bytes.Equal(cleaned, data) {
+		current, errRead := os.ReadFile(configFile)
+		if errRead != nil {
+			return nil, errRead
+		}
+		if bytes.Equal(current, data) {
+			if errWrite := os.WriteFile(configFile, cleaned, 0600); errWrite == nil {
+				data = cleaned
+			} else if layoutChanged {
+				return nil, fmt.Errorf("clean conflicting config fields: %w", errWrite)
+			}
 		}
 	}
 
-	// Record the exact bytes this config was parsed from, so a consumer can tell
-	// it apart from a newer version of the file.
+	// Record the loaded file version, including equivalent rewrites we persisted.
 	cfg.SourceHash = ComputeSourceHash(data)
 
 	// Return the populated configuration struct.
