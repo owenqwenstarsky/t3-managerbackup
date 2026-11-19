@@ -236,8 +236,13 @@ export class Meter {
   }
 }
 
-/** Models used in the last 7 days that had no price. */
-export async function recentUnpricedModels(now = Date.now()): Promise<string[]> {
+/**
+ * Models used in the last 7 days that had no price when charged and still
+ * have none. Charges keep the flag they were stored with, so a model priced
+ * since then drops out here instead of lingering for a week.
+ */
+export async function recentUnpricedModels(pricing: PriceRule[], now = Date.now()): Promise<string[]> {
   const rows = await db().query<{ model: string }>("SELECT DISTINCT model FROM usage_charges WHERE unpriced AND ts >= $1 ORDER BY model", [now - 7 * 24 * 3600_000]);
-  return rows.map((r) => r.model);
+  const pricer = new Pricer(pricing);
+  return rows.map((r) => r.model).filter((m) => !pricer.ruleFor(m));
 }

@@ -390,7 +390,7 @@ api.put("/limits", async (c) => {
   return c.json(policy);
 });
 api.get("/users/usage", async (c) => {
-  const [list, policy, unpricedModels] = await Promise.all([usageFor("all"), getPolicy(), recentUnpricedModels()]);
+  const [list, policy, unpricedModels] = await Promise.all([usageFor("all"), getPolicy(), recentUnpricedModels(settings.raw.pricing)]);
   return c.json({ users: list, policy, unpricedModels, meter: meter.state() } satisfies UsersUsage);
 });
 api.get("/users/:id/usage", async (c) => {
