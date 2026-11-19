@@ -12,7 +12,7 @@ import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck,
 import { config } from "./config.js";
 import { connectDb, db, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
-import { directory, owners, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
+import { directory, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword } from "./users.js";
 import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
 import { Meter, recentUnpricedModels } from "./meter.js";
 import { Pricer } from "./pricing.js";
@@ -483,10 +483,7 @@ api.post("/envs", async (c) => {
 api.put("/envs/:name/owner", async (c) => {
   const name = c.req.param("name");
   const { userId } = await body(c, z.object({ userId: z.string().uuid().nullable() }));
-  await envs.get(name);
-  await owners.set(name, userId, c.get("user").id);
-  void envs.syncGit().catch(() => undefined);
-  return c.json(await envs.get(name));
+  return c.json(await envs.setOwner(name, userId, c.get("user").id));
 });
 /** Per-environment opt-ins, e.g. { ptero: true } for the Pterodactyl tools. */
 api.put("/envs/:name/features", async (c) => {

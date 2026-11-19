@@ -19,6 +19,7 @@ let containers: Map<string, Docker.ContainerInfo>;
 
 beforeAll(async () => {
   vi.stubEnv("DATA_DIR", dataDir);
+  vi.stubEnv("DOCKER_NETWORK", "t3-net");
   vi.stubEnv("PROXY_MANAGEMENT_PASSWORD", "");
   ({ docker } = await import("../server/docker.js"));
   ({ envs } = await import("../server/envs.js"));
@@ -153,7 +154,7 @@ describe("environment mutations", () => {
     expect(original.remove).not.toHaveBeenCalled();
   });
 
-  it("rejects a delete or create while the same environment is updating", async () => {
+  it("rejects conflicting mutations while the same environment is updating", async () => {
     const original = fakeContainer("alpha", "old");
     vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
     const reachedCreate = Promise.withResolvers<void>();
@@ -166,6 +167,7 @@ describe("environment mutations", () => {
     await reachedCreate.promise;
     await expect(envs.remove("alpha", false)).rejects.toMatchObject({ status: 409 });
     await expect(envs.create({ name: "ALPHA" })).rejects.toMatchObject({ status: 409 });
+    await expect(envs.setOwner("alpha", null, "admin")).rejects.toMatchObject({ status: 409 });
     failCreate.reject(new Error("create failed"));
     await expect(update).rejects.toThrow("create failed");
     expect(containers.get("old")?.Names).toEqual(["/t3-env-alpha"]);

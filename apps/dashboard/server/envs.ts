@@ -392,7 +392,7 @@ export const envs = {
       settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
       try {
         // Owners come before the proxy key is used, so the first request is metered to them.
-        if (ownerUser) await owners.set(name, ownerUser.id, input.actor ?? null);
+        if (ownerUser || directory.ownerOf(name)) await owners.set(name, ownerUser?.id ?? null, input.actor ?? null);
         if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
         await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
       } catch (e) {
@@ -622,6 +622,15 @@ export const envs = {
   /** Sends the MCP hub its state only (no environment changes). */
   pushHubState,
 
+  async setOwner(name: string, userId: string | null, actor: string): Promise<EnvSummary> {
+    return mutateEnv(name, async () => {
+      if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
+      await owners.set(name, userId, actor);
+      void this.syncGit().catch(() => undefined);
+      return this.get(name);
+    });
+  },
+
   /** Turns per-environment features (the Pterodactyl tools) on or off, and applies it now. */
   async setFeatures(name: string, features: { ptero?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
     return mutateEnv(name, async () => {
@@ -652,8 +661,8 @@ export const envs = {
       const record = settings.env(name);
       if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
+      if (directory.ownerOf(name)) await owners.set(name, null, null);
       settings.deleteEnv(name);
-      if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
       // Revokes its MCP hub token.
       if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
     });
