@@ -47,6 +47,7 @@ type Handler struct {
 	appliedReloadGeneration uint64
 	attemptsMu              sync.Mutex
 	failedAttempts          map[string]*attemptInfo // keyed by client IP
+	nextAttemptCleanup      time.Time
 	authManager             *coreauth.Manager
 	tokenStore              coreauth.Store
 	localPassword           string
@@ -85,28 +86,15 @@ func NewHandler(cfg *config.Config, configFilePath string, manager *coreauth.Man
 		allowRemoteOverride: envSecret != "",
 		envSecret:           envSecret,
 	}
-	h.startAttemptCleanup()
 	return h
 }
 
-// startAttemptCleanup launches a background goroutine that periodically
-// removes stale IP entries from failedAttempts to prevent memory leaks.
-func (h *Handler) startAttemptCleanup() {
-	go func() {
-		ticker := time.NewTicker(attemptCleanupInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			h.purgeStaleAttempts()
-		}
-	}()
-}
-
-// purgeStaleAttempts removes IP entries that have been idle beyond attemptMaxIdleTime
-// and whose ban (if any) has expired.
-func (h *Handler) purgeStaleAttempts() {
-	now := time.Now()
-	h.attemptsMu.Lock()
-	defer h.attemptsMu.Unlock()
+// purgeStaleAttemptsLocked periodically removes idle IP entries during auth checks.
+func (h *Handler) purgeStaleAttemptsLocked(now time.Time) {
+	if now.Before(h.nextAttemptCleanup) {
+		return
+	}
+	h.nextAttemptCleanup = now.Add(attemptCleanupInterval)
 	for ip, ai := range h.failedAttempts {
 		// Skip if still banned
 		if !ai.blockedUntil.IsZero() && now.Before(ai.blockedUntil) {
@@ -382,6 +370,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 
 	now := time.Now()
 	h.attemptsMu.Lock()
+	h.purgeStaleAttemptsLocked(now)
 	ai := h.failedAttempts[clientIP]
 	if ai != nil && !ai.blockedUntil.IsZero() {
 		if now.Before(ai.blockedUntil) {
