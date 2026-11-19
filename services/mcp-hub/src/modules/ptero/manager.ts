@@ -4,7 +4,7 @@
  * can't be reached and read-only ones can't be changed.
  */
 import { createHash } from "node:crypto";
-import { Readable } from "node:stream";
+import { compose, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ToolError } from "../../errors.js";
@@ -257,8 +257,8 @@ export class PteroManager {
     }
     const url = await this.client.downloadUrl(s.id, path);
     const { body } = await this.client.wingsDownload(url);
-    let stream: AsyncIterable<Uint8Array> = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
-    if (gz) stream = (stream as Readable).pipe(createGunzip());
+    const source = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
+    const stream = gz ? compose(source, createGunzip()) : source;
     const sel = new LineSelector(q);
     let complete = true;
     try {
@@ -273,7 +273,7 @@ export class PteroManager {
       if (gz && (e as NodeJS.ErrnoException).code?.startsWith("Z_")) throw new ToolError(`${path} isn't a valid gzip file.`);
       throw e;
     } finally {
-      (stream as Readable).destroy?.();
+      stream.destroy();
     }
     return { sel, complete };
   }
