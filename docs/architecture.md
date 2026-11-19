@@ -384,6 +384,10 @@ The desktop opens `#authorize-desktop` in the browser. The signed-in user
 approves a loopback callback; a single-use, two-minute code returns to the
 app, which exchanges it with an S256 PKCE verifier at `/api/desktop/token`.
 Only literal IPv4/IPv6 loopback HTTP callbacks at `/t3m/callback` are allowed.
+The token exchange isn't throttled: codes are 256 random bits and spent on
+first use, and behind Tailscale Serve every client shares one address, so a
+throttle would let anyone block everyone's sign-in. Each user keeps at most 10
+pending codes.
 
 - **Grants.** The app receives a `t3md_` bearer token once. Postgres stores
   only its SHA-256 hash. Expiry slides 90 days from use, written at most once
@@ -393,12 +397,21 @@ Only literal IPv4/IPv6 loopback HTTP callbacks at `/t3m/callback` are allowed.
   or setting a temporary password revokes all their grants in the same
   transaction as browser sessions. Expired grants are purged opportunistically.
 - **Environment sessions.** Five-minute pairing links carry
-  `T3 Manager desktop · <device> · g:<grant's first 8 hex digits>` (100 chars
-  maximum). After revocation commits, best-effort cleanup lists sessions on
-  every running environment and revokes those whose `client.label` ends in
-  that tag, without holding up the HTTP response.
+  `T3 Manager desktop · <device> · g:<grant id without dashes>` (100 chars
+  maximum). Pairing first revokes that grant's earlier session in the
+  environment, since the app only pairs again to replace it.
+- **Cleanup after revocation.** The transaction that deletes a grant also
+  queues it in `desktop_session_cleanup`. A sweep (after each revocation,
+  every minute, and shortly after a dashboard start) expands the queue to one
+  row per environment, revokes matching `client.label`s in running ones and
+  deletes their rows. Stopped or failing environments keep theirs, so a laptop
+  that's signed out while an environment is stopped loses access once it runs.
+  Rows for deleted environments are dropped, and rows older than 31 days
+  expire, since T3 sessions last at most 30.
 - **Preferences.** Hidden flags live in `desktop_env_prefs`, keyed by user
-  and environment. They are shared across that user's desktop devices.
+  and environment name. They are shared across that user's desktop devices,
+  and cleared when the dashboard creates or deletes an environment of that
+  name.
 
 All `/api/desktop/v1` routes require the desktop bearer token. Users see and
 control only their own environments; admins can access every environment.

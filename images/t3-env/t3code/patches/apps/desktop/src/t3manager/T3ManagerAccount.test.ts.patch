@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..656b7e472a6ae9a31b32f5b9a0ccdb46b0160aa6
+index 0000000000000000000000000000000000000000..2cb6d2d219069313f4eabedfd55a839466330259
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,144 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -23,8 +23,13 @@ index 0000000000000000000000000000000000000000..656b7e472a6ae9a31b32f5b9a0ccdb46
 +  });
 +}
 +
-+async function makeStore(fetchImpl: typeof fetch, browser: (url: string) => Promise<void>) {
-+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3m-account-"));
++async function makeStore(
++  fetchImpl: typeof fetch,
++  browser: (url: string) => Promise<void>,
++  existingDir?: string,
++) {
++  const dir =
++    existingDir ?? (await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3m-account-")));
 +  const store = new T3ManagerAccountStore({
 +    filePath: NodePath.join(dir, "account.json"),
 +    encrypt: async (value) => new TextEncoder().encode(value),
@@ -97,9 +102,20 @@ index 0000000000000000000000000000000000000000..656b7e472a6ae9a31b32f5b9a0ccdb46
 +      });
 +      expect(await store.listEnvs()).toEqual([]);
 +
-+      await store.setLinks({ dev: { environmentId: "env-1", pairedAt: 1 } });
++      // Overlapping saves used to share one temp file, so the second rename failed.
++      await Promise.all([
++        store.setLinks({ dev: { environmentId: "env-1", pairedAt: 1 } }),
++        store.setLinks({ dev: { environmentId: "env-1", pairedAt: 2 } }),
++      ]);
 +      revoked = true;
-+      await expect(store.listEnvs()).rejects.toMatchObject({ code: "signed_out" });
++      const [, listed] = await Promise.allSettled([
++        store.setLinks({ dev: { environmentId: "env-1", pairedAt: 3 } }),
++        store.listEnvs(),
++      ]);
++      expect(listed).toMatchObject({ status: "rejected", reason: { code: "signed_out" } });
++      expect(await NodeFSP.readdir(dir)).toEqual(["account.json"]);
++      const reopened = await makeStore(fetchImpl, approvingBrowser(seen), dir);
++      expect((await reopened.store.getState()).account).toBeNull();
 +      const after = await store.getState();
 +      expect(after).toMatchObject({
 +        account: null,

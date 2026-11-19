@@ -136,4 +136,17 @@ CREATE TABLE desktop_env_prefs (
 );
 `,
   },
+  {
+    id: 4,
+    name: "desktop session cleanup queue",
+    sql: `
+-- T3 sessions a deleted desktop grant left in environments; env_name '*' means not yet expanded to every environment.
+CREATE TABLE desktop_session_cleanup (
+  grant_id uuid NOT NULL,
+  env_name text NOT NULL,
+  created_at bigint NOT NULL,
+  PRIMARY KEY (grant_id, env_name)
+);
+`,
+  },
 ];

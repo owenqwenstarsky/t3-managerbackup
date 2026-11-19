@@ -1,17 +1,18 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): account state, sync and actions (new file).
 diff --git a/apps/web/src/t3manager/store.ts b/apps/web/src/t3manager/store.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66e0434b10
+index 0000000000000000000000000000000000000000..f7a16f92859986fd34461a312e93c0c608d715c9
 --- /dev/null
 +++ b/apps/web/src/t3manager/store.ts
-@@ -0,0 +1,423 @@
-+import type {
-+  EnvironmentId,
-+  T3ManagerBridge,
-+  T3ManagerEnv,
-+  T3ManagerLink,
-+  T3ManagerResult,
-+  T3ManagerState,
+@@ -0,0 +1,425 @@
++import {
++  ExecutionEnvironmentDescriptor,
++  type EnvironmentId,
++  type T3ManagerBridge,
++  type T3ManagerEnv,
++  type T3ManagerLink,
++  type T3ManagerResult,
++  type T3ManagerState,
 +} from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import * as Schema from "effect/Schema";
@@ -20,11 +21,12 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +import { environmentCatalog } from "../connection/catalog";
 +import { connectPairing } from "../connection/onboarding";
 +import { appAtomRegistry } from "../rpc/atomRegistry";
-+import { isPairable, reconcile, type ReconcileAction } from "./reconcile";
++import { isPairable, planPairing, reconcile, type ReconcileAction } from "./reconcile";
 +
 +const SKIP_KEY = "t3m:welcome-skipped";
 +const START_POLL_MS = 3_000;
 +const START_TIMEOUT_MS = 2 * 60_000;
++const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 +
 +export interface T3ManagerUiState {
 +  /** False until the first read of the saved account. */
@@ -126,11 +128,17 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +  });
 +}
 +
-+/** After a call says the account is gone (revoked or expired in the dashboard). */
-+async function handleFailure(error: unknown): Promise<string> {
++/**
++ * After a call says the account is gone (revoked or expired in the dashboard). `pending` holds
++ * links a sync made but hasn't saved yet, which must go too.
++ */
++async function handleFailure(
++  error: unknown,
++  pending: Readonly<Record<string, T3ManagerLink>> = {},
++): Promise<string> {
 +  const message = error instanceof Error ? error.message : String(error);
 +  if (isCallError(error) && error.code === "signed_out") {
-+    await forgetLinkedEnvironments(state.links);
++    await forgetLinkedEnvironments([...Object.values(state.links), ...Object.values(pending)]);
 +    await refreshAccount();
 +  }
 +  return message;
@@ -172,8 +180,7 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +export async function signOut(): Promise<void> {
 +  const bridge = t3ManagerBridge();
 +  if (!bridge) return;
-+  const links = state.links;
-+  await forgetLinkedEnvironments(links);
++  await forgetLinkedEnvironments(Object.values(state.links));
 +  try {
 +    adoptAccount(await unwrap(bridge.signOut()));
 +  } catch {
@@ -195,21 +202,19 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +  set({ welcomeSkipped: true });
 +}
 +
-+async function forgetLinkedEnvironments(
-+  links: Readonly<Record<string, T3ManagerLink>>,
-+): Promise<void> {
++async function forgetLinkedEnvironments(links: ReadonlyArray<T3ManagerLink>): Promise<void> {
 +  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
-+  for (const link of Object.values(links)) {
-+    if (!entries.has(link.environmentId as EnvironmentId)) continue;
-+    await runAtomCommand(
-+      appAtomRegistry,
-+      environmentCatalog.remove,
-+      link.environmentId as EnvironmentId,
-+      {
-+        reportFailure: false,
-+      },
-+    );
++  const ids = new Set(links.map((link) => link.environmentId as EnvironmentId));
++  for (const id of ids) {
++    if (!entries.has(id)) continue;
++    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id, { reportFailure: false });
 +  }
++}
++
++async function environmentIdAt(baseUrl: string): Promise<string> {
++  const response = await fetch(new URL("/.well-known/t3/environment", baseUrl));
++  if (!response.ok) throw new Error(`${baseUrl} answered ${response.status}.`);
++  return decodeDescriptor(await response.json()).environmentId;
 +}
 +
 +/** `enabled` as the last sync left each linked environment; spots changes made elsewhere. */
@@ -278,7 +283,7 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +    try {
 +      hiddenChanged = (await apply(bridge, action, links, enabledNow)) || hiddenChanged;
 +    } catch (error) {
-+      envErrors[action.name] = await handleFailure(error);
++      envErrors[action.name] = await handleFailure(error, links);
 +      if (!state.account) {
 +        set({ syncing: false });
 +        return;
@@ -338,33 +343,30 @@ index 0000000000000000000000000000000000000000..1a02b0427e406b3250b91e3b6c0d1b66
 +    }
 +    case "pair": {
 +      const pair = await unwrap(bridge.pair(action.name));
-+      const connect = (expectedEnvironmentId: string | null) =>
-+        runAtomCommand(
-+          appAtomRegistry,
-+          connectPairing,
-+          {
-+            host: pair.baseUrl,
-+            pairingCode: pair.credential,
-+            ...(expectedEnvironmentId
-+              ? { expectedEnvironmentId: expectedEnvironmentId as EnvironmentId }
-+              : {}),
-+          },
-+          { reportFailure: false },
-+        );
-+      let result = await connect(action.expectedEnvironmentId);
-+      if (result._tag === "Failure" && action.expectedEnvironmentId) {
-+        // The environment was recreated with a new id; the code is checked before it's spent.
++      const plan = await planPairing(action.expectedEnvironmentId, () =>
++        environmentIdAt(pair.baseUrl),
++      );
++      if (plan.forget) {
 +        await runAtomCommand(
 +          appAtomRegistry,
 +          environmentCatalog.remove,
-+          action.expectedEnvironmentId as EnvironmentId,
-+          {
-+            reportFailure: false,
-+          },
++          plan.forget as EnvironmentId,
++          { reportFailure: false },
 +        );
-+        enabledNow.delete(action.expectedEnvironmentId);
-+        result = await connect(null);
++        enabledNow.delete(plan.forget);
 +      }
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        connectPairing,
++        {
++          host: pair.baseUrl,
++          pairingCode: pair.credential,
++          ...(plan.expectedEnvironmentId
++            ? { expectedEnvironmentId: plan.expectedEnvironmentId as EnvironmentId }
++            : {}),
++        },
++        { reportFailure: false },
++      );
 +      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
 +      links[action.name] = { environmentId: result.value, pairedAt: Date.now() };
 +      enabledNow.set(result.value, true);

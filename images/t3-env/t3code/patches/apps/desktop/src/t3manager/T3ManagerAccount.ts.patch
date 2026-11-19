@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ad57b3c93344280ab51dee847b6721cd2129bf4
+index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7749ef4fd
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,473 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -132,6 +132,7 @@ index 0000000000000000000000000000000000000000..8ad57b3c93344280ab51dee847b6721c
 +  private file: StoredFile | null = null;
 +  private pending: PendingSignIn | null = null;
 +  private signedOutReason: string | null = null;
++  private writes: Promise<void> = Promise.resolve();
 +  private readonly deps: T3ManagerDeps;
 +  private readonly fetchImpl: typeof fetch;
 +  private readonly now: () => number;
@@ -170,8 +171,15 @@ index 0000000000000000000000000000000000000000..8ad57b3c93344280ab51dee847b6721c
 +    return this.file;
 +  }
 +
-+  private async save(next: StoredFile): Promise<void> {
++  /** Writes run one at a time, in call order, so the file ends up as the last state saved. */
++  private save(next: StoredFile): Promise<void> {
 +    this.file = next;
++    const write = this.writes.then(() => this.write(next));
++    this.writes = write.catch(() => undefined);
++    return write;
++  }
++
++  private async write(next: StoredFile): Promise<void> {
 +    const encrypted = await this.deps.encrypt(JSON.stringify(next));
 +    if (encrypted === null) {
 +      throw fail(
@@ -180,7 +188,7 @@ index 0000000000000000000000000000000000000000..8ad57b3c93344280ab51dee847b6721c
 +      );
 +    }
 +    await NodeFSP.mkdir(NodePath.dirname(this.deps.filePath), { recursive: true, mode: 0o700 });
-+    const tmp = `${this.deps.filePath}.${process.pid}.tmp`;
++    const tmp = `${this.deps.filePath}.${NodeCrypto.randomUUID()}.tmp`;
 +    await NodeFSP.writeFile(tmp, encrypted, { mode: 0o600 });
 +    await NodeFSP.rename(tmp, this.deps.filePath);
 +  }
@@ -392,8 +400,9 @@ index 0000000000000000000000000000000000000000..8ad57b3c93344280ab51dee847b6721c
 +      if (isT3ManagerError(e) && e.code === "desktop_token_invalid") {
 +        const current = await this.load();
 +        if (current.account?.token === file.account.token) {
-+          await this.save({ ...current, account: null, links: {} });
 +          this.signedOutReason = e.message;
++          // Signed out in memory either way; the renderer must still hear "signed_out".
++          await this.save({ ...current, account: null, links: {} }).catch(() => undefined);
 +        }
 +        throw fail(e.message, "signed_out");
 +      }

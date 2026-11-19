@@ -15,7 +15,7 @@ import { directory, owners, publicUser, selfUser, sessions, temporaryPassword, u
 import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
 import { Meter, recentUnpricedModels } from "./meter.js";
 import { Pricer } from "./pricing.js";
-import { createDesktopApi, createDesktopAuth, revokeDesktopEnvSessions, type DesktopApiDeps } from "./desktopauth.js";
+import { createDesktopApi, createDesktopAuth, forgetDesktopEnvPrefs, startDesktopSessionSweeper, sweepAfterStart, sweepDesktopSessions, type DesktopApiDeps } from "./desktopauth.js";
 import { createDevApi } from "./devapi.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -282,14 +282,12 @@ const desktopDeps: DesktopApiDeps = {
   listEnvs: () => envs.list(),
   pair: (name, opts) => envs.pair(name, opts),
   start: (name) => envs.action(name, "start"),
-  revokeEnvSessions: (id) => revokeDesktopEnvSessions(id, {
-    listEnvs: () => envs.list(),
-    sessions: (name) => envs.sessions(name),
-    revokeSession: (name, sessionId) => envs.revokeSession(name, sessionId),
-  }),
+  sessions: (name) => envs.sessions(name),
+  revokeSession: (name, sessionId) => envs.revokeSession(name, sessionId),
 };
 const desktopAuth = createDesktopAuth(desktopDeps);
-onGrantsRevoked(async (ids) => { await Promise.allSettled(ids.map((id) => desktopDeps.revokeEnvSessions(id))); });
+// The grants' cleanup rows are already committed; this only works through them sooner.
+onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
 app.route("/api/desktop", desktopAuth.tokenApi);
 app.route("/api/desktop/v1", createDesktopApi(desktopDeps));
 
@@ -474,7 +472,10 @@ api.post("/envs", async (c) => {
       features: z.object({ ptero: z.boolean().optional() }).optional(),
     }),
   );
-  return c.json(await envs.create({ ...input, actor: c.get("user").id }), 201);
+  const created = await envs.create({ ...input, actor: c.get("user").id });
+  // Covers an environment removed without the dashboard, whose flags were never cleared.
+  await forgetDesktopEnvPrefs(input.name);
+  return c.json(created, 201);
 });
 /** Gives an environment to a user (null: unassigned, admins only). */
 api.put("/envs/:name/owner", async (c) => {
@@ -493,11 +494,13 @@ api.put("/envs/:name/features", async (c) => {
 api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
   await envs.action(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
+  if (c.req.param("action") !== "stop") sweepAfterStart(desktopDeps);
   return c.json({ ok: true });
 });
 api.post("/envs/:name/update", async (c) => c.json(await envs.update(envParam(c))));
 api.delete("/envs/:name", async (c) => {
   await envs.remove(c.req.param("name"), c.req.query("purge") === "1");
+  await forgetDesktopEnvPrefs(c.req.param("name"));
   return c.json({ ok: true });
 });
 api.get("/envs/:name/logs", async (c) => {
@@ -1064,6 +1067,7 @@ function start(): void {
   void connectDb(config.databaseUrl);
   onDbReady(() => {
     if (config.proxyManagementKey) meter.start();
+    startDesktopSessionSweeper(desktopDeps);
     directory
       .refresh()
       .then(() => {

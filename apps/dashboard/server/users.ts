@@ -156,7 +156,19 @@ function grantsRevoked(ids: string[]): void {
 async function deleteDesktopGrants(q: Queryable, userId: string, actor: string | null): Promise<string[]> {
   const rows = await q.query<{ id: string }>("DELETE FROM desktop_grants WHERE user_id = $1 RETURNING id", [userId]);
   for (const { id } of rows) await audit(q, actor, "desktop.revoke", id);
-  return rows.map((r) => r.id);
+  const ids = rows.map((r) => r.id);
+  await queueDesktopSessionCleanup(q, ids);
+  return ids;
+}
+
+/**
+ * Records, in the transaction that deletes the grants, that their T3 sessions still need
+ * revoking in every environment, so a stopped environment is cleaned up once it runs again.
+ */
+export async function queueDesktopSessionCleanup(q: Queryable, ids: string[], now = Date.now()): Promise<void> {
+  for (const id of ids) {
+    await q.query("INSERT INTO desktop_session_cleanup (grant_id, env_name, created_at) VALUES ($1, '*', $2) ON CONFLICT DO NOTHING", [id, now]);
+  }
 }
 
 // --- directory (in-memory mirror) -------------------------------------------

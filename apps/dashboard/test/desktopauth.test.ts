@@ -25,6 +25,8 @@ let bob: typeof admin;
 let cookie: string;
 let adminCookie: string;
 let unsubscribe: (() => void) | undefined;
+/** What deps.sessions answers, keyed "*" for every environment. */
+let sessionsByEnv: Map<string, import("../server/shared/types").PairedSession[]>;
 const verifier = "a".repeat(43);
 const redirectUri = "http://127.0.0.1:34789/t3m/callback";
 const authorizeInput = {
@@ -40,19 +42,19 @@ beforeAll(async () => {
   U = await import("../server/users");
   A = await import("../server/auth");
   D = await import("../server/desktopauth");
-  // index's user-revocation hook must never touch Docker in these tests.
+  // index's user-revocation hook must never touch Docker or the cleanup queue in these tests.
   const { envs } = await import("../server/envs");
-  vi.spyOn(envs, "list").mockResolvedValue([]);
+  vi.spyOn(envs, "list").mockRejectedValue(new Error("no Docker in tests"));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   realApp = (await import("../server/index")).app as unknown as Hono;
-  unsubscribe = U.onGrantsRevoked(async (ids) => {
-    await Promise.all(ids.map((id) => deps.revokeEnvSessions(id)));
-  });
+  unsubscribe = U.onGrantsRevoked(() => D.sweepDesktopSessions(deps));
 }, 60_000);
 afterAll(async () => { unsubscribe?.(); vi.restoreAllMocks(); await db.close(); });
 
 beforeEach(async () => {
-  await db.exec("DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log;");
+  await db.exec("DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log; DELETE FROM desktop_session_cleanup;");
   now = Date.now();
+  sessionsByEnv = new Map();
   admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
   alice = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);
   bob = await U.users.create({ username: "bob", displayName: "Bob", password: "password-1", role: "user" }, admin.id);
@@ -74,7 +76,8 @@ beforeEach(async () => {
       return { pairUrl: `https://${name}.ts.net/pair?credential=one-time`, token: "one-time", expiresAt: "2030-01-01T00:05:00Z", hostedUrl: "", appLink: "", qrSvg: "" };
     }),
     start: vi.fn(async () => {}),
-    revokeEnvSessions: vi.fn(async () => {}),
+    sessions: vi.fn(async () => sessionsByEnv.get("*") ?? []),
+    revokeSession: vi.fn(async () => {}),
   };
   const auth = D.createDesktopAuth(deps);
   app = new Hono();
@@ -109,6 +112,14 @@ async function signIn(session = cookie): Promise<DesktopTokenResponse> {
   const res = await exchange(code);
   expect(res.status).toBe(200);
   return res.json();
+}
+/** One T3 session per grant in every environment, labelled the way the pair route labels them. */
+function sessionsFor(...grantIds: string[]) {
+  sessionsByEnv.set("*", grantIds.map((id) => ({ sessionId: `s-${id}`, client: { label: `T3 Manager desktop · laptop · ${D.grantTag(id)}` } })));
+}
+async function cleanupRows() {
+  return (await db.query<{ grant_id: string; env_name: string }>("SELECT grant_id, env_name FROM desktop_session_cleanup ORDER BY env_name, grant_id"))
+    .map((r) => `${r.env_name}:${r.grant_id}`);
 }
 async function invalid(res: Response) {
   expect(res.status).toBe(400);
@@ -196,14 +207,19 @@ describe("desktop authorization and PKCE", () => {
     expect((await req("POST", "/api/desktop/token", { body: {}, headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
     await invalid(await req("POST", "/api/desktop/token", { body: [] }));
   });
-  it("throttles failed exchanges and releases the attempt slot", async () => {
-    for (let i = 0; i < 4; i++) await invalid(await exchange("missing"));
-    const throttled = await exchange("missing");
-    expect(throttled.status).toBe(429);
-    expect(throttled.headers.get("retry-after")).toBe("1");
-    now += 1000;
+  it("doesn't let anyone's failed exchanges hold up another sign-in", async () => {
+    for (let i = 0; i < 20; i++) await invalid(await exchange("missing"));
     const { code } = await authorize();
-    expect((await exchange(code)).status).toBe(200);
+    const other = await authorize({}, adminCookie);
+    const [a, b] = await Promise.all([exchange(code), exchange(other.code)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+  });
+  it("keeps only the newest pending codes per user", async () => {
+    const first = await authorize();
+    for (let i = 0; i < 10; i++) await authorize();
+    const theirs = await authorize({}, adminCookie);
+    await invalid(await exchange(first.code));
+    expect((await exchange(theirs.code)).status).toBe(200);
   });
   it("rejects an account disabled or reset after authorization", async () => {
     const { code } = await authorize();
@@ -266,12 +282,14 @@ describe("desktop bearer API", () => {
   });
   it("rejects and purges expired grants", async () => {
     const signed = await signIn();
+    sessionsFor(signed.me.grantId);
     now = signed.expiresAt;
     const res = await req("GET", "/api/desktop/v1/me", { token: signed.token });
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "Your T3 Manager sign-in has ended. Sign in again.", code: "desktop_token_invalid" });
     expect(await db.query("SELECT * FROM desktop_grants")).toEqual([]);
-    expect(deps.revokeEnvSessions).toHaveBeenCalledWith(signed.me.grantId);
+    await D.sweepDesktopSessions(deps);
+    expect(deps.revokeSession).toHaveBeenCalledWith("alice-env", `s-${signed.me.grantId}`);
   });
   it("shows users only their own environments and admins all, with their own first", async () => {
     const user = await signIn();
@@ -302,12 +320,16 @@ describe("desktop bearer API", () => {
     expect((await (await req("GET", "/api/desktop/v1/envs", { token: root.token })).json()).find((e: { name: string }) => e.name === "alice-env").hidden).toBe(false);
     await req("PUT", "/api/desktop/v1/envs/alice-env/prefs", { token, body: { hidden: false } });
     expect(await (await req("GET", "/api/desktop/v1/envs", { token })).json()).toMatchObject([{ hidden: false }]);
+    await req("PUT", "/api/desktop/v1/envs/alice-env/prefs", { token, body: { hidden: true } });
+    await D.forgetDesktopEnvPrefs("alice-env");
+    expect(await (await req("GET", "/api/desktop/v1/envs", { token })).json()).toMatchObject([{ hidden: false }]);
   });
   it("pairs with a short-lived labelled credential and starts through the injected operation", async () => {
     const signed = await signIn();
     const res = await req("POST", "/api/desktop/v1/envs/alice-env/pair", { token: signed.token });
     expect(await res.json()).toEqual({ baseUrl: "https://alice-env.ts.net", credential: "one-time", expiresAt: "2030-01-01T00:05:00Z" });
     expect(deps.pair).toHaveBeenCalledWith("alice-env", { label: `T3 Manager desktop · Alice laptop · ${D.grantTag(signed.me.grantId)}`, ttl: "5m" });
+    expect(D.grantTag(signed.me.grantId)).toBe(`g:${signed.me.grantId.replaceAll("-", "")}`);
     expect((await req("POST", "/api/desktop/v1/envs/alice-env/start", { token: signed.token })).status).toBe(200);
     expect(deps.start).toHaveBeenCalledWith("alice-env");
     const root = await signIn(adminCookie);
@@ -321,12 +343,21 @@ describe("desktop bearer API", () => {
     expect(label.length).toBe(100);
     expect(label.endsWith(D.grantTag(signed.me.grantId))).toBe(true);
   });
+  it("revokes this grant's old session before pairing again, and still pairs if that fails", async () => {
+    const signed = await signIn();
+    const other = await signIn();
+    sessionsFor(signed.me.grantId, other.me.grantId);
+    expect((await req("POST", "/api/desktop/v1/envs/alice-env/pair", { token: signed.token })).status).toBe(200);
+    expect(vi.mocked(deps.revokeSession).mock.calls).toEqual([["alice-env", `s-${signed.me.grantId}`]]);
+    vi.mocked(deps.sessions).mockRejectedValueOnce(new Error("exec failed"));
+    expect((await req("POST", "/api/desktop/v1/envs/alice-env/pair", { token: signed.token })).status).toBe(200);
+    expect(deps.pair).toHaveBeenCalledTimes(2);
+  });
   it("signs out immediately without waiting for best-effort environment cleanup", async () => {
     const signed = await signIn();
-    vi.mocked(deps.revokeEnvSessions).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(deps.sessions).mockImplementation(() => new Promise(() => {}));
     expect((await req("DELETE", "/api/desktop/v1/session", { token: signed.token })).status).toBe(200);
     expect((await req("GET", "/api/desktop/v1/me", { token: signed.token })).status).toBe(401);
-    expect(deps.revokeEnvSessions).toHaveBeenCalledWith(signed.me.grantId);
     expect(await db.query("SELECT * FROM audit_log WHERE action = 'desktop.revoke'")).toHaveLength(1);
   });
 });
@@ -335,15 +366,17 @@ describe("desktop revocation", () => {
   it.each(["disable", "password", "temporary", "delete"])("revokes every grant on user %s after committing", async (action) => {
     const first = await signIn();
     const second = await signIn();
+    sessionsFor(first.me.grantId, second.me.grantId);
     if (action === "disable") await U.users.update(alice.id, { disabled: true }, admin.id);
     if (action === "password" || action === "temporary") await U.users.setPassword(alice.id, "password-2", { temporary: action === "temporary", actor: admin.id });
     if (action === "delete") {
       await U.owners.set("alice-env", null, admin.id);
       await U.users.remove(alice.id, admin.id);
     }
+    await D.sweepDesktopSessions(deps);
     for (const signed of [first, second]) {
       expect((await req("GET", "/api/desktop/v1/me", { token: signed.token })).status).toBe(401);
-      expect(deps.revokeEnvSessions).toHaveBeenCalledWith(signed.me.grantId);
+      expect(deps.revokeSession).toHaveBeenCalledWith("alice-env", `s-${signed.me.grantId}`);
     }
     expect(await db.query("SELECT * FROM desktop_grants")).toEqual([]);
     expect(await db.query("SELECT * FROM audit_log WHERE action = 'desktop.revoke'")).toHaveLength(2);
@@ -363,24 +396,60 @@ describe("desktop revocation", () => {
     expect((await req("GET", "/api/desktop/v1/me", { token: second.token })).status).toBe(200);
     expect((await req("GET", "/api/desktop/v1/me", { token: root.token })).status).toBe(200);
   });
-  it("cleans matching session labels across every running environment despite failures", async () => {
+  it("cleans matching session labels in each running environment despite failures", async () => {
     const id = "01234567-89ab-cdef-0123-456789abcdef";
+    const tag = D.grantTag(id);
     const sessions = vi.fn(async (env: string) => {
       if (env === "bad-env") throw new Error("unreachable");
       return [
-        { sessionId: "matching", client: { label: "T3 Manager desktop · device · g:01234567" } },
-        { sessionId: "also-matching", client: { label: "anything g:01234567" } },
-        { sessionId: "other", client: { label: "g:01234567-extra" } },
+        { sessionId: "matching", client: { label: `T3 Manager desktop · device · ${tag}` } },
+        { sessionId: "also-matching", client: { label: `anything ${tag}` } },
+        { sessionId: "short-tag", client: { label: "T3 Manager desktop · device · g:01234567" } },
+        { sessionId: "other", client: { label: `${tag}-extra` } },
         { sessionId: "unlabelled" },
       ];
     });
-    const revokeSession = vi.fn(async (_env: string, session: string) => { if (session === "matching") throw new Error("gone"); });
-    await D.revokeDesktopEnvSessions(id, {
-      listEnvs: async () => [...await deps.listEnvs(), { name: "bad-env", dockerState: "running" } as EnvSummary], sessions, revokeSession,
-    });
+    const revokeSession = vi.fn(async (env: string, session: string) => { if (env === "bob-env" && session === "matching") throw new Error("gone"); });
+    const cleanupDeps = { ...deps, sessions, revokeSession,
+      listEnvs: async () => [...await deps.listEnvs(), { name: "bad-env", dockerState: "running" } as EnvSummary] };
+    await db.query("INSERT INTO desktop_session_cleanup (grant_id, env_name, created_at) VALUES ($1, '*', $2)", [id, now]);
+    await D.sweepDesktopSessions(cleanupDeps);
     expect(sessions.mock.calls.map((c) => c[0]).sort()).toEqual(["alice-env", "bad-env", "bob-env"]);
     expect(revokeSession).toHaveBeenCalledTimes(4);
     expect(revokeSession).toHaveBeenCalledWith("alice-env", "also-matching");
     expect(revokeSession).not.toHaveBeenCalledWith(expect.anything(), "other");
+    expect(revokeSession).not.toHaveBeenCalledWith(expect.anything(), "short-tag");
+    // Stopped environments and failures stay queued; cleaned ones are done.
+    expect(await cleanupRows()).toEqual([`bad-env:${id}`, `bob-env:${id}`, `root-env:${id}`, `unowned:${id}`]);
+  });
+  it("cleans a stopped environment once it runs, forgets deleted ones, and gives up after 31 days", async () => {
+    const signed = await signIn();
+    const id = signed.me.grantId;
+    sessionsFor(id);
+    expect((await req("DELETE", "/api/desktop/v1/session", { token: signed.token })).status).toBe(200);
+    await D.sweepDesktopSessions(deps);
+    expect(vi.mocked(deps.revokeSession).mock.calls.map((c) => c[0]).sort()).toEqual(["alice-env", "bob-env"]);
+    expect(await cleanupRows()).toEqual([`root-env:${id}`, `unowned:${id}`]);
+
+    vi.mocked(deps.revokeSession).mockClear();
+    vi.mocked(deps.listEnvs).mockResolvedValue([
+      { name: "root-env", phase: "ready", dockerState: "running" },
+    ] as EnvSummary[]);
+    await D.sweepDesktopSessions(deps);
+    expect(vi.mocked(deps.revokeSession).mock.calls).toEqual([["root-env", `s-${id}`]]);
+    expect(await cleanupRows()).toEqual([]);
+
+    await db.query("INSERT INTO desktop_session_cleanup (grant_id, env_name, created_at) VALUES ($1, 'root-env', $2)", [id, now]);
+    vi.mocked(deps.listEnvs).mockResolvedValue([{ name: "root-env", phase: "stopped", dockerState: "exited" }] as EnvSummary[]);
+    now += 31 * 24 * 3600_000;
+    await D.sweepDesktopSessions(deps);
+    expect(await cleanupRows()).toEqual([]);
+  });
+  it("keeps the queue when Docker can't list environments", async () => {
+    const signed = await signIn();
+    vi.mocked(deps.listEnvs).mockRejectedValue(new Error("Docker isn't reachable"));
+    await U.users.update(alice.id, { disabled: true }, admin.id);
+    await expect(D.sweepDesktopSessions(deps)).rejects.toThrow("Docker");
+    expect(await cleanupRows()).toEqual([`*:${signed.me.grantId}`]);
   });
 });

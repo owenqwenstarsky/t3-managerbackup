@@ -1,14 +1,14 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the sync decisions (new file).
 diff --git a/apps/web/src/t3manager/reconcile.test.ts b/apps/web/src/t3manager/reconcile.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..28ed1626f9d98cb8fecd25095ab069378e74b448
+index 0000000000000000000000000000000000000000..40f2879f20d495f73b99b0c30f1d5106c99598a0
 --- /dev/null
 +++ b/apps/web/src/t3manager/reconcile.test.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,144 @@
 +import type { T3ManagerEnv } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
-+import { REPAIR_AFTER_MS, reconcile, type ReconcileInput } from "./reconcile";
++import { planPairing, REPAIR_AFTER_MS, reconcile, type ReconcileInput } from "./reconcile";
 +
 +const NOW = 1_000 * REPAIR_AFTER_MS;
 +
@@ -125,5 +125,27 @@ index 0000000000000000000000000000000000000000..28ed1626f9d98cb8fecd25095ab06937
 +    ],
 +  ])("%s", (_name, given, expected) => {
 +    expect(reconcile(given)).toEqual(expected);
++  });
++});
++
++describe("planPairing", () => {
++  it("keeps the saved environment when it can't be reached", async () => {
++    await expect(
++      planPairing("env-a", () => Promise.reject(new Error("unreachable"))),
++    ).rejects.toThrow("unreachable");
++  });
++
++  it.each([
++    ["the same environment", "env-a", { expectedEnvironmentId: "env-a", forget: null }],
++    ["a recreated environment", "env-b", { expectedEnvironmentId: null, forget: "env-a" }],
++  ])("%s", async (_name, actual, expected) => {
++    expect(await planPairing("env-a", async () => actual)).toEqual(expected);
++  });
++
++  it("doesn't read anything for a first pairing", async () => {
++    expect(await planPairing(null, () => Promise.reject(new Error("unused")))).toEqual({
++      expectedEnvironmentId: null,
++      forget: null,
++    });
 +  });
 +});
