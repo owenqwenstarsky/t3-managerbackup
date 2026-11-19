@@ -147,16 +147,19 @@ async function writeHubFiles(containerId: string, envName: string): Promise<void
   await putFiles(containerId, "/", hubTarFiles(config.mcpHubUrlForEnvs, settings.env(envName)?.mcpToken, modules));
 }
 
-/** Gives every opted-in environment a token, then sends the hub its whole state. */
-async function pushHubState(): Promise<void> {
-  for (const [name, rec] of Object.entries(settings.raw.envs)) {
-    if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
-  }
-  if (!mcpHub.configured) {
-    if (settings.raw.ptero.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
-    return;
-  }
-  await mcpHub.pushState(buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, publicUrl: config.mcpHubUrlForEnvs }));
+const queueHubPush = serialQueue();
+/** Sends snapshots in order so an older push cannot undo a later change. */
+function pushHubState(): Promise<void> {
+  return queueHubPush(async () => {
+    for (const [name, rec] of Object.entries(settings.raw.envs)) {
+      if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
+    }
+    if (!mcpHub.configured) {
+      if (settings.raw.ptero.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+      return;
+    }
+    await mcpHub.pushState(buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, publicUrl: config.mcpHubUrlForEnvs }));
+  });
 }
 
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */

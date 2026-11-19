@@ -5,10 +5,14 @@ import type Docker from "dockerode";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { docker as dockerClient } from "../server/docker.js";
 import type { envs as envService } from "../server/envs.js";
+import type { mcpHub as hubClient } from "../server/mcphub.js";
+import type { settings as store } from "../server/settings.js";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "t3m-envs-"));
 let docker: typeof dockerClient;
 let envs: typeof envService;
+let mcpHub: typeof hubClient;
+let settings: typeof store;
 let containers: Map<string, Docker.ContainerInfo>;
 
 beforeAll(async () => {
@@ -16,6 +20,36 @@ beforeAll(async () => {
   vi.stubEnv("PROXY_MANAGEMENT_PASSWORD", "");
   ({ docker } = await import("../server/docker.js"));
   ({ envs } = await import("../server/envs.js"));
+  ({ mcpHub } = await import("../server/mcphub.js"));
+  ({ settings } = await import("../server/settings.js"));
+});
+
+it("waits for an earlier hub push before sending a credential change", async () => {
+  vi.spyOn(mcpHub, "configured", "get").mockReturnValue(true);
+  const first = Promise.withResolvers<{ ok: boolean; envs: number }>();
+  const sent = Promise.withResolvers<void>();
+  const push = vi.spyOn(mcpHub, "pushState")
+    .mockImplementationOnce(() => {
+      sent.resolve();
+      return first.promise;
+    })
+    .mockResolvedValue({ ok: true, envs: 0 });
+  const original = settings.raw.ptero;
+  settings.update({ ptero: { ...original, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
+  try {
+    const enable = envs.pushHubState();
+    await sent.promise;
+    settings.update({ ptero: { ...original, enabled: false } });
+    const disable = envs.pushHubState();
+    await Promise.resolve();
+    expect(push).toHaveBeenCalledOnce();
+    first.resolve({ ok: true, envs: 0 });
+    await Promise.all([enable, disable]);
+    expect(push.mock.calls.map(([state]) => Object.keys(state.modules))).toEqual([["ptero"], []]);
+  } finally {
+    first.resolve({ ok: true, envs: 0 });
+    settings.update({ ptero: original });
+  }
 });
 
 afterAll(() => {
