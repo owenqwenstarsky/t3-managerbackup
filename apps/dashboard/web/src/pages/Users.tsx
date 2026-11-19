@@ -27,6 +27,8 @@ export function UsersPage() {
     void qc.invalidateQueries({ queryKey: ["users"] });
     void qc.invalidateQueries({ queryKey: ["users-usage"] });
     void qc.invalidateQueries({ queryKey: ["envs"] });
+    // Editing yourself (your name, your limits) changes the signed-in user shown in the header.
+    void qc.invalidateQueries({ queryKey: ["session"] });
   };
 
   const patch = useMutation({

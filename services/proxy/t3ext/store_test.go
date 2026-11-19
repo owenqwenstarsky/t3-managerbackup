@@ -289,3 +289,20 @@ func TestRecordBatchMatchesSingleWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryRejectsOverflowingWindows(t *testing.T) {
+	s := newTestStore(t, base)
+	// to-from overflows int64: without a bound the point-count check passes
+	// and Timeseries tries to emit billions of buckets.
+	for _, q := range []Query{
+		{From: -9e18, To: 9e18, Step: "week"},
+		{From: 0, To: 1 << 62, Step: "week"},
+	} {
+		if _, err := s.Timeseries(q); err == nil {
+			t.Fatalf("timeseries accepted %+v", q)
+		}
+		if _, err := s.Summary(q); err == nil {
+			t.Fatalf("summary accepted %+v", q)
+		}
+	}
+}

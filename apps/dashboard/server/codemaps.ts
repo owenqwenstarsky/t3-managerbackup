@@ -585,6 +585,7 @@ export class CodemapRunner {
 
       // The repo may have been removed (or its run cancelled) while the checkout ran.
       if (!this.d.load().repos.some((x) => x.id === r.id)) throw new Error("The repository is no longer tracked");
+      if (this.cancelledStarts.has(r.id)) throw new Error("Cancelled");
       hubRun = await this.d.hub<{ run: string; runId: string; rebuild?: boolean }>("start-run", {
         repo: r.id,
         env,
@@ -594,6 +595,8 @@ export class CodemapRunner {
         ttlMinutes: Math.min(240, s.runTimeoutMinutes + 15),
       });
       // The hub decides: with no published map there (e.g. its data was reset) the run is a full map.
+      // Cancelled while the hub started the run: end it before a thread gets its token.
+      if (this.cancelledStarts.has(r.id)) throw new Error("Cancelled");
       const rebuild = hubRun.rebuild ?? wantRebuild;
       const baseSha = rebuild ? undefined : r.mappedSha;
       const message = codemapPrompt({ title: r.title, cloneUrl: r.cloneUrl, branch: r.branch ?? r.defaultBranch ?? "", dir, token: hubRun.run, targetSha, baseSha, rebuild });
@@ -622,6 +625,10 @@ export class CodemapRunner {
     } catch (e) {
       if (hubRun) await this.d.hub("cancel-run", { repo: r.id, runId: hubRun.runId }).catch(() => undefined);
       if (!this.cancelledStarts.has(r.id)) this.fail(r.id, targetSha, env, errText(e), { rebuild: !!r.rebuildRequested });
+      else {
+        const at = this.now();
+        this.patch(r.id, (x) => ({ ...x, runs: [{ targetSha, env, result: "cancelled" as const, at, rebuild: !!r.rebuildRequested }, ...x.runs].slice(0, RUN_HISTORY) }));
+      }
     } finally {
       this.starting.delete(r.id);
       this.cancelledStarts.delete(r.id);

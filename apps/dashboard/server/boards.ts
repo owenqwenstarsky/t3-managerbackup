@@ -170,6 +170,12 @@ interface ActivityRow {
   at: number;
 }
 
+/**
+ * Ranks compare by code point (rankBetween uses JavaScript's string order), so SQL must sort them
+ * byte-wise too: under a database's linguistic collation (en_US) "k" sorts before "V".
+ */
+const RANK_ORDER = `i.rank COLLATE "C", i.number`;
+
 const iso = (n: number) => new Date(Number(n)).toISOString();
 export const bodyHash = (body: string) => createHash("md5").update(body, "utf8").digest("hex");
 
@@ -415,8 +421,11 @@ export function createBoardStore(deps: BoardDeps) {
 
   /** The rank for a card placed between two neighbours in a column (or at an end). */
   async function rankFor(q: Queryable, boardId: string, statusId: string, selfId: string | null, move: ItemPatch["move"] | "top" | "bottom"): Promise<string> {
+    // Ranks of one board are handed out one transaction at a time, so two cards dropped into the same
+    // slot at once don't get the same rank (the moving card's row lock doesn't cover its neighbours).
+    await q.query("SELECT pg_advisory_xact_lock(hashtext('t3m-board-rank:' || $1::text))", [boardId]);
     const column = (
-      await q.query<{ id: string; rank: string }>("SELECT id, rank FROM board_items WHERE board_id = $1 AND status_id = $2 ORDER BY rank, number", [boardId, statusId])
+      await q.query<{ id: string; rank: string }>(`SELECT id, rank FROM board_items i WHERE i.board_id = $1 AND i.status_id = $2 ORDER BY ${RANK_ORDER}`, [boardId, statusId])
     ).filter((r) => r.id !== selfId);
     const between = (lo: string | null, hi: string | null) => {
       if (lo !== null && hi !== null && lo >= hi) return rankBetween(lo, null);
@@ -517,7 +526,7 @@ export function createBoardStore(deps: BoardDeps) {
       const [statuses, fields, items] = await Promise.all([
         statusesOf(q, b.id),
         fieldsOf(q, b.id),
-        q.query<ItemRow>(`SELECT ${ITEM_COLUMNS} FROM board_items i JOIN boards b ON b.id = i.board_id WHERE i.board_id = $1 ORDER BY i.rank, i.number`, [b.id]),
+        q.query<ItemRow>(`SELECT ${ITEM_COLUMNS} FROM board_items i JOIN boards b ON b.id = i.board_id WHERE i.board_id = $1 ORDER BY ${RANK_ORDER}`, [b.id]),
       ]);
       const links = await linksFor(q, items.map((i) => i.id));
       await deps.directory.ensureLoaded();
@@ -798,9 +807,11 @@ export function createBoardStore(deps: BoardDeps) {
         lookupError = (e as Error).message;
       }
       const canonical = info.kind === parsed.kind ? parsed.url : parsed.url.replace(/\/(issues|pulls)\/(\d+)$/, `/${info.kind === "issue" ? "issues" : "pulls"}/$2`);
+      let added = false;
       const item = await withItem(id, actor, async (q, row) => {
         const [exists] = await q.query("SELECT 1 FROM board_item_links WHERE item_id = $1 AND url = $2 AND kind <> 'thread'", [row.id, canonical]);
         if (exists) return null;
+        added = true;
         const now = deps.now();
         await q.query(
           "INSERT INTO board_item_links (id, item_id, kind, url, title, state, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7)",
@@ -808,7 +819,8 @@ export function createBoardStore(deps: BoardDeps) {
         );
         return { set: {}, activity: [{ kind: "link", data: { action: "added", kind: info.kind, url: canonical, title: info.title, ...(lookupError ? { lookupError } : {}) } }] };
       });
-      if (info.kind === "pull_request" && (info.state === "open" || info.state === "merged" || info.state === "closed")) return store.automate(id, { kind: "pr", state: info.state });
+      // Re-linking a PR that's already there changes nothing, so it doesn't re-run automation either.
+      if (added && info.kind === "pull_request" && (info.state === "open" || info.state === "merged" || info.state === "closed")) return store.automate(id, { kind: "pr", state: info.state });
       return item;
     },
 

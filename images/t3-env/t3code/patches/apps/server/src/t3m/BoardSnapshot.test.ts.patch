@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): snapshot tests (new file).
 diff --git a/apps/server/src/t3m/BoardSnapshot.test.ts b/apps/server/src/t3m/BoardSnapshot.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2e0f56482e5bbb1983221e7f24ce6e89bf78066
+index 0000000000000000000000000000000000000000..810099df5306c66403c6bda5c4d47699131918bb
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardSnapshot.test.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,91 @@
 +import { describe, expect, it } from "@effect/vitest";
 +import * as DateTime from "effect/DateTime";
 +import { PlanId, ThreadId, type OrchestrationV2PlanArtifact } from "@t3tools/contracts";
@@ -15,6 +15,7 @@ index 0000000000000000000000000000000000000000..f2e0f56482e5bbb1983221e7f24ce6e8
 +  title: "T3M-12: Usage banner",
 +  interactionMode: "plan" as const,
 +  archivedAt: null,
++  deletedAt: null,
 +  settledAt: null,
 +  settledOverride: null,
 +  pullRequests: [],
@@ -75,6 +76,13 @@ index 0000000000000000000000000000000000000000..f2e0f56482e5bbb1983221e7f24ce6e8
 +        plans: [],
 +      }).state,
 +    ).toBe("archived");
++    expect(
++      boardThreadSnapshot({
++        thread: { ...settled, deletedAt: DateTime.makeUnsafe("2026-11-03T00:00:00Z") },
++        runs: [{ status: "running", ordinal: 3 }],
++        plans: [],
++      }).state,
++    ).toBe("deleted");
 +    const withPrs = {
 +      ...thread,
 +      pullRequests: [

@@ -63,7 +63,7 @@ export function adminRoutes(deps: AdminDeps, helpers: { envOf(c: Context<DevEnv>
   };
   const userId = (c: Context<DevEnv>) => {
     const id = c.req.param("id") ?? "";
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such user");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, "No such user");
     return id;
   };
 

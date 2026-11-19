@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
 diff --git a/apps/server/src/t3m/ShareGrants.test.ts b/apps/server/src/t3m/ShareGrants.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9be78d572758cbf4a2fe0975eb731d66ef2fd748
+index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce43b75884
 --- /dev/null
 +++ b/apps/server/src/t3m/ShareGrants.test.ts
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,734 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
@@ -320,6 +320,17 @@ index 0000000000000000000000000000000000000000..9be78d572758cbf4a2fe0975eb731d66
 +    expect(yield* shares.access(session, threadId)).toBeNull();
 +    expect(yield* sessions.listActive()).toEqual([]);
 +    expect(state.ended).toEqual([{ id: share.id, reason: "settled" }]);
++  }),
++);
++
++it.effect("stops a share here even while the broker is down", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, create } = yield* setup();
++    const { share, session } = yield* create();
++    state.fail = true;
++    yield* shares.stop(share.id);
++    expect(yield* shares.access(session, threadId)).toBeNull();
++    expect(yield* sessions.listActive()).toEqual([]);
 +  }),
 +);
 +

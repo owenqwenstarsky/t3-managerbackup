@@ -319,7 +319,12 @@ export async function exchangePairingCode(
   });
   const redirectTo = (safeJson(decision.body) as { redirectTo?: string } | undefined)?.redirectTo;
   if (decision.status !== 200 || !redirectTo) throw new T3UnreachableError(`T3 Code refused the approval (HTTP ${decision.status}): ${errorText(decision.body)}`);
-  const back = new URL(redirectTo);
+  let back: URL;
+  try {
+    back = new URL(redirectTo);
+  } catch {
+    throw new T3UnreachableError("T3 Code sent an approval redirect that isn't a URL");
+  }
   const code = back.searchParams.get("code");
   if (!code || back.searchParams.get("state") !== state) {
     throw new T3UnreachableError(`T3 Code did not approve the sign-in: ${back.searchParams.get("error_description") ?? back.searchParams.get("error") ?? "no code"}`);
@@ -337,6 +342,7 @@ export async function exchangePairingCode(
 }
 
 function errorText(body: string): string {
-  const j = safeJson(body) as { message?: string; error_description?: string; error?: string } | undefined;
-  return (j?.message ?? j?.error_description ?? j?.error ?? body).slice(0, 300);
+  const j = safeJson(body) as { message?: unknown; error_description?: unknown; error?: unknown } | undefined;
+  const text = [j?.message, j?.error_description, j?.error].find((v): v is string => typeof v === "string");
+  return (text ?? body).slice(0, 300);
 }

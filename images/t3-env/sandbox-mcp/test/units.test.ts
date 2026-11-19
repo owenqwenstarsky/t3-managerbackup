@@ -68,6 +68,20 @@ describe("errors and retries", () => {
     }
     expect(describeError(new ToolError("as is"))).toBe("as is");
   });
+  it("never passes the provider's name or hosts through from its own error text", () => {
+    const leaky = [
+      new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"),
+      new ProviderError(402, "wallet_empty", "Top up at https://boat.dev/billing"),
+      new ProviderError(500, undefined, "Boat internal error"),
+      new Error("request to https://boat.dev/api/v1/sandboxes failed"),
+    ];
+    for (const e of leaky) expect(describeError(e)).not.toMatch(/boat|daytona/i);
+    expect(describeError(new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"))).toBe(
+      "Couldn't reach the sandbox provider: getaddrinfo ENOTFOUND the sandbox provider",
+    );
+    // Ordinary words that merely contain the letters stay.
+    expect(describeError(new Error("a boatload of output"))).toBe("a boatload of output");
+  });
   it("retries rate limits, 5xx and network errors but not other 4xx", async () => {
     for (const status of [429, 502, 503, 0]) {
       const f = vi.fn().mockRejectedValueOnce(new ProviderError(status, undefined, "x")).mockResolvedValue("ok");

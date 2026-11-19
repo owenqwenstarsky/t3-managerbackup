@@ -160,6 +160,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           shellcheck -x images/t3-env/entrypoint.sh images/t3-env/lib/*.sh images/t3-env/install/*.sh \
-            images/t3-env/test/smoke.sh images/t3-env/profile/bashrc.sh \
-            apps/dashboard/docker-entrypoint.sh services/proxy/t3ext/docker-entrypoint.sh services/mcp-hub/scripts/*.sh
+            images/t3-env/test/*.sh images/t3-env/profile/bashrc.sh \
+            apps/dashboard/docker-entrypoint.sh services/proxy/t3ext/docker-entrypoint.sh \
+            services/mcp-hub/docker-entrypoint.sh services/mcp-hub/scripts/*.sh
       - run: bash images/t3-env/test/php-select.sh
+      # The agent config writers (configure-agents, configure-mcp, agent-guidance), offline.
+      - run: bash images/t3-env/test/agent-config.sh

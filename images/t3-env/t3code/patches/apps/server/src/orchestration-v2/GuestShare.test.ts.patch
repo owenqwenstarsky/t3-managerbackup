@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/server/src/orchestration-v2/GuestShare.test.ts b/apps/server/src/orchestration-v2/GuestShare.test.ts
-index d789b206016b69362be53c9b633683eeadc5f52b..3ab32faad87f43d635a24c256ff2c04ef2bfdbdb 100644
+index d789b206016b69362be53c9b633683eeadc5f52b..64cff6d64881115cee55b2e9af13ccbf4e6da71b 100644
 --- a/apps/server/src/orchestration-v2/GuestShare.test.ts
 +++ b/apps/server/src/orchestration-v2/GuestShare.test.ts
 @@ -19,6 +19,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -33,7 +33,7 @@ index d789b206016b69362be53c9b633683eeadc5f52b..3ab32faad87f43d635a24c256ff2c04e
    }).pipe(Effect.provide(layerTest)),
  );
  
-@@ -341,3 +348,66 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
+@@ -341,3 +348,113 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
      assert.isNull(thread.settledAt);
    }).pipe(Effect.provide(layerTest)),
  );
@@ -99,4 +99,51 @@ index d789b206016b69362be53c9b633683eeadc5f52b..3ab32faad87f43d635a24c256ff2c04e
 +        .pipe(Effect.exit);
 +      assert.isTrue(Exit.isFailure(edit));
 +    }).pipe(Effect.provide(layerTest)),
++);
++
++it.effect("attributes an owner's queued message to the recipient who edits it", () =>
++  Effect.gen(function* () {
++    const orchestrator = yield* setup;
++    const projections = yield* ProjectionStore.ProjectionStoreV2;
++    for (const [id, type] of [
++      ["edit-owner-first", "defer_start"],
++      ["edit-owner-queued", "queue_after_active"],
++    ] as const)
++      yield* orchestrator.dispatch({
++        type: "message.dispatch",
++        commandId: CommandId.make(id),
++        threadId,
++        messageId: MessageId.make(id),
++        text: "Owner words",
++        attachments: [],
++        dispatchMode: { type },
++        createdBy: "user",
++        creationSource: "web",
++      });
++    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
++      (run) => run.status === "queued",
++    );
++    assert.isDefined(queued);
++    const sharedBy = { userId: "recipient", name: "Sam", shareId: "share-id" };
++    yield* orchestrator
++      .dispatch({
++        type: "queued-run.edit",
++        commandId: CommandId.make("recipient-edit"),
++        threadId,
++        runId: queued.id,
++        text: "Recipient words",
++      })
++      .pipe(
++        Effect.provideService(DispatchModeLimit, {
++          runtimeMode: "full-access",
++          interactionMode: "default",
++          sharedBy,
++        }),
++      );
++    const message = (yield* projections.getThreadProjection(threadId)).messages.find(
++      (candidate) => candidate.id === MessageId.make("edit-owner-queued"),
++    );
++    assert.equal(message?.text, "Recipient words");
++    assert.deepEqual(message?.context?.sharedBy, sharedBy);
++  }).pipe(Effect.provide(layerTest)),
 +);

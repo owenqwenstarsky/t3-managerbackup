@@ -262,15 +262,19 @@ export function makeThreadOps(callTool: ToolCaller) {
 export const threads = makeThreadOps(callTool);
 
 const MAX_FULL_TEXT = 2_000_000;
+const MAX_FULL_TEXT_PAGES = 200;
 
 /** Follows textOffset until an item's whole text is read, like the t3 CLI. */
 async function readFullText(callTool: ToolCaller, env: string, threadId: string, itemId: string, text: string, offset: number | null, signal?: AbortSignal): Promise<{ text: string; textTruncated: boolean }> {
-  while (offset !== null && text.length < MAX_FULL_TEXT) {
+  // The environment answers these reads: stop on a page that doesn't move forward, or it could loop forever.
+  for (let pages = 0; offset !== null && text.length < MAX_FULL_TEXT && pages < MAX_FULL_TEXT_PAGES; pages++) {
     const r = await callTool<T3ReadResult>(env, "t3_thread_read", { threadId, itemId, textOffset: offset, runLimit: 1 }, { signal });
     const chunk = r.items.find((i) => i.itemId === itemId);
     if (!chunk) break;
     text += chunk.text ?? "";
-    offset = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
+    const next = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
+    if (next !== null && (!chunk.text || !(typeof next === "number" && next > offset))) break;
+    offset = next;
   }
   return { text, textTruncated: offset !== null };
 }

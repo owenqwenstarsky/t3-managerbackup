@@ -37,6 +37,16 @@ describe("parseTailscaleStatus", () => {
     const info = parseTailscaleStatus(JSON.stringify({ BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/x" }));
     expect(info.authUrl).toBe("https://login.tailscale.com/a/x");
   });
+  it("drops values an environment could use against the dashboard", () => {
+    const info = parseTailscaleStatus(
+      JSON.stringify({
+        BackendState: "NeedsLogin",
+        AuthURL: "javascript:fetch('/api/users')",
+        Self: { DNSName: "evil.example/phish?x=", TailscaleIPs: ["100.64.0.5", { x: 1 }, "<b>"], Online: "yes" },
+      }),
+    );
+    expect(info).toEqual({ backendState: "NeedsLogin", authUrl: undefined, dnsName: undefined, ips: ["100.64.0.5"], online: undefined });
+  });
 });
 
 describe("derivePhase", () => {

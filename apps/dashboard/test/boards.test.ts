@@ -281,6 +281,23 @@ describe("links", () => {
     expect(r.body.warnings).toEqual([]);
   });
 
+  it("re-linking a PR that's already linked doesn't move the card again", async () => {
+    const b = await newBoard();
+    const item = await newItem("Merged elsewhere");
+    fetcher.mockResolvedValue({ ok: true, status: 200, json: async () => ({ title: "Done", state: "closed", pull_request: { merged: true } }) });
+    const url = "https://git.example.com/BloxBlast/t3-manager/pulls/50";
+    let r = await req<BoardItem>("POST", `/items/${item.id}/links`, { url });
+    const done = b.statuses.find((s) => s.category === "done")!.id;
+    const todo = b.statuses.find((s) => s.category === "todo")!.id;
+    expect(r.body.statusId).toBe(done);
+    // Someone moves it back on purpose, and long enough ago that automation could move it.
+    await req("PATCH", `/items/${item.id}`, { statusId: todo });
+    now += 60 * 60_000;
+    r = await req<BoardItem>("POST", `/items/${item.id}/links`, { url });
+    expect(r.status).toBe(200);
+    expect(r.body.statusId).toBe(todo);
+  });
+
   it("keeps a link it couldn't look up, and rejects addresses that aren't issues or PRs", async () => {
     await newBoard();
     const item = await newItem("Offline");

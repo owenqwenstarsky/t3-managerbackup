@@ -137,6 +137,8 @@ export function windowView(kind: UsageWindowKind, win: WindowRow | undefined, li
  * count (see chargeWindow).
  */
 export async function resetWindows(userId: string, kinds: UsageWindowKind[], actor: string | null, now = Date.now()): Promise<void> {
+  // Not a uuid: Postgres would fail the query (a 500) instead of finding no one.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) throw new HttpError(404, "No such user");
   await db().tx(async (q) => {
     // The user row lock orders this with the meter's charges for the same user.
     const [u] = await q.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);

@@ -68,10 +68,18 @@ function consoleText(lines: string[], max = CONSOLE_LIMIT): string {
   return lines.length ? truncateMiddle(lines.join("\n"), max) : "(no output)";
 }
 
-/** Splits a byte stream into lines, stopping after maxBytes. */
-async function* linesOf(stream: AsyncIterable<Uint8Array>, maxBytes: number): AsyncGenerator<string> {
+/** Longest line kept from a streamed file; the rest of a longer line is dropped. */
+export const MAX_STREAM_LINE_CHARS = 64 * 1024;
+
+/**
+ * Splits a byte stream into lines, stopping after maxBytes. Lines are cut at
+ * maxLineChars, so a huge file without newlines can't pile up in memory.
+ */
+export async function* linesOf(stream: AsyncIterable<Uint8Array>, maxBytes: number, maxLineChars = MAX_STREAM_LINE_CHARS): AsyncGenerator<string> {
   const dec = new TextDecoder("utf-8");
   let rest = "";
+  /** The current line was already cut; drop text until its newline. */
+  let skipping = false;
   let seen = 0;
   let first = true;
   for await (const chunk of stream) {
@@ -80,16 +88,27 @@ async function* linesOf(stream: AsyncIterable<Uint8Array>, maxBytes: number): As
       if (chunk.subarray(0, 8192).includes(0)) throw new ToolError("This is a binary file; it can't be shown as text. Use ptero_download_file to fetch it.");
     }
     seen += chunk.length;
-    rest += dec.decode(chunk, { stream: true });
-    const parts = rest.split(/\r?\n/);
-    rest = parts.pop() ?? "";
-    for (const p of parts) yield p;
+    const text = dec.decode(chunk, { stream: true });
+    const parts = text.split("\n");
+    const tail = parts.pop() ?? "";
+    for (const p of parts) {
+      if (!skipping) rest += p;
+      yield rest.endsWith("\r") ? rest.slice(0, -1) : rest;
+      rest = "";
+      skipping = false;
+    }
+    if (!skipping) rest += tail;
+    if (rest.length > maxLineChars) {
+      // Yielded once the newline arrives (or at the end), like any other line.
+      rest = rest.slice(0, maxLineChars);
+      skipping = true;
+    }
     if (seen >= maxBytes) {
       yield `… [stopped reading after ${formatBytes(maxBytes)}]`;
       return;
     }
   }
-  rest += dec.decode();
+  if (!skipping) rest += dec.decode();
   if (rest) yield rest;
 }
 
@@ -447,7 +466,7 @@ export class PteroManager {
     const cmd = command.trim();
     if (!cmd) throw new ToolError("The command is empty.");
     if (/[\r\n]/.test(cmd)) throw new ToolError("Send one command per call (no newlines).");
-    if (/^\/?(stop|end|restart)(\s|$)/i.test(cmd)) throw new ToolError("Use ptero_power to stop or restart the server, so the panel handles it properly.");
+    if (/^\/?(?:[a-z0-9_.-]+:)?(stop|end|restart)(\s|$)/i.test(cmd)) throw new ToolError("Use ptero_power to stop or restart the server, so the panel handles it properly.");
     const re = compile(untilRegex, "until_regex");
     const r = await this.client.resources(s.id);
     if (r.state !== "running" && r.state !== "starting") throw new ToolError(`${s.name} is ${r.state}; start it first (ptero_power signal=start).`);
@@ -838,7 +857,11 @@ export class PteroManager {
     }
     const dbs = await this.client.databases(s.id, false);
     const want = database.trim().toLowerCase();
-    const db = dbs.find((d) => d.id.toLowerCase() === want) ?? dbs.find((d) => d.name.toLowerCase() === want) ?? dbs.find((d) => d.name.toLowerCase().endsWith(`_${want}`));
+    const suffixed = dbs.filter((d) => d.name.toLowerCase().endsWith(`_${want}`));
+    const db = dbs.find((d) => d.id.toLowerCase() === want) ?? dbs.find((d) => d.name.toLowerCase() === want) ?? (suffixed.length === 1 ? suffixed[0] : undefined);
+    if (!db && suffixed.length > 1) {
+      throw new ToolError(`"${database}" matches more than one database on ${s.name} (${suffixed.map((d) => d.name).join(", ")}); nothing was deleted. Pass the full name or id.`);
+    }
     if (!db) throw new ToolError(`No database "${database}" on ${s.name}. It has: ${dbs.map((d) => d.name).join(", ") || "none"}.`);
     await this.client.deleteDatabase(s.id, db.id);
     return `Deleted database ${db.name} on ${s.name}. Update any plugin config that used it.`;

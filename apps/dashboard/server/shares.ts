@@ -1,6 +1,7 @@
 /** Registry and connection broker for T3 Code thread shares. */
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { db, type Db } from "./db.js";
 import { envKeyAuth, type EnvAuth, type EnvKeyDeps } from "./envauth.js";
@@ -34,9 +35,9 @@ export const defaultShareDeps: Deps = {
 };
 
 const createInput = z.object({
-  threadId: z.string().min(1), threadTitle: z.string(), environmentId: z.string().min(1),
+  threadId: z.string().min(1).max(200), threadTitle: z.string().max(1000), environmentId: z.string().min(1).max(200),
   permission: z.enum(["read", "read-send"]), expiresAt: z.iso.datetime({ offset: true }),
-  recipients: z.array(z.object({ userId: z.uuid(), sessionId: z.string().min(1), sessionToken: z.string().min(1) })).min(1).max(20),
+  recipients: z.array(z.object({ userId: z.uuid(), sessionId: z.string().min(1).max(200), sessionToken: z.string().min(1).max(8192) })).min(1).max(20),
 });
 const endInput = z.object({ reason: z.enum(["stopped", "settled", "archived", "deleted", "expired", "replaced"]) });
 const uuid = z.uuid();
@@ -57,6 +58,8 @@ export function createEnvSharesApi(overrides: Partial<Deps> = {}): Hono<EnvAuth>
   });
   api.notFound((c) => c.json({ error: "Not found" }, 404));
   api.use("*", envKeyAuth(deps));
+  // Environments are untrusted: no body bigger than a share request needs.
+  api.use("*", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "Request is too large" }, 413) }));
   api.use("*", async (c, next) => {
     // An environment whose owner was disabled or removed must still learn that its shares ended.
     if (c.req.method === "GET" && c.req.path.endsWith("/outgoing")) return next();

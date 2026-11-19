@@ -137,7 +137,8 @@ export class Meter {
     if (this.timer) return;
     const loop = () => {
       void this.tick().finally(() => {
-        this.timer = setTimeout(loop, intervalMs);
+        // stop() during the tick: don't schedule another one.
+        if (this.timer) this.timer = setTimeout(loop, intervalMs);
       });
     };
     this.timer = setTimeout(loop, 1000);

@@ -20,6 +20,13 @@
 # instructions. Anything outside the markers is the user's and is kept.
 set -euo pipefail
 
+# The entrypoint and the dashboard (after each save) can run this at the same
+# time; the temp files below have fixed names, so take the lock the other
+# agent config scripts use.
+mkdir -p "$HOME/.config/t3m"
+exec 9>"$HOME/.config/t3m/agent-config.lock"
+flock 9
+
 tools="${T3M_TOOLS_FILE:-/usr/local/share/t3m/TOOLS.md}"
 instructions="${T3M_INSTRUCTIONS_FILE:-/etc/t3m-agent/instructions.md}"
 tools_begin='<!-- >>> t3-manager tools (managed: rewritten on every start) -->'
@@ -55,6 +62,13 @@ if [ -s "$sandbox_guide" ] && [ -r "$sandbox_cfg" ] &&
   sandbox=1
 fi
 
+# cat, keeping the end marker that follows on its own line even when the file
+# has no trailing newline (else the next run can't find it and drops the rest).
+cat_block() {
+  cat "$1"
+  [ -z "$(tail -c 1 "$1")" ] || echo
+}
+
 for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
   mkdir -p "$(dirname "$file")"
   touch "$file"
@@ -68,37 +82,35 @@ for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
     wrote=
     if [ -s "$tools" ]; then
       echo "$tools_begin"
-      cat "$tools"
+      cat_block "$tools"
       echo "$tools_end"
       wrote=1
     fi
     if [ -r "$instructions" ] && grep -q '[^[:space:]]' "$instructions"; then
       [ -n "$wrote" ] && echo
       echo "$instr_begin"
-      cat "$instructions"
-      # Keep the end marker on its own line even without a trailing newline.
-      [ -z "$(tail -c 1 "$instructions")" ] || echo
+      cat_block "$instructions"
       echo "$instr_end"
       wrote=1
     fi
     if [ -n "$sandbox" ]; then
       [ -n "$wrote" ] && echo
       echo "$sandbox_begin"
-      cat "$sandbox_guide"
+      cat_block "$sandbox_guide"
       echo "$sandbox_end"
       wrote=1
     fi
     if [ -n "$codemap" ]; then
       [ -n "$wrote" ] && echo
       echo "$codemap_begin"
-      cat "$codemap_guide"
+      cat_block "$codemap_guide"
       echo "$codemap_end"
       wrote=1
     fi
     if [ -n "$ptero" ]; then
       [ -n "$wrote" ] && echo
       echo "$ptero_begin"
-      cat "$ptero_guide"
+      cat_block "$ptero_guide"
       echo "$ptero_end"
       wrote=1
     fi

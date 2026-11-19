@@ -564,6 +564,8 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
       api<EnvSummary>("/envs", { body: { name, ownerId: ownerId || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
     onSuccess: (env) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
+      // Your own environments (session.user.envs) may have changed.
+      qc.invalidateQueries({ queryKey: ["session"] });
       toast.success(`${env?.name ?? slug} is being created`, "It appears on its card as it starts and joins your tailnet.");
       onClose();
     },
@@ -823,6 +825,7 @@ function DeleteModal({ env, onClose }: { env: EnvSummary; onClose: () => void })
     mutationFn: () => api(`/envs/${env.name}${purge ? "?purge=1" : ""}`, { method: "DELETE" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["envs"] });
+      qc.invalidateQueries({ queryKey: ["session"] });
       toast.success(`${env.name} deleted`, purge ? "Its files and tailnet identity were removed too." : undefined);
       onClose();
     },
@@ -884,6 +887,7 @@ function OwnerModal({ env, onClose }: { env: EnvSummary; onClose: () => void }) 
     onSuccess: (next) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
       qc.invalidateQueries({ queryKey: ["users"] });
+      qc.invalidateQueries({ queryKey: ["session"] });
       toast.success(next.ownerId ? `${env.name} now belongs to ${next.owner}` : `${env.name} is unassigned`);
       onClose();
     },

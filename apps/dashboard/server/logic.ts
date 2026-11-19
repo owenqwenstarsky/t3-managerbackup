@@ -18,21 +18,31 @@ export interface TailscaleInfo {
   online?: boolean;
 }
 
-/** Parses `tailscale status --json`. */
+const HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+/**
+ * Parses `tailscale status --json`. The output comes from inside the
+ * environment, where people have root, so every field is checked: the login
+ * link must be https (the dashboard opens it), the DNS name a plain hostname
+ * (it becomes the environment's URL).
+ */
 export function parseTailscaleStatus(raw: string): TailscaleInfo {
   const data = JSON.parse(raw) as {
-    BackendState?: string;
-    AuthURL?: string;
-    Self?: { DNSName?: string; TailscaleIPs?: string[]; Online?: boolean };
-    TailscaleIPs?: string[];
+    BackendState?: unknown;
+    AuthURL?: unknown;
+    Self?: { DNSName?: unknown; TailscaleIPs?: unknown; Online?: unknown };
+    TailscaleIPs?: unknown;
   };
-  const dns = data.Self?.DNSName?.replace(/\.$/, "") || undefined;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const dns = str(data.Self?.DNSName)?.replace(/\.$/, "");
+  const auth = str(data.AuthURL);
+  const ips = Array.isArray(data.Self?.TailscaleIPs) ? data.Self.TailscaleIPs : Array.isArray(data.TailscaleIPs) ? data.TailscaleIPs : [];
   return {
-    backendState: data.BackendState ?? "Unknown",
-    authUrl: data.AuthURL || undefined,
-    dnsName: dns,
-    ips: data.Self?.TailscaleIPs ?? data.TailscaleIPs ?? [],
-    online: data.Self?.Online,
+    backendState: str(data.BackendState)?.slice(0, 40) || "Unknown",
+    authUrl: auth && /^https:\/\/[^\s"'<>\\]+$/i.test(auth) && auth.length <= 2048 ? auth : undefined,
+    dnsName: dns && HOSTNAME_RE.test(dns) ? dns : undefined,
+    ips: ips.filter((ip): ip is string => typeof ip === "string" && /^[0-9a-f.:]{2,45}$/i.test(ip)).slice(0, 16),
+    online: typeof data.Self?.Online === "boolean" ? data.Self.Online : undefined,
   };
 }
 
