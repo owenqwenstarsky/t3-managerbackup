@@ -24,5 +24,5 @@ ENV NODE_ENV=production DATA_DIR=/data AGENT_PORT=8318 ADMIN_PORT=8319
 EXPOSE 8318 8319
 VOLUME ["/data", "/var/lib/tailscale"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
-  CMD node -e "fetch('http://127.0.0.1:8318/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD ["node", "-e", "const port = Number(process.env.AGENT_PORT?.trim() || 8318); fetch(`http://127.0.0.1:${port}/healthz`).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/t3m-mcp-hub-entrypoint"]
