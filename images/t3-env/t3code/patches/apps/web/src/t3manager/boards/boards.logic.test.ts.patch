@@ -1,0 +1,39 @@
+# Boards (see PATCHING.md → Boards): tests for the board view's pure helpers (new file).
+diff --git a/apps/web/src/t3manager/boards/boards.logic.test.ts b/apps/web/src/t3manager/boards/boards.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec5f7530c90d1493662c22a1932d849370813e00
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/boards.logic.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { activityText, prNumber } from "./boards.logic";
++
++describe("boards logic", () => {
++  it("reads PR numbers from Gitea and GitHub URLs with trailing paths", () => {
++    expect(prNumber("https://git.example.com/o/r/pulls/44")).toBe("44");
++    expect(prNumber("https://git.example.com/o/r/pulls/44/files")).toBe("44");
++    expect(prNumber("https://github.com/o/r/pull/7#issuecomment-1")).toBe("7");
++    expect(prNumber("https://github.com/o/r/pull/7/")).toBe("7");
++    expect(prNumber("https://git.example.com/o/r/issues/3")).toBeNull();
++    expect(prNumber(null)).toBeNull();
++  });
++
++  it("says what each activity did, with from and to", () => {
++    expect(activityText("status_change", { from: "Todo", to: "In review" })).toBe(
++      "moved it from Todo to In review",
++    );
++    expect(activityText("field_change", { field: "priority", from: "none", to: "high" })).toBe(
++      "set the priority to High",
++    );
++    expect(activityText("field_change", { field: "assignee", from: "Alice", to: null })).toBe(
++      "unassigned it",
++    );
++    expect(
++      activityText("link", { action: "added", kind: "pull_request", url: "https://x/pulls/1" }),
++    ).toBe("linked PR https://x/pulls/1");
++    expect(activityText("implement", { version: 2, via: "T3 Code" })).toBe(
++      "approved plan v2 in T3 Code",
++    );
++  });
++});

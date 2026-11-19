@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c02d290e1d6e53c99cbfffa82cf90647fca08a55
+index 0000000000000000000000000000000000000000..a4e08ca456130c933eba3845e98672b5ca3c5eec
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,194 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -171,7 +171,26 @@ index 0000000000000000000000000000000000000000..c02d290e1d6e53c99cbfffa82cf90647
 +    ).toEqual({
 +      method: "POST",
 +      path: "/boards/T3M/items",
-+      body: { title: "Card", statusId: undefined, env: "e", threadId: "t", threadTitle: undefined },
++      body: {
++        title: "Card",
++        body: undefined,
++        statusId: undefined,
++        env: "e",
++        threadId: "t",
++        threadTitle: undefined,
++      },
++    });
++    expect(
++      boardsRequest("watchThread", { id: "i1", env: "e", threadId: "t", watching: "yes" }),
++    ).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/watch",
++      body: { env: "e", threadId: "t", watching: false },
++    });
++    expect(boardsRequest("unlinkThread", { id: "i1", env: "e", threadId: "t" })).toEqual({
++      method: "DELETE",
++      path: "/boards/items/i1/thread",
++      body: { env: "e", threadId: "t" },
 +    });
 +  });
 +

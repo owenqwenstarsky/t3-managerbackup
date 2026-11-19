@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): sends snapshots of threads linked to board cards to the dashboard (new file).
 diff --git a/apps/server/src/t3m/BoardReactor.ts b/apps/server/src/t3m/BoardReactor.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a96c73326e
+index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e509f3ad91d
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardReactor.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,150 @@
 +import { ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -31,6 +31,26 @@ index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a9
 +>()("t3/t3m/BoardReactor") {}
 +
 +const Links = Schema.Struct({ threadIds: Schema.Array(Schema.String) });
++const DELETED = {
++  title: "",
++  mode: "default",
++  state: "deleted",
++  plan: null,
++  pullRequests: [],
++} as const satisfies Omit<BoardThreadSnapshot, "threadId">;
++
++/**
++ * Events of a thread this reactor doesn't follow yet that may mean it was just put on a card
++ * (an agent's board_item_create in a running turn, Add to board): they trigger an early
++ * reconcile instead of waiting up to 30 s.
++ */
++const RECHECK_EVENT_TYPES = new Set<OrchestrationV2DomainEvent["type"]>([
++  "run.created",
++  "plan.updated",
++  "thread.interaction-mode-updated",
++  "thread.pull-request-link-updated",
++  "thread.metadata-updated",
++]);
 +const Ok = Schema.Struct({ ok: Schema.Boolean });
 +
 +/** Events that can change what the card shows. */
@@ -57,19 +77,26 @@ index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a9
 +    const linked = yield* Ref.make<ReadonlySet<string>>(new Set());
 +    const deleted = yield* Ref.make<ReadonlySet<string>>(new Set());
 +    const dirty = yield* Queue.unbounded<string>();
++    const recheck = yield* Queue.sliding<true>(1);
 +
 +    const snapshot = Effect.fn("BoardReactor.snapshot")(
 +      function* (threadId: string) {
 +        if ((yield* Ref.get(deleted)).has(threadId))
-+          return {
-+            threadId,
-+            title: "",
-+            mode: "default",
-+            state: "deleted",
-+            plan: null,
-+            pullRequests: [],
-+          } satisfies BoardThreadSnapshot;
-+        const records = yield* engine.getThreadRecords(ThreadId.make(threadId), ["runs", "plans"]);
++          return { threadId, ...DELETED } satisfies BoardThreadSnapshot;
++        const records = yield* engine
++          .getThreadRecords(ThreadId.make(threadId), ["runs", "plans"])
++          .pipe(
++            // A thread that's gone (deleted while this server was down, or before the reconcile
++            // picked it up) is reported deleted, so its card doesn't show it running forever.
++            Effect.catchTags({
++              OrchestratorProjectionError: (error) =>
++                (error.cause as { readonly _tag?: string } | undefined)?._tag ===
++                "ProjectionStoreThreadNotFoundError"
++                  ? Effect.succeed(null)
++                  : Effect.fail(error),
++            }),
++          );
++        if (records === null) return { threadId, ...DELETED } satisfies BoardThreadSnapshot;
 +        return boardThreadSnapshot(records);
 +      },
 +      Effect.orElseSucceed(() => null),
@@ -97,7 +124,10 @@ index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a9
 +    const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
 +      // Untraced: this runs for every domain event in the environment.
 +      if (!BOARD_EVENT_TYPES.has(event.type)) return;
-+      if (!(yield* Ref.get(linked)).has(event.threadId)) return;
++      if (!(yield* Ref.get(linked)).has(event.threadId)) {
++        if (RECHECK_EVENT_TYPES.has(event.type)) yield* Queue.offer(recheck, true);
++        return;
++      }
 +      if (event.type === "thread.deleted")
 +        yield* Ref.update(deleted, (set) => new Set([...set, event.threadId]));
 +      yield* Queue.offer(dirty, event.threadId);
@@ -113,6 +143,14 @@ index 0000000000000000000000000000000000000000..dfd247c47f4ea82219de8b96f1d581a9
 +        yield* flush.pipe(Effect.forever, Effect.forkScoped);
 +        // A card linked from the dashboard is picked up here within 30 s, then followed live.
 +        yield* reconcile.pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
++        // Sooner when an unfollowed thread does something (at most every 5 s).
++        yield* Queue.take(recheck).pipe(
++          Effect.andThen(Effect.sleep("2 seconds")),
++          Effect.andThen(reconcile),
++          Effect.andThen(Effect.sleep("3 seconds")),
++          Effect.forever,
++          Effect.forkScoped,
++        );
 +      }),
 +    });
 +  }),

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): client for T3 Manager's /api/env/boards, with the environment's proxy key (new file).
 diff --git a/apps/server/src/t3m/BoardDashboard.ts b/apps/server/src/t3m/BoardDashboard.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e8cf7c4a4e8a4fd104ca8d340f7243b07a44a8c
+index 0000000000000000000000000000000000000000..5f24ccddc501a4ac3c74f8904348c9e83a306ee5
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardDashboard.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,125 @@
 +import * as Config from "effect/Config";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -18,7 +18,8 @@ index 0000000000000000000000000000000000000000..1e8cf7c4a4e8a4fd104ca8d340f7243b
 +export class BoardDashboardError extends Schema.TaggedError<BoardDashboardError>()(
 +  "BoardDashboardError",
 +  {
-+    reason: Schema.Literals(["unavailable", "dashboard_failed"]),
++    /** decode_failed: the dashboard answered 2xx in a shape this build doesn't know (retrying won't help). */
++    reason: Schema.Literals(["unavailable", "dashboard_failed", "decode_failed"]),
 +    status: Schema.optional(Schema.Number),
 +    /** The dashboard's own message for a 4xx answer. */
 +    detail: Schema.optional(Schema.String),
@@ -40,6 +41,7 @@ index 0000000000000000000000000000000000000000..1e8cf7c4a4e8a4fd104ca8d340f7243b
 +>()("t3/t3m/BoardDashboard") {}
 +
 +const isBoardDashboardError = Schema.is(BoardDashboardError);
++const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 +
 +export const layer = Layer.effect(
 +  BoardDashboard,
@@ -78,12 +80,25 @@ index 0000000000000000000000000000000000000000..1e8cf7c4a4e8a4fd104ca8d340f7243b
 +              ? client.execute(request)
 +              : HttpClientRequest.bodyJson(request, body).pipe(Effect.flatMap(client.execute))
 +          ).pipe(Effect.mapError(() => new BoardDashboardError({ reason: "dashboard_failed" })));
-+          const json = yield* response.json.pipe(
++          // An empty body (204, or a proxy's bare error) is not a failure by itself.
++          const text = yield* response.text.pipe(
 +            Effect.mapError(
 +              () =>
 +                new BoardDashboardError({ reason: "dashboard_failed", status: response.status }),
 +            ),
 +          );
++          const json: unknown =
++            text.trim() === ""
++              ? {}
++              : yield* decodeJson(text).pipe(
++                  Effect.mapError(
++                    () =>
++                      new BoardDashboardError({
++                        reason: "dashboard_failed",
++                        status: response.status,
++                      }),
++                  ),
++                );
 +          if (response.status < 200 || response.status >= 300) {
 +            const detail =
 +              response.status < 500 &&
@@ -100,7 +115,9 @@ index 0000000000000000000000000000000000000000..1e8cf7c4a4e8a4fd104ca8d340f7243b
 +            });
 +          }
 +          return yield* Schema.decodeEffect(schema)(json).pipe(
-+            Effect.mapError(() => new BoardDashboardError({ reason: "dashboard_failed" })),
++            Effect.mapError(
++              () => new BoardDashboardError({ reason: "decode_failed", status: response.status }),
++            ),
 +          );
 +        },
 +        Effect.timeout("10 seconds"),

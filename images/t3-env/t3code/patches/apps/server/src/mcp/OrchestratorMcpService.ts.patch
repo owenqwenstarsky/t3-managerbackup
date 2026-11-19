@@ -1,7 +1,7 @@
 # Multi-repo projects: isolated delegates start each repository from the parent's HEAD there.
-# Boards (see PATCHING.md → Boards): t3_thread_send can switch the interaction mode first (Implement leaves plan mode in the same thread), never above the caller's.
+# Boards (see PATCHING.md → Boards): t3_thread_send can switch the interaction mode first (Implement leaves plan mode in the same thread), never above the caller's; the dashboard's card watch wakes carry a notification (outside clients only).
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 5c5c9636406e19db3d5d1e64fb758370ade307c0..b3bea3c94303a4b94621c3b1d49ceae008e21eb8 100644
+index 5c5c9636406e19db3d5d1e64fb758370ade307c0..432c7bd774b3399cfa0f70f4eccaa9bce6a4ce02 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -1,4 +1,5 @@
@@ -66,7 +66,26 @@ index 5c5c9636406e19db3d5d1e64fb758370ade307c0..b3bea3c94303a4b94621c3b1d49ceae0
          const project = yield* requireProject(parent.thread.projectId);
          const base = yield* gitDriver
            .resolveCommit({
-@@ -3413,6 +3447,32 @@ const make = Effect.gen(function* () {
+@@ -3402,17 +3436,50 @@ const make = Effect.gen(function* () {
+       } satisfies OrchestratorMcpThreadReadResult;
+     }),
+     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
++      // T3 Manager boards: a card watch's wake from the dashboard. The orchestrator takes
++      // notifications only as server-created messages queued behind any running turn.
++      if (input.notification !== undefined && scope.thread !== undefined)
++        return yield* failure(
++          "invalid_request",
++          "notification is only for clients outside a thread. Send the message without it.",
++        );
+       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+       yield* assertLiveCallerForOtherThread(scope, parent, target);
+       yield* assertTargetWithinLimits(limits, target.thread);
+ 
+-      const mode = input.mode ?? "auto";
++      const mode = input.notification !== undefined ? "queue" : (input.mode ?? "auto");
+       const key = yield* requestKey(input.clientRequestId);
+       const messageId = stableOperationMessageId({
+         scope,
          requestKey: key,
          operation: "thread-send",
        });
@@ -99,3 +118,23 @@ index 5c5c9636406e19db3d5d1e64fb758370ade307c0..b3bea3c94303a4b94621c3b1d49ceae0
        const result = yield* threadManagement
          .sendToThread({
            projectId: target.thread.projectId,
+@@ -3432,8 +3499,17 @@ const make = Effect.gen(function* () {
+           attachments: [],
+           mode,
+           ...(input.freshContext ? { freshContext: true } : {}),
+-          createdBy: "agent",
+-          creationSource: "mcp",
++          ...(input.notification === undefined
++            ? { createdBy: "agent" as const, creationSource: "mcp" as const }
++            : {
++                notification: {
++                  source: { kind: "system" as const },
++                  outcome: input.notification.outcome ?? "updated",
++                  summary: input.notification.summary,
++                },
++                createdBy: "agent" as const,
++                creationSource: "server" as const,
++              }),
+         })
+         .pipe(
+           Effect.mapError((error) =>

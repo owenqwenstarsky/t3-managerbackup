@@ -1,4 +1,4 @@
-# Boards (see PATCHING.md → Boards): maps t3m.boards.call operations to the dashboard's /api/env/boards/ui (new file).
+# Boards (see PATCHING.md → Boards): maps t3m.boards.call operations to the dashboard's /api/env/boards/view (new file).
 diff --git a/apps/server/src/t3m/BoardUi.ts b/apps/server/src/t3m/BoardUi.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..8be72e5024fcf9a58252b0ed461130787e34067a
