@@ -1,0 +1,322 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index e6cdb90d5c86dae20194d22db465ac00ca4e6de4..c05b46236e22ec5a91001965fab6ef01e13f46ab 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -154,14 +154,21 @@ import {
+ import { environmentPresentations } from "../state/presentation";
+ import { primaryServerKeybindingsAtom } from "../state/server";
+ import { environmentProjects } from "../state/projects";
+-import { threadEnvironment } from "../state/threads";
++import { sharedThreadShellsAtom, threadEnvironment } from "../state/threads";
+ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+ import { useThreadSearch } from "../state/queries";
+ import { useOrchestrationCommand } from "../state/use-orchestration-command";
+ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
+-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+-import { openGuestShareDialog } from "./chat/guestShareDialogState";
++import { canShareThreadAtom } from "./chat/threadShareAvailability";
++import {
++  readThreadShareAccess,
++  resolveThreadShareAccess,
++  useIncomingShares,
++} from "../t3manager/shares";
++import { shareConnectionMarkersAtom, sharedThreadKeysAtom } from "../t3manager/shareState";
++import { formatShareTimeLeft, minuteToEpochMs } from "./chat/threadShare.logic";
++import { openThreadShareDialog } from "./chat/threadShareDialogState";
+ import {
+   buildThreadRouteParams,
+   resolveActiveThreadRouteRef,
+@@ -212,6 +219,7 @@ import {
+   useThreadJumpHintsVisible,
+   type SidebarListItem,
+   type SidebarSection,
++  partitionSharedSidebarThreads,
+ } from "./Sidebar.logic";
+ import {
+   createSidebarCollisionDetection,
+@@ -336,6 +344,7 @@ const SETTLED_TAIL_PAGE_COUNT = 25;
+ const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
+ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
+ const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
++const SHARED_SHELF_EXPANDED_KEY = "t3code:sidebar:shared-expanded";
+ 
+ const inboxReturns = createInboxReturnTracker();
+ 
+@@ -424,6 +433,8 @@ function useSidebarThreads(input: {
+   readonly connectedEnvironmentIds: readonly EnvironmentId[];
+   readonly optimisticDrop: SidebarOptimisticDrop | null;
+   readonly threads: readonly EnvironmentThreadShell[];
++  /** Threads other people shared with this user; they list only in Shared. */
++  readonly sharedThreads: readonly EnvironmentThreadShell[];
+   readonly delegatedUnderParent: ReadonlySet<string>;
+   readonly routeRowThreadKey: string | null;
+   // Set in boring mode: the project groups to fold active threads into, in order.
+@@ -438,6 +449,7 @@ function useSidebarThreads(input: {
+     connectedEnvironmentIds,
+     optimisticDrop,
+     threads,
++    sharedThreads,
+     delegatedUnderParent,
+     routeRowThreadKey,
+     folderGroups,
+@@ -468,6 +480,11 @@ function useSidebarThreads(input: {
+     false,
+     Schema.Boolean,
+   );
++  const [sharedShelfExpanded, setSharedShelfExpanded] = useLocalStorage(
++    SHARED_SHELF_EXPANDED_KEY,
++    true,
++    Schema.Boolean,
++  );
+   // Shared with the old per-project sidebar, so folders keep their open state.
+   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
+   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
+@@ -527,6 +544,9 @@ function useSidebarThreads(input: {
+   const visibleWorkingThreads = workingShelfExpanded
+     ? workingThreads
+     : routeThreadOnly(workingThreads, routeRowThreadKey);
++  const visibleSharedThreads = sharedShelfExpanded
++    ? sharedThreads
++    : routeThreadOnly(sharedThreads, routeRowThreadKey);
+   const projectFolders =
+     folderGroups === null
+       ? null
+@@ -552,6 +572,7 @@ function useSidebarThreads(input: {
+     ...(projectFolders === null
+       ? activeThreads
+       : projectFolders.flatMap((folder) => folder.threads)),
++    ...visibleSharedThreads,
+     ...visibleWorkingThreads,
+     ...visibleSnoozedThreads,
+     ...renderedSettledThreads,
+@@ -560,6 +581,7 @@ function useSidebarThreads(input: {
+   for (const [list, section] of [
+     [pinnedThreads, "pinned"],
+     [activeThreads, "active"],
++    [sharedThreads, "shared"],
+     [workingThreads, "working"],
+     [snoozedThreads, "snoozed"],
+     [settledThreads, "settled"],
+@@ -592,6 +614,10 @@ function useSidebarThreads(input: {
+     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
+     workingShelfExpanded,
+     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
++    sharedThreads,
++    visibleSharedThreads,
++    sharedShelfExpanded,
++    toggleSharedShelf: () => setSharedShelfExpanded((value) => !value),
+     projectFolders,
+     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
+       const keys = sidebarFolderExpansionKeys(group);
+@@ -1098,7 +1124,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+             ),
+           ),
+         );
+-  const threads = useQuietThreadShells();
++  const allThreadShells = useQuietThreadShells();
++  const shareConnections = useAtomValue(shareConnectionMarkersAtom);
++  const { listed: threads, shared: sharedThreadShells } = partitionSharedSidebarThreads({
++    threads: allThreadShells,
++    sharedShells: useAtomValue(sharedThreadShellsAtom),
++    sharedThreadKeys: useAtomValue(sharedThreadKeysAtom),
++    shareOnlyEnvironmentIds: new Set(shareConnections.keys()),
++  });
++  const incomingShares = useIncomingShares();
++  const shareNow = minuteToEpochMs(useNowMinute());
+   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
+   const listedThreads =
+     promotingDraftThreadKeys.length === 0
+@@ -1319,6 +1354,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     toggleSnoozedShelf,
+     workingShelfExpanded,
+     toggleWorkingShelf,
++    sharedThreads,
++    visibleSharedThreads,
++    sharedShelfExpanded,
++    toggleSharedShelf,
+     projectFolders,
+     toggleProjectFolder,
+     renderedSettledThreads,
+@@ -1340,6 +1379,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     connectedEnvironmentIds,
+     optimisticDrop,
+     threads: listedThreads,
++    sharedThreads: sharedThreadShells,
+     delegatedUnderParent,
+     routeRowThreadKey,
+     folderGroups: boringSidebarEnabled
+@@ -1949,6 +1989,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+       !hasProjectFolders &&
+       pinnedThreads.length +
+         activeThreads.length +
++        sharedThreads.length +
+         workingThreads.length +
+         snoozedThreads.length +
+         settledCount ===
+@@ -1963,6 +2004,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     const activeRows = rowsOf(activeThreads, "active");
+     items.push({ kind: "marker", marker: "active-placeholder" });
+     items.push(...activeRows);
++    if (sharedThreads.length > 0) {
++      items.push({ kind: "marker", marker: "shared-header" });
++      items.push(...rowsOf(visibleSharedThreads, "shared"));
++    }
+     if (workingThreads.length > 0) {
+       items.push({ kind: "marker", marker: "working-header" });
+       items.push(...rowsOf(visibleWorkingThreads, "working"));
+@@ -2012,9 +2057,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
+   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
+   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
+-  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
+-    ":",
+-  );
++  const shelfExpansionKey = [
++    sharedShelfExpanded,
++    workingShelfExpanded,
++    snoozedShelfExpanded,
++    settledShelfExpanded,
++  ].join(":");
+   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
+   useLayoutEffect(() => {
+@@ -2653,9 +2701,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+               isRegeneratingTitle,
+               isRunning: !threadRuntimeCanArchive(thread.runtime),
+-              canShareWithGuest: appAtomRegistry.get(
+-                canShareWithGuestAtom(threadRef.environmentId),
+-              ),
++              canShare: appAtomRegistry.get(canShareThreadAtom(threadRef.environmentId)),
++              sharedWithMe: readThreadShareAccess(threadRef).kind === "shared",
+               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+               supports: {
+                 settlement: configLoaded,
+@@ -2779,8 +2826,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           case "rename":
+             startThreadRename(threadRef, thread.title);
+             return;
+-          case "share-guest":
+-            openGuestShareDialog(threadRef);
++          case "share":
++            openThreadShareDialog(threadRef);
+             return;
+           case "regenerate-title": {
+             if (isRegeneratingTitle) return;
+@@ -3366,7 +3413,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           scopeThreadRef(thread.environmentId, thread.id),
+                         );
+                         const isCard =
+-                          section === "active" || section === "pinned" || section === "working";
++                          section === "active" ||
++                          section === "pinned" ||
++                          section === "working" ||
++                          section === "shared";
++                        const share =
++                          section === "shared"
++                            ? resolveThreadShareAccess(
++                                incomingShares,
++                                scopeThreadRef(thread.environmentId, thread.id),
++                              )
++                            : null;
++                        const shareInfo =
++                          share?.kind === "shared"
++                            ? {
++                                ownerName: share.owner.displayName,
++                                canSend: share.permission === "read-send",
++                                timeLeft: formatShareTimeLeft(share.expiresAt, shareNow),
++                              }
++                            : undefined;
++                        const ownerOnly = shareInfo === undefined;
+                         const rowVariant = folderRow
+                           ? folderRowsMultiline
+                             ? "folder-multiline"
+@@ -3388,7 +3454,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                             variant={rowVariant}
+                             navigationParent={
+                               folderRow ??
+-                              (section === "working" ||
++                              (section === "shared" ||
++                              section === "working" ||
+                               section === "snoozed" ||
+                               section === "settled"
+                                 ? `shelf:${section}`
+@@ -3401,9 +3468,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                                   ? "unsettle"
+                                   : "settle"
+                             }
+-                            settlementSupported={serverConfigs.has(thread.environmentId)}
+-                            snoozeSupported={serverConfigs.has(thread.environmentId)}
+-                            pinningSupported={serverConfigs.has(thread.environmentId)}
++                            settlementSupported={
++                              ownerOnly && serverConfigs.has(thread.environmentId)
++                            }
++                            snoozeSupported={ownerOnly && serverConfigs.has(thread.environmentId)}
++                            pinningSupported={ownerOnly && serverConfigs.has(thread.environmentId)}
++                            shareInfo={shareInfo}
+                             isPinned={thread.pinnedAt != null}
+                             dropVerb={
+                               dragState?.activeKey === threadKey
+@@ -3471,7 +3541,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                             onUnsnooze={attemptUnsnooze}
+                             onUnpin={attemptUnpin}
+                             onAcknowledgeWoke={acknowledgeWoke}
+-                            onFileDropThreads={handleThreadFileDrop}
++                            onFileDropThreads={ownerOnly ? handleThreadFileDrop : undefined}
+                           />
+                         );
+                       };
+@@ -3560,12 +3630,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                               />,
+                             );
+                             break;
++                          case "shared-header":
++                            items.push(
++                              <SidebarSectionHeader
++                                key="shared-shelf-header"
++                                marker="shared-header"
++                                className="mt-auto"
++                                label="Shared"
++                                count={sharedThreads.length}
++                                toggle={{
++                                  expanded: sharedShelfExpanded,
++                                  onToggle: toggleSharedShelf,
++                                }}
++                              />,
++                            );
++                            break;
+                           case "working-header":
+                             items.push(
+                               <SidebarSectionHeader
+                                 key="working-shelf-header"
+                                 marker="working-header"
+-                                className="mt-auto"
++                                className={cn(sharedThreads.length === 0 && "mt-auto")}
+                                 label="Working"
+                                 count={workingThreads.length}
+                                 toggle={{
+@@ -3580,7 +3665,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                               <SidebarSectionHeader
+                                 key="snoozed-shelf-header"
+                                 marker="snoozed-header"
+-                                className={cn(workingThreads.length === 0 && "mt-auto")}
++                                className={cn(
++                                  sharedThreads.length + workingThreads.length === 0 && "mt-auto",
++                                )}
+                                 label="Snoozed"
+                                 count={snoozedThreads.length}
+                                 toggle={{
+@@ -3596,7 +3683,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                                 key="settled-shelf-header"
+                                 marker="settled-header"
+                                 className={cn(
+-                                  workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
++                                  sharedThreads.length +
++                                    workingThreads.length +
++                                    snoozedThreads.length ===
++                                    0 && "mt-auto",
+                                 )}
+                                 label="Settled"
+                                 count={settledCount}

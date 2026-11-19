@@ -1,0 +1,510 @@
+# Thread sharing (see PATCHING.md → Thread sharing): SHARE_RPC_POLICY classifies every RPC for share sessions (default deny).
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..cf8811cf5df6a43a7eead24f55d2e96fec1dc6ae 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -1,5 +1,7 @@
+ import {
+   CLIENT_GUARDED_RPC_SCOPES,
++  isShareSessionSubject,
++  ThreadId,
+   type DeviceListInput,
+   clientRpcRequiredScopes,
+   authScopeRequiredResponse,
+@@ -30,6 +32,9 @@ import {
+   WS_METHODS,
+   WsRpcGroup,
+ } from "@t3tools/contracts";
++import type { AuthenticatedSession } from "./EnvironmentAuth.ts";
++import * as ShareGrants from "../t3m/ShareGrants.ts";
++import * as Option from "effect/Option";
+ import * as Effect from "effect/Effect";
+ import * as Schema from "effect/Schema";
+ import * as Layer from "effect/Layer";
+@@ -219,6 +224,247 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
+ } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
+ 
++type SharePolicy =
++  | "allow"
++  | "thread"
++  | "filtered"
++  | "empty"
++  | "dispatch"
++  | "path"
++  | "repository"
++  | "send"
++  | "asset"
++  | "deny";
++
++const SHARE_RPC_POLICY = {
++  [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "dispatch",
++  [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: "deny",
++  [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: "deny",
++  [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.searchThreads]: "deny",
++  [ORCHESTRATION_V2_WS_METHODS.searchThread]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: "deny",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: "path",
++  [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: "empty",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.launchThread]: "deny",
++  [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: "filtered",
++  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: "thread",
++  [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: "thread",
++  [WS_METHODS.projectsMutate]: "deny",
++  [WS_METHODS.serverProbe]: "allow",
++  [WS_METHODS.serverGetConfig]: "allow",
++  [WS_METHODS.serverGetNpmRelease]: "deny",
++  [WS_METHODS.serverRefreshProviders]: "deny",
++  [WS_METHODS.serverUpdateProvider]: "deny",
++  [WS_METHODS.providerAuthStart]: "deny",
++  [WS_METHODS.providerConsumeResetCredit]: "deny",
++  [WS_METHODS.providerAuthComplete]: "deny",
++  [WS_METHODS.chatGptReconnectProfile]: "deny",
++  [WS_METHODS.chatGptImportProfile]: "deny",
++  [WS_METHODS.chatGptHandoffSubscribe]: "deny",
++  [WS_METHODS.providerAuthRespond]: "deny",
++  [WS_METHODS.providerAuthCancel]: "deny",
++  [WS_METHODS.providerAuthRemoveMethod]: "deny",
++  [WS_METHODS.providerAuthLogout]: "deny",
++  [WS_METHODS.providerAuthSubscribe]: "deny",
++  [WS_METHODS.providerInstallStart]: "deny",
++  [WS_METHODS.providerInstallCancel]: "deny",
++  [WS_METHODS.providerInstallSubscribe]: "deny",
++  [WS_METHODS.providerInstallRemove]: "deny",
++  [WS_METHODS.serverUpdateServer]: "deny",
++  [WS_METHODS.serverUpdateServerWithProgress]: "deny",
++  [WS_METHODS.serverCommitDesktopUpdate]: "deny",
++  [WS_METHODS.serverUpsertKeybinding]: "deny",
++  [WS_METHODS.serverRemoveKeybinding]: "deny",
++  [WS_METHODS.serverGetStorageCleanupReport]: "deny",
++  [WS_METHODS.serverGetDatabaseStorage]: "deny",
++  [WS_METHODS.serverGetSettings]: "deny",
++  [WS_METHODS.peerLinksList]: "deny",
++  [WS_METHODS.serverUpdateSettings]: "deny",
++  [WS_METHODS.serverSearchAcpRegistry]: "deny",
++  [WS_METHODS.serverPrepareAcpRegistryAgent]: "deny",
++  [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: "deny",
++  [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: "deny",
++  [WS_METHODS.serverListAcpRegistrySessions]: "deny",
++  [WS_METHODS.serverImportAcpRegistrySession]: "deny",
++  [WS_METHODS.serverDeleteAcpRegistrySession]: "deny",
++  [WS_METHODS.serverListAcpRegistryProviders]: "deny",
++  [WS_METHODS.serverSetAcpRegistryProvider]: "deny",
++  [WS_METHODS.serverDisableAcpRegistryProvider]: "deny",
++  [WS_METHODS.serverLogoutAcpRegistry]: "deny",
++  [WS_METHODS.serverDiscoverSourceControl]: "deny",
++  [WS_METHODS.serverGetTraceDiagnostics]: "deny",
++  [WS_METHODS.serverGetProcessDiagnostics]: "deny",
++  [WS_METHODS.serverGetHostResources]: "deny",
++  [WS_METHODS.serverGetProcessResourceHistory]: "deny",
++  [WS_METHODS.serverGetResourceTelemetryHistory]: "deny",
++  [WS_METHODS.serverRetryResourceTelemetry]: "deny",
++  [WS_METHODS.serverGetUsageSummary]: "empty",
++  [WS_METHODS.serverRefreshUsageRates]: "deny",
++  [WS_METHODS.serverSignalProcess]: "deny",
++  [WS_METHODS.serverReportClientActivity]: "empty",
++  [WS_METHODS.scheduledTasksSubscribe]: "empty",
++  [WS_METHODS.secretsAnswerRequest]: "deny",
++  [WS_METHODS.scheduledTasksListWebhookDeliveries]: "deny",
++  [WS_METHODS.scheduledTasksGetWebhookDelivery]: "deny",
++  [WS_METHODS.cloudGetRelayClientStatus]: "deny",
++  [WS_METHODS.cloudInstallRelayClient]: "deny",
++  [WS_METHODS.pullRequestsList]: "deny",
++  [WS_METHODS.pullRequestsListStats]: "deny",
++  [WS_METHODS.pullRequestsFilterOptions]: "deny",
++  [WS_METHODS.pullRequestsSummary]: "deny",
++  [WS_METHODS.pullRequestsRouting]: "deny",
++  [WS_METHODS.pullRequestsRoutingIdentity]: "deny",
++  [WS_METHODS.pullRequestsStack]: "deny",
++  [WS_METHODS.pullRequestsLinkedThreads]: "deny",
++  [WS_METHODS.pullRequestsDetail]: "deny",
++  [WS_METHODS.pullRequestsPreview]: "deny",
++  [WS_METHODS.pullRequestsChecks]: "deny",
++  [WS_METHODS.pullRequestsActivity]: "deny",
++  [WS_METHODS.pullRequestsReviewGuide]: "deny",
++  [WS_METHODS.pullRequestsThreadComments]: "deny",
++  [WS_METHODS.pullRequestsDiffFileContents]: "deny",
++  [WS_METHODS.pullRequestsFilesViewed]: "deny",
++  [WS_METHODS.pullRequestsChangeBreakdown]: "deny",
++  [WS_METHODS.pullRequestsInvalidate]: "deny",
++  [WS_METHODS.pullRequestsReportState]: "deny",
++  [WS_METHODS.pullRequestsSubscribeRefreshes]: "empty",
++  [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: "empty",
++  [WS_METHODS.pullRequestsReviewerCandidates]: "deny",
++  [WS_METHODS.pullRequestsLabelCandidates]: "deny",
++  [WS_METHODS.sourceControlLookupRepository]: "deny",
++  [WS_METHODS.sourceControlAppAccess]: "deny",
++  [WS_METHODS.sourceControlStarred]: "deny",
++  [WS_METHODS.subscribeProjectClones]: "deny",
++  [WS_METHODS.projectsListEntries]: "path",
++  [WS_METHODS.projectsListIgnoredFiles]: "path",
++  [WS_METHODS.projectsReadFile]: "path",
++  [WS_METHODS.projectsSearchContents]: "path",
++  [WS_METHODS.projectsSearchEntries]: "path",
++  [WS_METHODS.projectsWriteFile]: "deny",
++  [WS_METHODS.projectsEnsureScratch]: "deny",
++  [WS_METHODS.projectsCreateNew]: "deny",
++  [WS_METHODS.shellOpenInEditor]: "deny",
++  [WS_METHODS.filesystemBrowse]: "deny",
++  [WS_METHODS.filesystemGetMetadata]: "path",
++  [WS_METHODS.agentSessionsScan]: "deny",
++  [WS_METHODS.agentSessionsImport]: "deny",
++  [WS_METHODS.assetsCreateUrl]: "asset",
++  [WS_METHODS.assetsPersistChatAttachments]: "send",
++  [WS_METHODS.attachmentsCreateUploadUrl]: "send",
++  [WS_METHODS.attachmentsDelete]: "deny",
++  [WS_METHODS.providerUploadFeedback]: "deny",
++  [WS_METHODS.mcpAppsCallTool]: "deny",
++  [WS_METHODS.mcpAppsToolInfo]: "deny",
++  [WS_METHODS.mcpAppsReadResource]: "deny",
++  [WS_METHODS.mcpAppsUpdateModelContext]: "deny",
++  [WS_METHODS.subscribeVcsStatus]: "path",
++  [WS_METHODS.subscribeVcsBranch]: "path",
++  [WS_METHODS.vcsRefreshBranch]: "path",
++  [WS_METHODS.subscribeWorktreeSetup]: "deny",
++  [WS_METHODS.worktreeSetupCancel]: "deny",
++  [WS_METHODS.subscribeResourceTelemetry]: "deny",
++  [WS_METHODS.vcsRefreshStatus]: "path",
++  [WS_METHODS.gitResolvePullRequest]: "deny",
++  [WS_METHODS.vcsListRefs]: "repository",
++  [WS_METHODS.reviewGetBranchCommits]: "repository",
++  [WS_METHODS.reviewGetDiffPreview]: "repository",
++  [WS_METHODS.reviewGetDiffFileContents]: "repository",
++  [WS_METHODS.terminalOpen]: "deny",
++  [WS_METHODS.terminalAttach]: "deny",
++  [WS_METHODS.terminalObserve]: "deny",
++  [WS_METHODS.terminalWrite]: "deny",
++  [WS_METHODS.terminalResize]: "deny",
++  [WS_METHODS.terminalClear]: "deny",
++  [WS_METHODS.terminalClose]: "deny",
++  [WS_METHODS.subscribeTerminalMetadata]: "deny",
++  [WS_METHODS.previewOpen]: "deny",
++  [WS_METHODS.previewResize]: "deny",
++  [WS_METHODS.previewAdjust]: "deny",
++  [WS_METHODS.previewClose]: "deny",
++  [WS_METHODS.previewList]: "empty",
++  [WS_METHODS.previewClearProfile]: "deny",
++  [WS_METHODS.previewReportProfiles]: "deny",
++  [WS_METHODS.previewReportStatus]: "deny",
++  [WS_METHODS.previewStopLocalServer]: "deny",
++  [WS_METHODS.subscribePreviewEvents]: "empty",
++  [WS_METHODS.subscribeDiscoveredLocalServers]: "empty",
++  [WS_METHODS.deviceConfigure]: "deny",
++  [WS_METHODS.deviceTestHost]: "deny",
++  [WS_METHODS.deviceEasAccount]: "deny",
++  [WS_METHODS.deviceSimlockIdentity]: "deny",
++  [WS_METHODS.deviceList]: "deny",
++  [WS_METHODS.deviceOpen]: "deny",
++  [WS_METHODS.deviceClose]: "deny",
++  [WS_METHODS.deviceShutdown]: "deny",
++  [WS_METHODS.deviceDetail]: "deny",
++  [WS_METHODS.deviceAction]: "deny",
++  [WS_METHODS.subscribeDeviceState]: "empty",
++  [WS_METHODS.subscribeServerConfig]: "allow",
++  [WS_METHODS.subscribeServerLifecycle]: "allow",
++  [WS_METHODS.subscribeAuthAccess]: "deny",
++  [WS_METHODS.serverRunStorageCleanup]: "deny",
++  [WS_METHODS.serverReclaimDatabaseSpace]: "deny",
++  [WS_METHODS.serverCheckOtlpEndpoint]: "deny",
++  [WS_METHODS.serverCheckSecretSource]: "deny",
++  [WS_METHODS.serverListTextGeneratorModels]: "deny",
++  [WS_METHODS.pullRequestsRunAction]: "deny",
++  [WS_METHODS.pullRequestsUpdate]: "deny",
++  [WS_METHODS.pullRequestsComment]: "deny",
++  [WS_METHODS.pullRequestsUpdateComment]: "deny",
++  [WS_METHODS.pullRequestsSubmitReview]: "deny",
++  [WS_METHODS.pullRequestsReplyToThread]: "deny",
++  [WS_METHODS.pullRequestsSetThreadResolution]: "deny",
++  [WS_METHODS.pullRequestsSetReaction]: "deny",
++  [WS_METHODS.pullRequestsSetFilesViewed]: "deny",
++  [WS_METHODS.pullRequestsRequestReviewers]: "deny",
++  [WS_METHODS.pullRequestsSetLabels]: "deny",
++  [WS_METHODS.pullRequestsGenerateReviewGuide]: "deny",
++  [WS_METHODS.projectsCreateFromThread]: "deny",
++  [WS_METHODS.sourceControlCloneRepository]: "deny",
++  [WS_METHODS.sourceControlPublishRepository]: "deny",
++  [WS_METHODS.sourceControlStar]: "deny",
++  [WS_METHODS.sourceControlSignInStart]: "deny",
++  [WS_METHODS.sourceControlSignInWait]: "deny",
++  [WS_METHODS.sourceControlSignInCancel]: "deny",
++  [WS_METHODS.projectCloneStart]: "deny",
++  [WS_METHODS.projectCloneCancel]: "deny",
++  [WS_METHODS.projectCloneRetry]: "deny",
++  [WS_METHODS.vcsPull]: "deny",
++  [WS_METHODS.gitRunStackedAction]: "deny",
++  [WS_METHODS.gitPreparePullRequestThread]: "deny",
++  [WS_METHODS.vcsCreateWorktree]: "deny",
++  [WS_METHODS.vcsRemoveWorktree]: "deny",
++  [WS_METHODS.vcsCreateRef]: "deny",
++  [WS_METHODS.vcsSwitchRef]: "deny",
++  [WS_METHODS.vcsInit]: "deny",
++  [WS_METHODS.serverPrepareTriage]: "deny",
++  [WS_METHODS.scheduledTasksUpsert]: "deny",
++  [WS_METHODS.scheduledTasksSetEnabled]: "deny",
++  [WS_METHODS.scheduledTasksDelete]: "deny",
++  [WS_METHODS.scheduledTasksRunNow]: "deny",
++  [WS_METHODS.scheduledTasksRotateWebhookToken]: "deny",
++  [WS_METHODS.guestShareCreate]: "deny",
++  [WS_METHODS.t3mShareCreate]: "deny",
++  [WS_METHODS.t3mShareStop]: "deny",
++  [WS_METHODS.t3mShareListForThread]: "deny",
++  [WS_METHODS.t3mShareUsers]: "deny",
++  [WS_METHODS.t3mShareIncoming]: "deny",
++  [WS_METHODS.peerLinksLink]: "deny",
++  [WS_METHODS.peerLinksUnlink]: "deny",
++  [WS_METHODS.peerLinksAnswerRequest]: "deny",
++} as const satisfies Readonly<Record<WsRpcMethod, SharePolicy>>;
++
+ export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
+   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
+     throw new Error(`RPC method ${method} has no declared authorization scope.`);
+@@ -282,23 +528,229 @@ const requiredScopesForRpcCall = (
+   return [requiredScopeForRpcMethod(method)];
+ };
+ 
++const SHARE_COMMANDS = new Set([
++  "message.dispatch",
++  "run.interrupt",
++  "runtime-request.respond",
++  "thread.user-input.dismiss",
++  "thread.model-selection.set",
++  "thread.interaction-mode.set",
++  "queued-run.start",
++  "queued-run.reorder",
++  "queued-run.cancel",
++  "queued-run.edit",
++  "queue.resume",
++  "queued-message.promote-to-steer",
++  "checkpoint.rollback",
++]);
++
++export const authorizeShareRpc = Effect.fn("RpcAuthorization.authorizeShareRpc")(function* (
++  session: Pick<AuthenticatedSession, "subject" | "sessionId">,
++  method: string,
++  payload: unknown,
++  shares: ShareGrants.ShareGrants["Service"],
++) {
++  const policy: SharePolicy = Object.hasOwn(SHARE_RPC_POLICY, method)
++    ? SHARE_RPC_POLICY[method as WsRpcMethod]
++    : "deny";
++  const denied = () =>
++    Effect.fail(
++      new EnvironmentAuthorizationError({
++        message: "This share does not allow that operation.",
++        ...authScopeRequiredResponse(AuthOrchestrationReadScope),
++      }),
++    );
++  if (policy === "deny") return yield* denied();
++  if (policy === "allow" || policy === "filtered" || policy === "empty") return;
++  const input =
++    typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
++  if (policy === "thread" || policy === "dispatch") {
++    const ids =
++      typeof input.threadId === "string"
++        ? [input.threadId]
++        : Array.isArray(input.threadIds)
++          ? input.threadIds
++          : [];
++    if (ids.length === 0 || (policy === "dispatch" && !SHARE_COMMANDS.has(String(input.type))))
++      return yield* denied();
++    for (const id of ids) {
++      if (typeof id !== "string") return yield* denied();
++      const access = yield* shares.access(session, ThreadId.make(id));
++      if (access === null || (policy === "dispatch" && access !== "read-send"))
++        return yield* denied();
++    }
++    if (policy === "dispatch" && typeof input.threadId === "string") {
++      const attachments = [
++        ...(Array.isArray(input.attachments) ? input.attachments : []),
++        ...(typeof input.attachmentsByQuestionId === "object" &&
++        input.attachmentsByQuestionId !== null
++          ? Object.values(input.attachmentsByQuestionId).flatMap((value) =>
++              Array.isArray(value) ? value : [null],
++            )
++          : []),
++      ];
++      for (const attachment of attachments) {
++        if (
++          typeof attachment !== "object" ||
++          attachment === null ||
++          !("id" in attachment) ||
++          typeof attachment.id !== "string" ||
++          !(yield* shares.canUseAttachment(session, ThreadId.make(input.threadId), attachment.id))
++        )
++          return yield* denied();
++      }
++    }
++    // History anchors must not turn a granted thread into a route to another thread.
++    if (
++      typeof input.anchorThreadId === "string" &&
++      !(yield* shares.access(session, ThreadId.make(input.anchorThreadId)))
++    )
++      return yield* denied();
++    if (input.type === "thread.interaction-mode.set" && typeof input.threadId === "string") {
++      const grant = yield* shares.grant(session, ThreadId.make(input.threadId));
++      if (grant?.interactionMode === "plan" && input.interactionMode !== "plan")
++        return yield* denied();
++    }
++    if (input.type === "message.dispatch") {
++      for (const key of [
++        "guestMessageId",
++        "scheduledTaskId",
++        "senderThreadId",
++        "linkedSender",
++        "idleCompaction",
++        "restartContinuationOfRunId",
++        "usageLimitContinuationOfRunId",
++        "manualContinuationOfRunId",
++        "usageLimitRecoveryRequestId",
++        "delegatedCompletion",
++        "notification",
++      ])
++        if (input[key] !== undefined) return yield* denied();
++      if (
++        typeof input.sourcePlanRef === "object" &&
++        input.sourcePlanRef !== null &&
++        "threadId" in input.sourcePlanRef &&
++        (typeof input.sourcePlanRef.threadId !== "string" ||
++          !(yield* shares.access(session, ThreadId.make(input.sourcePlanRef.threadId))))
++      )
++        return yield* denied();
++      if (
++        typeof input.dispatchMode === "object" &&
++        input.dispatchMode !== null &&
++        "workspaceStrategy" in input.dispatchMode
++      )
++        return yield* denied();
++    }
++    return;
++  }
++  if (policy === "send") {
++    if (
++      typeof input.threadId === "string" &&
++      (yield* shares.access(session, ThreadId.make(input.threadId))) !== "read-send"
++    )
++      return yield* denied();
++    if (
++      !(yield* shares.grantsForSession(session)).some(
++        (grant) => grant.share.permission === "read-send",
++      )
++    )
++      return yield* denied();
++    return;
++  }
++  if (policy === "repository") {
++    if (typeof input.cwd !== "string" || !(yield* shares.canReadRepositoryPath(session, input.cwd)))
++      return yield* denied();
++    return;
++  }
++  if (policy === "path") {
++    if (Array.isArray(input.paths)) {
++      for (const value of input.paths)
++        if (typeof value !== "string" || !(yield* shares.canReadPath(session, value)))
++          return yield* denied();
++      return;
++    }
++    const cwd = input.cwd ?? input.worktreePath;
++    const relative = input.relativePath ?? input.directoryPath ?? "";
++    if (
++      typeof cwd !== "string" ||
++      typeof relative !== "string" ||
++      !(yield* shares.canReadPath(session, cwd, relative))
++    )
++      return yield* denied();
++    return;
++  }
++  if (policy === "asset") {
++    const resource = input.resource as Record<string, unknown> | undefined;
++    if (
++      resource?._tag === "attachment" &&
++      typeof resource.attachmentId === "string" &&
++      ((yield* shares.ownsPendingUpload(session, resource.attachmentId)) ||
++        (yield* shares.attachmentThread(session, resource.attachmentId)))
++    )
++      return;
++    if (
++      !resource ||
++      typeof resource.threadId !== "string" ||
++      !(yield* shares.access(session, ThreadId.make(resource.threadId)))
++    )
++      return yield* denied();
++    if (resource._tag === "tool-output-image") return;
++    if (
++      (resource._tag !== "workspace-file" && resource._tag !== "media-file") ||
++      typeof resource.path !== "string"
++    )
++      return yield* denied();
++    if (
++      !(yield* shares.canReadThreadPath(session, ThreadId.make(resource.threadId), resource.path))
++    )
++      return yield* denied();
++    return;
++  }
++});
++
+ /**
+  * `onAuthorized` runs once after an authorized request succeeds; for a stream
+  * RPC, that is when the stream completes. Every RPC passes through here, so it
+  * is the one place to observe requests without wrapping each handler.
+  */
+ export const layer = (
+-  scopes: ReadonlyArray<AuthEnvironmentScope>,
++  sessionOrScopes: AuthenticatedSession | ReadonlyArray<AuthEnvironmentScope>,
+   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+ ) =>
+-  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
+-    const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
+-    const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
+-    if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+-    return onAuthorized === undefined
+-      ? effect
+-      : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+-  });
++  Layer.effect(
++    RpcScopeAuthorization,
++    Effect.gen(function* () {
++      const shareService = yield* Effect.serviceOption(ShareGrants.ShareGrants);
++      const session = "subject" in sessionOrScopes ? sessionOrScopes : undefined;
++      const scopes = session?.scopes ?? (sessionOrScopes as ReadonlyArray<AuthEnvironmentScope>);
++      return RpcScopeAuthorization.of((effect, { rpc, payload }) => {
++        if (session && isShareSessionSubject(session.subject)) {
++          if (Option.isNone(shareService))
++            return Effect.fail(rpcAuthorizationError(AuthOrchestrationReadScope));
++          const policy = SHARE_RPC_POLICY[rpc._tag as WsRpcMethod];
++          const requiredScope =
++            policy === "empty"
++              ? undefined
++              : requiredScopesForRpcCall(rpc._tag, payload).find(
++                  (scope) => !scopes.includes(scope),
++                );
++          return authorizeShareRpc(session, rpc._tag, payload, shareService.value).pipe(
++            Effect.andThen(
++              requiredScope === undefined
++                ? effect
++                : Effect.fail(rpcAuthorizationError(requiredScope)),
++            ),
++          );
++        }
++        const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
++        const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
++        if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
++        return onAuthorized === undefined
++          ? effect
++          : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
++      });
++    }),
++  );
+ 
+ /** Retrying can install or restart tools even though ordinary listing is readable. */
+ export const requiredScopeForDeviceList = (input: DeviceListInput): AuthEnvironmentScope =>

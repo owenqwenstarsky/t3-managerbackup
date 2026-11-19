@@ -1,0 +1,24 @@
+# Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
+diff --git a/apps/web/src/components/chat/guestShareDialogState.ts b/apps/web/src/components/chat/guestShareDialogState.ts
+deleted file mode 100644
+index f8d0e5d095f79c860be98ea96170ef9f2fac42c9..0000000000000000000000000000000000000000
+--- a/apps/web/src/components/chat/guestShareDialogState.ts
++++ /dev/null
+@@ -1,17 +0,0 @@
+-import type { ScopedThreadRef } from "@t3tools/contracts";
+-import { Atom } from "effect/reactivity";
+-
+-import { appAtomRegistry } from "~/rpc/atomRegistry";
+-
+-/**
+- * Which thread has the guest share dialog open. The thread menu and the command palette both
+- * close as their command runs, so the chat view renders the dialog once.
+- */
+-export const guestShareDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
+-  Atom.keepAlive,
+-  Atom.withLabel("guest-share:dialog-thread"),
+-);
+-
+-export function openGuestShareDialog(threadRef: ScopedThreadRef): void {
+-  appAtomRegistry.set(guestShareDialogThreadAtom, threadRef);
+-}

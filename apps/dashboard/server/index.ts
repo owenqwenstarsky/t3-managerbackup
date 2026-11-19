@@ -6,16 +6,17 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
-import { apiKeys } from "./apikeys.js";
+import { apiKeyActive, apiKeys, authenticateApiKey, currentPrincipal, publicUserKey, userKeys, type ApiPrincipal, type UserState } from "./apikeys.js";
 import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, clientIp, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
 import { connectDb, db, dbState, onDbReady } from "./db.js";
 import { clearSetupCookie, checkSetupSecret, completeSetup, issueSetupCookie, needsSetup, setupCodeForLog, setupInfo, setupKind, setupVerified } from "./setup.js";
 import { directory, publicUser, selfUser, sessions, temporaryPassword, users, verifyPassword, onGrantsRevoked } from "./users.js";
-import { envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
+import { apiClientKeys, envKeys, getPolicy, keyFingerprint, resetWindows, setPolicy, usageFor, withoutMoney } from "./limits.js";
 import { Meter, recentUnpricedModels } from "./meter.js";
 import { Pricer } from "./pricing.js";
 import { createDesktopApi, createDesktopAuth, forgetDesktopEnvPrefs, startDesktopSessionSweeper, sweepAfterStart, sweepDesktopSessions, type DesktopApiDeps } from "./desktopauth.js";
+import { ProxyKeyRegistry } from "./cpa.js";
 import { createDevApi } from "./devapi.js";
 import {
   BRANCH_NAME,
@@ -30,7 +31,9 @@ import {
   type CodemapSettings,
   type HubMapList,
 } from "./codemaps.js";
+import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
+import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
 import { docker, exec as dockerExec, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -51,6 +54,8 @@ import type {
   AgentSyncResult,
   CodemapsReply,
   CodemapView,
+  LimitPolicy,
+  UsageWindowKind,
   CreatedUser,
   GiteaSyncResult,
   GitSyncResult,
@@ -72,6 +77,7 @@ const meter = new Meter({
   putBlocks: (blocks) => proxy.putBlocks(blocks),
   envKeys,
   ownerOf: (env) => directory.ownerOf(env)?.id,
+  apiKeys: apiClientKeys,
   disabledUsers: () => new Set(directory.users().filter((u) => u.disabled).map((u) => u.id)),
   pricing: () => settings.raw.pricing,
 });
@@ -81,6 +87,8 @@ function refreshBlocks(): void {
   meter.pushBlocks().catch((e) => console.warn(`Usage limits not pushed to the proxy: ${(e as Error).message}`));
 }
 directory.onChange(refreshBlocks);
+// A new user API key has a proxy key that must be blocked if its user is over a limit.
+userKeys.onChange(refreshBlocks);
 
 app.onError((err, c) => {
   const code = (err as NodeJS.ErrnoException).code;
@@ -287,16 +295,177 @@ setupApi.post("/complete", bodyLimit({ maxSize: 3 * 1024 * 1024, onError: jsonTo
 });
 app.route("/api/setup", setupApi);
 
+// --- shared admin operations (dashboard routes and management keys) ------------
+const userState = (id: string): UserState => {
+  const u = directory.user(id);
+  return !u ? "missing" : u.disabled ? "disabled" : "active";
+};
+/**
+ * Developer API keys' proxy client keys, registered with the proxy on first
+ * model call. The block list is pushed first, so a new key of a user who's
+ * over a limit is blocked before its first request goes through.
+ */
+const proxyKeyRegistry = new ProxyKeyRegistry(async (key, label) => {
+  await meter.pushBlocks({ force: true });
+  await proxy.addKey(key, label, "");
+});
+/** Takes a revoked key's proxy client key out of the proxy (best effort: nobody else knows it). */
+function dropProxyKey(key: string | undefined): void {
+  if (!key) return;
+  proxyKeyRegistry.forget(key);
+  if (!config.proxyManagementKey) return;
+  proxy.removeKey(key).catch((e) => console.warn(`Could not remove an API key's proxy key: ${(e as Error).message}`));
+}
+const adminOps = {
+  async createEnv(input: { name: string; ownerId?: string; tsAuthKey?: string; features?: { ptero?: boolean } }, actor: string | null) {
+    const created = await envs.create({ ...input, actor: actor ?? undefined });
+    // Covers an environment removed without the dashboard, whose flags were never cleared.
+    await forgetDesktopEnvPrefs(input.name);
+    return created;
+  },
+  async removeEnv(name: string, purge: boolean) {
+    await envs.remove(name, purge);
+    await forgetDesktopEnvPrefs(name);
+  },
+  async envAction(name: string, action: "start" | "stop" | "restart") {
+    await envs.action(name, action);
+    if (action !== "stop") sweepAfterStart(desktopDeps);
+  },
+  /** Deletes a user, then their API keys' proxy keys (the rows cascade). */
+  async removeUser(id: string, actor: string | null) {
+    const keys = userKeys.of(id).map((k) => k.proxyKey);
+    await users.remove(id, actor);
+    await userKeys.reload().catch(() => undefined);
+    keys.forEach(dropProxyKey);
+  },
+  async resetUser(id: string, windows: UsageWindowKind[], actor: string | null) {
+    await resetWindows(id, windows, actor);
+    await meter.pushBlocks().catch((e) => console.warn(`Usage limits not pushed to the proxy: ${(e as Error).message}`));
+    const [one] = await usageFor([id]);
+    return one;
+  },
+  async setLimitPolicy(input: Omit<LimitPolicy, "updatedAt">, actor: string | null) {
+    const policy = await setPolicy(db(), input, actor);
+    refreshBlocks();
+    return policy;
+  },
+  async accountByName(name: string) {
+    const account = (await proxy.accounts()).find((a) => a.name === name);
+    if (!account) throw new HttpError(404, `No account named ${name}`);
+    return account;
+  },
+  async resetAccountCooldown(name: string) {
+    const account = await this.accountByName(name);
+    if (!account.authIndex) throw new HttpError(409, "The proxy didn't report an index for this account, so its cooldown can't be reset");
+    await proxy.resetCooldown(account.authIndex);
+  },
+};
+
+/** The dashboard's admin functions, for management keys (devapi-admin.ts). */
+const adminDeps: AdminDeps = {
+  envs: {
+    create: (input, actor) => adminOps.createEnv(input, actor),
+    remove: (env, purge) => adminOps.removeEnv(env, purge),
+    setOwner: (env, userId, actor) => envs.setOwner(env, userId, actor),
+    setFeatures: (env, features) => envs.setFeatures(env, features),
+  },
+  users: {
+    list: () => users.list(),
+    get: async (id) => {
+      const row = await users.get(id);
+      return publicUser(row, directory.envsOf(row.id));
+    },
+    create: async (input, actor) => {
+      const temporary = temporaryPassword();
+      const row = await users.create({ ...input, password: temporary, mustChangePassword: true }, actor);
+      return { user: publicUser(row), temporaryPassword: temporary };
+    },
+    update: async (id, patch, actor) => {
+      const row = await users.update(id, patch, actor);
+      if (patch.displayName !== undefined) void envs.syncGit().catch(() => undefined);
+      return publicUser(row, directory.envsOf(row.id));
+    },
+    resetPassword: async (id, actor) => {
+      const row = await users.get(id);
+      const temporary = temporaryPassword();
+      await users.setPassword(row.id, temporary, { temporary: true, actor });
+      return { user: publicUser(await users.get(row.id), directory.envsOf(row.id)), temporaryPassword: temporary };
+    },
+    remove: (id, actor) => adminOps.removeUser(id, actor),
+  },
+  limits: {
+    policy: () => getPolicy(),
+    setPolicy: (p, actor) => adminOps.setLimitPolicy(p, actor),
+    usage: (ids) => usageFor(ids),
+    reset: (id, windows, actor) => adminOps.resetUser(id, windows, actor),
+  },
+  proxy: {
+    accounts: () => proxy.accounts(),
+    limits: (opts) => proxy.limits(opts),
+    setDisabled: (name, disabled) => proxy.setAccountDisabled(name, disabled),
+    refresh: (name) => proxy.refreshAccount(name),
+    verify: (name) => proxy.verifyAccount(name),
+    remove: (name) => proxy.deleteAccount(name),
+    resetCooldown: (name) => adminOps.resetAccountCooldown(name),
+    resetAllCooldowns: () => proxy.resetAllCooldowns(),
+    resetCredit: async (name) => proxy.consumeResetCredit((await adminOps.accountByName(name)).id),
+    routing: () => proxy.routing(),
+    setRouting: (strategy) => proxy.setRoutingStrategy(strategy),
+    usage: async (view, query) => {
+      if (view === "summary") return summary(usageQueryFrom(query));
+      if (view === "timeseries") return timeseries(usageQueryFrom(query));
+      if (view === "events") return events(query);
+      const dim = (query.dim ?? "account") as UsageDim;
+      if (!DIMS.includes(dim)) throw new HttpError(400, "Unknown dimension");
+      return windows(dim);
+    },
+  },
+};
+
+/** A developer API key's proxy client key, registered with the proxy. Labelled in usage statistics. */
+async function upstreamKey(p: ApiPrincipal): Promise<string> {
+  if (p.kind === "management") {
+    const key = apiKeys.proxyKey(p.id);
+    if (!key) throw new HttpError(401, "The API key was revoked");
+    await proxyKeyRegistry.ensure(key, `Management key · ${p.name}`);
+    return key;
+  }
+  const rec = userKeys.get(p.id);
+  if (!rec) throw new HttpError(401, "The API key was revoked");
+  const who = directory.user(rec.userId)?.username ?? "user";
+  await proxyKeyRegistry.ensure(rec.proxyKey, `API key · ${who}/${rec.name}`);
+  return rec.proxyKey;
+}
+
 // --- developer API (API keys, not the session cookie) -------------------------
 // Mounted before the dashboard's /api so its requests never reach requireAuth.
 app.route(
   "/api/v1",
   createDevApi({
-    authenticate: (key) => apiKeys.authenticate(key),
-    keyActive: (id) => apiKeys.active(id),
+    authenticate: (key) => authenticateApiKey(key, userState),
+    keyActive: (id) => apiKeyActive(id, userState),
+    current: (id) => currentPrincipal(id, userState),
+    ownerOf: (env) => directory.ownerOf(env)?.id,
+    userInfo: (id) => {
+      const u = directory.user(id);
+      return u ? { id: u.id, username: u.username, displayName: u.displayName } : undefined;
+    },
     listEnvs: () => envs.list(),
+    envs: {
+      get: (env) => envs.get(env),
+      logs: (env, tail) => envs.logs(env, tail),
+      action: (env, action) => adminOps.envAction(env, action),
+      update: (env) => envs.update(env),
+    },
     threads,
     streams: new StreamRegistry(),
+    cpa: { enabled: () => !!config.proxyManagementKey, proxyUrl: config.proxyUrl, upstreamKey, rejected: (key) => proxyKeyRegistry.forget(key) },
+    usage: async (userId) => {
+      const [mine] = await usageFor([userId]);
+      if (!mine) throw new HttpError(404, "No such user");
+      return directory.user(userId)?.role === "admin" ? mine : withoutMoney(mine);
+    },
+    admin: adminDeps,
   }),
 );
 
@@ -367,6 +536,8 @@ app.post("/api/hooks/codemap/:repoId", bodyLimit({ maxSize: 25 * 1024 * 1024, on
   return c.json({ ok: true }, 202);
 });
 
+app.route("/api/env/shares", createEnvSharesApi());
+
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);
 
@@ -381,6 +552,12 @@ const USER_ROUTES: [string, RegExp][] = [
   ["GET", /^\/api\/me$/],
   ["POST", /^\/api\/me\/password$/],
   ["GET", /^\/api\/me\/usage$/],
+  ["GET", /^\/api\/me\/api-keys$/],
+  ["POST", /^\/api\/me\/api-keys$/],
+  ["PATCH", /^\/api\/me\/api-keys\/[^/]+$/],
+  ["DELETE", /^\/api\/me\/api-keys\/[^/]+$/],
+  ["GET", /^\/api\/me\/shares$/],
+  ["POST", /^\/api\/me\/shares\/[^/]+\/stop$/],
   ["GET", /^\/api\/status$/],
   ["GET", /^\/api\/envs$/],
   ["GET", /^\/api\/envs\/[^/]+$/],
@@ -430,13 +607,17 @@ api.get("/me/usage", async (c) => {
   return c.json(u.role === "admin" ? mine : withoutMoney(mine));
 });
 
+api.get("/me/shares", async (c) => c.json(await myShares(c.get("user").id)));
+api.post("/me/shares/:id/stop", async (c) => {
+  await stopShare(c.req.param("id"), c.get("user"));
+  return c.json({ ok: true });
+});
+
 // --- usage limits (admin) ---------------------------------------------------------
 api.get("/limits", async (c) => c.json(await getPolicy()));
 api.put("/limits", async (c) => {
   const input = await body(c, z.object({ enabled: z.boolean(), fiveHourMicros: z.number().int().min(0).max(1e12).nullable(), weeklyMicros: z.number().int().min(0).max(1e12).nullable() }));
-  const policy = await setPolicy(db(), input, c.get("user").id);
-  refreshBlocks();
-  return c.json(policy);
+  return c.json(await adminOps.setLimitPolicy(input, c.get("user").id));
 });
 api.get("/users/usage", async (c) => {
   const [list, policy, unpricedModels] = await Promise.all([usageFor("all"), getPolicy(), recentUnpricedModels(settings.raw.pricing)]);
@@ -449,11 +630,7 @@ api.get("/users/:id/usage", async (c) => {
 /** Closes a user's windows; their next request opens fresh ones. */
 api.post("/users/:id/reset", async (c) => {
   const { windows } = await body(c, z.object({ windows: z.array(z.enum(["5h", "week"])).min(1).max(2) }));
-  const id = c.req.param("id");
-  await resetWindows(id, windows, c.get("user").id);
-  await meter.pushBlocks().catch((e) => console.warn(`Usage limits not pushed to the proxy: ${(e as Error).message}`));
-  const [one] = await usageFor([id]);
-  return c.json(one);
+  return c.json(await adminOps.resetUser(c.req.param("id"), windows, c.get("user").id));
 });
 
 // --- users (admin) -------------------------------------------------------------
@@ -491,7 +668,7 @@ api.post("/users/:id/password", async (c) => {
 });
 api.delete("/users/:id", async (c) => {
   if (c.req.param("id") === c.get("user").id) throw new HttpError(400, "You can't delete yourself");
-  await users.remove(c.req.param("id"), c.get("user").id);
+  await adminOps.removeUser(c.req.param("id"), c.get("user").id);
   return c.json({ ok: true });
 });
 
@@ -529,10 +706,7 @@ api.post("/envs", async (c) => {
       features: z.object({ ptero: z.boolean().optional() }).optional(),
     }),
   );
-  const created = await envs.create({ ...input, actor: c.get("user").id });
-  // Covers an environment removed without the dashboard, whose flags were never cleared.
-  await forgetDesktopEnvPrefs(input.name);
-  return c.json(created, 201);
+  return c.json(await adminOps.createEnv(input, c.get("user").id), 201);
 });
 /** Gives an environment to a user (null: unassigned, admins only). */
 api.put("/envs/:name/owner", async (c) => {
@@ -547,14 +721,12 @@ api.put("/envs/:name/features", async (c) => {
 });
 api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
-  await envs.action(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
-  if (c.req.param("action") !== "stop") sweepAfterStart(desktopDeps);
+  await adminOps.envAction(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
   return c.json({ ok: true });
 });
 api.post("/envs/:name/update", async (c) => c.json(await envs.update(envParam(c))));
 api.delete("/envs/:name", async (c) => {
-  await envs.remove(c.req.param("name"), c.req.query("purge") === "1");
-  await forgetDesktopEnvPrefs(c.req.param("name"));
+  await adminOps.removeEnv(c.req.param("name"), c.req.query("purge") === "1");
   return c.json({ ok: true });
 });
 api.get("/envs/:name/logs", async (c) => {
@@ -593,20 +765,12 @@ api.delete("/accounts/:name", async (c) => {
   return c.json({ ok: true });
 });
 api.post("/accounts/cooldowns/reset", async (c) => c.json(await proxy.resetAllCooldowns()));
-/** Looks an account up by its credential name, as the other account routes address it. */
-async function accountByName(name: string) {
-  const account = (await proxy.accounts()).find((a) => a.name === name);
-  if (!account) throw new HttpError(404, `No account named ${name}`);
-  return account;
-}
 api.post("/accounts/:name/cooldown/reset", async (c) => {
-  const account = await accountByName(c.req.param("name"));
-  if (!account.authIndex) throw new HttpError(409, "The proxy didn't report an index for this account, so its cooldown can't be reset");
-  await proxy.resetCooldown(account.authIndex);
+  await adminOps.resetAccountCooldown(c.req.param("name"));
   return c.json({ ok: true });
 });
 api.post("/accounts/:name/reset-credit", async (c) => {
-  const account = await accountByName(c.req.param("name"));
+  const account = await adminOps.accountByName(c.req.param("name"));
   return c.json(await proxy.consumeResetCredit(account.id));
 });
 api.get("/routing", async (c) => c.json(await proxy.routing()));
@@ -637,7 +801,9 @@ api.delete("/signin/:mode{redirect|device}/:state", async (c) => {
 
 // --- usage -----------------------------------------------------------------
 function usageQuery(c: Context): UsageQuery {
-  const q = c.req.query();
+  return usageQueryFrom(c.req.query());
+}
+function usageQueryFrom(q: Record<string, string>): UsageQuery {
   const filters: UsageQuery["filters"] = {};
   for (const d of DIMS) if (q[d]) filters[d] = q[d];
   const group = q.group as UsageDim | "none" | undefined;
@@ -1230,16 +1396,60 @@ api.post("/codemaps/repos/:id/rollback", async (c) => {
   return codemapsReply(c);
 });
 
-// --- developer API keys (admin) ------------------------------------------------
+// --- developer API keys -----------------------------------------------------------
+const keyInput = z.object({
+  name: z.string().max(200),
+  envs: z.union([z.literal("*"), z.array(z.string()).max(200)]),
+  scopes: z.array(z.string().max(40)).max(40),
+});
+const keyPatch = keyInput.partial();
+
+// Management keys (admin).
 api.get("/api-keys", (c) => c.json(apiKeys.list()));
 api.post("/api-keys", async (c) => {
-  const input = await body(c, z.object({ name: z.string(), envs: z.union([z.literal("*"), z.array(z.string()).max(200)]) }));
-  const created = apiKeys.create(input);
+  const created = apiKeys.create(await body(c, keyInput), c.get("user").id);
   if (typeof created === "string") throw new HttpError(400, created);
   return c.json(created, 201);
 });
+// Everyone's user keys (admin): static paths before /api-keys/:id.
+api.get("/api-keys/users", (c) =>
+  c.json(
+    userKeys.all().map((k) => {
+      const u = directory.user(k.userId);
+      return publicUserKey(k, u ? { id: u.id, username: u.username, displayName: u.displayName } : undefined);
+    }),
+  ),
+);
+api.delete("/api-keys/users/:id", async (c) => {
+  const gone = await userKeys.revoke(c.req.param("id"), null);
+  dropProxyKey(gone.proxyKey);
+  return c.json({ ok: true });
+});
+api.patch("/api-keys/:id", async (c) => {
+  const updated = apiKeys.update(c.req.param("id"), await body(c, keyPatch));
+  if (typeof updated === "string") throw new HttpError(updated === "No such key" ? 404 : 400, updated);
+  return c.json(updated);
+});
 api.delete("/api-keys/:id", (c) => {
-  if (!apiKeys.revoke(c.req.param("id"))) throw new HttpError(404, "No such key");
+  const gone = apiKeys.revoke(c.req.param("id"));
+  if (!gone) throw new HttpError(404, "No such key");
+  dropProxyKey(gone.proxyKey);
+  return c.json({ ok: true });
+});
+
+// Your own keys (every user).
+api.get("/me/api-keys", (c) => c.json(userKeys.of(c.get("user").id).map((k) => publicUserKey(k))));
+api.post("/me/api-keys", async (c) => {
+  const u = c.get("user");
+  return c.json(await userKeys.create(u.id, await body(c, keyInput), directory.envsOf(u.id)), 201);
+});
+api.patch("/me/api-keys/:id", async (c) => {
+  const u = c.get("user");
+  return c.json(await userKeys.update(c.req.param("id"), u.id, await body(c, keyPatch), directory.envsOf(u.id)));
+});
+api.delete("/me/api-keys/:id", async (c) => {
+  const gone = await userKeys.revoke(c.req.param("id"), c.get("user").id);
+  dropProxyKey(gone.proxyKey);
   return c.json({ ok: true });
 });
 
@@ -1262,6 +1472,15 @@ function start(): void {
   void connectDb(config.databaseUrl);
   onDbReady(() => {
     if (config.proxyManagementKey) meter.start();
+    // User API keys: load now, then reload every minute (another dashboard may share the database),
+    // with users and owners, which API keys are checked against.
+    const loadKeys = () => userKeys.reload().catch((e) => console.warn(`Could not load user API keys: ${(e as Error).message}`));
+    void loadKeys();
+    setInterval(() => {
+      void loadKeys();
+      void userKeys.prune().catch(() => undefined);
+      void directory.refresh().catch(() => undefined);
+    }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
     directory
       .refresh()

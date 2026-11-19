@@ -1,0 +1,33 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
+diff --git a/apps/server/src/http.ts b/apps/server/src/http.ts
+index 8a4bebbec83c41a5828da3bcccdc43f8db6b1013..2fc8179f75be3f2663d5616c5124b974869d6ec7 100644
+--- a/apps/server/src/http.ts
++++ b/apps/server/src/http.ts
+@@ -306,11 +306,22 @@ const authenticateRawRouteWithScope =
+     const request = yield* HttpServerRequest.HttpServerRequest;
+     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+     const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+-      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+-        failEnvironmentAuthInvalid(
+-          EnvironmentAuth.serverAuthCredentialReason(error),
+-          EnvironmentAuth.serverAuthDpopFailureReason(error),
+-        ),
++      Effect.catchIf(
++        EnvironmentAuth.isServerAuthCredentialError,
++        (
++          error,
++        ): Effect.Effect<
++          never,
++          | import("@t3tools/contracts").EnvironmentScopeRequiredError
++          | import("@t3tools/contracts").EnvironmentAuthInvalidError
++        > =>
++          error._tag === "ServerAuthInvalidCredentialError" &&
++          error.diagnostic === "share_forbidden"
++            ? failEnvironmentScopeRequired(scope)
++            : failEnvironmentAuthInvalid(
++                EnvironmentAuth.serverAuthCredentialReason(error),
++                EnvironmentAuth.serverAuthDpopFailureReason(error),
++              ),
+       ),
+       Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+         failEnvironmentInternal("internal_error", error),

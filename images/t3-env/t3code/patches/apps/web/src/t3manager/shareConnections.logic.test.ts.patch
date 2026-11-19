@@ -1,0 +1,135 @@
+# Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
+diff --git a/apps/web/src/t3manager/shareConnections.logic.test.ts b/apps/web/src/t3manager/shareConnections.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..46e85e5461356af2331002a90a771c34f8ff2ffc
+--- /dev/null
++++ b/apps/web/src/t3manager/shareConnections.logic.test.ts
+@@ -0,0 +1,128 @@
++import { EnvironmentId, type IncomingShare, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  activeIncomingShares,
++  nextShareExpiry,
++  planShareConnections,
++  type ShareConnectionPlanInput,
++} from "./shareConnections.logic";
++
++const OWNER_ENV = "env-owner";
++const NOW = Date.parse("2026-11-19T12:00:00.000Z");
++
++function share(overrides: Partial<IncomingShare> = {}): IncomingShare {
++  return {
++    id: "share-1",
++    owner: { id: "user-owner", username: "sam", displayName: "Sam" },
++    threadId: ThreadId.make("thread-1"),
++    threadTitle: "Fix the build",
++    permission: "read",
++    createdAt: "2026-11-19T11:00:00.000Z",
++    expiresAt: "2026-11-19T15:00:00.000Z",
++    environmentId: EnvironmentId.make(OWNER_ENV),
++    baseUrl: "https://owner.tail.ts.net",
++    token: "token-1",
++    ...overrides,
++  };
++}
++
++function plan(overrides: Partial<ShareConnectionPlanInput>) {
++  return planShareConnections({
++    shares: [],
++    savedEnvironmentIds: new Set(),
++    markers: new Map(),
++    registeredTokens: new Map(),
++    linkedEnvironmentIds: new Set(),
++    complete: true,
++    ...overrides,
++  });
++}
++
++const marker = new Map([
++  [OWNER_ENV, { environmentId: OWNER_ENV, baseUrl: "https://owner.tail.ts.net" }],
++]);
++
++describe("planShareConnections", () => {
++  it("registers a connection for a new owner environment", () => {
++    expect(plan({ shares: [share()] })).toEqual([
++      {
++        kind: "register",
++        environmentId: OWNER_ENV,
++        baseUrl: "https://owner.tail.ts.net",
++        token: "token-1",
++        ownerName: "Sam",
++      },
++    ]);
++  });
++
++  it("reuses a connection the user saved for other reasons", () => {
++    expect(plan({ shares: [share()], savedEnvironmentIds: new Set([OWNER_ENV]) })).toEqual([]);
++  });
++
++  it("leaves a current share connection alone and updates it when the owner re-shares", () => {
++    const current = {
++      shares: [share()],
++      savedEnvironmentIds: new Set([OWNER_ENV]),
++      markers: marker,
++      registeredTokens: new Map([[OWNER_ENV, "token-1"]]),
++    };
++    expect(plan(current)).toEqual([]);
++    expect(
++      plan({
++        ...current,
++        shares: [
++          share(),
++          share({ id: "share-2", createdAt: "2026-11-19T11:30:00.000Z", token: "token-2" }),
++        ],
++      }),
++    ).toMatchObject([{ kind: "register", environmentId: OWNER_ENV, token: "token-2" }]);
++    // After a reload nothing is registered in memory yet, so the token is saved again.
++    expect(plan({ ...current, registeredTokens: new Map() })).toMatchObject([
++      { kind: "register", token: "token-1" },
++    ]);
++  });
++
++  it("removes a share connection once no share needs it, but only after a full fetch", () => {
++    const ended = { savedEnvironmentIds: new Set([OWNER_ENV]), markers: marker };
++    expect(plan(ended)).toEqual([{ kind: "remove", environmentId: OWNER_ENV }]);
++    expect(plan({ ...ended, complete: false })).toEqual([]);
++    expect(plan({ markers: marker })).toEqual([{ kind: "unmark", environmentId: OWNER_ENV }]);
++  });
++
++  it("never removes an environment the T3 Manager sign-in linked", () => {
++    const linked = {
++      savedEnvironmentIds: new Set([OWNER_ENV]),
++      markers: marker,
++      linkedEnvironmentIds: new Set([OWNER_ENV]),
++    };
++    expect(plan(linked)).toEqual([{ kind: "unmark", environmentId: OWNER_ENV }]);
++    expect(plan({ ...linked, shares: [share()] })).toEqual([
++      { kind: "unmark", environmentId: OWNER_ENV },
++    ]);
++  });
++});
++
++describe("activeIncomingShares", () => {
++  it("drops expired shares and dedupes a share listed by two environments", () => {
++    const expired = share({ id: "old", expiresAt: "2026-11-19T11:59:00.000Z" });
++    const later = share({ id: "later", expiresAt: "2026-11-19T18:00:00.000Z" });
++    const shares = activeIncomingShares(
++      [
++        [share(), expired],
++        [share(), later],
++      ],
++      NOW,
++    );
++    expect(shares.map((entry) => entry.id)).toEqual(["share-1", "later"]);
++    expect(nextShareExpiry(shares)).toBe(Date.parse("2026-11-19T15:00:00.000Z"));
++  });
++
++  it("keeps the later list's copy of a duplicate, so fresh tokens beat cached ones", () => {
++    const shares = activeIncomingShares(
++      [[share({ token: "cached-token" })], [share({ token: "fresh-token" })]],
++      NOW,
++    );
++    expect(shares.map((entry) => entry.token)).toEqual(["fresh-token"]);
++  });
++});

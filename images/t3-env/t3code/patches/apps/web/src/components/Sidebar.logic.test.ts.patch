@@ -1,0 +1,91 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
+index 2fa0d608b1f1db0ac21ea57769688f57532f9bf7..e6f5134ef5f84996469df58b4ebcc0963665a7f7 100644
+--- a/apps/web/src/components/Sidebar.logic.test.ts
++++ b/apps/web/src/components/Sidebar.logic.test.ts
+@@ -33,6 +33,7 @@ import {
+   type SidebarListMarker,
+   type SidebarSection,
+   resolveSidebarDropVerb,
++  partitionSharedSidebarThreads,
+   groupSidebarThreadsByProject,
+   resolveSidebarFolderDot,
+   sidebarFolderExpansionKeys,
+@@ -1121,6 +1122,8 @@ describe("Working shelf (beta)", () => {
+       marker("pinned-divider"),
+       row("a1", "active"),
+       row("a2", "active"),
++      marker("shared-header"),
++      row("sh1", "shared"),
+       marker("working-header"),
+       row("w1", "working"),
+       marker("settled-header"),
+@@ -1137,6 +1140,26 @@ describe("Working shelf (beta)", () => {
+       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+     });
+ 
++    it("never moves threads into or out of Shared", () => {
++      expect(resolveSidebarDropTarget(items, "a1", "sh1")).toBeNull();
++      expect(resolveSidebarDropVerb("active", "shared")).toBeNull();
++      expect(resolveSidebarDropVerb("shared", "settled")).toBeNull();
++      expect(
++        planSidebarThreadDrop({
++          activeKey: "sh1",
++          activeSection: "shared",
++          target: resolveSidebarDropTarget(items, "sh1", "a2")!,
++          pinnedOrder: ["p1"],
++          pinnedKeysById: new Map([["p1", "m"]]),
++          activeOrder: ["a1", "a2"],
++          activeKeysById: new Map([
++            ["a1", "f"],
++            ["a2", "t"],
++          ]),
++        }),
++      ).toEqual({ kind: "none" });
++    });
++
+     it.each([
+       ["pinned", "p1"],
+       ["active", "a2"],
+@@ -1682,3 +1705,41 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
+     expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
+   });
+ });
++
++describe("partitionSharedSidebarThreads", () => {
++  const ownEnvironmentId = EnvironmentId.make("environment-own");
++  const ownerEnvironmentId = EnvironmentId.make("environment-owner");
++  const shell = (environmentId: EnvironmentId, id: string) => ({
++    environmentId,
++    id: ThreadId.make(id),
++  });
++  const keyOf = (thread: ReturnType<typeof shell>) =>
++    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++
++  it("lists shared threads only in Shared and leaves share-only environments out elsewhere", () => {
++    const own = shell(ownEnvironmentId, "own");
++    const reusedShared = shell(ownEnvironmentId, "shared-on-own");
++    const shareOnlyOther = shell(ownerEnvironmentId, "not-shared");
++    const shared = shell(ownerEnvironmentId, "shared");
++    const result = partitionSharedSidebarThreads({
++      threads: [own, reusedShared, shareOnlyOther],
++      sharedShells: [shared, reusedShared, shared],
++      sharedThreadKeys: new Set([keyOf(shared), keyOf(reusedShared)]),
++      shareOnlyEnvironmentIds: new Set([ownerEnvironmentId]),
++    });
++    expect(result.listed).toEqual([own]);
++    expect(result.shared).toEqual([shared, reusedShared]);
++  });
++
++  it("drops a shell once its share is gone", () => {
++    const ended = shell(ownerEnvironmentId, "ended");
++    expect(
++      partitionSharedSidebarThreads({
++        threads: [],
++        sharedShells: [ended],
++        sharedThreadKeys: new Set(),
++        shareOnlyEnvironmentIds: new Set(),
++      }).shared,
++    ).toEqual([]);
++  });
++});

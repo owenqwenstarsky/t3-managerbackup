@@ -1,0 +1,34 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
+index 76f2c9bf3a3ec8ad6c0167baafe812aad4d80368..0f75f89b9e5170580d3d3138b16d825ec0ece84e 100644
+--- a/apps/web/src/components/Sidebar.drag.ts
++++ b/apps/web/src/components/Sidebar.drag.ts
+@@ -15,7 +15,8 @@ type ThreadItem = Extract<SidebarListItem, { kind: "thread" }>;
+ type Layout = Parameters<SortingStrategy>[0];
+ const isShelfHeader = (item: SidebarListItem | undefined) =>
+   item?.kind === "marker" &&
+-  (item.marker === "working-header" ||
++  (item.marker === "shared-header" ||
++    item.marker === "working-header" ||
+     item.marker === "snoozed-header" ||
+     item.marker === "settled-header");
+ 
+@@ -117,6 +118,7 @@ export function createSidebarSortingStrategy(input: {
+     const groups: Record<SidebarSection, ThreadItem[]> = {
+       pinned: [],
+       active: [],
++      shared: [],
+       working: [],
+       snoozed: [],
+       settled: [],
+@@ -176,6 +178,10 @@ export function createSidebarSortingStrategy(input: {
+     projected.push(...groups.pinned);
+     marker("pinned-divider");
+     section("active");
++    if (items.some((item) => item.kind === "marker" && item.marker === "shared-header")) {
++      marker("shared-header");
++      projected.push(...groups.shared);
++    }
+     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
+       marker("working-header");
+       projected.push(...groups.working);

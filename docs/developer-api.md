@@ -1,44 +1,87 @@
 # Developer API
 
-Scripts, bots and CI can work with threads in any environment through the
-dashboard:
+Scripts, bots and CI can work with T3 Manager over HTTP:
 
-- start threads
-- list and read them
-- send messages
-- follow a thread live over Server-Sent Events
+- **Threads:** start threads, list and read them, send messages, and follow a
+  thread live over Server-Sent Events.
+- **Environments:** read their status and logs; start, stop, restart and
+  update them.
+- **Models:** call models through the account pool with OpenAI- and
+  Anthropic-compatible endpoints (`/cpa/openai`, `/cpa/anthropic`).
+- **Administration (management keys):** create and delete environments, and
+  manage users, usage limits and the model proxy.
 
 Callers never touch an environment or need T3 pairing. The dashboard talks to
-each environment's T3 Code for them.
+each environment's T3 Code, and to the model proxy, for them.
 
 Base URL: `https://<dashboard>/api/v1`, for example
 `https://t3-manager.your-tailnet.ts.net/api/v1`.
 
 ## Keys
 
-Create keys in **Settings → Developer API**.
+There are two kinds of key. Both look like `t3mk_…` and are sent the same way.
 
-- **Scope:** a key is limited to the environments you pick, or covers all of
-  them, including ones created later.
+| | User keys | Management keys |
+| --- | --- | --- |
+| Made by | Each user, on their **Account** page | Admins, in **Settings → Developer API** |
+| Environments | Only ones their user owns *right now*: all of them, or a chosen list | All, including new ones, or a chosen list |
+| Model usage | Charged to their user, under the usual 5-hour and weekly limits | Counted in **Usage** under the key's name; never charged or limited |
+| Extra powers | None | Admin routes, as their scopes allow |
+
+- **Scopes:** every key has a set of permissions (below). A request outside
+  them gets **403** naming the missing scope.
 - **Shown once:** the key appears only when it's created. Only its sha256 is
   stored.
 - **What it opens:** a key works only for `/api/v1`, never for the dashboard
   itself.
+- **Owners:** giving an environment to someone else cuts off the old owner's
+  keys there at once. Disabling or deleting a user stops all their keys.
 - **Sending it:** pass it as a bearer token:
 
 ```bash
 export T3M=https://t3-manager.your-tailnet.ts.net/api/v1
 export T3M_KEY=t3mk_...
-curl -H "Authorization: Bearer $T3M_KEY" $T3M/envs
+curl -H "Authorization: Bearer $T3M_KEY" $T3M/me
 ```
 
-A key can start agents with full access in its environments, just like someone
-using T3 Code there. Treat it like a password.
+A key that can run agents (`threads:write`) starts them with full access in its
+environments, just like someone using T3 Code there. Treat every key like a
+password.
 
 - **Plain HTTP:** the dashboard's published port (8080 by default) is plain
   HTTP. Use the tailnet HTTPS address, or set `DASHBOARD_BIND=127.0.0.1`.
 - **Revoking:** a revoked key fails right away. Its open event streams close
-  within 15 seconds.
+  within 15 seconds, as do streams a key edit no longer allows. Model requests
+  it already started are still charged to its user.
+
+### Scopes
+
+A write scope includes the matching read scope.
+
+| Scope | Allows | Kinds |
+| --- | --- | --- |
+| `envs:read` | List and read the environments the key covers, and their logs | both |
+| `envs:control` | Start, stop, restart and update them | both |
+| `threads:read` | Projects, threads, their timelines and event streams | both |
+| `threads:write` | Start threads and send messages | both |
+| `models` | `/cpa/openai` and `/cpa/anthropic` | both |
+| `usage:read` | Your own 5-hour and weekly windows (`GET /usage`) | user |
+| `envs:admin` | Create environments (keys covering every environment only), delete them, change owners and features | management |
+| `users:read` · `users:write` | List users · create, update, disable and delete them, reset passwords | management |
+| `limits:read` · `limits:write` | Everyone's windows and the limit policy · reset windows, change the policy | management |
+| `proxy:read` · `proxy:write` | Pool accounts, subscription limits, routing and usage statistics · disable, refresh, verify and remove accounts, reset cooldowns, redeem resets, change routing | management |
+
+**Presets** in the dashboard pick common sets:
+
+- **User keys:** *Full access* (everything), *Agents* (`envs:read`,
+  `threads:*`), *Models only* (`models`, `usage:read`), *Read only*
+  (`envs:read`, `threads:read`, `usage:read`).
+- **Management keys:** *Full admin* (everything), *Operations* (`envs:*`,
+  `threads:*`), *Monitoring* (every `:read` scope), *Models only* (`models`),
+  *Threads* (`envs:read`, `threads:*`).
+
+Keys created before scopes existed are management keys with the *Threads*
+preset, which is what they could do then. They keep their environments.
 
 ## Errors
 
@@ -47,31 +90,56 @@ Errors are JSON, `{"error": "…"}`, with these status codes:
 | Status | Meaning |
 | --- | --- |
 | 400 | Invalid input (the message says which field) |
-| 401 | Missing or unknown key |
-| 404 | No such environment (or the key doesn't cover it), thread or project |
-| 409 | The environment isn't running |
+| 401 | Missing or unknown key, or its user is disabled |
+| 403 | The key doesn't have the scope for this (the message names it) |
+| 404 | No such environment (or the key doesn't cover it), thread, project, user or model route |
+| 409 | The environment isn't running, or a conflicting change |
+| 413 | The body is too large (32 MB for model requests) |
 | 422 | T3 Code refused the request (e.g. a runtime mode above the environment's limit) |
 | 429 | Too many open event streams (10 per key, 100 in total) |
-| 502 | T3 Code in the environment couldn't be reached or failed |
-| 503 | The dashboard can't reach Docker |
+| 502 | T3 Code in the environment, or the model proxy, couldn't be reached or failed |
+| 503 | The dashboard can't reach Docker, or the model proxy isn't set up |
+
+Model endpoints pass the model proxy's own answers through unchanged, errors
+included, so SDKs read them as usual. A user over their usage limit gets the
+proxy's **429** with the reset time in the message.
 
 ## Endpoints
 
 ### `GET /me`
 
-Returns the key's name and environments.
+Any key. Returns what the key is:
+
+```json
+{ "id": "…", "name": "laptop", "kind": "user", "envs": "*", "scopes": ["models", "usage:read"],
+  "user": { "id": "…", "username": "alice", "displayName": "Alice" } }
+```
 
 ### `GET /envs`
 
-Lists the environments the key covers:
+`envs:read`. Lists the environments the key covers:
 
 ```json
 { "envs": [{ "name": "alice", "phase": "ready", "running": true, "url": "https://t3-alice.your-tailnet.ts.net/" }] }
 ```
 
+### `GET /envs/:env`
+
+`envs:read`. One environment in full: state, image, tailnet, owner and
+features, as the dashboard shows it.
+
+### `GET /envs/:env/logs?tail=300`
+
+`envs:read`. The container's recent log lines as text (`tail` 1–5000).
+
+### `POST /envs/:env/start` · `stop` · `restart` · `update`
+
+`envs:control`. `start`, `stop` and `restart` return `{"ok": true}`. `update`
+recreates the environment on the current image and returns it.
+
 ### `GET /envs/:env/projects`
 
-Lists the T3 Code projects in an environment. You need a project's `id` to
+`threads:read`. Lists the T3 Code projects in an environment. You need a project's `id` to
 start a thread in it.
 
 ```json
@@ -80,7 +148,7 @@ start a thread in it.
 
 ### `GET /envs/:env/threads`
 
-Lists threads, newest first, without subagent threads.
+`threads:read`. Lists threads, newest first, without subagent threads.
 
 | Query | |
 | --- | --- |
@@ -113,7 +181,7 @@ A **thread** looks like this:
 
 ### `POST /envs/:env/threads`
 
-Starts a thread and its first run. Returns **201**:
+`threads:write`. Starts a thread and its first run. Returns **201**:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $T3M_KEY" -H 'content-type: application/json' \
@@ -138,7 +206,7 @@ curl -X POST -H "Authorization: Bearer $T3M_KEY" -H 'content-type: application/j
 
 ### `GET /envs/:env/threads/:id`
 
-Returns one page of the thread's timeline:
+`threads:read`. Returns one page of the thread's timeline:
 
 ```json
 { "thread": <thread>, "runs": [ <run> ], "items": [ <item> ], "nextPosition": 49, "hasMore": true }
@@ -168,7 +236,7 @@ A **run** looks like this:
 
 ### `POST /envs/:env/threads/:id/messages`
 
-Sends a message. Returns **202** with `{ "runId": "run:…", "delivery": "queued" }`.
+`threads:write`. Sends a message. Returns **202** with `{ "runId": "run:…", "delivery": "queued" }`.
 
 | Field | |
 | --- | --- |
@@ -178,7 +246,7 @@ Sends a message. Returns **202** with `{ "runId": "run:…", "delivery": "queued
 
 ### `GET /envs/:env/threads/:id/events`
 
-A Server-Sent Events stream of the thread.
+`threads:read`. A Server-Sent Events stream of the thread.
 
 | Event | `data` | `id` |
 | --- | --- | --- |
@@ -232,6 +300,124 @@ proxy the stream through your own backend.
 - **Streaming granularity:** text isn't streamed token by token. A growing
   message arrives as a few `item.updated` deltas.
 - **Shared polling:** clients following the same thread share one poller.
+
+## Models (CLIProxyAPI)
+
+`models` scope. The dashboard forwards these to the model proxy, which spreads
+requests over the pool's Claude and ChatGPT accounts:
+
+| Base URL | Compatible with | Routes |
+| --- | --- | --- |
+| `$T3M/cpa/openai` | OpenAI SDKs and tools | `GET models`, `GET models/:id`, `POST chat/completions`, `completions`, `responses`, `responses/compact`, `images/generations`, `images/edits`, `audio/speech` |
+| `$T3M/cpa/anthropic` | Anthropic SDKs, Claude Code | `GET v1/models`, `GET v1/models/:id`, `POST v1/messages`, `v1/messages/count_tokens` |
+
+- **The `v1/` prefix is optional** on both, so tools that add it, and tools
+  that don't, both work.
+- **Authentication:** `Authorization: Bearer t3mk_…`. On these routes,
+  `x-api-key: t3mk_…` also works, which is what the Anthropic SDK and Claude
+  Code send.
+- **Streaming:** request and response bodies stream both ways, so
+  `"stream": true` arrives token by token.
+- **Usage:** every API key has its own client key in the proxy. A user key's
+  requests are priced and charged to its user like their agents' requests, and
+  blocked with a 429 while they're over a limit. A management key's requests
+  appear in **Usage** under "Management key · <name>" and are never limited.
+- **Not available:** WebSocket and realtime routes, and anything outside the
+  table (404).
+- **Bodies:** up to 32 MB.
+
+```bash
+curl -H "Authorization: Bearer $T3M_KEY" -H 'content-type: application/json' \
+  $T3M/cpa/openai/chat/completions \
+  -d '{"model":"gpt-5.5","messages":[{"role":"user","content":"Hello"}],"stream":true}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url=f"{T3M}/cpa/openai", api_key=T3M_KEY)
+print(client.responses.create(model="gpt-5.5", input="Hello").output_text)
+
+import anthropic
+claude = anthropic.Anthropic(base_url=f"{T3M}/cpa/anthropic", api_key=T3M_KEY)
+print(claude.messages.create(model="claude-opus-5-5", max_tokens=200, messages=[{"role": "user", "content": "Hello"}]).content[0].text)
+```
+
+Claude Code:
+
+```bash
+export ANTHROPIC_BASE_URL=$T3M/cpa/anthropic
+export ANTHROPIC_AUTH_TOKEN=$T3M_KEY
+claude
+```
+
+### `GET /usage`
+
+`usage:read`, user keys. Your own windows, like the dashboard's **My usage**
+page: percentages and reset times (dollar amounts only for admins).
+
+```json
+{ "userId": "…", "unlimited": false, "limited": false,
+  "fiveHour": { "kind": "5h", "percent": 12.5, "resetsAt": 1763571234000, "limited": false, … },
+  "weekly": { "kind": "week", "percent": 3.1, "resetsAt": 1764000000000, "limited": false, … },
+  "envs": [{ "env": "alice", "share": 0.8 }, { "env": "api:laptop", "share": 0.2 }] }
+```
+
+Spend through a user key shows up as `api:<key name>` next to your
+environments.
+
+## Administration (management keys)
+
+Only management keys can hold these scopes. They're the dashboard's own admin
+functions, so the same rules apply (e.g. the last admin can't be deleted or
+demoted). The audit log records the admin who created the key as the actor.
+
+### Environments: `envs:admin`
+
+| Request | Body | |
+| --- | --- | --- |
+| `POST /envs` | `{ "name": "bob", "ownerId"?: "<user id>", "features"?: { "ptero": true } }` | Creates an environment (**201**). Needs a key that covers every environment |
+| `DELETE /envs/:env?purge=1` | | Deletes it; `purge=1` also deletes its volumes |
+| `PUT /envs/:env/owner` | `{ "userId": "<user id>" \| null }` | Gives it to a user (`null`: nobody) |
+| `PUT /envs/:env/features` | `{ "ptero": true }` | Turns the Pterodactyl tools on or off |
+
+### Users: `users:read`, `users:write`
+
+| Request | Body | |
+| --- | --- | --- |
+| `GET /users` | | `{ "users": [<user>] }` |
+| `GET /users/:id` | | One user |
+| `POST /users` | `{ "username", "displayName", "role": "user" \| "admin" }` | **201** with `{ "user", "temporaryPassword" }`; they choose their own at first sign-in |
+| `PATCH /users/:id` | `{ "displayName"?, "role"?, "disabled"?, "limits"?: { "unlimited", "fiveHourMicros", "weeklyMicros" } }` | Changes a user; disabling signs them out and stops their keys |
+| `POST /users/:id/password` | | A new temporary password, `{ "user", "temporaryPassword" }` |
+| `DELETE /users/:id` | | Deletes a user who owns no environments |
+
+### Usage limits: `limits:read`, `limits:write`
+
+| Request | Body | |
+| --- | --- | --- |
+| `GET /limits` | | The global policy: `{ "enabled", "fiveHourMicros", "weeklyMicros", "updatedAt" }` |
+| `PUT /limits` | `{ "enabled", "fiveHourMicros", "weeklyMicros" }` | Changes it (micro-dollars; `null`: no limit) |
+| `GET /users/usage` | | `{ "users": [<usage>], "policy" }` with dollar amounts |
+| `GET /users/:id/usage` | | One user's windows |
+| `POST /users/:id/reset` | `{ "windows": ["5h", "week"] }` | Closes those windows; the next request opens fresh ones |
+
+### Model proxy: `proxy:read`, `proxy:write`
+
+Accounts are addressed by their credential name, as in `GET /accounts`.
+
+| Request | Body | |
+| --- | --- | --- |
+| `GET /accounts` | | `{ "accounts": [<account>] }`: status, cooldowns and recent requests |
+| `GET /accounts/limits?id=` | | Subscription limits (5-hour, weekly) per account |
+| `POST /accounts/limits/refresh` | `{ "id"? }` | Fetches them now |
+| `POST /accounts/:name/disabled` | `{ "disabled": true }` | Takes an account out of rotation, or puts it back |
+| `POST /accounts/:name/refresh` · `verify` | | Refreshes its token · checks it works |
+| `POST /accounts/:name/cooldown/reset` | | Clears its cooldown and quota blocks |
+| `POST /accounts/cooldowns/reset` | | Clears every account's |
+| `POST /accounts/:name/reset-credit` | | Redeems one banked ChatGPT usage-limit reset |
+| `DELETE /accounts/:name` | | Removes the account |
+| `GET /routing` · `PUT /routing` | `{ "strategy": "round-robin" \| "fill-first" \| "weighted-round-robin" }` | How requests are spread |
+| `GET /usage/summary` · `timeseries` · `windows` · `events` | | Usage statistics, with the same query parameters as the dashboard's Usage page (`from`, `to`, `step`, `group`, `key`, `account`, `model`, `provider`, …) |
 
 ## Example: start a task and wait for the answer
 

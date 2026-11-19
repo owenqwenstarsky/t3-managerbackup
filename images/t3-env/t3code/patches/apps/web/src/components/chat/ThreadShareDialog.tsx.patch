@@ -1,0 +1,446 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/ThreadShareDialog.tsx b/apps/web/src/components/chat/ThreadShareDialog.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2f936869c
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadShareDialog.tsx
+@@ -0,0 +1,439 @@
++import { useAtomValue } from "@effect/atom-react";
++import { scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  isAtomCommandInterrupted,
++  runAtomCommand,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
++import {
++  SHARE_MAX_TTL_MS,
++  SHARE_MIN_TTL_MS,
++  type ScopedThreadRef,
++  type SharePermission,
++  type ShareUser,
++  type ThreadShare,
++} from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++import { UsersIcon } from "lucide-react";
++import { useEffect, useState } from "react";
++
++import { useNowMinute } from "~/hooks/useNowMinute";
++import { appAtomRegistry } from "~/rpc/atomRegistry";
++import { serverEnvironment } from "~/state/server";
++import { useAtomCommand } from "~/state/use-atom-command";
++import { Button } from "../ui/button";
++import { Checkbox } from "../ui/checkbox";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../ui/dialog";
++import { Input } from "../ui/input";
++import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
++import { Radio, RadioGroup } from "../ui/radio-group";
++import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
++import { canShareThreadAtom } from "./threadShareAvailability";
++import { threadShareDialogThreadAtom } from "./threadShareDialogState";
++import {
++  DEFAULT_SHARE_EXPIRY,
++  formatShareTimeLeft,
++  minuteToEpochMs,
++  resolveShareExpiry,
++  SHARE_EXPIRY_PRESETS,
++  type ShareExpiryChoice,
++  toDatetimeLocal,
++} from "./threadShare.logic";
++
++const PERMISSION_LABELS: Record<SharePermission, string> = {
++  read: "Read",
++  "read-send": "Read & send",
++};
++
++/** The thread's active shares as last loaded; null until the first load. */
++const threadSharesAtom = Atom.family((_threadKey: string) =>
++  Atom.make<ReadonlyArray<ThreadShare> | null>(null).pipe(Atom.keepAlive),
++);
++
++function errorMessage(error: unknown, fallback: string): string {
++  return error instanceof Error && error.message !== "" ? error.message : fallback;
++}
++
++async function loadThreadShares(threadRef: ScopedThreadRef): Promise<string | null> {
++  const result = await runAtomCommand(
++    appAtomRegistry,
++    serverEnvironment.listThreadShares,
++    { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } },
++    { reportFailure: false },
++  );
++  if (result._tag === "Success") {
++    appAtomRegistry.set(threadSharesAtom(scopedThreadKey(threadRef)), result.value.shares);
++    return null;
++  }
++  return isAtomCommandInterrupted(result)
++    ? null
++    : errorMessage(squashAtomCommandFailure(result), "Couldn't load this thread's shares.");
++}
++
++function useActiveThreadShares(threadRef: ScopedThreadRef): ReadonlyArray<ThreadShare> | null {
++  const shares = useAtomValue(threadSharesAtom(scopedThreadKey(threadRef)));
++  const nowMinute = useNowMinute();
++  return shares?.filter((share) => share.expiresAt.slice(0, 16) > nowMinute) ?? null;
++}
++
++export function ThreadShareDialogHost() {
++  const threadRef = useAtomValue(threadShareDialogThreadAtom);
++  if (threadRef === null) return null;
++  return (
++    <ThreadShareDialog
++      key={scopedThreadKey(threadRef)}
++      threadRef={threadRef}
++      onClose={() => appAtomRegistry.set(threadShareDialogThreadAtom, null)}
++    />
++  );
++}
++
++type UsersState =
++  | { readonly status: "loading" }
++  | { readonly status: "unavailable" }
++  | { readonly status: "loaded"; readonly users: ReadonlyArray<ShareUser> }
++  | { readonly status: "failed"; readonly message: string };
++
++function ThreadShareDialog({
++  threadRef,
++  onClose,
++}: {
++  readonly threadRef: ScopedThreadRef;
++  readonly onClose: () => void;
++}) {
++  const canShare = useAtomValue(canShareThreadAtom(threadRef.environmentId));
++  const createShare = useAtomCommand(serverEnvironment.createThreadShare, {
++    reportFailure: false,
++  });
++  const [users, setUsers] = useState<UsersState>({ status: "loading" });
++  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
++  const [permission, setPermission] = useState<SharePermission>("read");
++  const [expiry, setExpiry] = useState<ShareExpiryChoice>(DEFAULT_SHARE_EXPIRY);
++  const [customEnd, setCustomEnd] = useState("");
++  const [sharing, setSharing] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the people and current shares from the server when the dialog opens
++  useEffect(() => {
++    let cancelled = false;
++    void (async () => {
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        serverEnvironment.listShareUsers,
++        { environmentId: threadRef.environmentId, input: {} },
++        { reportFailure: false },
++      );
++      if (cancelled) return;
++      if (result._tag === "Success") {
++        setUsers(
++          result.value.available
++            ? { status: "loaded", users: result.value.users }
++            : { status: "unavailable" },
++        );
++      } else if (!isAtomCommandInterrupted(result)) {
++        setUsers({
++          status: "failed",
++          message: errorMessage(squashAtomCommandFailure(result), "Couldn't load people."),
++        });
++      }
++    })();
++    void loadThreadShares(threadRef).then((message) => {
++      if (!cancelled && message !== null) setError(message);
++    });
++    return () => {
++      cancelled = true;
++    };
++  }, [threadRef]);
++
++  const share = async () => {
++    const resolved = resolveShareExpiry(expiry, customEnd, Date.now());
++    if ("error" in resolved) {
++      setError(resolved.error);
++      return;
++    }
++    setSharing(true);
++    setError(null);
++    const result = await createShare({
++      environmentId: threadRef.environmentId,
++      input: {
++        threadId: threadRef.threadId,
++        recipientUserIds: [...selected],
++        permission,
++        expiresAt: resolved.expiresAt,
++      },
++    });
++    setSharing(false);
++    if (result._tag === "Success") {
++      setSelected(new Set());
++      await loadThreadShares(threadRef);
++      return;
++    }
++    if (!isAtomCommandInterrupted(result)) {
++      setError(errorMessage(squashAtomCommandFailure(result), "Couldn't share this thread."));
++    }
++  };
++
++  const toggleUser = (userId: string, checked: boolean) => {
++    setSelected((current) => {
++      const next = new Set(current);
++      if (checked) next.add(userId);
++      else next.delete(userId);
++      return next;
++    });
++  };
++
++  const now = minuteToEpochMs(useNowMinute());
++  return (
++    <Dialog
++      open
++      onOpenChange={(open) => {
++        if (!open && !sharing) onClose();
++      }}
++    >
++      <DialogPopup className="max-w-lg">
++        <DialogHeader>
++          <DialogTitle>Share thread</DialogTitle>
++          <DialogDescription>
++            People you share with see this thread in their sidebar until the share ends. Settling,
++            archiving or deleting the thread ends it too.
++          </DialogDescription>
++        </DialogHeader>
++        <DialogPanel>
++          <div className="flex flex-col gap-5">
++            {users.status === "unavailable" ? (
++              <p className="text-muted-foreground text-sm">
++                Sharing needs a T3 Manager environment.
++              </p>
++            ) : users.status === "loading" ? (
++              <p className="text-muted-foreground text-sm">Loading people…</p>
++            ) : users.status === "failed" ? (
++              <p role="alert" className="text-destructive text-xs">
++                {users.message}
++              </p>
++            ) : (
++              <>
++                <fieldset className="flex flex-col gap-2">
++                  <legend className="mb-2 font-medium text-sm">People</legend>
++                  {users.users.length === 0 ? (
++                    <p className="text-muted-foreground text-sm">
++                      No one else uses T3 Manager yet.
++                    </p>
++                  ) : (
++                    <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
++                      {users.users.map((user) => (
++                        <li key={user.id}>
++                          <label className="flex cursor-pointer items-center gap-2 py-1 text-sm">
++                            <Checkbox
++                              checked={selected.has(user.id)}
++                              disabled={!user.hasEnvironment || sharing}
++                              onCheckedChange={(checked) => toggleUser(user.id, checked)}
++                            />
++                            <span className="min-w-0 truncate">{user.displayName}</span>
++                            <span className="text-muted-foreground text-xs">@{user.username}</span>
++                            {user.hasEnvironment ? null : (
++                              <span className="ms-auto text-muted-foreground text-xs">
++                                No environment
++                              </span>
++                            )}
++                          </label>
++                        </li>
++                      ))}
++                    </ul>
++                  )}
++                </fieldset>
++                <fieldset className="flex flex-col gap-2">
++                  <legend className="mb-2 font-medium text-sm">Permission</legend>
++                  <RadioGroup
++                    aria-label="Permission"
++                    value={permission}
++                    disabled={sharing}
++                    onValueChange={(value) =>
++                      setPermission(value === "read-send" ? "read-send" : "read")
++                    }
++                  >
++                    <label className="flex cursor-pointer items-start gap-2 text-sm">
++                      <Radio value="read" />
++                      <span>
++                        Read
++                        <span className="block text-muted-foreground text-xs">
++                          They follow along but can&apos;t send.
++                        </span>
++                      </span>
++                    </label>
++                    <label className="flex cursor-pointer items-start gap-2 text-sm">
++                      <Radio value="read-send" />
++                      <span>
++                        Read &amp; send
++                        <span className="block text-muted-foreground text-xs">
++                          They can also send messages. The terminal stays yours.
++                        </span>
++                      </span>
++                    </label>
++                  </RadioGroup>
++                </fieldset>
++                <fieldset className="flex flex-col gap-2">
++                  <legend className="mb-2 font-medium text-sm">Ends after</legend>
++                  <ToggleGroup
++                    aria-label="Ends after"
++                    className="w-full *:flex-1"
++                    value={[expiry]}
++                    disabled={sharing}
++                    onValueChange={(next) => {
++                      const value = next[0];
++                      if (value === undefined) return;
++                      setExpiry(value as ShareExpiryChoice);
++                      if (value === "custom" && customEnd === "") {
++                        setCustomEnd(toDatetimeLocal(Date.now() + 4 * 60 * 60 * 1000));
++                      }
++                      setError(null);
++                    }}
++                  >
++                    {SHARE_EXPIRY_PRESETS.map((preset) => (
++                      <ToggleGroupItem key={preset.id} value={preset.id}>
++                        {preset.label}
++                      </ToggleGroupItem>
++                    ))}
++                    <ToggleGroupItem value="custom">Custom</ToggleGroupItem>
++                  </ToggleGroup>
++                  {expiry === "custom" ? (
++                    <Input
++                      type="datetime-local"
++                      nativeInput
++                      aria-label="Share ends at"
++                      value={customEnd}
++                      min={toDatetimeLocal(now + SHARE_MIN_TTL_MS)}
++                      max={toDatetimeLocal(now + SHARE_MAX_TTL_MS)}
++                      onChange={(event) => {
++                        setCustomEnd(event.target.value);
++                        setError(null);
++                      }}
++                    />
++                  ) : null}
++                </fieldset>
++              </>
++            )}
++            {error !== null ? (
++              <p role="alert" className="text-destructive text-xs">
++                {error}
++              </p>
++            ) : null}
++            <ThreadShareList threadRef={threadRef} onError={setError} />
++          </div>
++        </DialogPanel>
++        <DialogFooter>
++          <Button variant="outline" size="sm" onClick={onClose} disabled={sharing}>
++            Done
++          </Button>
++          {users.status === "loaded" ? (
++            <Button
++              size="sm"
++              onClick={() => void share()}
++              disabled={!canShare || sharing || selected.size === 0}
++            >
++              {sharing ? "Sharing…" : "Share"}
++            </Button>
++          ) : null}
++        </DialogFooter>
++      </DialogPopup>
++    </Dialog>
++  );
++}
++
++function ThreadShareList({
++  threadRef,
++  onError,
++}: {
++  readonly threadRef: ScopedThreadRef;
++  readonly onError: (message: string | null) => void;
++}) {
++  const shares = useActiveThreadShares(threadRef);
++  const stopShare = useAtomCommand(serverEnvironment.stopThreadShare, { reportFailure: false });
++  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
++  const now = minuteToEpochMs(useNowMinute());
++  if (shares === null || shares.length === 0) return null;
++
++  const stop = async (shareId: string) => {
++    setStopping((current) => new Set(current).add(shareId));
++    onError(null);
++    const result = await stopShare({ environmentId: threadRef.environmentId, input: { shareId } });
++    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++      onError(errorMessage(squashAtomCommandFailure(result), "Couldn't stop that share."));
++    }
++    await loadThreadShares(threadRef);
++    setStopping((current) => {
++      const next = new Set(current);
++      next.delete(shareId);
++      return next;
++    });
++  };
++
++  return (
++    <section className="flex flex-col gap-2">
++      <h3 className="font-medium text-sm">Shared with</h3>
++      <ul className="flex flex-col gap-1">
++        {shares.map((share) => (
++          <li key={share.id} className="flex items-center gap-2 text-sm">
++            <span className="min-w-0 truncate">{share.recipient.displayName}</span>
++            <span className="text-muted-foreground text-xs">
++              {PERMISSION_LABELS[share.permission]} · {formatShareTimeLeft(share.expiresAt, now)}
++            </span>
++            <Button
++              className="ms-auto"
++              size="xs"
++              variant="ghost-muted"
++              disabled={stopping.has(share.id)}
++              onClick={() => void stop(share.id)}
++            >
++              Stop
++            </Button>
++          </li>
++        ))}
++      </ul>
++    </section>
++  );
++}
++
++/** Header status for a thread its owner shared, with a way to see and stop the shares. */
++export function ThreadShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
++  const canShare = useAtomValue(canShareThreadAtom(threadRef.environmentId));
++  const shares = useActiveThreadShares(threadRef);
++  const [error, setError] = useState<string | null>(null);
++  const { environmentId, threadId } = threadRef;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the thread's shares from the server when its header shows
++  useEffect(() => {
++    if (!canShare) return;
++    void loadThreadShares({ environmentId, threadId });
++  }, [environmentId, threadId, canShare]);
++  if (!canShare || shares === null || shares.length === 0) return null;
++  return (
++    <Popover>
++      <PopoverTrigger
++        render={
++          <Button size="xs" variant="ghost-muted">
++            <UsersIcon aria-hidden />
++            Shared with {shares.length}
++          </Button>
++        }
++      />
++      <PopoverPopup align="end" className="w-72">
++        <PopoverTitle className="sr-only">Shares</PopoverTitle>
++        <div className="flex flex-col gap-2">
++          <ThreadShareList threadRef={threadRef} onError={setError} />
++          {error !== null ? (
++            <p role="alert" className="text-destructive text-xs">
++              {error}
++            </p>
++          ) : null}
++        </div>
++      </PopoverPopup>
++    </Popover>
++  );
++}

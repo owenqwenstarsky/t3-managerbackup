@@ -1,0 +1,115 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
+index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e53324b2ac462 100644
+--- a/apps/web/src/components/Sidebar.logic.ts
++++ b/apps/web/src/components/Sidebar.logic.ts
+@@ -188,8 +188,9 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
+   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
+ 
+ // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
++// Shared rows belong to someone else, so nothing moves into or out of Shared.
+ 
+-export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled";
++export type SidebarSection = "pinned" | "active" | "shared" | "working" | "snoozed" | "settled";
+ 
+ export function resolveSidebarThreadSection(input: {
+   readonly snoozed: boolean;
+@@ -209,6 +210,7 @@ export type SidebarListMarker =
+   | "active-placeholder"
+   | "settled-placeholder"
+   | "pinned-divider"
++  | "shared-header"
+   | "working-header"
+   | "snoozed-header"
+   | "settled-header";
+@@ -217,6 +219,38 @@ export function sidebarMarkerId(marker: SidebarListMarker): string {
+   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+ }
+ 
++/**
++ * Threads shared with this user show only in Shared. Their shells come from point reads, since
++ * share-only environments stay out of the listed threads; a thread a reused connection lists
++ * anyway leaves the other sections.
++ */
++export function partitionSharedSidebarThreads<
++  T extends { readonly environmentId: EnvironmentId; readonly id: ThreadId },
++>(input: {
++  readonly threads: readonly T[];
++  readonly sharedShells: readonly T[];
++  readonly sharedThreadKeys: ReadonlySet<string>;
++  readonly shareOnlyEnvironmentIds: ReadonlySet<string>;
++}): { readonly listed: readonly T[]; readonly shared: readonly T[] } {
++  const keyOf = (thread: T) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++  const listed =
++    input.sharedThreadKeys.size === 0 && input.shareOnlyEnvironmentIds.size === 0
++      ? input.threads
++      : input.threads.filter(
++          (thread) =>
++            !input.shareOnlyEnvironmentIds.has(thread.environmentId) &&
++            !input.sharedThreadKeys.has(keyOf(thread)),
++        );
++  const seen = new Set<string>();
++  const shared = input.sharedShells.filter((thread) => {
++    const key = keyOf(thread);
++    if (!input.sharedThreadKeys.has(key) || seen.has(key)) return false;
++    seen.add(key);
++    return true;
++  });
++  return { listed, shared };
++}
++
+ export type SidebarListItem =
+   | { readonly kind: "thread"; readonly key: string; readonly section: SidebarSection }
+   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+@@ -231,6 +265,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
+     const item = items[i]!;
+     if (item.kind !== "marker") continue;
+     if (item.marker === "pinned-divider") section = "active";
++    else if (item.marker === "shared-header") section = "shared";
+     else if (item.marker === "working-header") section = "working";
+     else if (item.marker === "snoozed-header") section = "snoozed";
+     else if (item.marker === "settled-header") section = "settled";
+@@ -255,7 +290,7 @@ export function resolveSidebarDropTarget(
+   const moved = items.filter((_, index) => index !== activeIndex);
+   moved.splice(overIndex, 0, items[activeIndex]!);
+   const section = sectionAtSidebarSlot(moved, overIndex);
+-  if (section === "working" || section === "snoozed") return null;
++  if (section === "shared" || section === "working" || section === "snoozed") return null;
+   const pinnedOrder: string[] = [];
+   const activeOrder: string[] = [];
+   let currentSection: SidebarSection = "pinned";
+@@ -263,6 +298,7 @@ export function resolveSidebarDropTarget(
+     if (item.kind === "marker") {
+       if (item.marker === "pinned-divider") currentSection = "active";
+       else if (
++        item.marker === "shared-header" ||
+         item.marker === "working-header" ||
+         item.marker === "snoozed-header" ||
+         item.marker === "settled-header"
+@@ -303,7 +339,16 @@ export function resolveSidebarDropVerb(
+   from: SidebarSection,
+   to: SidebarSection | null,
+ ): SidebarDropVerb | null {
+-  if (to === null || to === from || to === "working" || to === "snoozed") return null;
++  if (
++    to === null ||
++    to === from ||
++    from === "shared" ||
++    to === "shared" ||
++    to === "working" ||
++    to === "snoozed"
++  ) {
++    return null;
++  }
+   if (to === "pinned") return "pin";
+   if (to === "settled") return "settle";
+   if (from === "pinned") return "unpin";
+@@ -388,7 +433,7 @@ export function planSidebarThreadDrop(input: {
+     activeKeysById,
+     activeReorderableKeys,
+   } = input;
+-  if (activeSection === "working") return { kind: "none" };
++  if (activeSection === "working" || activeSection === "shared") return { kind: "none" };
+   if (input.supportsSettlement === false && (target.section === "settled" || activeSettled)) {
+     return { kind: "none" };
+   }

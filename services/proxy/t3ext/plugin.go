@@ -136,7 +136,11 @@ func startWriter(s *Store) {
 }
 
 func (p *usagePlugin) HandleUsage(_ context.Context, record coreusage.Record) {
-	if !Enabled() || !coreusage.GenerateEnabled(record.Generate) {
+	if !Enabled() {
+		return
+	}
+	e := EventFromRecord(record)
+	if !shouldRecord(record, e) {
 		return
 	}
 	s, err := SharedStore()
@@ -145,10 +149,21 @@ func (p *usagePlugin) HandleUsage(_ context.Context, record coreusage.Record) {
 	}
 	writerOnce.Do(func() { startWriter(s) })
 	select {
-	case writerCh <- EventFromRecord(record):
+	case writerCh <- e:
 	default:
 		log.Warn("t3ext: usage queue full; dropping an event")
 	}
+}
+
+// shouldRecord drops records of requests that generated nothing ("generate":
+// false, a Responses warm-up). Clients can put that flag on any request, and
+// some executors strip it and generate anyway, so a record that used tokens is
+// always kept: usage limits are built on these events.
+func shouldRecord(r coreusage.Record, e Event) bool {
+	if coreusage.GenerateEnabled(r.Generate) {
+		return true
+	}
+	return e.Input+e.Output+e.CacheRead+e.CacheCreation+e.Total > 0
 }
 
 // EventFromRecord converts an upstream usage record into a t3ext Event.

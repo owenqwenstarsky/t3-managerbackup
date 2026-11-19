@@ -1,0 +1,47 @@
+# Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..a8fc552f0186be8e430b6ff034ea1f0b8f73a0df 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -11699,11 +11699,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       });
+     }
+     // The agent text and the shown text of a guest message must stay the guest's words.
+-    if (queuedMessage.context?.guest !== undefined) {
++    if (
++      queuedMessage.context?.guest !== undefined ||
++      queuedMessage.context?.sharedBy !== undefined
++    ) {
+       return yield* new OrchestratorDispatchError({
+         commandId: command.commandId,
+         commandType: command.type,
+-        cause: "A guest's message cannot be edited. Cancel it instead.",
++        cause: "A guest or shared message cannot be edited. Cancel it instead.",
+       });
+     }
+     yield* ensureGoalCommandSupported(
+@@ -15111,7 +15114,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+         const dispatched =
+           guestSend === undefined
+-            ? withoutGuestAttribution(command)
++            ? withoutGuestAttribution(command, (yield* DispatchModeLimit)?.sharedBy)
+             : {
+                 ...command,
+                 text: guestSend.text,
+@@ -15428,7 +15431,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+       const shell = yield* projectionStore
+         .getThreadShell(threadId)
+         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+-      if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
++      if (shell !== null)
++        yield* refuseAboveDispatchModeLimit(
++          command,
++          threadId,
++          command.type === "thread.interaction-mode.set"
++            ? { ...shell, interactionMode: command.interactionMode }
++            : shell,
++        );
+     }
+ 
+     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

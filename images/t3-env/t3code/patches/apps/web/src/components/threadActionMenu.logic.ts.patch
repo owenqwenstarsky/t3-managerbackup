@@ -1,0 +1,72 @@
+# Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805dae6451f 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -20,7 +20,7 @@ export type ThreadActionMenuId =
+   | "rename"
+   | "regenerate-title"
+   | "mark-unread"
+-  | "share-guest"
++  | "share"
+   | "copy"
+   | "copy-path"
+   | "copy-branch"
+@@ -91,8 +91,10 @@ export interface ThreadActionMenuState {
+     readonly titleRegeneration: boolean;
+   };
+   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+-  /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
+-  readonly canShareWithGuest?: boolean;
++  /** Sharing needs its own grant, so the caller checks it instead of `canOperate`. */
++  readonly canShare?: boolean;
++  /** Someone else's thread, shared with this user: only reading and copying apply. */
++  readonly sharedWithMe?: boolean;
+   /** A No project thread with its own folder, on a server that can promote it. */
+   readonly canTurnIntoProject?: boolean;
+ }
+@@ -104,7 +106,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
+     "new-thread-on-branch",
+     "project-settings",
+     "mark-unread",
+-    "share-guest",
++    "share",
+     "copy",
+     "copy-path",
+     "copy-branch",
+@@ -179,9 +181,7 @@ export function buildThreadActionMenuItems(
+         ]
+       : []),
+     { id: "mark-unread", label: "Mark unread", icon: "mail-open" },
+-    ...(state.canShareWithGuest
+-      ? [{ id: "share-guest" as const, label: "Share with guest", icon: "user-plus" }]
+-      : []),
++    ...(state.canShare ? [{ id: "share" as const, label: "Share…", icon: "user-plus" }] : []),
+     ...(state.projectFilter
+       ? [
+           {
+@@ -253,6 +253,7 @@ export function buildThreadActionMenuItems(
+       icon: "trash",
+     },
+   ];
++  if (state.sharedWithMe) return sharedThreadMenuItems(items);
+   return state.canOperate
+     ? items
+     : items.map((item) =>
+@@ -267,3 +268,16 @@ export function buildThreadActionMenuItems(
+           : item,
+       );
+ }
++
++function sharedThreadMenuItems(
++  items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
++): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
++  return items.flatMap((item) => {
++    if (item.id === "find") return [item];
++    if (item.id !== "copy") return [];
++    const children = item.children?.filter(
++      (child) => child.id === "copy-thread" || child.id === "copy-thread-id",
++    );
++    return [{ ...item, separatorBefore: false, ...(children ? { children } : {}) }];
++  });
++}

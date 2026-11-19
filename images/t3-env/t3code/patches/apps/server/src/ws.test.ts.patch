@@ -1,0 +1,72 @@
+# Thread sharing (see PATCHING.md → Thread sharing): fixtures and shell filtering for share sessions.
+diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
+index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320702dabdc 100644
+--- a/apps/server/src/ws.test.ts
++++ b/apps/server/src/ws.test.ts
+@@ -1,3 +1,4 @@
++import * as ShareGrants from "./t3m/ShareGrants.ts";
+ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+ import { WebSocket } from "@effect/platform-node/NodeWS";
+@@ -173,7 +174,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
+ import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
+ import * as ProjectService from "./project/ProjectService.ts";
+ import {
+-  layerWsRpc,
++  layerWsRpc as layerWsRpcBase,
+   resolveOpenDiscoveryForConfig,
+   subscribeOrchestrationV2Shell,
+   subscribeOrchestrationV2Thread,
+@@ -181,6 +182,9 @@ import {
+   withLateConfigDiscovery,
+ } from "./ws.ts";
+ 
++const layerWsRpc = (...args: Parameters<typeof layerWsRpcBase>) =>
++  layerWsRpcBase(...args).pipe(Layer.provide(Layer.mock(ShareGrants.ShareGrants)({})));
++
+ const snapshotConfig = (fields: Partial<ServerConfig>) =>
+   ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
+ 
+@@ -734,6 +738,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+       shell("remote-child-parent", "parent", null),
+     ];
+     const firstSnapshot = (input: {
++      readonly shareThreadIds?: ReadonlyArray<ThreadId>;
+       readonly omitIdleSubagents?: boolean;
+       readonly omitOlderSettled?: boolean;
+     }) =>
+@@ -741,6 +746,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+         Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
+         Effect.map(([item]) => (item?.kind === "snapshot" ? item.snapshot : null)),
+         Effect.provideService(ThreadManagement.ThreadManagementService, {
++          getShellSnapshot: (options: { threadIds: ReadonlyArray<ThreadId> }) =>
++            Effect.succeed({
++              threads: threads.filter((thread) => options.threadIds.includes(thread.id)),
++              archivedThreads: [],
++            }),
+           listActiveShellIndex: () =>
+             Effect.succeed(
+               threads.map((thread) => ({
+@@ -804,6 +814,14 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+     assert.deepEqual(withoutOld?.olderSettled?.counts, [
+       { projectId: ProjectId.make("project"), count: 2 },
+     ]);
++    const shared = yield* firstSnapshot({
++      shareThreadIds: [ThreadId.make("parent"), ThreadId.make("live")],
++    });
++    assert.deepEqual(
++      shared?.threads.map((thread) => thread.id),
++      ["parent", "live"],
++    );
++    assert.deepEqual(shared?.projects, []);
+   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+ );
+ 
+@@ -962,6 +980,7 @@ it.live.each([
+       );
+       const context = yield* Layer.build(
+         HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
++          Layer.provide(Layer.mock(ShareGrants.ShareGrants)({})),
+           Layer.provideMerge(
+             NodeHttpServer.layer(NodeHttp.createServer, {
+               host: "127.0.0.1",

@@ -1,0 +1,112 @@
+# Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
+diff --git a/apps/web/src/t3manager/ThreadShareCoordinator.tsx b/apps/web/src/t3manager/ThreadShareCoordinator.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7bedbb4e9
+--- /dev/null
++++ b/apps/web/src/t3manager/ThreadShareCoordinator.tsx
+@@ -0,0 +1,105 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { EnvironmentId } from "@t3tools/contracts";
++import { AsyncResult, Atom } from "effect/reactivity";
++import { useEffect } from "react";
++
++import { environmentCatalog } from "../connection/catalog";
++import { serverEnvironment } from "../state/server";
++import { usePrimaryEnvironmentId } from "../state/environments";
++import { nextShareExpiry } from "./shareConnections.logic";
++import {
++  forgetShareConnectionToken,
++  pruneExpiredShares,
++  refreshIncomingShares,
++  useIncomingShares,
++} from "./shares";
++import { shareConnectionMarkersAtom } from "./shareState";
++import { t3ManagerBridge, useT3Manager } from "./store";
++
++const POLL_MS = 30_000;
++
++/** The sources where this session may read incoming shares, which carry credentials. */
++const permittedSourcesAtom = Atom.family((sourcesKey: string) =>
++  Atom.make((get) =>
++    (sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]))
++      .filter((environmentId) =>
++        get(serverEnvironment.listIncomingShares.permissionAtom(environmentId)),
++      )
++      .join(","),
++  ).pipe(Atom.withLabel(`t3m-share:sources:${sourcesKey}`)),
++);
++
++/** The environments that list this user's incoming shares: their own T3 Manager environments. */
++function useShareSources(): ReadonlyArray<EnvironmentId> {
++  const primary = usePrimaryEnvironmentId();
++  const { account, envs, links } = useT3Manager();
++  if (t3ManagerBridge() === null || account === null) return primary === null ? [] : [primary];
++  return envs.flatMap((env) => {
++    const link = env.mine ? links[env.name] : undefined;
++    return link === undefined ? [] : [link.environmentId as EnvironmentId];
++  });
++}
++
++/** Keeps incoming shares and the connections they need current. */
++export function ThreadShareCoordinator() {
++  const sourcesKey = useAtomValue(permittedSourcesAtom(useShareSources().join(",")));
++  const catalogReady = useAtomValue(environmentCatalog.catalogValueAtom).isReady;
++  const markers = useAtomValue(shareConnectionMarkersAtom);
++  const shares = useIncomingShares();
++  const nextExpiry = nextShareExpiry(shares);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the owner's server for incoming shares and refetches on window focus
++  useEffect(() => {
++    if (!catalogReady) return;
++    const ids = sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]);
++    const refresh = () => void refreshIncomingShares(ids);
++    refresh();
++    const timer = window.setInterval(refresh, POLL_MS);
++    window.addEventListener("focus", refresh);
++    return () => {
++      window.clearInterval(timer);
++      window.removeEventListener("focus", refresh);
++    };
++  }, [sourcesKey, catalogReady]);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one timer drops the next share to end at its expiry time
++  useEffect(() => {
++    if (nextExpiry === null) return;
++    const timer = window.setTimeout(
++      () => void pruneExpiredShares(),
++      Math.max(0, nextExpiry - Date.now()) + 250,
++    );
++    return () => window.clearTimeout(timer);
++  }, [nextExpiry]);
++
++  return (
++    <>
++      {[...markers.keys()].map((environmentId) => (
++        <ShareConnectionWatcher
++          key={environmentId}
++          environmentId={environmentId as EnvironmentId}
++          sourcesKey={sourcesKey}
++        />
++      ))}
++    </>
++  );
++}
++
++function ShareConnectionWatcher({
++  environmentId,
++  sourcesKey,
++}: {
++  readonly environmentId: EnvironmentId;
++  readonly sourcesKey: string;
++}) {
++  const result = useAtomValue(environmentCatalog.stateAtom(environmentId));
++  const failure = AsyncResult.isSuccess(result) ? result.value.lastFailure : null;
++  const rejected = failure !== null && "reason" in failure && failure.reason === "authentication";
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a rejected share session means the owner re-shared or stopped; fetch the current token
++  useEffect(() => {
++    if (!rejected) return;
++    forgetShareConnectionToken(environmentId);
++    void refreshIncomingShares(sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]));
++  }, [rejected, environmentId, sourcesKey]);
++  return null;
++}

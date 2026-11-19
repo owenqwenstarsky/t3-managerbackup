@@ -217,8 +217,8 @@ and if upstream adds a new place that names the app or its folders, patch it too
 `scripts/lib/desktop.ts` match the patches.
 
 **Shared on purpose:** the `t3code://` link scheme. It is the renderer's own
-origin, and T3 servers (ours included) only accept requests from
-`t3code://app` (upstream `apps/server/src/httpCors.ts`). Pairing links and the
+origin, which T3 servers trust for cookie sessions (upstream
+`apps/server/src/httpCors.ts`; bearer clients aren't origin-checked). Pairing links and the
 Codex sign-in hand-off use it too. The cost: the OS sends `t3code://` links to
 whichever of the two apps registered last. Also shared: the icons, the
 snapshot helpers under `~/.local/share/t3code`, and the managed-policy file
@@ -241,3 +241,22 @@ The callback is loopback rather than `t3code://` because that scheme is shared
 with official T3 Code. Environments are added through upstream's own
 `connectPairing`, so they're ordinary saved environments; hiding one is
 upstream's enable switch.
+
+## Thread sharing
+
+T3 Manager shares replace upstream's guest links (the dashboard side is
+`apps/dashboard/server/shares.ts`; the design is in `docs/architecture.md` →
+Thread sharing). Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `packages/contracts/src/t3mShare.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `composerContext.ts` | Share types, the five `t3m.share.*` RPCs and `context.sharedBy` |
+| `apps/server/src/t3m/` (new) | Grants table, recipient sessions, the dashboard client and the reactor that ends shares on settle, archive, delete and expiry |
+| `apps/server/src/auth/RpcAuthorization.ts` | `SHARE_RPC_POLICY`: every RPC method must be classified for share sessions, so **a method upstream adds won't compile until you pick its policy** (default to `deny`) |
+| `apps/server/src/auth/EnvironmentAuth.ts`, `ws.ts`, `orchestration-v2/http.ts`, `assets/` | The HTTP allowlist, filtered shell and thread routes, redacted server config, `sharedBy` stamping and the mode ceiling |
+| `apps/web/src/t3manager/share*.ts`, `ThreadShareCoordinator.tsx` (new) | Incoming shares and the connections to owners' environments |
+| `apps/web/src/components/chat/ThreadShareDialog.tsx` (new), `Sidebar*.tsx`, `ChatView.tsx`, `ChatHeader.tsx` | The Share dialog, the Shared section and the per-thread gating |
+
+When upstream adds an RPC a thread view calls on connect, check a shared
+thread still loads: a denial there shows up as a disabled composer or an
+empty panel, not as an error.

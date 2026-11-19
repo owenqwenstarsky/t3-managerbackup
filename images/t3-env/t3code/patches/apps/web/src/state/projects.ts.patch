@@ -1,0 +1,22 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
+diff --git a/apps/web/src/state/projects.ts b/apps/web/src/state/projects.ts
+index 816ac88b8d0fc9daa8eb78c9912c2635c398c792..618f91c69560d1ad4508bee8252561f5fb64bcd9 100644
+--- a/apps/web/src/state/projects.ts
++++ b/apps/web/src/state/projects.ts
+@@ -4,6 +4,7 @@ import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/sta
+ import { WS_METHODS } from "@t3tools/contracts";
+ 
+ import { environmentCatalog } from "../connection/catalog";
++import { listedCatalogValueAtom } from "../t3manager/shareState";
+ import { connectionAtomRuntime } from "../connection/runtime";
+ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } from "./shell";
+ import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
+@@ -12,7 +13,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
+ import { serverEnvironment } from "./server";
+ 
+ export const environmentProjects = createEnvironmentProjectAtoms({
+-  catalogValueAtom: environmentCatalog.catalogValueAtom,
++  catalogValueAtom: listedCatalogValueAtom,
+   snapshotAtom: environmentSnapshotAtom,
+   serverConfigValueAtom: serverEnvironment.configValueAtom,
+ });

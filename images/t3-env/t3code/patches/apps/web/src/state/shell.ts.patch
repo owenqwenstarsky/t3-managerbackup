@@ -1,0 +1,50 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
+diff --git a/apps/web/src/state/shell.ts b/apps/web/src/state/shell.ts
+index ef46e4983980805f7955929241b033c1890a4091..98fc333abf1732cbeea8553573651d66b96e342f 100644
+--- a/apps/web/src/state/shell.ts
++++ b/apps/web/src/state/shell.ts
+@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
+ import { AsyncResult, Atom } from "effect/reactivity";
+ 
+ import { environmentCatalog } from "../connection/catalog";
++import { listedCatalogValueAtom, shareConnectionMarkersAtom } from "../t3manager/shareState";
+ import { connectionAtomRuntime } from "../connection/runtime";
+ import { isHostedStaticApp } from "../hostedPairing";
+ import { isLocalEnvironmentDisabled } from "../localEnvironment";
+@@ -54,7 +55,7 @@ let previousLiveEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
+ /** Environments whose threads reflect the server now, not a cache or a resync in flight. */
+ export const liveShellEnvironmentIdsAtom = Atom.make((get) => {
+   const next = new Set<EnvironmentId>();
+-  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
++  for (const environmentId of enabledEnvironmentIds(get(listedCatalogValueAtom))) {
+     if (get(environmentShell.statusAtom(environmentId)) === "live") next.add(environmentId);
+   }
+   if (
+@@ -72,7 +73,9 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
+   if (Option.isNone(catalog)) {
+     return false;
+   }
++  const markers = get(shareConnectionMarkersAtom);
+   for (const environmentId of enabledEnvironmentIds(catalog.value)) {
++    if (markers.has(environmentId)) continue;
+     if (Option.isSome(get(environmentShell.stateValueAtom(environmentId)).snapshot)) {
+       continue;
+     }
+@@ -122,7 +125,7 @@ export function createAllEnvironmentProjectSnapshotsReadyAtom(input: {
+ 
+ export const allEnvironmentProjectSnapshotsReadyAtom =
+   createAllEnvironmentProjectSnapshotsReadyAtom({
+-    catalogValueAtom: environmentCatalog.catalogValueAtom,
++    catalogValueAtom: listedCatalogValueAtom,
+     shellStateValueAtom: environmentShell.stateValueAtom,
+     requiresPrimaryEnvironment: expectsPrimaryEnvironment(),
+   });
+@@ -133,7 +136,7 @@ export function expectsPrimaryEnvironment(): boolean {
+ }
+ 
+ export const allReachableShellsLiveAtom = Atom.make((get) => {
+-  const catalog = get(environmentCatalog.catalogValueAtom);
++  const catalog = get(listedCatalogValueAtom);
+   if (!catalogIsComplete(catalog, expectsPrimaryEnvironment())) return false;
+   for (const environmentId of enabledEnvironmentIds(catalog)) {
+     const shell = get(environmentShell.stateValueAtom(environmentId));

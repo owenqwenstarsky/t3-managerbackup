@@ -1,0 +1,28 @@
+# Thread sharing (see PATCHING.md → Thread sharing): "Sent by <name>" attribution from context.sharedBy.
+diff --git a/packages/client-runtime/src/userMessage.test.ts b/packages/client-runtime/src/userMessage.test.ts
+index 44529f6c14557a27a36c740465544f80afa4fae2..d24fa7c8ce1ad5f7d2d3132dbfb23ee7a6a53c5a 100644
+--- a/packages/client-runtime/src/userMessage.test.ts
++++ b/packages/client-runtime/src/userMessage.test.ts
+@@ -200,6 +200,22 @@ describe("resolveUserMessagePresentation", () => {
+     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+   });
+ 
++  it("names who a thread is shared with on their messages, keeping the text the agent reads", () => {
++    expect(
++      resolveUserMessagePresentation({
++        role: "user",
++        createdBy: "user",
++        text: "Can you check the logs?",
++        context: { sharedBy: { userId: "user-2", name: "Riley", shareId: "share-1" } },
++      }),
++    ).toEqual({
++      text: "Can you check the logs?",
++      attribution: "shared",
++      scheduledTaskId: undefined,
++      sharedByName: "Riley",
++    });
++  });
++
+   it("attributes older server-sent restart continuations to T3 Code, not another agent", () => {
+     const text = "Note: the T3 server restarted.";
+     expect(

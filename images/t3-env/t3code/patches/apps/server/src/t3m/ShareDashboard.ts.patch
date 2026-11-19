@@ -1,0 +1,89 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
+diff --git a/apps/server/src/t3m/ShareDashboard.ts b/apps/server/src/t3m/ShareDashboard.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a58fc6a01e76fbfc660e5d9d593b7434a5e4cd7e
+--- /dev/null
++++ b/apps/server/src/t3m/ShareDashboard.ts
+@@ -0,0 +1,82 @@
++import { ShareError } from "@t3tools/contracts";
++import * as Config from "effect/Config";
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Redacted from "effect/Redacted";
++import * as Schema from "effect/Schema";
++import * as HttpClient from "effect/http/HttpClient";
++import * as HttpClientRequest from "effect/http/HttpClientRequest";
++
++export class ShareDashboard extends Context.Service<
++  ShareDashboard,
++  {
++    readonly available: boolean;
++    readonly request: <A>(
++      path: string,
++      schema: Schema.Decoder<A>,
++      body?: unknown,
++    ) => Effect.Effect<A, ShareError>;
++  }
++>()("t3/t3m/ShareDashboard") {}
++
++const isShareError = Schema.is(ShareError);
++
++export const layer = Layer.effect(
++  ShareDashboard,
++  Effect.gen(function* () {
++    const client = yield* HttpClient.HttpClient;
++    const url = yield* Config.String("T3M_DASHBOARD_URL").pipe(
++      Config.option,
++      Config.map(Option.filter((value) => value.trim().length > 0)),
++    );
++    const key = yield* Config.Redacted("T3PROXY_API_KEY").pipe(
++      Config.option,
++      Config.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
++    );
++    const available = Option.isSome(url) && Option.isSome(key);
++    return ShareDashboard.of({
++      available,
++      request: Effect.fn("ShareDashboard.request")(
++        function* <A>(path: string, schema: Schema.Decoder<A>, body?: unknown) {
++          if (Option.isNone(url) || Option.isNone(key))
++            return yield* new ShareError({ reason: "unavailable" });
++          const request = (body === undefined ? HttpClientRequest.get : HttpClientRequest.post)(
++            `${url.value.replace(/\/$/, "")}/api/env/shares${path}`,
++          ).pipe(HttpClientRequest.bearerToken(key.value));
++          const response = yield* (
++            body === undefined
++              ? client.execute(request)
++              : HttpClientRequest.bodyJson(request, body).pipe(Effect.flatMap(client.execute))
++          ).pipe(Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })));
++          const json = yield* response.json.pipe(
++            Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })),
++          );
++          if (response.status < 200 || response.status >= 300) {
++            const detail =
++              response.status >= 400 &&
++              response.status < 500 &&
++              typeof json === "object" &&
++              json !== null &&
++              "error" in json &&
++              typeof json.error === "string"
++                ? json.error.slice(0, 2000)
++                : undefined;
++            return yield* new ShareError({
++              reason: "dashboard_failed",
++              ...(detail === undefined ? {} : { detail }),
++            });
++          }
++          return yield* Schema.decodeEffect(schema)(json).pipe(
++            Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })),
++          );
++        },
++        Effect.timeout("10 seconds"),
++        Effect.mapError((error) =>
++          isShareError(error) ? error : new ShareError({ reason: "dashboard_failed" }),
++        ),
++      ),
++    });
++  }),
++);

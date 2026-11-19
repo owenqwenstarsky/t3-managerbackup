@@ -1,0 +1,72 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
+diff --git a/apps/server/src/auth/EnvironmentAuth.ts b/apps/server/src/auth/EnvironmentAuth.ts
+index 384afb2d72c1c33e0db921a05f6597f1597ac8d9..59662b2116d879f7d8654ceb3b81eb5966922380 100644
+--- a/apps/server/src/auth/EnvironmentAuth.ts
++++ b/apps/server/src/auth/EnvironmentAuth.ts
+@@ -1,5 +1,6 @@
+ import {
+   AuthAccessTokenType,
++  isShareSessionSubject,
+   AuthAccessWriteScope,
+   AuthMcpClientAccess,
+   AuthOrchestrationOperateScope,
+@@ -836,6 +837,27 @@ export const make = Effect.gen(function* () {
+     ...config.devAllowedOrigins,
+   ]);
+ 
++  const shareRequestAllowed = (request: HttpServerRequest.HttpServerRequest) => {
++    const parsed = requestUrl(request);
++    if (Option.isNone(parsed)) return false;
++    const path = parsed.value.pathname;
++    if (request.method === "GET")
++      return (
++        path === "/.well-known/t3/environment" ||
++        path === "/api/auth/session" ||
++        path === "/ws" ||
++        path === "/api/orchestration/shell" ||
++        /^\/api\/orchestration\/threads\/[^/]+(?:\/(?:bounded|history|transcript))?$/.test(path) ||
++        path.startsWith("/api/assets/")
++      );
++    return (
++      request.method === "POST" &&
++      (path === "/api/auth/websocket-ticket" ||
++        path === "/api/auth/websocket-ticket/rpc" ||
++        path.startsWith("/api/attachments/upload/"))
++    );
++  };
++
+   const authenticateRequest = (
+     request: HttpServerRequest.HttpServerRequest,
+   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
+@@ -856,6 +878,10 @@ export const make = Effect.gen(function* () {
+     }
+     return authenticateToken(credential.token).pipe(
+       Effect.flatMap((session) => {
++        if (isShareSessionSubject(session.subject) && !shareRequestAllowed(request))
++          return Effect.fail(
++            new ServerAuthInvalidCredentialError({ diagnostic: "share_forbidden" }),
++          );
+         if (session.proofKeyThumbprint) {
+           if (!dpopToken || dpopToken !== credential.token) {
+             return Effect.fail(
+@@ -1479,6 +1505,8 @@ export const make = Effect.gen(function* () {
+           const session = yield* sessions
+             .verifyWebSocketToken(websocketTicket)
+             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
++          if (isShareSessionSubject(session.subject) && use !== "rpc")
++            return yield* new ServerAuthInvalidCredentialError({ diagnostic: "share_forbidden" });
+           if (session.audience !== undefined && session.audience !== use) {
+             return yield* new ServerAuthInvalidCredentialError({
+               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+@@ -1518,7 +1546,10 @@ export const make = Effect.gen(function* () {
+         }
+       }
+ 
+-      return yield* authenticateRequest(request);
++      const session = yield* authenticateRequest(request);
++      if (isShareSessionSubject(session.subject) && use !== "rpc")
++        return yield* new ServerAuthInvalidCredentialError({ diagnostic: "share_forbidden" });
++      return session;
+     });
+ 
+   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {

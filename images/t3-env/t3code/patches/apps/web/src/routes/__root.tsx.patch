@@ -1,25 +1,37 @@
 # Multi-repo projects: mount the multi-repo project dialog host.
 # T3 Manager sign-in: mounts its sync coordinator and welcome screen.
+# Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 19c69c8c07088c2900fa9d4675419f403ef624cf..652cc24d8d494e1cee6c6374f76c76bb26190f5f 100644
+index 19c69c8c07088c2900fa9d4675419f403ef624cf..93d49dd31f4416abd6f43a5c64ab51ab6084f4d6 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -19,6 +19,9 @@ import { CommandPalette } from "../components/CommandPalette";
+@@ -17,8 +17,12 @@ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+ import { AppSidebarLayout } from "../components/AppSidebarLayout";
+ import { CommandPalette } from "../components/CommandPalette";
  import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
- import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
+-import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
++import { ThreadShareDialogHost } from "../components/chat/ThreadShareDialog";
  import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 +import { MultiRepoProjectDialogHost } from "../components/MultiRepoProjectDialog";
 +import { T3ManagerSyncCoordinator } from "../t3manager/T3ManagerSyncCoordinator";
++import { ThreadShareCoordinator } from "../t3manager/ThreadShareCoordinator";
 +import { T3ManagerWelcome } from "../t3manager/T3ManagerWelcome";
  import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
  import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
  import { DevReplayHost } from "../components/DevReplayHost";
-@@ -196,6 +199,9 @@ function RootRouteBranch() {
+@@ -191,11 +195,15 @@ function RootRouteBranch() {
+       <ReopenClosedViewShortcut />
+       <ConfirmDialogHost />
+       <CustomSnoozeDialogHost />
+-      <GuestShareDialogHost />
++      <ThreadShareDialogHost />
+       <ProjectCloneToastCoordinator />
        <ConnectDeviceApprovalCoordinator />
        <AddProjectToMachineDialogHost />
        <UseInAnotherAppDialogHost />
 +      <MultiRepoProjectDialogHost />
 +      <T3ManagerSyncCoordinator />
++      <ThreadShareCoordinator />
 +      <T3ManagerWelcome />
        {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
      </>

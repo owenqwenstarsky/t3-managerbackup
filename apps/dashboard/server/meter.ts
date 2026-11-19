@@ -1,7 +1,8 @@
 /**
  * The usage meter: reads the proxy's usage feed every few seconds, prices each
- * request, charges it to its environment's owner (usage_charges and their
- * 5-hour and weekly windows), and keeps the proxy's block list in line.
+ * request, charges it to its environment's owner, or a developer API key's
+ * user (usage_charges and their 5-hour and weekly windows), and keeps the
+ * proxy's block list in line. Management keys' requests aren't charged.
  *
  * - The feed lists events in the order the proxy wrote them, after a cursor
  *   kept in meter_state, so every event is read once. Charges are keyed by
@@ -12,7 +13,7 @@
  *   also heals a proxy restart without its data volume).
  */
 import { db, type Queryable } from "./db.js";
-import { chargeWindow, computeBlocks, keyFingerprint, usageFor, WINDOW_KINDS, type Block, type WindowRow } from "./limits.js";
+import { chargeWindow, computeBlocks, keyFingerprint, usageFor, WINDOW_KINDS, type ApiClientKey, type Block, type WindowRow } from "./limits.js";
 import { Pricer } from "./pricing.js";
 import type { FeedEvent, FeedPage } from "./proxy.js";
 import type { MeterStatus, PriceRule, UsageWindowKind } from "./shared/types.js";
@@ -26,6 +27,8 @@ export interface MeterDeps {
   envKeys(): { env: string; key: string }[];
   /** Owner (user id) of an environment. */
   ownerOf(env: string): string | undefined;
+  /** Users' developer API keys' proxy keys: charged to their user. May throw while they're unknown: the tick then waits. */
+  apiKeys?(): ApiClientKey[];
   disabledUsers(): Set<string>;
   pricing(): PriceRule[];
   now?: () => number;
@@ -41,17 +44,27 @@ export interface Charge {
   unpriced: boolean;
 }
 
-/** Turns feed events into charges. Events from unknown keys (not an environment's) are skipped. */
-export function priceEvents(events: FeedEvent[], keyToEnv: Map<string, string>, ownerOf: (env: string) => string | undefined, pricer: Pricer): Charge[] {
+/** Who a proxy client key's usage is charged to, and the name it's filed under. */
+export interface ChargeTarget {
+  env: string;
+  userId: string | null;
+}
+
+/**
+ * Turns feed events into charges. Events from unknown keys (not an
+ * environment's or a user API key's, e.g. management keys) are skipped.
+ */
+export function priceEvents(events: FeedEvent[], targets: Map<string, ChargeTarget>, pricer: Pricer): Charge[] {
   const out: Charge[] = [];
   for (const e of events) {
-    const env = e.key ? keyToEnv.get(e.key) : undefined;
-    if (!env) continue;
+    const target = e.key ? targets.get(e.key) : undefined;
+    if (!target) continue;
+    const env = target.env;
     const model = e.model || "unknown";
     const cost = pricer.cost(model, { input: e.input ?? 0, output: e.output ?? 0, cache_read: e.cache_read ?? 0, cache_creation: e.cache_creation ?? 0 });
     out.push({
       eventId: `${e.ts}:${e.id}`,
-      userId: ownerOf(env) ?? null,
+      userId: target.userId,
       env,
       ts: e.ts,
       model,
@@ -182,14 +195,21 @@ export class Meter {
       );
       return false;
     }
-    const keyToEnv = new Map(this.deps.envKeys().map(({ env, key }) => [keyFingerprint(key), env]));
+    // Rebuilt for every page: a key created during a long catch-up is known by the time its requests show up.
+    const chargeTargets = () => {
+      const targets = new Map<string, ChargeTarget>();
+      for (const { env, key } of this.deps.envKeys()) targets.set(keyFingerprint(key), { env, userId: this.deps.ownerOf(env) ?? null });
+      for (const { env, key, userId } of this.deps.apiKeys?.() ?? []) targets.set(keyFingerprint(key), { env, userId });
+      return targets;
+    };
+    chargeTargets(); // throws now, before reading the feed, while user API keys aren't known yet
     const pricer = new Pricer(this.deps.pricing());
     let cursor = state.cursor;
     let changed = false;
     // A bounded number of pages per tick; the next tick carries on.
     for (let page = 0; page < 20; page++) {
       const res = await this.deps.feed(cursor, 1000);
-      const charges = priceEvents(res.events, keyToEnv, (env) => this.deps.ownerOf(env), pricer);
+      const charges = priceEvents(res.events, chargeTargets(), pricer);
       const next = String(res.next);
       const added = await q.tx(async (t) => {
         const n = await applyCharges(t, charges);
@@ -218,7 +238,13 @@ export class Meter {
   private async pushBlocksNow(opts: { force?: boolean }): Promise<Block[]> {
     const now = this.now();
     const users = await usageFor("all", now);
-    const blocks = computeBlocks({ users, disabled: this.deps.disabledUsers(), envKeys: this.deps.envKeys(), ownerOf: (env) => this.deps.ownerOf(env) });
+    const blocks = computeBlocks({
+      users,
+      disabled: this.deps.disabledUsers(),
+      envKeys: this.deps.envKeys(),
+      ownerOf: (env) => this.deps.ownerOf(env),
+      apiKeys: this.deps.apiKeys?.(),
+    });
     const json = JSON.stringify(blocks);
     if (opts.force || json !== this.lastPushed) {
       try {

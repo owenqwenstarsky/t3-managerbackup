@@ -108,12 +108,13 @@ export const proxy = {
   async setKeys(keys: string[]): Promise<void> {
     await call("PUT", `${M}/config/access/api-keys`, keys);
   },
-  async addKey(key: string, label: string): Promise<string> {
+  /** Adds a client key and labels it in usage statistics. `env`: the environment it belongs to ("" for none). */
+  async addKey(key: string, label: string, env = label): Promise<string> {
     await withKeyLock(async () => {
       const keys = await this.listKeys();
       if (!keys.includes(key)) await this.setKeys([...keys, key]);
     });
-    const saved = await call<{ key: string }>("PUT", "/t3/v1/keys/_", { api_key: key, label, env: label });
+    const saved = await call<{ key: string }>("PUT", "/t3/v1/keys/_", { api_key: key, label, env });
     return saved.key;
   },
   /** Removes a key but never the last one: an empty list makes the proxy open. */

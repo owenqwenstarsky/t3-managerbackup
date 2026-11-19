@@ -149,4 +149,61 @@ CREATE TABLE desktop_session_cleanup (
 );
 `,
   },
+  {
+    id: 5,
+    name: "user api keys",
+    sql: `
+-- Users' own developer API keys. Management keys live in settings.json.
+CREATE TABLE api_keys (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  name text NOT NULL,
+  -- sha256 (hex) of the key
+  hash text NOT NULL UNIQUE,
+  hint text NOT NULL,
+  -- "*" or an array of environment names
+  envs jsonb NOT NULL,
+  scopes jsonb NOT NULL,
+  -- The key's own client key in the model proxy, so its usage is charged to the user.
+  proxy_key text NOT NULL UNIQUE,
+  created_at bigint NOT NULL,
+  last_used_at bigint,
+  -- A revoked key stops working at once, but its row stays a while so usage
+  -- the proxy reports late (requests still running) is still charged.
+  revoked_at bigint
+);
+CREATE INDEX api_keys_user_id ON api_keys (user_id);
+`,
+  },
+  {
+    id: 6,
+    name: "thread sharing",
+    sql: `
+CREATE TABLE thread_shares (
+  id uuid PRIMARY KEY,
+  owner_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  owner_env text NOT NULL,
+  owner_environment_id text NOT NULL,
+  thread_id text NOT NULL,
+  thread_title text NOT NULL DEFAULT '',
+  recipient_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  permission text NOT NULL CHECK (permission IN ('read', 'read-send')),
+  created_at bigint NOT NULL,
+  expires_at bigint NOT NULL,
+  ended_at bigint,
+  end_reason text
+);
+CREATE INDEX thread_shares_owner_env_ended ON thread_shares (owner_env, ended_at);
+CREATE INDEX thread_shares_recipient_ended ON thread_shares (recipient_user_id, ended_at);
+CREATE TABLE share_connections (
+  owner_env text NOT NULL,
+  recipient_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token text NOT NULL,
+  session_id text NOT NULL,
+  environment_id text NOT NULL,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (owner_env, recipient_user_id)
+);
+`,
+  },
 ];

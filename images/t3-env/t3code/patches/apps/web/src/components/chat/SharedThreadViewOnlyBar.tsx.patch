@@ -1,0 +1,44 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/SharedThreadViewOnlyBar.tsx b/apps/web/src/components/chat/SharedThreadViewOnlyBar.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ab93d8d4e436f36636cb33885919981f69aa8cc
+--- /dev/null
++++ b/apps/web/src/components/chat/SharedThreadViewOnlyBar.tsx
+@@ -0,0 +1,37 @@
++import { EyeIcon } from "lucide-react";
++
++import { ComposerBanner } from "./ComposerBanner";
++
++function formatShareEnd(expiresAt: string): string {
++  const end = new Date(expiresAt);
++  const time = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
++  return end.toDateString() === new Date().toDateString()
++    ? time
++    : `${end.toLocaleDateString([], { weekday: "short" })} ${time}`;
++}
++
++/** Takes the composer's place in a thread shared with this user to read only. */
++export function SharedThreadViewOnlyBar({
++  ownerName,
++  expiresAt,
++}: {
++  readonly ownerName: string;
++  readonly expiresAt: string;
++}) {
++  return (
++    <ComposerBanner.Root detached density="comfortable" data-testid="shared-thread-view-only">
++      <ComposerBanner.Row>
++        <ComposerBanner.Icon>
++          <EyeIcon />
++        </ComposerBanner.Icon>
++        <ComposerBanner.Content>
++          View only
++          <ComposerBanner.Separator />
++          shared by {ownerName}
++          <ComposerBanner.Separator />
++          ends {formatShareEnd(expiresAt)}
++        </ComposerBanner.Content>
++      </ComposerBanner.Row>
++    </ComposerBanner.Root>
++  );
++}

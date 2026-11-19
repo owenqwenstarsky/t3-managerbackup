@@ -1,0 +1,56 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
+diff --git a/apps/server/src/t3m/ShareTokenAccess.ts b/apps/server/src/t3m/ShareTokenAccess.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..371a4f7bfd803134e8730d9278b270ba77be7d21
+--- /dev/null
++++ b/apps/server/src/t3m/ShareTokenAccess.ts
+@@ -0,0 +1,49 @@
++import * as Clock from "effect/Clock";
++import * as DateTime from "effect/DateTime";
++import * as AuthSessions from "../persistence/AuthSessions.ts";
++import { AuthSessionId, ThreadId, isShareSessionSubject } from "@t3tools/contracts";
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import * as ShareGrants from "./ShareGrants.ts";
++
++export const ShareTokenSession = Schema.Struct({
++  sessionId: AuthSessionId,
++  subject: Schema.String,
++  threadId: Schema.optional(ThreadId),
++});
++export type ShareTokenSession = typeof ShareTokenSession.Type;
++export const CurrentShareTokenSession = Context.Reference<ShareTokenSession | undefined>(
++  "t3/t3m/CurrentShareTokenSession",
++  { defaultValue: () => undefined },
++);
++
++export const validateShareToken = Effect.fn("ShareTokenAccess.validate")(function* (
++  session: ShareTokenSession | undefined,
++  send = false,
++) {
++  if (session === undefined) return true;
++  if (!isShareSessionSubject(session.subject)) return false;
++  const repository = yield* Effect.serviceOption(AuthSessions.AuthSessionRepository);
++  if (Option.isNone(repository)) return false;
++  const record = yield* repository.value
++    .getById({ sessionId: session.sessionId })
++    .pipe(Effect.orElseSucceed(() => Option.none()));
++  if (
++    Option.isNone(record) ||
++    record.value.revokedAt !== null ||
++    record.value.subject !== session.subject ||
++    DateTime.toEpochMillis(record.value.expiresAt) <= (yield* Clock.currentTimeMillis)
++  )
++    return false;
++  const service = yield* Effect.serviceOption(ShareGrants.ShareGrants);
++  if (Option.isNone(service)) return false;
++  if (session.threadId !== undefined) {
++    const access = yield* service.value.access(session, session.threadId);
++    return access !== null && (!send || access === "read-send");
++  }
++  return (yield* service.value.grantsForSession(session)).some(
++    (grant) => !send || grant.share.permission === "read-send",
++  );
++});

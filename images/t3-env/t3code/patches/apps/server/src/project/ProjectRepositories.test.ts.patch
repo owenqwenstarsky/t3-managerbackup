@@ -1,10 +1,11 @@
 # Multi-repo projects: storage, command validation and the never-git-init guards for aggregate roots.
+# Thread sharing (see PATCHING.md → Thread sharing): test fixtures updated for share services.
 diff --git a/apps/server/src/project/ProjectRepositories.test.ts b/apps/server/src/project/ProjectRepositories.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..171574b980298058d023bf50c695b8fa53a5303c
+index 0000000000000000000000000000000000000000..e87095f5ed943d8d8ebdc7fd7ddd5d3a6c3faec5
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.test.ts
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,316 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
 +import {
@@ -224,6 +225,7 @@ index 0000000000000000000000000000000000000000..171574b980298058d023bf50c695b8fa
 +  const row = (repositories?: ReadonlyArray<ProjectRepository>): ProjectStore.ProjectRow => ({
 +    projectId,
 +    title: "Plan",
++    hasCustomTitle: false,
 +    workspaceRoot: "/srv/plan",
 +    defaultModelSelection: null,
 +    defaultThreadEnvMode: null,

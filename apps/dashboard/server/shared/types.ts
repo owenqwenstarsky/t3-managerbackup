@@ -1,5 +1,6 @@
 // Types shared by the dashboard server and web UI.
 
+import type { ApiKeyKind, Scope } from "./scopes.js";
 import type { PublicPtero } from "../ptero.js";
 import type { PublicSandbox } from "../sandbox.js";
 
@@ -400,22 +401,37 @@ export interface GiteaSyncResult {
 
 // --- Developer API ----------------------------------------------------------
 
-/** A developer API key as the admin UI sees it (never the key or its hash). */
+/** A developer API key as the dashboard shows it (never the key or its hash). */
 export interface PublicApiKey {
   id: string;
+  /** "user": a user's own key. "management": an admin's management key. */
+  kind: ApiKeyKind;
   name: string;
   /** Last 4 characters of the key. */
   hint: string;
-  /** "*" for every environment, or the environments it may use. */
+  /** "*" for every environment (a user key: every one they own), or the environments it may use. */
   envs: "*" | string[];
+  scopes: Scope[];
   createdAt: number;
   lastUsedAt?: number;
+  /** User keys, in the admin's list of everyone's keys. */
+  owner?: { id: string; username: string; displayName: string };
 }
 
 /** Returned once, when a key is created. */
 export interface CreatedApiKey {
   key: string;
   apiKey: PublicApiKey;
+}
+
+/** GET /api/v1/me */
+export interface ApiMe {
+  id: string;
+  name: string;
+  kind: ApiKeyKind;
+  envs: "*" | string[];
+  scopes: Scope[];
+  user?: { id: string; username: string; displayName: string };
 }
 
 /** GET /api/v1/envs */
@@ -686,3 +702,55 @@ export interface CodemapView {
   history: CodemapMapMeta[];
   run: { runId: string; targetSha: string; startedAt: number; expiresAt: number; edits: number; writes: number } | null;
 }
+
+// Thread sharing: environment protocol timestamps are ISO-8601 strings.
+export type SharePermission = "read" | "read-send";
+export type ShareEndReason = "stopped" | "settled" | "archived" | "deleted" | "expired" | "replaced";
+export interface SharePerson { id: string; username: string; displayName: string }
+export interface ShareUser extends SharePerson { hasEnvironment: boolean }
+export interface ShareCreateInput {
+  threadId: string;
+  threadTitle: string;
+  environmentId: string;
+  permission: SharePermission;
+  expiresAt: string;
+  recipients: { userId: string; sessionId: string; sessionToken: string }[];
+}
+export interface ThreadShare {
+  id: string;
+  threadId: string;
+  recipient: SharePerson;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+}
+export interface OutgoingShare { id: string; threadId: string; recipientUserId: string; permission: SharePermission; expiresAt: string }
+export interface IncomingShare {
+  id: string;
+  owner: SharePerson;
+  threadId: string;
+  threadTitle: string;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+  environmentId: string;
+  baseUrl: string;
+  token: string;
+}
+export interface AccountShare {
+  id: string;
+  threadId: string;
+  threadTitle: string;
+  owner: SharePerson;
+  recipient: SharePerson;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+  owner_env: string;
+}
+export interface MyShares { outgoing: AccountShare[]; incoming: AccountShare[] }
+export interface ShareUsersResponse { users: ShareUser[] }
+export interface ShareCreateResponse { shares: ThreadShare[] }
+export interface ShareOutgoingResponse { shares: OutgoingShare[] }
+export interface ShareIncomingResponse { shares: IncomingShare[] }
+export interface ShareEndInput { reason: ShareEndReason }
