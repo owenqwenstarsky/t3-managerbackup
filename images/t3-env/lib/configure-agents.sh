@@ -47,7 +47,14 @@ fi
 # top-level key goes first and the provider table goes last.
 config="$HOME/.codex/config.toml"
 touch "$config"
-user_part="$(sed -e '/^# >>> t3-manager/,/^# <<< t3-manager/d' -e '/^model_provider[[:space:]]*=/d' "$config")"
+user_part="$(awk '
+  /^# >>> t3-manager/ { managed = 1; next }
+  /^# <<< t3-manager/ { managed = 0; next }
+  managed { next }
+  /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/ { in_table = 1 }
+  !in_table && /^[[:space:]]*(model_provider|"model_provider"|\047model_provider\047)[[:space:]]*=/ { next }
+  { print }
+' "$config")"
 tmp="$(mktemp "$config.XXXXXX")"
 {
   echo '# >>> t3-manager head (managed)'
