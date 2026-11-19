@@ -271,7 +271,7 @@ setupApi.post("/complete", async (c) => {
     if (limits) await setPolicy(q, { enabled: limits.enabled, fiveHourMicros: toMicros(limits.fiveHourUsd), weeklyMicros: toMicros(limits.weeklyUsd) }, admin.id);
   });
   clearSetupCookie(c);
-  const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"));
+  const { token } = await sessions.create(result.admin.id, c.req.header("user-agent"), result.admin.password_hash);
   setSessionCookie(c, token);
   console.log(`Setup finished: admin ${result.admin.username}, ${result.created.length} new user(s).`);
   if (config.adminPassword) console.warn("ADMIN_PASSWORD is no longer used; you can remove it from .env.");
@@ -359,7 +359,7 @@ api.post("/me/password", async (c) => {
   }
   // Also covers the forced change, where the form doesn't send the temporary password.
   if (await verifyPassword(input.password, u.row.password_hash)) throw new HttpError(400, "Choose a password that differs from the current one");
-  await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId });
+  await users.setPassword(u.id, input.password, { temporary: false, actor: u.id, keepSession: u.sessionId, expectedHash: u.row.password_hash });
   return c.json(await sessionInfoFor(u.id));
 });
 

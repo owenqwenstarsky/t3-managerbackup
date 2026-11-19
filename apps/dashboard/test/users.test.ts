@@ -115,6 +115,36 @@ describe("users and sessions", () => {
     await expect(U.sessions.create(u.id, undefined, fresh.password_hash)).resolves.toMatchObject({ token: expect.any(String) });
   });
 
+  it("keeps an admin reset when a password change was validated against an older hash", async () => {
+    const user = await U.users.create({ username: "erin", displayName: "Erin", password: "password-1", role: "user" }, null);
+    await U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null });
+    await expect(U.users.setPassword(user.id, "new-password", {
+      temporary: false, actor: user.id, expectedHash: user.password_hash,
+    })).rejects.toMatchObject({ status: 401 });
+    expect(await U.users.authenticate("erin", "temporary-2")).toMatchObject({ must_change_password: true });
+  });
+
+  it("rolls back an admin recovery if revoking old sessions fails", async () => {
+    const user = await U.users.create({ username: "erin", displayName: "Erin", password: "password-1", role: "user" }, null);
+    const { token } = await U.sessions.create(user.id);
+    await db.exec(`
+      CREATE FUNCTION fail_revoke() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'revocation failed'; END;
+      $$;
+      CREATE TRIGGER fail_revoke BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fail_revoke();
+    `);
+    try {
+      await expect(U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null, restoreAdmin: true }))
+        .rejects.toThrow("revocation failed");
+    } finally {
+      await db.exec("DROP TRIGGER fail_revoke ON sessions; DROP FUNCTION fail_revoke();");
+    }
+    expect((await U.sessions.resolve(token))?.user).toMatchObject({ role: "user", password_hash: user.password_hash });
+    await U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null, restoreAdmin: true });
+    expect(await U.sessions.resolve(token)).toBeNull();
+    expect(await U.users.authenticate("erin", "temporary-2")).toMatchObject({ role: "admin", must_change_password: true });
+  });
+
   it("makes a forced password change pick a new password", async () => {
     await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
     await U.users.create({ username: "fay", displayName: "Fay", password: "temporary-1", role: "user", mustChangePassword: true }, null);
