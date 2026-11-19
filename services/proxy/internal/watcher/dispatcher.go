@@ -22,6 +22,9 @@ var snapshotCoreAuthsFunc = snapshotCoreAuthsWithIncomplete
 func (w *Watcher) setAuthUpdateQueue(queue chan<- AuthUpdate) {
 	w.clientsMutex.Lock()
 	defer w.clientsMutex.Unlock()
+	if w.stopped.Load() {
+		return
+	}
 	w.authQueue = queue
 	if w.dispatchCond == nil {
 		w.dispatchCond = sync.NewCond(&w.dispatchMu)
@@ -38,7 +41,7 @@ func (w *Watcher) setAuthUpdateQueue(queue chan<- AuthUpdate) {
 	if queue != nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		w.dispatchCancel = cancel
-		go w.dispatchLoop(ctx)
+		go w.dispatchLoop(ctx, queue)
 	}
 }
 
@@ -490,19 +493,11 @@ func (w *Watcher) authUpdateKey(update AuthUpdate, ts int64) string {
 	return fmt.Sprintf("%s:%d", update.Action, ts)
 }
 
-func (w *Watcher) dispatchLoop(ctx context.Context) {
+func (w *Watcher) dispatchLoop(ctx context.Context, queue chan<- AuthUpdate) {
 	for {
 		batch, ok := w.nextPendingBatch(ctx)
 		if !ok {
 			return
-		}
-		queue := w.getAuthQueue()
-		if queue == nil {
-			if ctx.Err() != nil {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-			continue
 		}
 		for _, update := range batch {
 			select {
@@ -517,14 +512,11 @@ func (w *Watcher) dispatchLoop(ctx context.Context) {
 func (w *Watcher) nextPendingBatch(ctx context.Context) ([]AuthUpdate, bool) {
 	w.dispatchMu.Lock()
 	defer w.dispatchMu.Unlock()
-	for len(w.pendingOrder) == 0 {
-		if ctx.Err() != nil {
-			return nil, false
-		}
+	for len(w.pendingOrder) == 0 && ctx.Err() == nil {
 		w.dispatchCond.Wait()
-		if ctx.Err() != nil {
-			return nil, false
-		}
+	}
+	if ctx.Err() != nil {
+		return nil, false
 	}
 	batch := make([]AuthUpdate, 0, len(w.pendingOrder))
 	for _, key := range w.pendingOrder {
@@ -542,6 +534,9 @@ func (w *Watcher) getAuthQueue() chan<- AuthUpdate {
 }
 
 func (w *Watcher) stopDispatch() {
+	w.clientsMutex.Lock()
+	defer w.clientsMutex.Unlock()
+	w.authQueue = nil
 	if w.dispatchCancel != nil {
 		w.dispatchCancel()
 		w.dispatchCancel = nil
@@ -553,9 +548,6 @@ func (w *Watcher) stopDispatch() {
 		w.dispatchCond.Broadcast()
 	}
 	w.dispatchMu.Unlock()
-	w.clientsMutex.Lock()
-	w.authQueue = nil
-	w.clientsMutex.Unlock()
 }
 
 func authEqual(a, b *coreauth.Auth) bool {

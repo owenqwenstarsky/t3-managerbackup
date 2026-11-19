@@ -9,6 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestApplyCustomHeadersFromAttrsInitializesHeaders(t *testing.T) {
+	req := &http.Request{}
+	ApplyCustomHeadersFromAttrs(req, map[string]string{"header:X-Custom": "value"})
+	if got := req.Header.Get("X-Custom"); got != "value" {
+		t.Fatalf("X-Custom = %q, want value", got)
+	}
+}
+
 func TestApplyCustomHeadersFromAttrs_StaticHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://api.example.com", nil)
 	attrs := map[string]string{

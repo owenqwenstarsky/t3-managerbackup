@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -868,7 +869,7 @@ func TestDispatchLoopExitsOnContextDoneWhileSending(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		w.dispatchLoop(ctx)
+		w.dispatchLoop(ctx, queue)
 		close(done)
 	}()
 
@@ -1184,17 +1185,18 @@ func TestHandleEventAtomicReplaceDelayedStatPreservesClient(t *testing.T) {
 		normalized: {"token.json": mockAuth},
 	}
 
-	// Delay writing the new file until 60ms (after the initial 50ms check, within retry window)
-	errChan := make(chan error, 1)
-	go func() {
-		time.Sleep(60 * time.Millisecond)
-		errChan <- os.WriteFile(authFile, newContent, 0o644)
-	}()
-
-	w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Rename})
-	if errWrite := <-errChan; errWrite != nil {
-		t.Fatalf("async WriteFile failed: %v", errWrite)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		errChan := make(chan error, 1)
+		go func() {
+			// Make the file visible after the first stat and before the first retry.
+			time.Sleep(replaceCheckDelay + 10*time.Millisecond)
+			errChan <- os.WriteFile(authFile, newContent, 0o644)
+		}()
+		w.handleEvent(fsnotify.Event{Name: authFile, Op: fsnotify.Rename})
+		if errWrite := <-errChan; errWrite != nil {
+			t.Fatalf("async WriteFile failed: %v", errWrite)
+		}
+	})
 
 	// If the retry loop settles and detects the replaced file, it should NOT have been removed.
 	w.clientsMutex.RLock()
@@ -1817,7 +1819,7 @@ func TestDispatchLoopExitsWhenQueueNilAndContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		w.dispatchLoop(ctx)
+		w.dispatchLoop(ctx, nil)
 		close(done)
 	}()
 
