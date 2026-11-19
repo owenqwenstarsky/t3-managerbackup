@@ -69,8 +69,8 @@ describe("API keys", () => {
     expect(m.apiKeys.list().find((k) => k.id === created.apiKey.id)?.lastUsedAt).toBeGreaterThan(0);
     expect(m.apiKeys.authenticate(m.newApiKey())).toBeUndefined();
 
-    expect(m.apiKeys.revoke(created.apiKey.id)).toBe(true);
-    expect(m.apiKeys.revoke(created.apiKey.id)).toBe(false);
+    expect(m.apiKeys.revoke(created.apiKey.id)?.id).toBe(created.apiKey.id);
+    expect(m.apiKeys.revoke(created.apiKey.id)).toBeUndefined();
     expect(m.apiKeys.authenticate(created.key)).toBeUndefined();
   });
 

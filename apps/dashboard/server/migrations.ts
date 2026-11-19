@@ -149,4 +149,30 @@ CREATE TABLE desktop_session_cleanup (
 );
 `,
   },
+  {
+    id: 5,
+    name: "user api keys",
+    sql: `
+-- Users' own developer API keys. Management keys live in settings.json.
+CREATE TABLE api_keys (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  name text NOT NULL,
+  -- sha256 (hex) of the key
+  hash text NOT NULL UNIQUE,
+  hint text NOT NULL,
+  -- "*" or an array of environment names
+  envs jsonb NOT NULL,
+  scopes jsonb NOT NULL,
+  -- The key's own client key in the model proxy, so its usage is charged to the user.
+  proxy_key text NOT NULL UNIQUE,
+  created_at bigint NOT NULL,
+  last_used_at bigint,
+  -- A revoked key stops working at once, but its row stays a while so usage
+  -- the proxy reports late (requests still running) is still charged.
+  revoked_at bigint
+);
+CREATE INDEX api_keys_user_id ON api_keys (user_id);
+`,
+  },
 ];

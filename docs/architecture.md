@@ -511,17 +511,41 @@ shows the user's own budget above the pool accounts.
 
 ## Developer API (`apps/dashboard/server/devapi.ts`)
 
-`/api/v1` lets scripts start, read, message and follow threads in
-environments (see [developer-api.md](developer-api.md)). It is a separate
-Hono sub-app mounted before the dashboard's `/api`, authenticated only by API
-keys (`apikeys.ts`):
+`/api/v1` lets scripts run threads, control environments, call models and, with
+management keys, administer T3 Manager (see
+[developer-api.md](developer-api.md)). It is a separate Hono sub-app mounted
+before the dashboard's `/api`, authenticated only by API keys (`apikeys.ts`):
 
-- `t3mk_` plus 32 random bytes.
-- Only the sha256 is stored in the settings file.
-- Each key is scoped to some or all environments.
+- `t3mk_` plus 32 random bytes. Only the sha256 is stored.
+- **Management keys** (admins) live in the settings file, so they work
+  without the database. **User keys** live in Postgres (`api_keys`, cascading
+  with the user) and are mirrored in memory: loaded at start, after every
+  change and every minute. Both are checked in constant time.
+- Each key has **scopes** (`shared/scopes.ts`, shared with the web UI) and an
+  environment scope. A user key also only reaches environments its user owns at
+  the moment of the request, and stops working when the user is disabled or
+  deleted. Admin routes (`devapi-admin.ts`) need management scopes, which user
+  keys can't hold, and call the same functions as the dashboard's admin routes.
 
 The session cookie doesn't work there, and the keys don't work anywhere else.
 
+- **Models (`cpa.ts`).** `/cpa/openai/*` and `/cpa/anthropic/*` are forwarded
+  to the proxy's `/v1/*` through an allowlist of model routes, with bodies
+  streamed both ways. Every API key has its own proxy client key
+  (`t3m-api-…`), registered with the proxy on first use and labelled in usage
+  statistics; the caller's own credentials (`Authorization`, `x-api-key`,
+  `?key=`) never reach the proxy. The meter charges user keys' proxy keys to
+  their user (as `api:<key name>`), and `computeBlocks` blocks them with the
+  user's environment keys, so limits and blocks work exactly as for agents.
+  Management keys' proxy keys aren't in the meter's map, so they're counted by
+  the proxy but never charged.
+- **Closing the gaps.** A revoked user key stops authenticating at once, but
+  its row stays for 35 days so usage the proxy reports late is still charged.
+  The meter waits for the key mirror to load and rebuilds its key map for every
+  feed page. A key's first model call pushes the block list before the key is
+  registered with the proxy, so a user who's over a limit can't slip a request
+  through with a new key. In the proxy, `t3ext` keeps `"generate": false`
+  records that used tokens (see `services/proxy/T3_PATCHES.md`).
 - **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
   endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
   `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the

@@ -35,6 +35,10 @@ guard wherever a realtime client secret is accepted.
   - tokens: uncached input, output (including reasoning), reasoning, cache read, cache write and total, normalized from upstream's `TokenBreakdown`
   - latency and time to first token
   - status and failure code
+  - Records flagged `"generate": false` (a Responses warm-up) are dropped only
+    when they used no tokens. Clients can set that flag on any request, and
+    some executors strip it and generate anyway; usage limits rely on these
+    events.
 - **Storage.** A bbolt database at `$T3EXT_DATA_DIR/usage.db` holds:
   - raw events (default 45 days, `T3EXT_EVENT_RETENTION_DAYS`)
   - hourly rollups for common dimension combinations (default 800 days, `T3EXT_HOURLY_RETENTION_DAYS`), each with a latency histogram for p50/p95
