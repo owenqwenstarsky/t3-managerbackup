@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -239,9 +240,6 @@ func (s *OAuthServer) handleSuccess(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	setupRequired := query.Get("setup_required") == "true"
 	platformURL := query.Get("platform_url")
-	if platformURL == "" {
-		platformURL = "https://platform.openai.com"
-	}
 
 	// Generate success page HTML with dynamic content
 	successHTML := s.generateSuccessHTML(setupRequired, platformURL)
@@ -263,6 +261,7 @@ func (s *OAuthServer) handleSuccess(w http.ResponseWriter, r *http.Request) {
 // Returns:
 //   - string: The HTML content for the success page
 func (s *OAuthServer) generateSuccessHTML(setupRequired bool, platformURL string) string {
+	platformURL = auth.EscapeOAuthPlatformURL(platformURL, "https://platform.openai.com")
 	html := LoginSuccessHtml
 
 	// Replace platform URL placeholder
