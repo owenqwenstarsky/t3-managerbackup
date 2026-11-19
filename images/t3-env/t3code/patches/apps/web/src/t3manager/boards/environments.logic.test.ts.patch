@@ -1,0 +1,69 @@
+diff --git a/apps/web/src/t3manager/boards/environments.logic.test.ts b/apps/web/src/t3manager/boards/environments.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccd66ea243267eb8d31f13c1d1216be0d20045fa
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/environments.logic.test.ts
+@@ -0,0 +1,63 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { boardsEnvironments, pickBoardsEnvironment } from "./environments.logic";
++
++const local = "local" as EnvironmentId;
++const remote = "remote" as EnvironmentId;
++const other = "other" as EnvironmentId;
++
++function answers(map: Record<string, boolean | null>) {
++  return (environmentId: EnvironmentId) => map[environmentId] ?? null;
++}
++
++describe("boardsEnvironments", () => {
++  it("finds boards on a remote environment when the desktop app's local one has none", () => {
++    expect(boardsEnvironments([local, remote], answers({ local: false, remote: true }))).toEqual({
++      ids: [remote],
++      pending: false,
++    });
++  });
++
++  it("is pending until every environment has answered", () => {
++    expect(boardsEnvironments([local, remote], answers({ local: false }))).toEqual({
++      ids: [],
++      pending: true,
++    });
++  });
++
++  it("keeps the given order", () => {
++    expect(
++      boardsEnvironments(
++        [other, local, remote],
++        answers({ other: true, local: false, remote: true }),
++      ).ids,
++    ).toEqual([other, remote]);
++  });
++});
++
++describe("pickBoardsEnvironment", () => {
++  it("opens on the first environment with boards when the primary has none", () => {
++    expect(
++      pickBoardsEnvironment({ requested: undefined, primary: local, withBoards: [remote, other] }),
++    ).toBe(remote);
++  });
++
++  it("prefers the primary environment when it has boards", () => {
++    expect(
++      pickBoardsEnvironment({ requested: undefined, primary: local, withBoards: [remote, local] }),
++    ).toBe(local);
++  });
++
++  it("keeps the environment named in the URL", () => {
++    expect(pickBoardsEnvironment({ requested: other, primary: local, withBoards: [remote] })).toBe(
++      other,
++    );
++  });
++
++  it("is null while no environment with boards is known", () => {
++    expect(pickBoardsEnvironment({ requested: undefined, primary: local, withBoards: [] })).toBe(
++      null,
++    );
++  });
++});
