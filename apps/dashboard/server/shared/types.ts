@@ -674,6 +674,28 @@ export interface AccountShare {
   owner_env: string;
 }
 export interface MyShares { outgoing: AccountShare[]; incoming: AccountShare[] }
+
+export type SettingScope = "server" | "client";
+export interface SettingLock {
+  scope: SettingScope;
+  key: string;
+  value: unknown;
+  lockedBy: string;
+  lockedById: string | null;
+  lockedAt: number;
+}
+export interface CatalogEntry {
+  scope: SettingScope;
+  key: string;
+  label?: string;
+  section?: string;
+  jsonSchema: object;
+  default?: unknown;
+}
+export interface LockCatalog { t3codeVersion: string; reportedAt: number; entries: CatalogEntry[] }
+export interface LockSettings { organization: string; locks: SettingLock[] }
+export interface LockSettingsResponse extends LockSettings { catalog: LockCatalog | null }
+export interface EnvLockState extends LockSettings { version: string; canManage: boolean }
 export interface ShareUsersResponse { users: ShareUser[] }
 export interface ShareCreateResponse { shares: ThreadShare[] }
 export interface ShareOutgoingResponse { shares: OutgoingShare[] }

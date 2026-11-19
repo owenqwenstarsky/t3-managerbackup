@@ -1,0 +1,18 @@
+# Setting locks (see PATCHING.md → Setting locks): starts the lock sync that applies device-setting and theme locks.
+diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
+index d1873481ee510b0b9d6015899a4d391765d4c251..04d0e2dd4fb4b9539f36c4c5951c0f158d35568d 100644
+--- a/apps/web/src/appInit.tsx
++++ b/apps/web/src/appInit.tsx
+@@ -1,3 +1,4 @@
++import { startT3mLockSync } from "./state/t3mLocks";
+ import {
+   scopedThreadKey,
+   scopeProjectRef,
+@@ -260,6 +261,7 @@ export function startAppServices(): AppRouter {
+ 
+   installDesktopPasteAsText(window.desktopBridge, window);
+ 
++  startT3mLockSync();
+   startClientAppearance();
+   startI18n();
+   startDocumentTitle(router);

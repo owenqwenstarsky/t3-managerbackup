@@ -1,0 +1,364 @@
+# Setting locks (see PATCHING.md → Setting locks): long-polls the dashboard's lock list, caches it, validates locks and reports the lockable catalog (new file).
+diff --git a/apps/server/src/t3m/SettingLocks.ts b/apps/server/src/t3m/SettingLocks.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..df6d593df05a67907bf898528ec34c3ea095ac24
+--- /dev/null
++++ b/apps/server/src/t3m/SettingLocks.ts
+@@ -0,0 +1,357 @@
++import {
++  ClientSettingsSchema,
++  decodeT3mClientLockValue,
++  DEFAULT_CLIENT_SETTINGS,
++  DEFAULT_SERVER_SETTINGS,
++  type ManagedPolicySetting,
++  type RuntimeMode,
++  ServerSettings,
++  T3M_THEME_LOCK_KEY,
++  T3M_UNLOCKABLE_CLIENT_KEYS,
++  T3M_UNLOCKABLE_SERVER_KEYS,
++  T3mLockError,
++  type T3mLockScope,
++  T3mLocksState,
++  T3mThemeLockValue,
++} from "@t3tools/contracts";
++import * as Config from "effect/Config";
++import * as Context from "effect/Context";
++import * as Duration from "effect/Duration";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Path from "effect/Path";
++import * as PubSub from "effect/PubSub";
++import * as Redacted from "effect/Redacted";
++import * as Ref from "effect/Ref";
++import * as Schedule from "effect/Schedule";
++import * as Schema from "effect/Schema";
++import * as Stream from "effect/Stream";
++import * as HttpClient from "effect/http/HttpClient";
++import * as HttpClientRequest from "effect/http/HttpClientRequest";
++
++import packageJson from "../../package.json" with { type: "json" };
++import * as ServerConfig from "../config.ts";
++import * as ManagedSettings from "../policy/managedSettings.ts";
++
++/** The dashboard's view for this environment, plus the version it long-polls on. */
++const DashboardLocksState = Schema.Struct({
++  ...T3mLocksState.fields,
++  version: Schema.String,
++});
++type DashboardLocksState = typeof DashboardLocksState.Type;
++
++const decodeDashboardState = Schema.decodeUnknownEffect(DashboardLocksState);
++const decodeCached = Schema.decodeUnknownOption(Schema.fromJsonString(DashboardLocksState));
++const encodeCached = Schema.encodeSync(Schema.fromJsonString(DashboardLocksState));
++
++const CACHE_FILE = "t3m-locks.json";
++const POLL_TIMEOUT = Duration.seconds(40);
++
++export class SettingLocks extends Context.Service<
++  SettingLocks,
++  {
++    readonly available: boolean;
++    /** The last list the dashboard sent; undefined before the first answer with no cached copy. */
++    readonly current: Effect.Effect<T3mLocksState | undefined>;
++    readonly changes: Stream.Stream<T3mLocksState | undefined>;
++    readonly set: (
++      scope: T3mLockScope,
++      key: string,
++      value: unknown,
++    ) => Effect.Effect<T3mLocksState, T3mLockError>;
++    readonly remove: (
++      scope: T3mLockScope,
++      key: string,
++    ) => Effect.Effect<T3mLocksState, T3mLockError>;
++  }
++>()("t3/t3m/SettingLocks") {}
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  value !== null && typeof value === "object" && !Array.isArray(value);
++
++const errorDetail = (json: unknown) =>
++  isRecord(json) && typeof json.error === "string" ? json.error.slice(0, 2000) : undefined;
++
++export const layer = Layer.effect(
++  SettingLocks,
++  Effect.gen(function* () {
++    const client = yield* HttpClient.HttpClient;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const { stateDir } = yield* ServerConfig.ServerConfig;
++    const url = yield* Config.String("T3M_DASHBOARD_URL").pipe(
++      Config.option,
++      Config.map(Option.filter((value) => value.trim().length > 0)),
++    );
++    const key = yield* Config.Redacted("T3PROXY_API_KEY").pipe(
++      Config.option,
++      Config.map(Option.filter((value) => Redacted.value(value).trim().length > 0)),
++    );
++    const cachePath = path.join(stateDir, CACHE_FILE);
++    const cached = yield* fs.readFileString(cachePath).pipe(
++      Effect.map((text) => Option.getOrUndefined(decodeCached(text))),
++      Effect.orElseSucceed(() => undefined),
++    );
++    const stateRef = yield* Ref.make<DashboardLocksState | undefined>(cached);
++    const pubsub = yield* PubSub.unbounded<T3mLocksState | undefined>();
++
++    const publicState = (state: DashboardLocksState | undefined): T3mLocksState | undefined =>
++      state === undefined
++        ? undefined
++        : { organization: state.organization, canManage: state.canManage, locks: state.locks };
++
++    const accept = Effect.fn("SettingLocks.accept")(function* (next: DashboardLocksState) {
++      const previous = yield* Ref.getAndSet(stateRef, next);
++      if (previous?.version === next.version) return;
++      yield* fs
++        .writeFileString(cachePath, encodeCached(next))
++        .pipe(Effect.catch((cause) => Effect.logWarning("t3m locks: cache write failed", cause)));
++      yield* PubSub.publish(pubsub, publicState(next));
++    });
++
++    const request = Effect.fn("SettingLocks.request")(function* (
++      method: "GET" | "PUT" | "DELETE" | "POST",
++      route: string,
++      body?: unknown,
++    ) {
++      if (Option.isNone(url) || Option.isNone(key)) {
++        return yield* new T3mLockError({ reason: "unavailable" });
++      }
++      const target = `${url.value.replace(/\/$/, "")}/api/env/locks${route}`;
++      const base = (
++        method === "GET"
++          ? HttpClientRequest.get(target)
++          : method === "PUT"
++            ? HttpClientRequest.put(target)
++            : method === "POST"
++              ? HttpClientRequest.post(target)
++              : HttpClientRequest.delete(target)
++      ).pipe(HttpClientRequest.bearerToken(key.value));
++      const response = yield* (
++        body === undefined
++          ? client.execute(base)
++          : HttpClientRequest.bodyJson(base, body).pipe(Effect.flatMap(client.execute))
++      ).pipe(Effect.mapError(() => new T3mLockError({ reason: "dashboard_failed" })));
++      if (response.status === 204) return undefined;
++      const json = yield* response.json.pipe(
++        Effect.mapError(() => new T3mLockError({ reason: "dashboard_failed" })),
++      );
++      if (response.status === 403) {
++        return yield* new T3mLockError({ reason: "forbidden", detail: errorDetail(json) });
++      }
++      if (response.status === 400) {
++        return yield* new T3mLockError({ reason: "invalid", detail: errorDetail(json) });
++      }
++      if (response.status < 200 || response.status >= 300) {
++        return yield* new T3mLockError({ reason: "dashboard_failed", detail: errorDetail(json) });
++      }
++      return json;
++    });
++
++    const fetchState = (route: string, method: "GET" | "PUT" | "DELETE" = "GET", body?: unknown) =>
++      request(method, route, body).pipe(
++        Effect.flatMap((json) =>
++          decodeDashboardState(json).pipe(
++            Effect.mapError(() => new T3mLockError({ reason: "dashboard_failed" })),
++          ),
++        ),
++        Effect.tap(accept),
++      );
++
++    const available = Option.isSome(url) && Option.isSome(key);
++    if (available) {
++      const pollOnce = Effect.gen(function* () {
++        const since = (yield* Ref.get(stateRef))?.version;
++        yield* fetchState(since === undefined ? "" : `?since=${encodeURIComponent(since)}`).pipe(
++          Effect.timeout(POLL_TIMEOUT),
++        );
++      });
++      // A failed poll waits before the next; a dashboard outage keeps the last list in force.
++      const loop = Effect.forever(
++        pollOnce.pipe(
++          Effect.catch((cause) =>
++            Effect.logDebug("t3m locks: poll failed", cause).pipe(
++              Effect.andThen(Effect.sleep(Duration.seconds(15))),
++            ),
++          ),
++        ),
++      );
++      yield* Effect.forkScoped(loop);
++      yield* request("POST", "/catalog", lockCatalog()).pipe(
++        Effect.retry({ times: 5, schedule: Schedule.spaced("10 seconds") }),
++        Effect.catch((cause) => Effect.logDebug("t3m locks: catalog report failed", cause)),
++        Effect.delay(Duration.seconds(2)),
++        Effect.forkScoped,
++      );
++    }
++
++    const route = (scope: T3mLockScope, lockKey: string) =>
++      `/${scope}/${encodeURIComponent(lockKey)}`;
++
++    return SettingLocks.of({
++      available,
++      current: Ref.get(stateRef).pipe(Effect.map(publicState)),
++      changes: Stream.fromPubSub(pubsub),
++      set: Effect.fn("SettingLocks.set")(function* (scope, lockKey, value) {
++        const invalid = lockableReason(scope, lockKey, value);
++        if (invalid !== undefined)
++          return yield* new T3mLockError({ reason: "invalid", detail: invalid });
++        const next = yield* fetchState(route(scope, lockKey), "PUT", { value });
++        return publicState(next) as T3mLocksState;
++      }),
++      remove: Effect.fn("SettingLocks.remove")(function* (scope, lockKey) {
++        const next = yield* fetchState(route(scope, lockKey), "DELETE");
++        return publicState(next) as T3mLocksState;
++      }),
++    });
++  }),
++);
++
++/** Without a dashboard: nothing is locked and nothing can be. */
++export const layerTest = (state?: T3mLocksState) =>
++  Layer.succeed(
++    SettingLocks,
++    SettingLocks.of({
++      available: state !== undefined,
++      current: Effect.succeed(state),
++      changes: Stream.empty,
++      set: Effect.fn("SettingLocks.set")(function* () {
++        return yield* new T3mLockError({ reason: "unavailable" });
++      }),
++      remove: Effect.fn("SettingLocks.remove")(function* () {
++        return yield* new T3mLockError({ reason: "unavailable" });
++      }),
++    }),
++  );
++
++/** Why `key` can't be locked to `value`, or undefined when it can. */
++export function lockableReason(
++  scope: T3mLockScope,
++  key: string,
++  value: unknown,
++): string | undefined {
++  if (value === undefined) return "A lock needs a value.";
++  if (scope === "client") {
++    return decodeT3mClientLockValue(key, value) === undefined
++      ? `"${key}" can't be locked to that value.`
++      : undefined;
++  }
++  const [head] = key.split(".");
++  if (head === undefined || T3M_UNLOCKABLE_SERVER_KEYS.has(head))
++    return `"${key}" can't be locked.`;
++  const result = ManagedSettings.makeManagedSettings({ [key]: { value, locked: true } });
++  return result._tag === "Valid" ? undefined : result.reason;
++}
++
++/**
++ * The overlay for the server locks in `state`. A lock this build can't enforce is left out (and
++ * logged by the caller) rather than stopping the server: the dashboard serves every build.
++ */
++export function serverLockOverlay(
++  state: T3mLocksState | undefined,
++  maxRuntimeMode?: RuntimeMode,
++): { readonly settings: ManagedSettings.ManagedSettings; readonly skipped: ReadonlyArray<string> } {
++  const entries = (state?.locks ?? []).filter(
++    (lock) =>
++      lock.scope === "server" && !T3M_UNLOCKABLE_SERVER_KEYS.has(lock.key.split(".")[0] ?? ""),
++  );
++  if (entries.length === 0) return { settings: ManagedSettings.unmanagedSettings, skipped: [] };
++  const build = (keys: ReadonlyArray<(typeof entries)[number]>) =>
++    ManagedSettings.makeManagedSettings(
++      Object.fromEntries(
++        keys.map((lock): [string, ManagedPolicySetting] => [
++          lock.key,
++          { value: lock.value, locked: true },
++        ]),
++      ),
++      maxRuntimeMode,
++    );
++  const all = build(entries);
++  if (all._tag === "Valid") return { settings: all.settings, skipped: [] };
++  // Some rules need two locks together, so keep adding until a pass adds nothing.
++  const accepted: Array<(typeof entries)[number]> = [];
++  let pending = entries;
++  let progressed = true;
++  while (progressed && pending.length > 0) {
++    progressed = false;
++    const rest: typeof pending = [];
++    for (const lock of pending) {
++      if (build([...accepted, lock])._tag === "Valid") {
++        accepted.push(lock);
++        progressed = true;
++      } else rest.push(lock);
++    }
++    pending = rest;
++  }
++  const built = build(accepted);
++  return {
++    settings: built._tag === "Valid" ? built.settings : ManagedSettings.unmanagedSettings,
++    skipped: pending.map((lock) => lock.key),
++  };
++}
++
++const encodeServerDefaults = Schema.encodeSync(ServerSettings);
++const encodeClientDefaults = Schema.encodeSync(ClientSettingsSchema);
++
++const jsonSchemaOf = (schema: Schema.Top): Record<string, unknown> | undefined => {
++  try {
++    const document = Schema.toJsonSchemaDocument(schema);
++    return document.definitions && Object.keys(document.definitions).length > 0
++      ? { ...document.schema, $defs: document.definitions }
++      : { ...document.schema };
++  } catch {
++    return undefined;
++  }
++};
++
++const humanize = (key: string) => {
++  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
++  return words.charAt(0).toUpperCase() + words.slice(1);
++};
++
++/** What the dashboard's "Lock a setting" picker offers, as this build knows it. */
++export function lockCatalog() {
++  const serverDefaults = encodeServerDefaults(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>;
++  const clientDefaults = encodeClientDefaults(DEFAULT_CLIENT_SETTINGS) as Record<string, unknown>;
++  const entries: Array<Record<string, unknown>> = [];
++  for (const [key, field] of Object.entries(ServerSettings.fields)) {
++    if (T3M_UNLOCKABLE_SERVER_KEYS.has(key)) continue;
++    const jsonSchema = jsonSchemaOf(field as Schema.Top);
++    if (jsonSchema === undefined) continue;
++    entries.push({
++      scope: "server",
++      key,
++      label: humanize(key),
++      section: "Environment",
++      jsonSchema,
++      ...(serverDefaults[key] === undefined ? {} : { default: serverDefaults[key] }),
++    });
++  }
++  for (const [key, field] of Object.entries(ClientSettingsSchema.fields)) {
++    if (T3M_UNLOCKABLE_CLIENT_KEYS.has(key)) continue;
++    const jsonSchema = jsonSchemaOf(field as Schema.Top);
++    if (jsonSchema === undefined) continue;
++    entries.push({
++      scope: "client",
++      key,
++      label: humanize(key),
++      section: "App",
++      jsonSchema,
++      ...(clientDefaults[key] === undefined ? {} : { default: clientDefaults[key] }),
++    });
++  }
++  const themeSchema = jsonSchemaOf(T3mThemeLockValue);
++  if (themeSchema !== undefined) {
++    entries.push({
++      scope: "client",
++      key: T3M_THEME_LOCK_KEY,
++      label: "Theme",
++      section: "Appearance",
++      jsonSchema: themeSchema,
++      default: { theme: "system", appearanceMode: "system", halves: null },
++    });
++  }
++  return { t3codeVersion: packageJson.version, entries };
++}

@@ -1,0 +1,51 @@
+# Setting locks (see PATCHING.md → Setting locks): live lock updates in the config projection.
+diff --git a/packages/client-runtime/src/state/serverConfigProjection.test.ts b/packages/client-runtime/src/state/serverConfigProjection.test.ts
+index d144972be4a821bf9c3f3457c90b8fd7aa1dddfe..a184ddc2662a80aa27434c7c6e0a6eafc0ea8bf3 100644
+--- a/packages/client-runtime/src/state/serverConfigProjection.test.ts
++++ b/packages/client-runtime/src/state/serverConfigProjection.test.ts
+@@ -80,6 +80,45 @@ describe("applyServerConfigProjection settingsUpdated", () => {
+   });
+ });
+ 
++describe("applyServerConfigProjection T3 Manager locks", () => {
++  const policy = { organization: "Example Corp", lockedSettings: ["enableAgentDeviceAccess"] };
++  const locks = {
++    organization: "BloxBlast",
++    canManage: false,
++    locks: [{ scope: "server" as const, key: "defaultAutoPull", value: true }],
++  };
++  const apply = (config: Partial<ServerConfig>, payload: Record<string, unknown>) => {
++    const settings = decodeSettings(encodeSettings(DEFAULT_SERVER_SETTINGS));
++    const current = Option.some({
++      config: { settings, ...config } as unknown as ServerConfig,
++      latestEvent: {} as ServerConfigStreamEvent,
++      source: "live" as const,
++    });
++    return Option.getOrThrow(
++      applyServerConfigProjection(current, {
++        type: "settingsUpdated",
++        payload: { settings, ...payload },
++      } as unknown as ServerConfigStreamEvent),
++    ).config;
++  };
++
++  it("keeps the policy from servers that don't send locks", () => {
++    expect(apply({ managedPolicy: policy }, {}).managedPolicy).toEqual(policy);
++  });
++
++  it("takes the policy and locks a T3 Manager server sends, and clears a lifted policy", () => {
++    const locked = apply({}, { managedPolicy: policy, t3mLocks: locks });
++    expect(locked.managedPolicy).toEqual(policy);
++    expect(locked.t3mLocks).toEqual(locks);
++    const lifted = apply(
++      { managedPolicy: policy, t3mLocks: locks },
++      { t3mLocks: { ...locks, locks: [] } },
++    );
++    expect(lifted.managedPolicy).toBeUndefined();
++    expect(lifted.t3mLocks?.locks).toEqual([]);
++  });
++});
++
+ describe("applyServerConfigProjection provider catalogs", () => {
+   const provider = (fields: Record<string, unknown>) =>
+     ({

@@ -1,0 +1,119 @@
+# Setting locks (see PATCHING.md → Setting locks): the Server-wide locks page (new file).
+diff --git a/apps/web/src/t3manager/SettingLocksPanel.tsx b/apps/web/src/t3manager/SettingLocksPanel.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366da1868e81
+--- /dev/null
++++ b/apps/web/src/t3manager/SettingLocksPanel.tsx
+@@ -0,0 +1,112 @@
++import { type T3mLock, T3M_THEME_LOCK_KEY } from "@t3tools/contracts";
++import { LockIcon } from "lucide-react";
++import { useState } from "react";
++
++import {
++  SettingsPageContainer,
++  SettingsRow,
++  SettingsSection,
++} from "../components/settings/settingsLayout";
++import { Button } from "../components/ui/button";
++import { toastManager } from "../components/ui/toast";
++import { changeT3mLocks, useT3mLocks } from "../state/t3mLocks";
++
++const humanize = (key: string) => {
++  if (key === T3M_THEME_LOCK_KEY) return "Theme";
++  const words = key
++    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
++    .replace(/\./g, " › ")
++    .toLowerCase();
++  return words.charAt(0).toUpperCase() + words.slice(1);
++};
++
++const formatValue = (value: unknown): string => {
++  if (value === true) return "On";
++  if (value === false) return "Off";
++  if (value === null) return "None";
++  if (typeof value === "string") return value.length === 0 ? "Default" : value;
++  if (typeof value === "number") return String(value);
++  const json = JSON.stringify(value);
++  return json.length > 60 ? `${json.slice(0, 57)}…` : json;
++};
++
++const describeLock = (lock: T3mLock) => {
++  const scope = lock.scope === "client" ? "Every device" : "Every environment";
++  const by = lock.lockedBy ? ` · locked by ${lock.lockedBy}` : "";
++  const when =
++    lock.lockedAt === undefined ? "" : ` · ${new Date(lock.lockedAt).toLocaleDateString()}`;
++  return `${scope}${by}${when}`;
++};
++
++/** Every setting T3 Manager locks, with an Unlock button for admins. */
++export function SettingLocksPanel() {
++  const locks = useT3mLocks();
++  const [busy, setBusy] = useState<string | null>(null);
++  if (locks === null) {
++    return (
++      <SettingsPageContainer>
++        <SettingsSection title="Server-wide locks">
++          <SettingsRow
++            title="Not connected to T3 Manager"
++            description="Locks come from a T3 Manager environment. Connect to one to see them."
++          />
++        </SettingsSection>
++      </SettingsPageContainer>
++    );
++  }
++  const { state, manageEnvironmentId } = locks;
++  const sorted = state.locks.toSorted((left, right) =>
++    humanize(left.key).localeCompare(humanize(right.key)),
++  );
++  const unlock = async (lock: T3mLock) => {
++    if (manageEnvironmentId === null) return;
++    const id = `${lock.scope}:${lock.key}`;
++    setBusy(id);
++    const error = await changeT3mLocks(manageEnvironmentId, [
++      { kind: "remove", scope: lock.scope, key: lock.key },
++    ]);
++    setBusy(null);
++    if (error !== null) toastManager.add({ type: "error", title: error });
++  };
++  return (
++    <SettingsPageContainer>
++      <SettingsSection title="Server-wide locks" icon={<LockIcon className="size-4" />}>
++        <SettingsRow
++          title={`Locked by ${state.organization}`}
++          description={
++            manageEnvironmentId === null
++              ? "These settings apply to everyone and can't be changed here. Ask an admin to unlock one."
++              : "These settings apply to everyone, admins included. Lock more with the lock button beside a setting, or in the T3 Manager dashboard."
++          }
++        />
++        {sorted.length === 0 ? (
++          <SettingsRow title="Nothing is locked" description="Every setting can be changed." />
++        ) : (
++          sorted.map((lock) => {
++            const id = `${lock.scope}:${lock.key}`;
++            return (
++              <SettingsRow
++                key={id}
++                title={humanize(lock.key)}
++                description={describeLock(lock)}
++                status={formatValue(lock.value)}
++                control={
++                  manageEnvironmentId === null ? undefined : (
++                    <Button
++                      size="sm"
++                      variant="outline"
++                      disabled={busy === id}
++                      onClick={() => void unlock(lock)}
++                    >
++                      Unlock
++                    </Button>
++                  )
++                }
++              />
++            );
++          })
++        )}
++      </SettingsSection>
++    </SettingsPageContainer>
++  );
++}

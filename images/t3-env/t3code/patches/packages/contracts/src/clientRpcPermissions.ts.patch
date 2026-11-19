@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 8681c1ea8abeb7fcd4453d6f6f9bc5964b7173f2..12887bccda83178af305d28aedd5877a23434f36 100644
+index 8681c1ea8abeb7fcd4453d6f6f9bc5964b7173f2..976378a0e181432ad0219ef4133e46de080500c0 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
-@@ -74,6 +74,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -74,6 +74,16 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
    // A guest link hands thread access to someone outside, like a pairing link.
    [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
@@ -14,6 +14,9 @@ index 8681c1ea8abeb7fcd4453d6f6f9bc5964b7173f2..12887bccda83178af305d28aedd5877a
 +  [WS_METHODS.t3mShareListForThread]: AuthAccessWriteScope,
 +  [WS_METHODS.t3mShareUsers]: AuthAccessWriteScope,
 +  [WS_METHODS.t3mShareIncoming]: AuthAccessWriteScope,
++  // T3 Manager setting locks change every environment's settings.
++  [WS_METHODS.t3mLocksSet]: AuthSettingsWriteScope,
++  [WS_METHODS.t3mLocksRemove]: AuthSettingsWriteScope,
    [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
    [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
    // A link lets every agent here reach the other environment: Settings' bar.

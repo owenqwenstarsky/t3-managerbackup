@@ -1,0 +1,90 @@
+# Setting locks (see PATCHING.md → Setting locks): the Server-wide locks page in the nav, shown only with T3 Manager.
+diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
+index 354519d7357c7cef71f385fc6a98f79c64a391a4..7c16dcdb132307b0fa37c3ce5c12cca6903b5784 100644
+--- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
++++ b/apps/web/src/components/settings/SettingsSidebarNav.tsx
+@@ -1,3 +1,4 @@
++import { useT3mLocks } from "../../state/t3mLocks";
+ import {
+   lazy,
+   Suspense,
+@@ -23,6 +24,7 @@ import {
+   PanelsTopLeftIcon,
+   KeyboardIcon,
+   KeyRoundIcon,
++  LockIcon,
+   MicIcon,
+   PaletteIcon,
+   SearchIcon,
+@@ -107,6 +109,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
+   "/settings/connections": ServerIcon,
+   "/settings/access": ShieldCheckIcon,
+   "/settings/secrets": KeyRoundIcon,
++  "/settings/locks": LockIcon,
+   "/settings/maintenance": WrenchIcon,
+   "/settings/labs": FlaskConicalIcon,
+   "/settings/about": InfoIcon,
+@@ -130,6 +133,7 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
+ }
+ 
+ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
++  const t3mLocks = useT3mLocks();
+   const gt = useGT();
+   const m = useMessages();
+   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
+@@ -395,30 +399,32 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+                       {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
+                         <SidebarMenu>
+-                          {group.paths.map((to) => {
+-                            const Icon = SETTINGS_SECTION_ICONS[to];
+-                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
+-                            return (
+-                              <SidebarMenuItem key={to}>
+-                                <SidebarMenuButton
+-                                  data-settings-section={to}
+-                                  aria-current={isActive ? "page" : undefined}
+-                                  isActive={isActive}
+-                                  onClick={() => handleSectionClick(to)}
+-                                >
+-                                  <Icon />
+-                                  <span
+-                                    className={cn(
+-                                      "truncate",
+-                                      !compactSearchOpen && "max-md:sr-only",
+-                                    )}
++                          {group.paths
++                            .filter((to) => to !== "/settings/locks" || t3mLocks !== null)
++                            .map((to) => {
++                              const Icon = SETTINGS_SECTION_ICONS[to];
++                              const isActive = activePath === to || activePath.startsWith(`${to}/`);
++                              return (
++                                <SidebarMenuItem key={to}>
++                                  <SidebarMenuButton
++                                    data-settings-section={to}
++                                    aria-current={isActive ? "page" : undefined}
++                                    isActive={isActive}
++                                    onClick={() => handleSectionClick(to)}
+                                   >
+-                                    {m(SETTINGS_SECTION_LABELS[to])}
+-                                  </span>
+-                                </SidebarMenuButton>
+-                              </SidebarMenuItem>
+-                            );
+-                          })}
++                                    <Icon />
++                                    <span
++                                      className={cn(
++                                        "truncate",
++                                        !compactSearchOpen && "max-md:sr-only",
++                                      )}
++                                    >
++                                      {m(SETTINGS_SECTION_LABELS[to])}
++                                    </span>
++                                  </SidebarMenuButton>
++                                </SidebarMenuItem>
++                              );
++                            })}
+                         </SidebarMenu>
+                       </div>
+                     </div>

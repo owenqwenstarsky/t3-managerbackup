@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): labels for the share RPCs.
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index 4549ee8a33c10885b2237fce5375781b9b168df3..334eb03ad3360e658ef63bb4cdcc584cdbd6dcdf 100644
+index 4549ee8a33c10885b2237fce5375781b9b168df3..dca5bf13005821c099b9a5a2433fd4566016a20b 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -12,6 +12,12 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
+@@ -12,6 +12,14 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
  
  // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
  const RPC_AGGREGATES = {
@@ -12,6 +12,8 @@ index 4549ee8a33c10885b2237fce5375781b9b168df3..334eb03ad3360e658ef63bb4cdcc584c
 +  [WS_METHODS.t3mShareStop]: "t3mShare",
 +  [WS_METHODS.t3mShareListForThread]: "t3mShare",
 +  [WS_METHODS.t3mShareIncoming]: "t3mShare",
++  [WS_METHODS.t3mLocksSet]: "t3mLocks",
++  [WS_METHODS.t3mLocksRemove]: "t3mLocks",
 +
    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
    [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",

@@ -1,0 +1,71 @@
+# Setting locks (see PATCHING.md → Setting locks): lock validation, overlay and catalog (new file).
+diff --git a/apps/server/src/t3m/SettingLocks.test.ts b/apps/server/src/t3m/SettingLocks.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..201f298f135326877f8619522eedf0aadeb9631e
+--- /dev/null
++++ b/apps/server/src/t3m/SettingLocks.test.ts
+@@ -0,0 +1,64 @@
++import { DEFAULT_SERVER_SETTINGS, type T3mLocksState } from "@t3tools/contracts";
++import { assert, describe, it } from "@effect/vitest";
++
++import { lockableReason, lockCatalog, serverLockOverlay } from "./SettingLocks.ts";
++
++const state = (locks: T3mLocksState["locks"]): T3mLocksState => ({
++  organization: "BloxBlast",
++  canManage: true,
++  locks,
++});
++
++describe("SettingLocks", () => {
++  it("accepts lockable values and refuses the rest", () => {
++    assert.isUndefined(lockableReason("client", "chatWidth", "wide"));
++    assert.isDefined(lockableReason("client", "chatWidth", "enormous"));
++    assert.isDefined(lockableReason("client", "voiceMicrophone", "mic"));
++    assert.isDefined(lockableReason("client", "notASetting", true));
++    assert.isUndefined(
++      lockableReason("client", "theme", { theme: "dark", appearanceMode: "dark", halves: null }),
++    );
++    assert.isDefined(lockableReason("client", "theme", "dark"));
++    assert.isUndefined(lockableReason("server", "defaultAutoPull", true));
++    assert.isDefined(lockableReason("server", "defaultAutoPull", "yes"));
++    assert.isDefined(lockableReason("server", "providerInstances", {}));
++  });
++
++  it("leaves out only the locks this build can't enforce", () => {
++    const { settings, skipped } = serverLockOverlay(
++      state([
++        { scope: "server", key: "defaultAutoPull", value: true },
++        { scope: "server", key: "notASetting", value: 1 },
++        { scope: "client", key: "chatWidth", value: "wide" },
++      ]),
++    );
++    assert.deepEqual(skipped, ["notASetting"]);
++    assert.deepEqual(settings.lockedPaths, ["defaultAutoPull"]);
++    assert.isTrue(settings.applyLocks(DEFAULT_SERVER_SETTINGS).defaultAutoPull);
++  });
++
++  it("keeps locks that are only valid together", () => {
++    const { skipped, settings } = serverLockOverlay(
++      state([
++        { scope: "server", key: "storageCleanup.worktreeAfterDays", value: 7 },
++        { scope: "server", key: "worktreeCleanup", value: null },
++      ]),
++    );
++    assert.deepEqual(skipped, []);
++    assert.sameMembers(
++      [...settings.lockedPaths],
++      ["storageCleanup.worktreeAfterDays", "worktreeCleanup"],
++    );
++  });
++
++  it("offers every client setting with a schema the dashboard can edit", () => {
++    const catalog = lockCatalog();
++    const keys = catalog.entries.map((entry) => `${entry.scope}:${entry.key}`);
++    assert.include(keys, "client:chatWidth");
++    assert.include(keys, "client:theme");
++    assert.include(keys, "server:defaultAutoPull");
++    assert.notInclude(keys, "client:voiceMicrophone");
++    assert.notInclude(keys, "server:providerInstances");
++    assert.doesNotThrow(() => JSON.stringify(catalog));
++  });
++});

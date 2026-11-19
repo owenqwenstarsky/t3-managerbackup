@@ -1,0 +1,123 @@
+# Setting locks (see PATCHING.md → Setting locks): the lock store fed by every connected environment's server config (new file).
+diff --git a/apps/web/src/state/t3mLocks.ts b/apps/web/src/state/t3mLocks.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d9f8d5556cd52e9c680489d76489e343f8fa54b
+--- /dev/null
++++ b/apps/web/src/state/t3mLocks.ts
+@@ -0,0 +1,116 @@
++import {
++  type EnvironmentId,
++  type T3mLock,
++  type T3mLockScope,
++  type T3mLocksState,
++  t3mLockedByMessage,
++} from "@t3tools/contracts";
++import {
++  isAtomCommandInterrupted,
++  runAtomCommand,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
++import { useSyncExternalStore } from "react";
++
++import { setClientSettingLocks } from "~/hooks/useSettings";
++import { setThemeLock } from "~/hooks/useTheme";
++import { appAtomRegistry } from "~/rpc/atomRegistry";
++import { environmentPresentations } from "./presentation";
++import { serverEnvironment } from "./server";
++import { clientSettingLocks, pickT3mLocks, themeLock } from "./t3mLocks.logic";
++
++export interface T3mLocksView {
++  readonly state: T3mLocksState;
++  /** An environment whose owner is a T3 Manager admin; lock changes go through it. */
++  readonly manageEnvironmentId: EnvironmentId | null;
++}
++
++let view: T3mLocksView | null = null;
++let viewSignature = "null";
++const listeners = new Set<() => void>();
++
++const subscribe = (listener: () => void) => {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++};
++const getView = () => view;
++
++/** Keeps every connected T3 Manager environment's lock list applied to this device. */
++export function startT3mLockSync(): void {
++  appAtomRegistry.subscribe(
++    environmentPresentations.serverConfigsAtom,
++    (configs) => {
++      const next = pickT3mLocks(configs);
++      const signature = JSON.stringify(next);
++      if (signature === viewSignature) return;
++      viewSignature = signature;
++      view = next;
++      setClientSettingLocks(clientSettingLocks(next?.state));
++      setThemeLock(themeLock(next?.state));
++      for (const listener of listeners) listener();
++    },
++    { immediate: true },
++  );
++}
++
++export function useT3mLocks(): T3mLocksView | null {
++  return useSyncExternalStore(subscribe, getView, () => null);
++}
++
++export function findT3mLock(
++  locks: T3mLocksView | null,
++  scope: T3mLockScope,
++  key: string,
++): T3mLock | undefined {
++  return locks?.state.locks.find((lock) => lock.scope === scope && lock.key === key);
++}
++
++/** "Locked by <organization>." when any of `keys` is locked, else undefined. */
++export function t3mLockReason(
++  locks: T3mLocksView | null,
++  scope: T3mLockScope,
++  keys: ReadonlyArray<string>,
++): string | undefined {
++  if (locks === null) return undefined;
++  return keys.some((key) => findT3mLock(locks, scope, key) !== undefined)
++    ? t3mLockedByMessage(locks.state.organization)
++    : undefined;
++}
++
++const failureMessage = (error: unknown, fallback: string) =>
++  error instanceof Error && error.message.length > 0 ? error.message : fallback;
++
++/** Locks or unlocks settings everywhere. Resolves with an error message, or null on success. */
++export async function changeT3mLocks(
++  environmentId: EnvironmentId,
++  changes: ReadonlyArray<
++    | {
++        readonly kind: "set";
++        readonly scope: T3mLockScope;
++        readonly key: string;
++        readonly value: unknown;
++      }
++    | { readonly kind: "remove"; readonly scope: T3mLockScope; readonly key: string }
++  >,
++): Promise<string | null> {
++  for (const change of changes) {
++    const result =
++      change.kind === "set"
++        ? await runAtomCommand(appAtomRegistry, serverEnvironment.setSettingLock, {
++            environmentId,
++            input: { scope: change.scope, key: change.key, value: change.value },
++          })
++        : await runAtomCommand(appAtomRegistry, serverEnvironment.removeSettingLock, {
++            environmentId,
++            input: { scope: change.scope, key: change.key },
++          });
++    if (result._tag === "Failure") {
++      if (isAtomCommandInterrupted(result)) return null;
++      return failureMessage(
++        squashAtomCommandFailure(result),
++        change.kind === "set" ? "Couldn't lock that setting." : "Couldn't unlock that setting.",
++      );
++    }
++  }
++  return null;
++}

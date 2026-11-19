@@ -1,6 +1,6 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index 633e18a567b2faca7362837856164a108444ad28..6ba13f8421996f6b872dc2d1700d2b05511eeae7 100644
+index 633e18a567b2faca7362837856164a108444ad28..2d56a900b2cd3ef59a7d73019062706350ec2167 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -544,6 +544,9 @@ export function useSettingsRestore(onRestored?: () => void) {
@@ -21,7 +21,183 @@ index 633e18a567b2faca7362837856164a108444ad28..6ba13f8421996f6b872dc2d1700d2b05
        screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
        screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
        environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-@@ -2064,7 +2068,9 @@ export function ThreadsSettingsPanel() {
+@@ -806,6 +810,7 @@ export function GeneralSettingsPanel() {
+       <SettingsSection id="notifications" title={gt("Notifications")}>
+         <NotificationSettings />
+         <SettingsRow
++          clientSettingKeys={["inAppNotificationsEnabled"]}
+           {...setting("in-app-notifications")}
+           description={
+             <T>
+@@ -825,6 +830,7 @@ export function GeneralSettingsPanel() {
+ 
+       <SettingsSection id="sidebar" title={gt("Sidebar")}>
+         <SettingsRow
++          clientSettingKeys={["sidebarProjectGroupingMode"]}
+           {...setting("project-grouping")}
+           description={<T>Combine matching repositories across environments.</T>}
+           resetAction={
+@@ -860,6 +866,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["sidebarProjectSortOrder"]}
+           {...setting("project-order")}
+           description={<T>Order of projects in the sidebar project picker and command palette.</T>}
+           resetAction={
+@@ -900,6 +907,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["sidebarWorkingShelfEnabled"]}
+           {...setting("working-shelf")}
+           description={
+             <T>
+@@ -934,6 +942,7 @@ export function GeneralSettingsPanel() {
+ 
+       <SettingsSection id="confirmations" title={gt("Confirmations")}>
+         <SettingsRow
++          clientSettingKeys={["confirmThreadUnpin"]}
+           {...setting("unpin-confirmation")}
+           description={<T>Ask before unpinning a thread from the pinned section.</T>}
+           resetAction={
+@@ -959,6 +968,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["confirmThreadArchive"]}
+           {...setting("archive-confirmation")}
+           description={
+             <T>Require a second click on the inline archive action before a thread is archived.</T>
+@@ -986,6 +996,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["confirmThreadDelete"]}
+           {...setting("delete-confirmation")}
+           description={<T>Ask before deleting a thread and its chat history.</T>}
+           resetAction={
+@@ -1012,6 +1023,7 @@ export function GeneralSettingsPanel() {
+         />
+         {isElectron ? (
+           <SettingsRow
++            clientSettingKeys={["confirmQuit"]}
+             {...setting("quit-confirmation")}
+             description={<T>Hold mode also quits on two quick presses.</T>}
+             resetAction={
+@@ -1057,6 +1069,7 @@ export function GeneralSettingsPanel() {
+ 
+       <SettingsSection id="display" title={gt("Display")}>
+         <SettingsRow
++          clientSettingKeys={["language"]}
+           {...setting("language")}
+           description={<T>System default follows your browser or OS language.</T>}
+           resetAction={
+@@ -1101,6 +1114,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["timestampFormat"]}
+           {...setting("time-format")}
+           description={<T>System default follows your browser or OS clock preference.</T>}
+           resetAction={
+@@ -1164,6 +1178,7 @@ export function ChatSettingsPanel() {
+     <SettingsPageContainer>
+       <SettingsSection id="composer" title="Composer">
+         <SettingsRow
++          clientSettingKeys={["composerRichTextEnabled"]}
+           {...searchableSetting("composer-rich-text")}
+           description="Show formatted Markdown as you type."
+           resetAction={
+@@ -1190,6 +1205,7 @@ export function ChatSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["sendShortcut"]}
+           {...searchableSetting("send-shortcut")}
+           description="Choose when Enter sends a prompt or inserts a new line"
+           resetAction={
+@@ -1237,6 +1253,7 @@ export function ChatSettingsPanel() {
+         />
+         <AdvancedSettings targetIds={[searchableSetting("skills-in-slash-menu").id]}>
+           <SettingsRow
++            clientSettingKeys={["showSkillsInSlashMenu"]}
+             {...searchableSetting("skills-in-slash-menu")}
+             description="Also include skills in the / command menu. Skills always appear when you type $."
+             resetAction={
+@@ -1266,6 +1283,7 @@ export function ChatSettingsPanel() {
+ 
+       <SettingsSection id="follow-ups" title="Follow-ups">
+         <SettingsRow
++          clientSettingKeys={["followUpBehavior"]}
+           {...searchableSetting("follow-up-behavior")}
+           description={
+             "Queue follow-ups while the agent runs or steer the current run. " +
+@@ -1334,6 +1352,7 @@ function ToolCallVisibilityRow() {
+   const updateSettings = useUpdateScopedSettings();
+   return (
+     <SettingsRow
++      clientSettingKeys={["toolCallVisibility"]}
+       {...searchableSetting("tool-call-visibility")}
+       description="Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+       resetAction={
+@@ -1382,6 +1401,7 @@ function ScreenReaderAnnouncementsRow() {
+   const updateSettings = useUpdateScopedSettings();
+   return (
+     <SettingsRow
++      clientSettingKeys={["screenReaderAnnouncements"]}
+       {...searchableSetting("screen-reader-announcements")}
+       description="What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step."
+       resetAction={
+@@ -1433,6 +1453,7 @@ function ScreenReaderWindowTitleRow() {
+   const updateSettings = useUpdateScopedSettings();
+   return (
+     <SettingsRow
++      clientSettingKeys={["screenReaderWindowTitle"]}
+       {...searchableSetting("screen-reader-window-title")}
+       description="Start the window title with the thread's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens, and time trackers see it too."
+       resetAction={
+@@ -1463,6 +1484,7 @@ function DiffColorsSettingsRow() {
+   const updateSettings = useUpdateScopedSettings();
+   return (
+     <SettingsRow
++      clientSettingKeys={["diffColorScheme"]}
+       {...searchableSetting("diff-color-scheme")}
+       description="Choose colors for additions and deletions, including change counts."
+       resetAction={
+@@ -1519,6 +1541,7 @@ export function DiffsSettingsPanel() {
+     <SettingsPageContainer>
+       <SettingsSection id="diffs" title="Diffs">
+         <SettingsRow
++          clientSettingKeys={["diffLayout"]}
+           {...searchableSetting("diff-layout")}
+           description="Show diffs stacked or side by side. The toggle in the diff toolbar changes this too."
+           resetAction={
+@@ -1553,6 +1576,7 @@ export function DiffsSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["diffIgnoreWhitespace"]}
+           {...searchableSetting("hide-whitespace-changes")}
+           description="Set whether the diff panel ignores whitespace-only edits by default."
+           resetAction={
+@@ -1578,6 +1602,7 @@ export function DiffsSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["diffFilesCollapsed"]}
+           {...searchableSetting("default-diff-file-state")}
+           description="Start with files expanded or collapsed when opening diffs or a pull request's Code tab."
+           resetAction={
+@@ -1624,6 +1649,7 @@ export function DiffsSettingsPanel() {
+ 
+       <SettingsSection id="pull-requests" title="Pull requests">
+         <SettingsRow
++          clientSettingKeys={["proactivePanelsEnabled"]}
+           {...searchableSetting("proactive-panels")}
+           description="Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines."
+           resetAction={
+@@ -2064,7 +2090,9 @@ export function ThreadsSettingsPanel() {
                      model={textGenModel}
                      modelOptions={textGenModelOptions}
                      allowPromptInjectedEffort={false}

@@ -21,6 +21,7 @@ import { createDevApi } from "./devapi.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
+import { createAdminLocksApi, createEnvLocksApi } from "./locks.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -488,6 +489,7 @@ app.route(
 );
 
 app.route("/api/env/shares", createEnvSharesApi());
+app.route("/api/env/locks", createEnvLocksApi());
 
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);
@@ -779,6 +781,7 @@ api.get("/usage/export.csv", async (c) => {
 });
 
 // --- settings --------------------------------------------------------------
+api.route("/settings", createAdminLocksApi());
 api.get("/settings", (c) => c.json({ ...settings.public(), defaultPricing: DEFAULT_PRICING }));
 const priceRule = z.object({
   match: z.string().min(1).max(120),

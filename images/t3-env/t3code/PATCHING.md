@@ -260,3 +260,26 @@ Thread sharing). Keep these when merging upstream:
 When upstream adds an RPC a thread view calls on connect, check a shared
 thread still loads: a denial there shows up as a disabled composer or an
 empty panel, not as an error.
+
+## Setting locks
+
+T3 Manager locks settings for every environment (the dashboard side is
+`apps/dashboard/server/locks.ts`; the design is in `docs/architecture.md` →
+Setting locks). Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `packages/contracts/src/t3mLocks.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `server.ts` | Lock types, the two `t3m.locks.*` RPCs (settings-write scope), `t3mLocks` on the server config and on `settingsUpdated` |
+| `apps/server/src/t3m/SettingLocks.ts` (new), `server.ts` | Long-polls the dashboard, caches the list, validates locks and reports the catalog |
+| `apps/server/src/serverSettings.ts` | Lays live server locks over settings (`t3mOverlay`) and vets writes against them, next to the policy file's `managed`. **Keep both overlays** when upstream changes how managed settings apply |
+| `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts` | Lock RPC handlers, `t3mLocks` in config and `settingsUpdated` (stripped for share sessions), `deny` for share sessions |
+| `packages/client-runtime/src/state/serverConfigProjection.ts`, `state/server.ts` | Applies live locks to the cached config; the lock commands |
+| `apps/web/src/state/t3mLocks*.ts` (new), `hooks/useSettings.ts`, `hooks/useTheme.ts`, `appInit.tsx` | Applies device-setting and theme locks over saved values; writes to locked keys are dropped |
+| `apps/web/src/components/settings/T3mLockButton.tsx` (new), `settingsLayout.tsx` | `SettingsRow`'s `clientSettingKeys`, the admin lock button and "Locked by" |
+| `apps/web/src/components/settings/*` (Appearance, Chat/General/Diffs in `SettingsPanels.tsx`, Typography, Integrations, Labs, Voice, Notifications) | `clientSettingKeys` on rows that show device settings |
+| `apps/web/src/t3manager/SettingLocksPanel.tsx`, `routes/_chat.settings.locks.tsx`, `routeTree.gen.ts`, `SettingsSidebarNav.tsx`, `settingsSearch.ts` | The Server-wide locks page |
+
+When upstream adds a settings row for a device setting, give it
+`clientSettingKeys` so admins can lock it. A row that only passes
+`settingKeys` (server settings) gets the lock button already.
+
