@@ -33,6 +33,8 @@ grep -Fxq 'model_provider = "user-provider"' "$config"
 if grep -Fq 'old-root-provider' "$config"; then exit 1; fi
 jq -e '.numStartups == 4 and .hasCompletedOnboarding == true and (.mcpServers.ptero.url == "https://hub.example/mcp/ptero")' \
   "$HOME/.claude.json" >/dev/null
+jq -e '.mcpServers.ptero.headers.Authorization == "Bearer test-hub-token"' "$HOME/.claude.json" >/dev/null
+jq -e '.env.ANTHROPIC_AUTH_TOKEN == "test-proxy-key"' "$HOME/.claude/settings.json" >/dev/null
 for file in "$config" "$HOME/.claude.json" "$HOME/.config/t3m/env" "$HOME/.claude/settings.json"; do
   [ "$(stat -c %a "$file")" = 600 ]
 done

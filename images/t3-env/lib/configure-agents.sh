@@ -20,10 +20,10 @@ trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
 settings="$HOME/.claude/settings.json"
 [ -s "$settings" ] || echo '{}' > "$settings"
 tmp="$(mktemp "$settings.XXXXXX")"
-if jq --arg url "$PROXY_URL" --arg key "$PROXY_KEY" '
+if PROXY_KEY="$PROXY_KEY" jq --arg url "$PROXY_URL" '
   .env = ((.env // {}) + {
     ANTHROPIC_BASE_URL: $url,
-    ANTHROPIC_AUTH_TOKEN: $key,
+    ANTHROPIC_AUTH_TOKEN: env.PROXY_KEY,
     DISABLE_AUTOUPDATER: "1"
   }) | del(.env.ANTHROPIC_API_KEY)
 ' "$settings" > "$tmp"; then
@@ -91,9 +91,9 @@ if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
   mkdir -p "$(dirname "$t3settings")"
   [ -s "$t3settings" ] || echo '{}' > "$t3settings"
   tmp="$(mktemp "$t3settings.XXXXXX")"
-  if jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" --arg key "$PROXY_KEY" '
+  if PROXY_KEY="$PROXY_KEY" jq --arg url "${T3M_DASHBOARD_URL%/}/api/env/cliproxy/" '
     .usageLimitSources = ((.usageLimitSources // {}) + {
-      t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: $key, enabled: true }
+      t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: env.PROXY_KEY, enabled: true }
     })
   ' "$t3settings" > "$tmp" 2>/dev/null; then
     mv "$tmp" "$t3settings"

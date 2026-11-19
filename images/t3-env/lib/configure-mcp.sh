@@ -70,13 +70,13 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$state" ]; then
   # Everything this script manages goes, then what's enabled comes back.
   managed="$(printf '%s\n' sandbox daytona "${hub_modules[@]}" | jq -R . | jq -sc .)"
   on="$(printf '%s\n' "${hub_on[@]}" | jq -R 'select(length > 0)' | jq -sc .)"
-  jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
-    --arg node "$node" --arg server "$server" --arg url "$hub_url" --arg token "$hub_token" '
+  T3M_HUB_TOKEN="$hub_token" jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
+    --arg node "$node" --arg server "$server" --arg url "$hub_url" '
     def without: with_entries(select(.key as $k | $managed | index($k) | not));
     if .mcpServers or $enabled != "" or ($on | length) > 0 then
       .mcpServers = ((.mcpServers // {}) | without)
         + (if $enabled != "" then {sandbox: {type: "stdio", command: $node, args: [$server], env: {}}} else {} end)
-        + ($on | map({key: ., value: {type: "http", url: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \($token)"}}}) | from_entries)
+        + ($on | map({key: ., value: {type: "http", url: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \(env.T3M_HUB_TOKEN)"}}}) | from_entries)
     else . end' "$state" >"$tmp"
   mv "$tmp" "$state"
 fi
