@@ -1,0 +1,251 @@
+# Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
+diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a0c7b8941eefd356502508e0e9039614a7d2963
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/api.ts
+@@ -0,0 +1,244 @@
++import type { BoardsCallOp, EnvironmentId } from "@t3tools/contracts";
++import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
++import { useEffect, useState, useSyncExternalStore } from "react";
++
++import { useStableCallback } from "../../hooks/useStableCallback";
++
++import { appAtomRegistry } from "../../rpc/atomRegistry";
++import { serverEnvironment } from "../../state/server";
++
++// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
++export type StatusCategory = "todo" | "in_progress" | "review" | "done";
++export type PlanState = "none" | "planning" | "ready" | "revising" | "approved";
++export interface BoardStatus {
++  id: string;
++  name: string;
++  color: string;
++  category: StatusCategory;
++  position: number;
++}
++export interface BoardLink {
++  id: string;
++  kind: "thread" | "pull_request" | "issue";
++  primary: boolean;
++  env: string | null;
++  threadId: string | null;
++  url: string | null;
++  title: string;
++  state: string;
++  mode: "plan" | "default" | null;
++}
++export interface BoardItem {
++  id: string;
++  ref: string;
++  number: number;
++  title: string;
++  statusId: string;
++  assigneeId: string | null;
++  priority: "none" | "low" | "medium" | "high" | "urgent";
++  labels: string[];
++  repo: string | null;
++  rank: string;
++  version: number;
++  plan: { state: PlanState; version: number; stale: boolean };
++  links: BoardLink[];
++  warnings: string[];
++}
++export interface BoardItemDetail extends BoardItem {
++  body: string;
++  planMd: string | null;
++  activity: {
++    id: string;
++    kind: string;
++    actor: { kind: string; name: string };
++    data: Record<string, unknown>;
++    at: string;
++  }[];
++}
++export interface BoardSummary {
++  id: string;
++  key: string;
++  title: string;
++  openCount: number;
++  itemCount: number;
++}
++export interface BoardDetail {
++  id: string;
++  key: string;
++  title: string;
++  statuses: BoardStatus[];
++  items: BoardItem[];
++  users: { id: string; username: string; displayName: string }[];
++}
++export interface ThreadCard {
++  itemId: string;
++  ref: string;
++  title: string;
++  boardKey: string;
++  status: string;
++  category: StatusCategory;
++  color: string;
++  planState: PlanState;
++  primary: boolean;
++}
++
++export async function callBoards<T>(
++  environmentId: EnvironmentId,
++  op: BoardsCallOp,
++  args?: Record<string, unknown>,
++): Promise<T> {
++  const result = await runAtomCommand(
++    appAtomRegistry,
++    serverEnvironment.callBoards,
++    { environmentId, input: { op, ...(args === undefined ? {} : { args }) } },
++    { reportFailure: false },
++  );
++  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
++  invalidateThreadCards(environmentId);
++  return result.value as T;
++}
++
++export function boardsErrorMessage(error: unknown): string {
++  return error instanceof Error ? error.message : "T3 Manager couldn't be reached. Try again.";
++}
++
++/**
++ * Loads with `load`, again every `intervalMs` while mounted (boards change from other people).
++ * `key` names the request; a new key loads at once. `null` loads nothing.
++ */
++export function usePolled<T>(key: string | null, load: () => Promise<T>, intervalMs: number) {
++  const [state, setState] = useState<{ key: string | null; data: T | null; error: string | null }>({
++    key: null,
++    data: null,
++    error: null,
++  });
++  const refresh = useStableCallback(async () => {
++    if (key === null) return;
++    try {
++      const data = await load();
++      setState({ key, data, error: null });
++    } catch (error) {
++      setState((s) => ({ ...s, key, error: boardsErrorMessage(error) }));
++    }
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager, an external system
++  useEffect(() => {
++    if (key === null) return;
++    void refresh();
++    const timer = window.setInterval(() => void refresh(), intervalMs);
++    return () => window.clearInterval(timer);
++  }, [key, refresh, intervalMs]);
++  const current = state.key === key;
++  return {
++    data: current ? state.data : null,
++    error: current ? state.error : null,
++    loading: key !== null && (!current || (state.data === null && state.error === null)),
++    refresh,
++  };
++}
++
++interface CardsEntry {
++  cards: Record<string, ThreadCard> | null;
++  available: boolean | null;
++  fetchedAt: number;
++  inFlight: boolean;
++}
++const cardsByEnvironment = new Map<EnvironmentId, CardsEntry>();
++const listeners = new Set<() => void>();
++let version = 0;
++const STALE_MS = 15_000;
++
++function notify() {
++  version++;
++  for (const listener of listeners) listener();
++}
++
++function invalidateThreadCards(environmentId: EnvironmentId) {
++  const entry = cardsByEnvironment.get(environmentId);
++  if (entry) entry.fetchedAt = 0;
++}
++
++async function fetchThreadCards(environmentId: EnvironmentId) {
++  const entry = cardsByEnvironment.get(environmentId) ?? {
++    cards: null,
++    available: null,
++    fetchedAt: 0,
++    inFlight: false,
++  };
++  if (entry.inFlight || Date.now() - entry.fetchedAt < STALE_MS) return;
++  entry.inFlight = true;
++  cardsByEnvironment.set(environmentId, entry);
++  try {
++    const result = await runAtomCommand(
++      appAtomRegistry,
++      serverEnvironment.callBoards,
++      { environmentId, input: { op: "threadCards" } },
++      { reportFailure: false },
++    );
++    // Environments without T3 Manager answer with a failure: show nothing there.
++    entry.available = result._tag === "Success";
++    entry.cards =
++      result._tag === "Success"
++        ? (result.value as { cards: Record<string, ThreadCard> }).cards
++        : {};
++  } finally {
++    entry.fetchedAt = Date.now();
++    entry.inFlight = false;
++    notify();
++  }
++}
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
++
++/** One refresh timer per environment, however many rows and headers watch it. */
++const watchers = new Map<EnvironmentId, { count: number; timer: number }>();
++function watchEnvironment(environmentId: EnvironmentId) {
++  const existing = watchers.get(environmentId);
++  if (existing) existing.count++;
++  else {
++    void fetchThreadCards(environmentId);
++    const timer = window.setInterval(() => void fetchThreadCards(environmentId), STALE_MS);
++    watchers.set(environmentId, { count: 1, timer });
++  }
++  return () => {
++    const w = watchers.get(environmentId);
++    if (!w) return;
++    if (--w.count === 0) {
++      window.clearInterval(w.timer);
++      watchers.delete(environmentId);
++    }
++  };
++}
++
++/** The board card a thread is linked to, refreshed about every 15 s. */
++export function useThreadCard(environmentId: EnvironmentId | null, threadId: string | null) {
++  useSyncExternalStore(subscribe, () => version);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches T3 Manager, an external system
++  useEffect(() => (environmentId ? watchEnvironment(environmentId) : undefined), [environmentId]);
++  if (!environmentId || !threadId) return null;
++  return cardsByEnvironment.get(environmentId)?.cards?.[threadId] ?? null;
++}
++
++/** Whether this environment answers board requests (it's a T3 Manager environment). */
++export function useBoardsAvailable(environmentId: EnvironmentId | null): boolean | null {
++  useSyncExternalStore(subscribe, () => version);
++  return environmentId ? (cardsByEnvironment.get(environmentId)?.available ?? null) : null;
++}
++
++export const CATEGORY_DOT: Record<StatusCategory, string> = {
++  todo: "border-muted-foreground/60",
++  in_progress: "border-info bg-info/40",
++  review: "border-violet-500 bg-violet-500/40",
++  done: "border-success bg-success",
++};
++
++export const PLAN_LABEL: Record<PlanState, string | null> = {
++  none: null,
++  planning: "Planning…",
++  ready: "Plan ready",
++  revising: "Revising plan…",
++  approved: null,
++};

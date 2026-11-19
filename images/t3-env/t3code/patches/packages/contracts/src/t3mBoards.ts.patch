@@ -1,0 +1,49 @@
+# Boards (see PATCHING.md → Boards): the t3m.boards.call payload and error (new file).
+diff --git a/packages/contracts/src/t3mBoards.ts b/packages/contracts/src/t3mBoards.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b0a975913d77b227d15af385bb883b21ab045bb
+--- /dev/null
++++ b/packages/contracts/src/t3mBoards.ts
+@@ -0,0 +1,42 @@
++import * as Schema from "effect/Schema";
++
++/** What T3 Code's board view asks T3 Manager for (one RPC, forwarded to /api/env/boards/ui). */
++export const BoardsCallOp = Schema.Literals([
++  "boards",
++  "board",
++  "item",
++  "update",
++  "comment",
++  "create",
++  "linkThread",
++  "threadCards",
++  "projects",
++  "plan",
++  "run",
++  "feedback",
++  "implement",
++]);
++export type BoardsCallOp = typeof BoardsCallOp.Type;
++
++export const BoardsCallInput = Schema.Struct({
++  op: BoardsCallOp,
++  args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
++});
++export type BoardsCallInput = typeof BoardsCallInput.Type;
++
++const BOARDS_ERROR_MESSAGES = {
++  unavailable: "Boards need a T3 Manager environment.",
++  invalid: "That board request isn't valid.",
++  dashboard_failed: "T3 Manager couldn't be reached. Try again.",
++} as const;
++
++export class BoardsError extends Schema.TaggedError<BoardsError>()("BoardsError", {
++  reason: Schema.Literals(["unavailable", "invalid", "dashboard_failed"]),
++  /** T3 Manager's own message, shown in place of the generic one. */
++  detail: Schema.optional(Schema.String),
++  status: Schema.optional(Schema.Number),
++}) {
++  override get message(): string {
++    return this.detail ?? BOARDS_ERROR_MESSAGES[this.reason];
++  }
++}

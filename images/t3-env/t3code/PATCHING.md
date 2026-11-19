@@ -274,6 +274,10 @@ T3 Manager's boards link a card to one thread (the dashboard side is
 | `apps/server/src/server.ts` | Starts the reactor |
 | `apps/server/src/mcp/toolkits/board/` (new), `McpHttpServer.ts` | The `board_*` tools for thread agents (read, search, update, comment, link; never create or delete). Hidden from outside MCP clients. Parameterless tools leave out `parameters`: an explicit empty `Schema.Struct({})` advertises an invalid input schema and clients reject the whole server |
 
+| `packages/contracts/src/t3mBoards.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `apps/server/src/t3m/BoardUi.ts` (new), `ws.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `client-runtime/src/state/server.ts` | One RPC, `t3m.boards.call` (an operation enum plus arguments), forwarded to `/api/env/boards/ui`. It needs `orchestration:operate`, because board actions start and steer threads, and share sessions are denied it |
+| `apps/web/src/t3manager/boards/` (new), `routes/_chat.boards.tsx` (new), `routeTree.gen.ts` | The `/boards` view (Kanban, Table, card panel with Plan / Implement / Request changes), the thread header chip with **Add to board**, and the sidebar badge. Regenerate `routeTree.gen.ts` instead of merging it by hand |
+| `ChatHeader.tsx`, `SidebarChrome.tsx`, `SidebarThreadRow.tsx`, `sidebar/mainAppLocation.ts` | Where the chip, the Boards entry and the badge show. The Boards entry appears only once the primary environment answers board requests |
+
 The reactor reads `plan.updated` (proposed plans that aren't `draft`),
 `run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events
 and `thread.pull-request-link-updated`. When upstream renames one of these or
