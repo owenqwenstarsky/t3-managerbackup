@@ -1,15 +1,16 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): IPC method wiring the account store to safeStorage, the shell and the window (new file).
 diff --git a/apps/desktop/src/ipc/methods/t3Manager.ts b/apps/desktop/src/ipc/methods/t3Manager.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a68b95b4c5db01d28f003b0ae16e9943cb82971
+index 0000000000000000000000000000000000000000..3d54d64d9ae62d0e3f3b5a761a09114d0eca5c9d
 --- /dev/null
 +++ b/apps/desktop/src/ipc/methods/t3Manager.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,140 @@
 +import * as NodeOS from "node:os";
 +
 +import * as Effect from "effect/Effect";
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
++import type { T3ManagerBoardsOp } from "@t3tools/contracts";
 +
 +import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 +import * as ElectronSafeStorage from "../../electron/ElectronSafeStorage.ts";
@@ -31,6 +32,7 @@ index 0000000000000000000000000000000000000000..9a68b95b4c5db01d28f003b0ae16e994
 +    "start",
 +    "setLinks",
 +    "openDashboard",
++    "boards",
 +  ]),
 +  args: Schema.optional(Schema.Unknown),
 +});
@@ -123,6 +125,13 @@ index 0000000000000000000000000000000000000000..9a68b95b4c5db01d28f003b0ae16e994
 +              );
 +            case "openDashboard":
 +              return account.openDashboard();
++            case "boards":
++              return account.boards(
++                str(a.op) as T3ManagerBoardsOp,
++                typeof a.args === "object" && a.args !== null
++                  ? (a.args as Record<string, unknown>)
++                  : {},
++              );
 +          }
 +        })();
 +        return { ok: true as const, value: value ?? null };

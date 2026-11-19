@@ -1,21 +1,27 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Hono } from "hono";
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlanDeps } from "../server/boardplan";
 import type { BoardDeps } from "../server/boards";
 import type { ThreadCard } from "../server/boards-ui";
 import { BoardStreams } from "../server/boardstream";
 import type { Db } from "../server/db";
+import type { DesktopApiDeps } from "../server/desktopauth";
 import type { BoardDetail, BoardItem, BoardItemDetail } from "../server/shared/boards";
 
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-boards-ui-"));
 let db: Db;
 let U: typeof import("../server/users");
-let app: Hono;
+let envApp: Hono;
+let desktopApp: Hono;
 let admin: import("../server/users").UserRow;
 let alice: typeof admin;
+let bob: typeof admin;
+let aliceToken: string;
+let bobToken: string;
 let created: ReturnType<typeof vi.fn>;
 
 beforeAll(async () => {
@@ -30,11 +36,26 @@ afterAll(async () => {
   await db.close();
 });
 
+/** A desktop sign-in for `userId`, as the authorize/token exchange would leave it. */
+async function grant(userId: string): Promise<string> {
+  const token = `t3md_${randomBytes(32).toString("base64url")}`;
+  const now = Date.now();
+  await db.query(
+    "INSERT INTO desktop_grants (id, user_id, token_hash, device_name, platform, app_version, created_at, last_used_at, expires_at) VALUES ($1,$2,$3,'laptop','linux','1',$4,$4,$5)",
+    [randomUUID(), userId, U.hashToken(token), now, now + 3600_000],
+  );
+  return token;
+}
+
 beforeEach(async () => {
-  await db.exec("DELETE FROM boards; DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log;");
+  await db.exec("DELETE FROM boards; DELETE FROM desktop_grants; DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log;");
   admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
   alice = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);
+  bob = await U.users.create({ username: "bob", displayName: "Bob", password: "password-1", role: "user" }, admin.id);
   await U.owners.set("alice-env", alice.id, admin.id);
+  await U.owners.set("bob-env", bob.id, admin.id);
+  aliceToken = await grant(alice.id);
+  bobToken = await grant(bob.id);
   const deps: BoardDeps = { db: () => db, directory: U.directory, streams: new BoardStreams(), giteaServers: () => [], now: () => Date.now() };
   created = vi.fn(async () => ({ threadId: "thread-new", projectId: "p1", runId: "r1" }));
   const planDeps: PlanDeps = {
@@ -48,71 +69,94 @@ beforeEach(async () => {
   await B.createBoardStore(deps).create({ key: "T3M", title: "T3 Manager" }, admin.id);
   const E = await import("../server/boards-env");
   const UI = await import("../server/boards-ui");
-  app = E.createEnvBoardsApi(
-    { board: deps, directory: U.directory, envKeys: () => [{ env: "alice-env", key: "key-a" }, { env: "orphan-env", key: "key-o" }] },
-    [UI.uiRoutes(planDeps)],
+  const DA = await import("../server/desktopauth");
+  envApp = E.createEnvBoardsApi(
+    { board: deps, directory: U.directory, envKeys: () => [{ env: "alice-env", key: "key-a" }] },
+    [UI.viewRoutes],
   ) as unknown as Hono;
+  const desktopDeps = { listEnvs: async () => [], sessions: async () => [], revokeSession: async () => {}, pair: async () => { throw new Error("unused"); }, start: async () => {} } as unknown as DesktopApiDeps;
+  desktopApp = new Hono();
+  desktopApp.onError((e, c) => c.json({ error: e.message }, ((e as { status?: number }).status ?? 500) as 400));
+  desktopApp.route("/api/desktop/v1", DA.createDesktopApi(desktopDeps, [UI.desktopBoardRoutes(deps, planDeps)]));
 });
 
-async function req<T = unknown>(method: string, url: string, body?: unknown, key = "key-a"): Promise<{ status: number; body: T }> {
-  const r = await app.request(url, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+async function call<T = unknown>(app: Hono, method: string, url: string, token: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const r = await app.request(url, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: r.status, body: (await r.json()) as T };
 }
+/** T3 Code's server, with the environment's proxy key (which agents there can read). */
+const env = <T = unknown>(method: string, url: string, body?: unknown) => call<T>(envApp, method, url, "key-a", body);
+/** The desktop app, with a person's own sign-in. */
+const desk = <T = unknown>(method: string, url: string, body?: unknown, token = aliceToken) => call<T>(desktopApp, method, `/api/desktop/v1${url}`, token, body);
 
-describe("T3 Code's board view", () => {
-  it("reads and edits boards as the environment's owner", async () => {
-    expect((await req<{ key: string }[]>("GET", "/ui/boards")).body.map((b) => b.key)).toEqual(["T3M"]);
-    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "From T3 Code" })).body;
-    const b = (await req<BoardDetail>("GET", "/ui/boards/T3M")).body;
-    await req("PATCH", `/ui/items/${item.id}`, { statusId: b.statuses[1].id });
-    await req("POST", `/ui/items/${item.id}/comments`, { body: "hi" });
-    const d = (await req<BoardItemDetail>("GET", `/ui/items/${item.id}`)).body;
+describe("boards inside T3 Code", () => {
+  it("only reads with the environment's key, so its agents can't act as the owner", async () => {
+    expect((await env<{ key: string }[]>("GET", "/view/boards")).body.map((b) => b.key)).toEqual(["T3M"]);
+    const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Existing" })).body;
+    expect((await env<BoardItemDetail & { viewerEnv: string }>("GET", `/view/items/${item.id}`)).body.viewerEnv).toBe("alice-env");
+    // The routes that used to act as the owner are gone, and nothing under /view writes.
+    for (const [method, url, body] of [
+      ["POST", "/ui/boards/T3M/items", { title: "Forged" }],
+      ["PATCH", `/ui/items/${item.id}`, { title: "Forged" }],
+      ["POST", `/ui/items/${item.id}/plan`, { projectId: "p1" }],
+      ["POST", "/view/boards/T3M/items", { title: "Forged" }],
+      ["PATCH", `/view/items/${item.id}`, { title: "Forged" }],
+    ] as const)
+      expect((await env(method, url, body)).status).toBe(404);
+    // Nor does the proxy key pass for a person's sign-in.
+    expect((await desk("POST", "/boards/T3M/items", { title: "Forged" }, "key-a")).status).toBe(401);
+    expect((await desk<BoardDetail>("GET", "/boards/T3M")).status).toBe(404);
+    expect((await env<BoardDetail>("GET", "/view/boards/T3M")).body.items.map((i) => i.title)).toEqual(["Existing"]);
+  });
+
+  it("changes cards as the person signed in to the desktop app", async () => {
+    const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "From T3 Code" })).body;
+    const b = (await env<BoardDetail>("GET", "/view/boards/T3M")).body;
+    await desk("PATCH", `/boards/items/${item.id}`, { statusId: b.statuses[1].id });
+    await desk("POST", `/boards/items/${item.id}/comments`, { body: "hi" }, bobToken);
+    const d = (await env<BoardItemDetail>("GET", `/view/items/${item.id}`)).body;
     expect(d.statusId).toBe(b.statuses[1].id);
-    expect(d.activity.map((a) => [a.kind, a.actor.name])).toEqual([["created", "Alice"], ["status_change", "Alice"], ["comment", "Alice"]]);
-    expect((await req("GET", "/ui/boards", undefined, "key-o")).status).toBe(409);
+    expect(d.activity.map((a) => [a.kind, a.actor.kind, a.actor.name])).toEqual([["created", "user", "Alice"], ["status_change", "user", "Alice"], ["comment", "user", "Bob"]]);
   });
 
-  it("creates a card from a thread and shows it on that thread", async () => {
-    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Fix the thing", threadId: "thread-1", threadTitle: "Fix the thing" })).body;
-    expect(item.links).toEqual([expect.objectContaining({ kind: "thread", primary: true, threadId: "thread-1", env: "alice-env" })]);
-    const cards = (await req<{ cards: Record<string, ThreadCard> }>("GET", "/ui/threads")).body.cards;
-    expect(cards["thread-1"]).toMatchObject({ ref: "T3M-1", status: "Todo", category: "todo", primary: true });
-    // One thread per card, one card per thread.
-    const other = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Other" })).body;
-    expect((await req<{ error: string }>("POST", `/ui/items/${other.id}/thread`, { threadId: "thread-1" })).body.error).toContain("already linked to T3M-1");
-    expect((await req("POST", `/ui/items/${item.id}/thread`, { threadId: "thread-2" })).status).toBe(409);
-    expect((await req("POST", `/ui/items/${other.id}/thread`, { threadId: "thread-2", title: "Two" })).status).toBe(200);
-    // Creating a card for a thread that's already on one makes no card.
-    const before = (await req<BoardDetail>("GET", "/ui/boards/T3M")).body.items.length;
-    const dup = await req<{ error: string }>("POST", "/ui/boards/T3M/items", { title: "Again", threadId: "thread-1" });
-    expect(dup.status).toBe(409);
-    expect(dup.body.error).toContain("already linked to T3M-1");
-    expect((await req<BoardDetail>("GET", "/ui/boards/T3M")).body.items).toHaveLength(before);
+  it("creates a card from a thread only in an environment the person may use", async () => {
+    const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Fix the thing", env: "alice-env", threadId: "thread-1", threadTitle: "Thread title" })).body;
+    expect(item.links).toEqual([expect.objectContaining({ kind: "thread", primary: true, threadId: "thread-1", env: "alice-env", title: "Thread title" })]);
+    const view = (await env<{ env: string; cards: Record<string, ThreadCard> }>("GET", "/view/threads")).body;
+    expect(view.env).toBe("alice-env");
+    expect(view.cards["thread-1"]).toMatchObject({ ref: "T3M-1", status: "Todo", category: "todo", primary: true });
+    // Bob can't put Alice's threads on cards.
+    const count = async () => (await env<BoardDetail>("GET", "/view/boards/T3M")).body.items.length;
+    expect((await desk("POST", "/boards/T3M/items", { title: "Bob's", env: "alice-env", threadId: "thread-9" }, bobToken)).status).toBe(404);
+    expect(await count()).toBe(1);
+    // One thread per card, one card per thread; a refused thread leaves no card behind.
+    const dup = await desk<{ error: string }>("POST", "/boards/T3M/items", { title: "Again", env: "alice-env", threadId: "thread-1" });
+    expect([dup.status, dup.body.error]).toEqual([409, "This thread is already linked to T3M-1"]);
+    expect(await count()).toBe(1);
+    const other = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Other" })).body;
+    expect((await desk("POST", `/boards/items/${other.id}/thread`, { env: "alice-env", threadId: "thread-2" }, bobToken)).status).toBe(404);
+    expect((await desk("POST", `/boards/items/${item.id}/thread`, { env: "alice-env", threadId: "thread-2" })).status).toBe(409);
+    expect((await desk("POST", `/boards/items/${other.id}/thread`, { env: "alice-env", threadId: "thread-2", title: "Two" })).status).toBe(200);
   });
 
-  it("tells T3 Code which environment it's looking from", async () => {
-    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Here", threadId: "thread-h" })).body;
-    const d = (await req<BoardItemDetail & { viewerEnv: string }>("GET", `/ui/items/${item.id}`)).body;
-    expect(d.viewerEnv).toBe("alice-env");
-    expect(d.links[0].env).toBe("alice-env");
-  });
-
-  it("drops a plan that belongs to the card's previous thread when a new thread is linked", async () => {
-    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Replan" })).body;
-    await req("POST", `/ui/items/${item.id}/plan`, { projectId: "p1" });
-    await db.query("UPDATE board_item_links SET state = 'archived' WHERE item_id = $1", [item.id]);
-    const linked = await req<BoardItem>("POST", `/ui/items/${item.id}/thread`, { threadId: "thread-3" });
-    expect(linked.status).toBe(200);
-    expect(linked.body.plan).toMatchObject({ state: "none", version: 0 });
-  });
-
-  it("plans a card in this environment", async () => {
-    const item = (await req<BoardItem>("POST", "/ui/boards/T3M/items", { title: "Plan me" })).body;
-    const projects = await req<{ projects: { id: string }[] }>("GET", `/ui/items/${item.id}/projects`);
+  it("plans a card in the person's own environment", async () => {
+    const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Plan me" })).body;
+    expect((await desk("GET", `/boards/items/${item.id}/projects?env=alice-env`, undefined, bobToken)).status).toBe(404);
+    expect((await desk("POST", `/boards/items/${item.id}/plan`, { env: "alice-env", projectId: "p1" }, bobToken)).status).toBe(404);
+    const projects = await desk<{ projects: { id: string }[] }>("GET", `/boards/items/${item.id}/projects?env=alice-env`);
     expect(projects.body.projects.map((p) => p.id)).toEqual(["p1"]);
-    const r = await req<BoardItem>("POST", `/ui/items/${item.id}/plan`, { projectId: "p1" });
+    const r = await desk<BoardItem>("POST", `/boards/items/${item.id}/plan`, { env: "alice-env", projectId: "p1" });
     expect(r.status).toBe(200);
     expect(r.body.plan.state).toBe("planning");
     expect(created).toHaveBeenCalledWith("alice-env", expect.objectContaining({ interactionMode: "plan" }));
+  });
+
+  it("drops a plan that belongs to the card's previous thread when a new thread is linked", async () => {
+    const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Replan" })).body;
+    await desk("POST", `/boards/items/${item.id}/plan`, { env: "alice-env", projectId: "p1" });
+    await db.query("UPDATE board_item_links SET state = 'archived' WHERE item_id = $1", [item.id]);
+    const linked = await desk<BoardItem>("POST", `/boards/items/${item.id}/thread`, { env: "alice-env", threadId: "thread-3" });
+    expect(linked.status).toBe(200);
+    expect(linked.body.plan).toMatchObject({ state: "none", version: 0 });
   });
 });

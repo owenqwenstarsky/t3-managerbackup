@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25339cb3216bcc415654da8025f4cda4c7092ca7..2ece1e1effda1e780d356a4454e7e8a42c9ec88d 100644
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..5cac29a85ba001fba17add2908cda64a8fcf0761 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1191,6 +1191,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..2ece1e1effda1e780d356a4454e7e8a4
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1379,3 +1381,85 @@ export interface LocalApi {
+@@ -1379,3 +1381,104 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -73,6 +73,21 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..2ece1e1effda1e780d356a4454e7e8a4
 +  readonly expiresAt: string;
 +}
 +
++/**
++ * Board changes the desktop app makes as the signed-in person (T3 Manager's
++ * /api/desktop/v1/boards). Environments only read boards: their key is readable by agents.
++ */
++export type T3ManagerBoardsOp =
++  | "update"
++  | "comment"
++  | "create"
++  | "linkThread"
++  | "projects"
++  | "plan"
++  | "run"
++  | "feedback"
++  | "implement";
++
 +/** Failures are values: Electron's context bridge keeps only an error's message. */
 +export type T3ManagerResult<T> =
 +  | { readonly ok: true; readonly value: T }
@@ -97,4 +112,8 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..2ece1e1effda1e780d356a4454e7e8a4
 +    links: Readonly<Record<string, T3ManagerLink>>,
 +  ) => Promise<T3ManagerResult<null>>;
 +  readonly openDashboard: () => Promise<T3ManagerResult<null>>;
++  readonly boards: (
++    op: T3ManagerBoardsOp,
++    args: Readonly<Record<string, unknown>>,
++  ) => Promise<T3ManagerResult<unknown>>;
 +}

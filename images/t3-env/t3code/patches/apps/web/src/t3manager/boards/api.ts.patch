@@ -1,11 +1,11 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b52a8c5580
+index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b308869284a610b2
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,285 @@
-+import type { BoardsCallOp, EnvironmentId } from "@t3tools/contracts";
+@@ -0,0 +1,329 @@
++import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useState, useSyncExternalStore } from "react";
 +
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { serverEnvironment } from "../../state/server";
++import { t3ManagerBridge, useT3Manager } from "../store";
 +
 +// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
 +export type StatusCategory = "todo" | "in_progress" | "review" | "done";
@@ -64,6 +65,12 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +    at: string;
 +  }[];
 +}
++
++/** An activity's actor, as a person reads it: an agent is never shown as its environment's owner. */
++export function actorName(actor: BoardItemDetail["activity"][number]["actor"]): string {
++  if (actor.kind === "system") return "Automation";
++  return actor.kind === "agent" ? `${actor.name}'s agent` : actor.name;
++}
 +export interface BoardSummary {
 +  id: string;
 +  key: string;
@@ -91,8 +98,7 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +  primary: boolean;
 +}
 +
-+const READ_OPS = new Set<BoardsCallOp>(["boards", "board", "item", "threadCards", "projects"]);
-+
++/** Reads a board through the environment's server (which can only read). */
 +export async function callBoards<T>(
 +  environmentId: EnvironmentId,
 +  op: BoardsCallOp,
@@ -105,8 +111,37 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +    { reportFailure: false },
 +  );
 +  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-+  if (!READ_OPS.has(op)) refreshThreadCards(environmentId);
 +  return result.value as T;
++}
++
++/**
++ * Changes a board as the person signed in to the T3 Manager desktop app. Only that sign-in can
++ * change boards: the environment's own key is readable by its agents, so it only reads.
++ */
++export async function changeBoards<T>(
++  environmentId: EnvironmentId,
++  op: T3ManagerBoardsOp,
++  args: Record<string, unknown>,
++): Promise<T> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
++  const result = await bridge.boards(op, args);
++  if (!result.ok) throw new Error(result.error);
++  if (op !== "projects") refreshThreadCards(environmentId);
++  return result.value as T;
++}
++
++const READ_ONLY_REASON = {
++  browser: "Change cards on T3 Manager's Boards page, or in the T3 Manager desktop app.",
++  signedOut: "Sign in to T3 Manager (Settings → Connections) to change cards here.",
++} as const;
++
++/** Whether this client can change boards, and why not. */
++export function useBoardsWritable(): { writable: boolean; reason: string | null } {
++  const { account, loaded } = useT3Manager();
++  if (!t3ManagerBridge()) return { writable: false, reason: READ_ONLY_REASON.browser };
++  if (loaded && !account) return { writable: false, reason: READ_ONLY_REASON.signedOut };
++  return { writable: !!account, reason: null };
 +}
 +
 +export function boardsErrorMessage(error: unknown): string {
@@ -150,6 +185,8 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +
 +interface CardsEntry {
 +  cards: Record<string, ThreadCard> | null;
++  /** The environment's name in T3 Manager, for changes that name it (a thread, Plan). */
++  env: string | null;
 +  /** The last answer, to skip notifying when nothing changed. */
 +  json: string;
 +  available: boolean | null;
@@ -187,6 +224,7 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +async function fetchThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId) ?? {
 +    cards: null,
++    env: null,
 +    json: "",
 +    available: null,
 +    fetchedAt: 0,
@@ -206,7 +244,8 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +      { reportFailure: false },
 +    );
 +    if (result._tag === "Success") {
-+      const cards = (result.value as { cards: Record<string, ThreadCard> }).cards;
++      const { cards, env } = result.value as { env: string; cards: Record<string, ThreadCard> };
++      entry.env = env;
 +      const json = JSON.stringify(cards);
 +      changed = entry.available !== true || json !== entry.json;
 +      if (json !== entry.json) {
@@ -267,6 +306,11 @@ index 0000000000000000000000000000000000000000..00c3c43b99aa866a12926be8a71e98b5
 +      ? (cardsByEnvironment.get(environmentId)?.cards?.[threadId] ?? null)
 +      : null,
 +  );
++}
++
++/** This environment's name in T3 Manager, once its thread cards have loaded. */
++export function threadCardsEnv(environmentId: EnvironmentId): string | null {
++  return cardsByEnvironment.get(environmentId)?.env ?? null;
 +}
 +
 +/** Whether this environment answers board requests (it's a T3 Manager environment). */

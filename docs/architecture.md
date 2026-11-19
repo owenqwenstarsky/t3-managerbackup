@@ -603,22 +603,35 @@ are attributed to that thread. The tools forward to
 T3 Code's web and desktop apps show boards at `/boards`, with Kanban, Table and
 a card panel. Board settings stay in the dashboard.
 
-- **How it reaches the dashboard.** The app calls one RPC, `t3m.boards.call`
-  (an operation plus arguments). The server forwards it to
-  `/api/env/boards/ui/*` with the proxy key.
-- **Who it acts as.** Everything is done as the environment's owner, with the
-  dashboard's rules: Plan, Run, Request changes and Implement are the same
-  `planActions` the Boards page uses, with the environment fixed to this one.
-- **Access.** The RPC needs `orchestration:operate`, and share sessions are
-  denied it.
+- **The environment's key never acts as its owner.** Agents can read the
+  proxy key (it's their model key, and they have `sudo`), so anything it
+  authenticates is treated as the environment or its agents:
+  - `/api/env/boards/view/*` only reads (boards, a card, the environment's
+    thread → card map). It shows nothing the agent board tools don't.
+  - Agent tools and reactor snapshots are recorded as "<owner>'s agent", with
+    a bot icon, never as the person.
+- **Reading.** The app calls one RPC, `t3m.boards.call` (`boards`, `board`,
+  `item`, `threadCards`), which the server forwards to `/api/env/boards/view/*`.
+  It needs `orchestration:operate`; share sessions are denied it.
+- **Changing.** Status, assignee, comments, Add to board, Plan, Run, Request
+  changes and Implement are the person's own changes. The desktop app sends
+  them from its main process with its T3 Manager sign-in (the `t3md_` grant,
+  which stays encrypted on the computer) to `/api/desktop/v1/boards/*`.
+  - The renderer names an operation, not a path; the main process maps it to
+    a fixed route.
+  - The dashboard applies the Boards page's rules (`planActions`). Linking a
+    thread or starting Plan or Run also checks that the person may use that
+    environment, whose name the view routes return.
+  - In a browser, or a desktop app that isn't signed in, boards are read-only,
+    with a note saying where to change them.
 - **Threads and cards.**
   - A thread's header shows its card (`T3M-12 · In review`, or the plan state
-    while planning). A thread without one shows **Add to board**, which
-    creates a card with the thread as its one thread, or links it to a card
-    that has no running thread.
+    while planning). A signed-in desktop app shows **Add to board** on a
+    thread without one, which creates a card with the thread as its one
+    thread, or links it to a card that has no running thread.
   - Sidebar rows show the card ref.
-  - Both read one cached `/ui/threads` map per environment, refreshed every
-    15 s by a single shared timer.
+  - Both read one cached `/view/threads` map per environment, refreshed every
+    15 s by a single shared timer, and right after a change made here.
 - **Not live.** The view polls (the board every 5 s, an open card every 5 s)
   instead of using the dashboard's SSE stream, which needs a dashboard
   session.

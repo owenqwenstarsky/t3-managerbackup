@@ -1,28 +1,18 @@
 # Boards (see PATCHING.md → Boards): the t3m.boards.call payload and error (new file).
 diff --git a/packages/contracts/src/t3mBoards.ts b/packages/contracts/src/t3mBoards.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b0a975913d77b227d15af385bb883b21ab045bb
+index 0000000000000000000000000000000000000000..515a778f464fc2c437eb90c18c53d530456f77d1
 --- /dev/null
 +++ b/packages/contracts/src/t3mBoards.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,32 @@
 +import * as Schema from "effect/Schema";
 +
-+/** What T3 Code's board view asks T3 Manager for (one RPC, forwarded to /api/env/boards/ui). */
-+export const BoardsCallOp = Schema.Literals([
-+  "boards",
-+  "board",
-+  "item",
-+  "update",
-+  "comment",
-+  "create",
-+  "linkThread",
-+  "threadCards",
-+  "projects",
-+  "plan",
-+  "run",
-+  "feedback",
-+  "implement",
-+]);
++/**
++ * What T3 Code's board view reads from T3 Manager (forwarded to /api/env/boards/view). Reads only:
++ * the server authenticates with the environment's key, which its agents can read, so it never
++ * changes a board. People change cards through the desktop app's own T3 Manager sign-in.
++ */
++export const BoardsCallOp = Schema.Literals(["boards", "board", "item", "threadCards"]);
 +export type BoardsCallOp = typeof BoardsCallOp.Type;
 +
 +export const BoardsCallInput = Schema.Struct({

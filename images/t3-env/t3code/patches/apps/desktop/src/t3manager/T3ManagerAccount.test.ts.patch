@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2cb6d2d219069313f4eabedfd55a839466330259
+index 0000000000000000000000000000000000000000..c02d290e1d6e53c99cbfffa82cf90647fca08a55
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,175 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -12,7 +12,12 @@ index 0000000000000000000000000000000000000000..2cb6d2d219069313f4eabedfd55a8394
 +
 +import { describe, expect, it } from "vite-plus/test";
 +
-+import { normalizeDashboardUrl, pkceChallenge, T3ManagerAccountStore } from "./T3ManagerAccount.ts";
++import {
++  boardsRequest,
++  normalizeDashboardUrl,
++  pkceChallenge,
++  T3ManagerAccountStore,
++} from "./T3ManagerAccount.ts";
 +
 +const USER = { id: "u1", username: "ada", displayName: "Ada", role: "admin" as const };
 +
@@ -147,5 +152,31 @@ index 0000000000000000000000000000000000000000..2cb6d2d219069313f4eabedfd55a8394
 +    } finally {
 +      await NodeFSP.rm(dir, { recursive: true, force: true });
 +    }
++  });
++});
++
++describe("boardsRequest", () => {
++  it("maps each board change to a fixed dashboard route, escaping ids", () => {
++    expect(boardsRequest("update", { id: "a/../b", patch: { statusId: "s2" } })).toEqual({
++      method: "PATCH",
++      path: "/boards/items/a%2F..%2Fb",
++      body: { statusId: "s2" },
++    });
++    expect(boardsRequest("projects", { id: "i1", env: "alice env" })).toEqual({
++      method: "GET",
++      path: "/boards/items/i1/projects?env=alice%20env",
++    });
++    expect(
++      boardsRequest("create", { key: "T3M", title: "Card", env: "e", threadId: "t", extra: 1 }),
++    ).toEqual({
++      method: "POST",
++      path: "/boards/T3M/items",
++      body: { title: "Card", statusId: undefined, env: "e", threadId: "t", threadTitle: undefined },
++    });
++  });
++
++  it("refuses an unknown change or a missing id", () => {
++    expect(() => boardsRequest("delete" as never, { id: "i1" })).toThrow("isn't supported");
++    expect(() => boardsRequest("implement", {})).toThrow("id is required");
 +  });
 +});

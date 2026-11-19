@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba098171ef3508
+index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a45907f01b2f
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,686 @@
 +import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -27,9 +27,12 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +import {
 +  CATEGORY_DOT,
 +  PLAN_LABEL,
++  actorName,
 +  boardsErrorMessage,
 +  callBoards,
++  changeBoards,
 +  usePolled,
++  useBoardsWritable,
 +  type BoardDetail,
 +  type BoardItem,
 +  type BoardItemDetail,
@@ -204,10 +207,11 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +}) {
 +  const [dragging, setDragging] = useState<string | null>(null);
 +  const [error, setError] = useState<string | null>(null);
++  const { writable } = useBoardsWritable();
 +  const move = async (item: BoardItem, statusId: string) => {
 +    if (item.statusId === statusId) return;
 +    try {
-+      await callBoards(environmentId, "update", { id: item.id, patch: { statusId } });
++      await changeBoards(environmentId, "update", { id: item.id, patch: { statusId } });
 +      setError(null);
 +      onChanged();
 +    } catch (e) {
@@ -244,7 +248,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                <button
 +                  key={item.id}
 +                  type="button"
-+                  draggable
++                  draggable={writable}
 +                  onDragStart={(e) => {
 +                    e.dataTransfer.effectAllowed = "move";
 +                    // Firefox only starts a drag that carries data.
@@ -343,15 +347,16 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +  const [comment, setComment] = useState("");
 +  const [feedback, setFeedback] = useState<string | null>(null);
 +  const [starting, setStarting] = useState<"plan" | "run" | null>(null);
++  const { writable, reason } = useBoardsWritable();
 +  const navigate = useNavigate();
 +  const act = async (
 +    name: string,
-+    op: Parameters<typeof callBoards>[1],
++    op: Parameters<typeof changeBoards>[1],
 +    args: Record<string, unknown>,
 +  ) => {
 +    setBusy(name);
 +    try {
-+      await callBoards(environmentId, op, { id: itemId, ...args });
++      await changeBoards(environmentId, op, { id: itemId, ...args });
 +      setError(null);
 +      await detail.refresh();
 +      onChanged();
@@ -368,18 +373,22 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +  const threadHere =
 +    !!thread?.threadId && thread.env === item?.viewerEnv && thread.state !== "deleted";
 +  const ended = !thread || ["settled", "archived", "deleted"].includes(thread.state);
-+  const startForm = starting ? (
-+    <StartForm
-+      environmentId={environmentId}
-+      itemId={itemId}
-+      kind={starting}
-+      busy={busy !== null}
-+      onCancel={() => setStarting(null)}
-+      onStart={(projectId) =>
-+        void act("start", starting, { projectId }).then((ok) => ok && setStarting(null))
-+      }
-+    />
-+  ) : null;
++  const startForm =
++    starting && item ? (
++      <StartForm
++        env={item.viewerEnv}
++        environmentId={environmentId}
++        itemId={itemId}
++        kind={starting}
++        busy={busy !== null}
++        onCancel={() => setStarting(null)}
++        onStart={(projectId) =>
++          void act("start", starting, { projectId, env: item.viewerEnv }).then(
++            (ok) => ok && setStarting(null),
++          )
++        }
++      />
++    ) : null;
 +
 +  return (
 +    <Sheet open onOpenChange={(open) => !open && onClose()}>
@@ -397,11 +406,15 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                {error}
 +              </p>
 +            )}
++            {reason && (
++              <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">{reason}</p>
++            )}
 +            <div className="grid grid-cols-[90px_1fr] items-center gap-2 text-xs">
 +              <span className="text-muted-foreground">Status</span>
 +              <select
 +                aria-label="Status"
 +                className="h-7 rounded-md border bg-background px-2"
++                disabled={!writable}
 +                value={item.statusId}
 +                onChange={(e) =>
 +                  void act("status", "update", { patch: { statusId: e.target.value } })
@@ -417,6 +430,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +              <select
 +                aria-label="Assignee"
 +                className="h-7 rounded-md border bg-background px-2"
++                disabled={!writable}
 +                value={item.assigneeId ?? ""}
 +                onChange={(e) =>
 +                  void act("assignee", "update", { patch: { assigneeId: e.target.value || null } })
@@ -455,22 +469,26 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                {item.plan.version > 0 ? `Plan v${item.plan.version}` : "Plan"}
 +              </h3>
 +              {item.plan.state === "none" && ended ? (
-+                <div className="space-y-2 rounded-md border border-dashed p-3">
-+                  <p className="text-xs text-muted-foreground">
-+                    Plan it in a thread here (plan mode, its own branch), then implement it in that
-+                    same thread. One card is one thread and one PR.
-+                  </p>
-+                  {startForm ?? (
-+                    <div className="flex gap-2">
-+                      <Button size="sm" onClick={() => setStarting("plan")}>
-+                        <NotebookPenIcon /> Plan
-+                      </Button>
-+                      <Button size="sm" variant="ghost" onClick={() => setStarting("run")}>
-+                        <PlayIcon /> Run without plan
-+                      </Button>
-+                    </div>
-+                  )}
-+                </div>
++                !writable ? (
++                  <p className="text-xs text-muted-foreground">Not planned yet.</p>
++                ) : (
++                  <div className="space-y-2 rounded-md border border-dashed p-3">
++                    <p className="text-xs text-muted-foreground">
++                      Plan it in a thread here (plan mode, its own branch), then implement it in
++                      that same thread. One card is one thread and one PR.
++                    </p>
++                    {startForm ?? (
++                      <div className="flex gap-2">
++                        <Button size="sm" onClick={() => setStarting("plan")}>
++                          <NotebookPenIcon /> Plan
++                        </Button>
++                        <Button size="sm" variant="ghost" onClick={() => setStarting("run")}>
++                          <PlayIcon /> Run without plan
++                        </Button>
++                      </div>
++                    )}
++                  </div>
++                )
 +              ) : (
 +                <>
 +                  {(item.plan.state === "planning" || item.plan.state === "revising") && (
@@ -500,7 +518,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                      />
 +                    </div>
 +                  )}
-+                  {item.plan.state === "ready" && feedback === null && (
++                  {writable && item.plan.state === "ready" && feedback === null && (
 +                    <div className="flex gap-2">
 +                      <Button
 +                        size="sm"
@@ -514,7 +532,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                      </Button>
 +                    </div>
 +                  )}
-+                  {item.plan.state === "ready" && feedback !== null && (
++                  {writable && item.plan.state === "ready" && feedback !== null && (
 +                    <div className="space-y-2">
 +                      <textarea
 +                        aria-label="Changes to the plan"
@@ -541,7 +559,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                      </div>
 +                    </div>
 +                  )}
-+                  {ended && thread && item.plan.state !== "approved" && (
++                  {writable && ended && thread && item.plan.state !== "approved" && (
 +                    <div className="space-y-2 text-xs text-muted-foreground">
 +                      <p>The card's thread is {thread.state}.</p>
 +                      {startForm ?? (
@@ -574,9 +592,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +              <ol className="space-y-1.5 text-xs text-muted-foreground">
 +                {item.activity.slice(-15).map((a) => (
 +                  <li key={a.id}>
-+                    <span className="font-medium text-foreground">
-+                      {a.actor.kind === "system" ? "Automation" : a.actor.name}
-+                    </span>{" "}
++                    <span className="font-medium text-foreground">{actorName(a.actor)}</span>{" "}
 +                    {a.kind === "comment" ? (
 +                      <span className="text-foreground">{String(a.data.body)}</span>
 +                    ) : (
@@ -585,27 +601,29 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +                  </li>
 +                ))}
 +              </ol>
-+              <div className="flex gap-2">
-+                <input
-+                  aria-label="Comment"
-+                  className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
-+                  value={comment}
-+                  onChange={(e) => setComment(e.target.value)}
-+                  placeholder="Comment"
-+                />
-+                <Button
-+                  size="sm"
-+                  variant="outline"
-+                  disabled={!comment.trim() || busy !== null}
-+                  onClick={() =>
-+                    void act("comment", "comment", { body: comment.trim() }).then(
-+                      (ok) => ok && setComment(""),
-+                    )
-+                  }
-+                >
-+                  Post
-+                </Button>
-+              </div>
++              {writable && (
++                <div className="flex gap-2">
++                  <input
++                    aria-label="Comment"
++                    className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
++                    value={comment}
++                    onChange={(e) => setComment(e.target.value)}
++                    placeholder="Comment"
++                  />
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={!comment.trim() || busy !== null}
++                    onClick={() =>
++                      void act("comment", "comment", { body: comment.trim() }).then(
++                        (ok) => ok && setComment(""),
++                      )
++                    }
++                  >
++                    Post
++                  </Button>
++                </div>
++              )}
 +            </section>
 +          </div>
 +        )}
@@ -618,6 +636,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +}
 +
 +function StartForm({
++  env,
 +  environmentId,
 +  itemId,
 +  kind,
@@ -625,6 +644,7 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +  onCancel,
 +  onStart,
 +}: {
++  env: string;
 +  environmentId: EnvironmentId;
 +  itemId: string;
 +  kind: "plan" | "run";
@@ -635,10 +655,10 @@ index 0000000000000000000000000000000000000000..dc70db9496891d5db9b7742133ba0981
 +  const projects = usePolled(
 +    `projects:${environmentId}:${itemId}`,
 +    () =>
-+      callBoards<{ projects: { id: string; title: string; matches: boolean }[] }>(
++      changeBoards<{ projects: { id: string; title: string; matches: boolean }[] }>(
 +        environmentId,
 +        "projects",
-+        { id: itemId },
++        { id: itemId, env },
 +      ),
 +    60_000,
 +  );

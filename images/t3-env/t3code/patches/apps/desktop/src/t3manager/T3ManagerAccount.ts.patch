@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7749ef4fd
+index 0000000000000000000000000000000000000000..ec177bdd11a57b86aeecd33bfd6ff63713e48565
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,539 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -19,6 +19,7 @@ index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7
 +
 +import type {
 +  T3ManagerAccount,
++  T3ManagerBoardsOp,
 +  T3ManagerEnv,
 +  T3ManagerLink,
 +  T3ManagerPair,
@@ -122,6 +123,65 @@ index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7
 +<style>body{font:15px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#fafafa;color:#18181b}
 +@media(prefers-color-scheme:dark){body{background:#09090b;color:#fafafa}p{color:#a1a1aa}}main{max-width:28rem;padding:2rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .5rem}p{color:#52525b;margin:0}</style>
 +</head><body><main><h1>${esc(title)}</h1><p>${esc(detail)}</p></main></body></html>`;
++}
++
++export interface BoardsRequest {
++  readonly method: "GET" | "POST" | "PATCH";
++  readonly path: string;
++  readonly body?: unknown;
++}
++
++/** The dashboard call for each board change, so the renderer never picks an arbitrary path. */
++export function boardsRequest(
++  op: T3ManagerBoardsOp,
++  args: Readonly<Record<string, unknown>>,
++): BoardsRequest {
++  const seg = (key: string): string => {
++    const v = args[key];
++    if (typeof v !== "string" || v.length === 0 || v.length > 200) {
++      throw fail(`${key} is required`, "invalid");
++    }
++    return encodeURIComponent(v);
++  };
++  const item = () => `/boards/items/${seg("id")}`;
++  switch (op) {
++    case "update":
++      return { method: "PATCH", path: item(), body: args.patch ?? {} };
++    case "comment":
++      return { method: "POST", path: `${item()}/comments`, body: { body: args.body } };
++    case "create":
++      return {
++        method: "POST",
++        path: `/boards/${seg("key")}/items`,
++        body: {
++          title: args.title,
++          statusId: args.statusId,
++          env: args.env,
++          threadId: args.threadId,
++          threadTitle: args.threadTitle,
++        },
++      };
++    case "linkThread":
++      return {
++        method: "POST",
++        path: `${item()}/thread`,
++        body: { env: args.env, threadId: args.threadId, title: args.title },
++      };
++    case "projects":
++      return { method: "GET", path: `${item()}/projects?env=${seg("env")}` };
++    case "plan":
++    case "run":
++      return {
++        method: "POST",
++        path: `${item()}/${op}`,
++        body: { env: args.env, projectId: args.projectId, prompt: args.prompt },
++      };
++    case "feedback":
++      return { method: "POST", path: `${item()}/plan/feedback`, body: { text: args.text } };
++    case "implement":
++      return { method: "POST", path: `${item()}/implement`, body: {} };
++  }
++  throw fail("That board change isn't supported.", "invalid");
 +}
 +
 +interface PendingSignIn {
@@ -424,6 +484,12 @@ index 0000000000000000000000000000000000000000..48298237a14ef4b8e85eaaaea9f930d7
 +
 +  async start(name: string): Promise<void> {
 +    await this.authed("POST", `/envs/${encodeURIComponent(name)}/start`, {});
++  }
++
++  /** A board change as the signed-in person. */
++  boards(op: T3ManagerBoardsOp, args: Readonly<Record<string, unknown>>): Promise<unknown> {
++    const request = boardsRequest(op, args);
++    return this.authed(request.method, request.path, request.body);
 +  }
 +
 +  private async call<T>(
