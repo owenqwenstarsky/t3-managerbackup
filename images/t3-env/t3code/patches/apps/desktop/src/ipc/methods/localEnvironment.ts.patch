@@ -1,9 +1,17 @@
 # Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
 diff --git a/apps/desktop/src/ipc/methods/localEnvironment.ts b/apps/desktop/src/ipc/methods/localEnvironment.ts
-index 3c5c2c63d77daa959d4e87e7f03e3c3893f7cd5d..1510d6a8f4a19cf4a29a1485a56d53ea8c9fb751 100644
+index 3c5c2c63d77daa959d4e87e7f03e3c3893f7cd5d..e343141524edff4e577da67afa4fcbd9d8eabf55 100644
 --- a/apps/desktop/src/ipc/methods/localEnvironment.ts
 +++ b/apps/desktop/src/ipc/methods/localEnvironment.ts
-@@ -17,11 +17,24 @@ export const getLocalEnvironmentEnabled = makeSyncIpcMethod({
+@@ -3,7 +3,6 @@ import * as FileSystem from "effect/FileSystem";
+ import * as Schema from "effect/Schema";
+ 
+ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+-import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
+ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+ import * as IpcChannels from "../channels.ts";
+ import { makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
+@@ -17,16 +16,24 @@ export const getLocalEnvironmentEnabled = makeSyncIpcMethod({
    }),
  });
  
@@ -22,9 +30,14 @@ index 3c5c2c63d77daa959d4e87e7f03e3c3893f7cd5d..1510d6a8f4a19cf4a29a1485a56d53ea
    payload: Schema.Boolean,
    result: Schema.Void,
    handler: Effect.fn("desktop.ipc.localEnvironment.setEnabled")(function* (enabled) {
+-    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+-    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+-    const change = yield* appSettings.setLocalEnvironmentEnabled(enabled);
+-    if (change.changed) {
+-      yield* lifecycle.relaunch(`localEnvironmentEnabled=${enabled}`);
++    // It's always off already, so turning it off is a no-op and nothing relaunches.
 +    if (enabled) {
 +      return yield* new LocalEnvironmentLockedError();
-+    }
-     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-     const change = yield* appSettings.setLocalEnvironmentEnabled(enabled);
+     }
+   }),
+ });

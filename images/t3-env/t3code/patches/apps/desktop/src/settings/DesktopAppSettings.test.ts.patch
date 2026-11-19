@@ -1,9 +1,9 @@
 # Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
 diff --git a/apps/desktop/src/settings/DesktopAppSettings.test.ts b/apps/desktop/src/settings/DesktopAppSettings.test.ts
-index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5bdb853ffe 100644
+index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..965b6a8446a70ec1263d1ed24e64d384eb4b0e01 100644
 --- a/apps/desktop/src/settings/DesktopAppSettings.test.ts
 +++ b/apps/desktop/src/settings/DesktopAppSettings.test.ts
-@@ -128,23 +128,20 @@ describe("DesktopSettings", () => {
+@@ -128,23 +128,36 @@ describe("DesktopSettings", () => {
      }),
    );
  
@@ -22,8 +22,6 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
 -          assert.isFalse((yield* settings.setLocalEnvironmentEnabled(false)).changed);
 -          yield* settings.setLocalEnvironmentEnabled(true);
 -          assert.deepEqual(yield* settings.load, before);
--        }),
--      ),
 +  it.effect("keeps local execution off: enabling is ignored and backend settings are kept", () =>
 +    withSettings(
 +      Effect.gen(function* () {
@@ -38,10 +36,26 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
 +        assert.deepEqual(yield* settings.load, before);
 +      }),
 +    ),
++  );
++
++  it.effect("turns local execution off when settings start with it on", () =>
++    Effect.gen(function* () {
++      const settings = yield* DesktopAppSettings.DesktopAppSettings;
++      const change = yield* settings.setLocalEnvironmentEnabled(true);
++      assert.isTrue(change.changed);
++      assert.isFalse(change.settings.localEnvironmentEnabled);
++    }).pipe(
++      Effect.provide(
++        DesktopAppSettings.layerTest({
++          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
++          localEnvironmentEnabled: true,
+         }),
+       ),
++    ),
    );
  
    it.effect("falls back to defaults when the settings file is malformed", () =>
-@@ -224,7 +221,7 @@ describe("DesktopSettings", () => {
+@@ -224,7 +237,7 @@ describe("DesktopSettings", () => {
  
          assert.deepEqual(yield* settings.load, {
            linuxPasswordStore: "auto",
@@ -50,7 +64,7 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
            mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
            mainWindowMaximized: false,
            serverExposureMode: "network-accessible",
-@@ -240,7 +237,7 @@ describe("DesktopSettings", () => {
+@@ -240,7 +253,7 @@ describe("DesktopSettings", () => {
      ),
    );
  
@@ -59,7 +73,7 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
      withSettings(
        Effect.gen(function* () {
          const environment = yield* DesktopEnvironment.DesktopEnvironment;
-@@ -249,14 +246,14 @@ describe("DesktopSettings", () => {
+@@ -249,14 +262,14 @@ describe("DesktopSettings", () => {
          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
          yield* fileSystem.writeFileString(
            environment.desktopSettingsPath,
@@ -77,7 +91,7 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
          );
        }),
      ),
-@@ -377,7 +374,7 @@ describe("DesktopSettings", () => {
+@@ -377,7 +390,7 @@ describe("DesktopSettings", () => {
  
          assert.deepEqual(yield* settings.load, {
            linuxPasswordStore: "auto",
@@ -86,7 +100,7 @@ index 04406f63c6b3d5cd36e1e1723a6f439e8714ee03..d56119238b1f269a22fe781bca213d5b
            mainWindowBounds: null,
            mainWindowMaximized: false,
            serverExposureMode: "local-only",
-@@ -406,7 +403,7 @@ describe("DesktopSettings", () => {
+@@ -406,7 +419,7 @@ describe("DesktopSettings", () => {
  
          assert.deepEqual(yield* settings.load, {
            linuxPasswordStore: "auto",
