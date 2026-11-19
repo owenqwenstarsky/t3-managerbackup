@@ -17,7 +17,7 @@ services:
       - pg-data:/var/lib/postgresql/data
     networks: [t3-db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U t3m -d t3m"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "t3m", "-d", "t3m"]
       interval: 5s
       timeout: 5s
       retries: 20
