@@ -275,3 +275,40 @@ func TestManagerReleasesConsumedQueueItemReferencesWhenIdle(t *testing.T) {
 		t.Fatalf("consumed record ResponseHeaders backing value is still retained while manager is idle")
 	}
 }
+
+type blockingUsagePlugin struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingUsagePlugin) HandleUsage(context.Context, Record) {
+	select {
+	case p.entered <- struct{}{}:
+	default:
+	}
+	<-p.release
+}
+
+func TestManagerBoundsQueueWhenSinkStalls(t *testing.T) {
+	m := &Manager{limit: 3}
+	m.cond = sync.NewCond(&m.mu)
+	plugin := &blockingUsagePlugin{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	m.Register(plugin)
+	defer func() {
+		close(plugin.release)
+		m.Stop()
+	}()
+
+	m.Publish(context.Background(), Record{RequestID: "first"})
+	<-plugin.entered // the dispatcher holds "first"; the queue is empty
+	for i := 0; i < 10; i++ {
+		m.Publish(context.Background(), Record{RequestID: "queued"})
+	}
+
+	m.mu.Lock()
+	queued, dropped := len(m.queue), m.dropped
+	m.mu.Unlock()
+	if queued != 3 || dropped != 7 {
+		t.Fatalf("queued=%d dropped=%d, want 3 and 7", queued, dropped)
+	}
+}

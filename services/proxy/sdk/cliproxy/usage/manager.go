@@ -634,19 +634,27 @@ type Manager struct {
 	once     sync.Once
 	stopOnce sync.Once
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []queueItem
-	closed bool
+	mu      sync.Mutex
+	cond    *sync.Cond
+	queue   []queueItem
+	closed  bool
+	limit   int
+	dropped uint64
 
 	pluginsMu sync.RWMutex
 	plugins   []Plugin
 	named     map[string]int
 }
 
-// NewManager constructs a manager with a buffered queue.
+// maxQueuedRecords bounds the queue when a sink can't keep up. Publishers never
+// block; past the bound new records are dropped and logged, which beats growing
+// memory until the process dies and loses every queued record anyway.
+const maxQueuedRecords = 100_000
+
+// NewManager constructs a manager whose queue holds up to max(buffer,
+// maxQueuedRecords) undelivered records.
 func NewManager(buffer int) *Manager {
-	m := &Manager{}
+	m := &Manager{limit: max(buffer, maxQueuedRecords)}
 	m.cond = sync.NewCond(&m.mu)
 	return m
 }
@@ -757,6 +765,15 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
+		return
+	}
+	if m.limit > 0 && len(m.queue) >= m.limit {
+		m.dropped++
+		dropped := m.dropped
+		m.mu.Unlock()
+		if dropped == 1 || dropped%1000 == 0 {
+			log.Errorf("usage: queue full (%d records), dropped %d record(s); a usage plugin is not keeping up", m.limit, dropped)
+		}
 		return
 	}
 	m.queue = append(m.queue, queueItem{ctx: ctx, record: record})
