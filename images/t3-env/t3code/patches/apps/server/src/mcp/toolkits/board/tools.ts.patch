@@ -1,0 +1,124 @@
+# Boards (see PATCHING.md → Boards): board_* tool definitions; read, update, comment, link, never create (new file).
+diff --git a/apps/server/src/mcp/toolkits/board/tools.ts b/apps/server/src/mcp/toolkits/board/tools.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d5e7d6343
+--- /dev/null
++++ b/apps/server/src/mcp/toolkits/board/tools.ts
+@@ -0,0 +1,117 @@
++import { OrchestratorMcpFailure } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++import { McpSchema, Tool, Toolkit } from "effect/ai";
++import * as BoardDashboard from "../../../t3m/BoardDashboard.ts";
++import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
++import * as McpInvocationContext from "../../McpInvocationContext.ts";
++
++const Ref = Schema.String.annotate({
++  description: "Card ref like T3M-12. Omit for this thread's card.",
++});
++
++const shared = {
++  failure: OrchestratorMcpFailure,
++  failureMode: "return" as const,
++  dependencies: [
++    McpInvocationContext.McpInvocationContext,
++    ThreadManagementService.ThreadManagementService,
++    BoardDashboard.BoardDashboard,
++  ],
++};
++
++const Card = Schema.Record(Schema.String, Schema.Unknown);
++
++const BoardListTool = Tool.make("board_list", {
++  ...shared,
++  description: "List T3 Manager boards with their statuses and custom fields.",
++  success: Schema.Struct({ boards: Schema.Array(Card) }),
++})
++  .annotate(Tool.Readonly, true)
++  .annotate(Tool.Destructive, false);
++
++const BoardItemCurrentTool = Tool.make("board_item_current", {
++  ...shared,
++  description:
++    "The board card this thread works on: description, plan, links, recent comments. `card` is null when the thread isn't on a card.",
++  success: Schema.Struct({ card: Schema.NullOr(Card) }),
++})
++  .annotate(Tool.Readonly, true)
++  .annotate(Tool.Destructive, false);
++
++const BoardItemReadTool = Tool.make("board_item_read", {
++  ...shared,
++  description: "Read one board card by ref.",
++  parameters: Schema.Struct({ ref: Schema.String }),
++  success: Schema.Struct({ card: Card }),
++})
++  .annotate(Tool.Readonly, true)
++  .annotate(Tool.Destructive, false);
++
++const BoardItemSearchTool = Tool.make("board_item_search", {
++  ...shared,
++  description:
++    "Find board cards by text, board key, status (name or todo/in_progress/review/done) or assignee username (`none`: unassigned). Open cards first.",
++  parameters: Schema.Struct({
++    query: Schema.optionalKey(Schema.String),
++    board: Schema.optionalKey(Schema.String),
++    status: Schema.optionalKey(Schema.String),
++    assignee: Schema.optionalKey(Schema.String),
++    limit: Schema.optionalKey(Schema.Number),
++  }),
++  success: Schema.Struct({ cards: Schema.Array(Card) }),
++})
++  .annotate(Tool.Readonly, true)
++  .annotate(Tool.Destructive, false);
++
++const BoardItemUpdateTool = Tool.make("board_item_update", {
++  ...shared,
++  description:
++    "Update a card: `status` (name or category), `assignee` (username, null to clear), `priority`, `labels` (replaces), `fields` (custom field name → value). Cards move on their own as the thread runs and its PR opens and merges, so change status only when that's wrong.",
++  parameters: Schema.Struct({
++    ref: Schema.optionalKey(Ref),
++    status: Schema.optionalKey(Schema.String),
++    assignee: Schema.optionalKey(Schema.NullOr(Schema.String)),
++    priority: Schema.optionalKey(Schema.Literals(["none", "low", "medium", "high", "urgent"])),
++    labels: Schema.optionalKey(Schema.Array(Schema.String)),
++    fields: Schema.optionalKey(
++      Schema.Record(Schema.String, Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
++    ),
++  }),
++  success: Schema.Struct({ card: Card }),
++}).annotate(Tool.Destructive, true);
++
++const BoardCommentTool = Tool.make("board_comment", {
++  ...shared,
++  description:
++    "Comment on a card (Markdown): progress, decisions, questions, work found outside its scope. One card is one thread and one PR; mention extra work here, don't start it.",
++  parameters: Schema.Struct({ ref: Schema.optionalKey(Ref), body: Schema.String }),
++  success: Schema.Struct({ ok: Schema.Boolean, ref: Schema.String }),
++}).annotate(Tool.Destructive, false);
++
++const BoardItemLinkTool = Tool.make("board_item_link", {
++  ...shared,
++  description:
++    "Link a Gitea pull request or issue URL to a card. PRs this thread opens are linked on their own.",
++  parameters: Schema.Struct({ ref: Schema.optionalKey(Ref), url: Schema.String }),
++  success: Schema.Struct({ card: Card }),
++}).annotate(Tool.Destructive, false);
++
++/** T3 Manager boards. Only thread agents see them; the dashboard's own MCP client doesn't need them. */
++export const BoardToolkit = Toolkit.make(
++  BoardListTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++  BoardItemCurrentTool.annotate(
++    McpSchema.EnabledWhen,
++    McpInvocationContext.hiddenFromOutsideClients,
++  ),
++  BoardItemReadTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++  BoardItemSearchTool.annotate(
++    McpSchema.EnabledWhen,
++    McpInvocationContext.hiddenFromOutsideClients,
++  ),
++  BoardItemUpdateTool.annotate(
++    McpSchema.EnabledWhen,
++    McpInvocationContext.hiddenFromOutsideClients,
++  ),
++  BoardCommentTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++  BoardItemLinkTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++);

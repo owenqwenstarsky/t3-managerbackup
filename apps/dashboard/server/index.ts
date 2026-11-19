@@ -23,6 +23,7 @@ import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
 import { createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createEnvBoardsApi } from "./boards-env.js";
+import { agentRoutes } from "./boards-agent.js";
 import { startGiteaSweep } from "./boards-sync.js";
 import { planRoutes } from "./boardplan.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -493,7 +494,7 @@ app.route(
 
 app.route("/api/env/shares", createEnvSharesApi());
 // T3 Code reports the threads linked to board cards here (and its agents use the board tools).
-app.route("/api/env/boards", createEnvBoardsApi());
+app.route("/api/env/boards", createEnvBoardsApi({}, [agentRoutes]));
 
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);

@@ -570,6 +570,34 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
 - **Second PR.** A card with more than one PR that isn't closed shows a
   warning. Nothing is done automatically.
 
+### Agent board tools (`boards-agent.ts`, T3 Code `mcp/toolkits/board/`)
+
+Agents in T3 Code threads get `board_*` tools in T3's own MCP server (the
+`t3-code` server they already have). They aren't in the MCP hub, because T3
+knows which thread is calling: `board_item_current` needs no ids, and writes
+are attributed to that thread. The tools forward to
+`/api/env/boards/agent/*` with the environment's proxy key.
+
+- **Tools:**
+  - `board_list` and `board_item_search` read across boards.
+  - `board_item_current` and `board_item_read` return one card: description,
+    plan, links, recent comments.
+  - `board_item_update` takes names, not ids. Status is a name or a
+    category, assignee a username, custom fields field name → value. It never
+    touches the plan.
+  - `board_comment` and `board_item_link` default to the calling thread's
+    card.
+- **No card creation or deletion.** One card is one thread and one PR, so
+  agents mention follow-up work in a comment or the PR instead of filing
+  cards. A card's plan only ever comes from its thread's own plan.
+- **Limits:** 60 agent writes per minute per environment, and bodies up to
+  64 KB.
+- **Errors:** the dashboard's 4xx messages are written for the agent ("This
+  board has: Todo, In progress, …"). Other failures become a generic "try
+  again".
+- **Visibility:** the tools are hidden from MCP clients that aren't threads,
+  such as the dashboard's own client.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

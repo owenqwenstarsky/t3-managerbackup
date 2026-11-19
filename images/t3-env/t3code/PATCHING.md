@@ -272,6 +272,7 @@ T3 Manager's boards link a card to one thread (the dashboard side is
 | `packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/mcp/OrchestratorMcpService.ts` | Optional `interactionMode` on `t3_thread_send`: Implement leaves plan mode in the same thread, Request changes stays in it. Capped at the caller's mode like everything else |
 | `apps/server/src/t3m/Board*.ts` (new) | The dashboard client (`/api/env/boards`, proxy key) and the reactor that sends snapshots (state, mode, finished plan, PRs) of linked threads |
 | `apps/server/src/server.ts` | Starts the reactor |
+| `apps/server/src/mcp/toolkits/board/` (new), `McpHttpServer.ts` | The `board_*` tools for thread agents (read, search, update, comment, link; never create or delete). Hidden from outside MCP clients. Parameterless tools leave out `parameters`: an explicit empty `Schema.Struct({})` advertises an invalid input schema and clients reject the whole server |
 
 The reactor reads `plan.updated` (proposed plans that aren't `draft`),
 `run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events

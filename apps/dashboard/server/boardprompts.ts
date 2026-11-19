@@ -16,6 +16,7 @@ const ONE_PR = [
   "Rules for this card:",
   "- This card is one change: one thread (this one), one branch (this thread's), and exactly one pull request.",
   "- Don't split the work into several pull requests, and don't delegate parts of it to other threads or subagents that open their own branches or pull requests.",
+  "- This thread is linked to the card: `board_item_current` reads it, `board_comment` posts progress or questions on it. The card moves on its own as you work and open the PR.",
 ].join("\n");
 
 function context(card: PromptCard): string {
