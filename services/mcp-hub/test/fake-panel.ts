@@ -475,7 +475,7 @@ export class FakePanel {
       if (!boundary) return this.err(res, 400, "no boundary");
       const headEnd = raw.indexOf("\r\n\r\n");
       const head = raw.subarray(0, headEnd).toString("utf8");
-      const name = /filename="([^"]+)"/.exec(head)?.[1];
+      const name = /filename="((?:[^"\\]|\\["\\])+)"/.exec(head)?.[1]?.replace(/\\(["\\])/g, "$1");
       const end = raw.lastIndexOf(Buffer.from(`\r\n--${boundary}--`));
       if (!name || headEnd < 0 || end < 0) return this.err(res, 400, "bad multipart");
       this.setFile(s.id, `${url.searchParams.get("directory") ?? "/"}/${name}`, new Uint8Array(raw.subarray(headEnd + 4, end)), Date.now());

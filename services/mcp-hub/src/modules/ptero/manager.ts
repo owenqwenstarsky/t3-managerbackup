@@ -623,7 +623,7 @@ export class PteroManager {
     const s = this.srv(ref, "full");
     const dir = normalizePath(directory);
     const fileName = name || localPath.split(/[\\/]/).filter(Boolean).pop() || "";
-    if (!fileName || fileName.includes("/") || fileName === "." || fileName === "..") throw new ToolError("Give a file name (name) for the upload.");
+    if (!fileName || /[\\/]/.test(fileName) || fileName === "." || fileName === "..") throw new ToolError("Give a plain file name (name) for the upload.");
     const path = joinPath(dir, fileName);
     const checkTarget = async () => {
       const st = await this.stat(s.id, path);

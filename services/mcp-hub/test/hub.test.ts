@@ -288,6 +288,15 @@ describe("ptero tools", () => {
     expect(panel.file(LOBBY, path)).toBe("original");
   });
 
+  it("preserves quotes in the requested upload filename", async () => {
+    const name = 'Say "hi".txt';
+    const r = await call("ptero_upload_file", { server: "Lobby", local_path: "hello.txt", directory: "/plugins", name });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    const response = await fetch(url as string, { method: "PUT", body: "hello" });
+    expect(await response.json()).toMatchObject({ ok: true, path: "/plugins/" + name });
+  });
+
   it("runs console commands and refuses stop", async () => {
     const r = await call("ptero_send_command", { server: "Lobby", command: "list", wait_seconds: 5, until_regex: "players online" });
     expect(r.text).toContain("There are 0 of a max of 20 players online");

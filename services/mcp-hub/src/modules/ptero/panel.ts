@@ -657,7 +657,7 @@ export class HttpPanelClient implements PanelClient {
     u.searchParams.set("directory", directory);
     const boundary = `----t3m${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`;
     const head = Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${name.replace(/["\\\r\n]/g, "_")}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${name.replace(/[\r\n]/g, "_").replace(/["\\]/g, "\\$&")}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
     );
     const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
     async function* stream(): AsyncGenerator<Uint8Array> {
