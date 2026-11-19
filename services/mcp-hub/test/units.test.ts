@@ -291,3 +291,30 @@ describe("auth and state", () => {
     expect(() => store.replace({ modules: {}, envs: [state.envs[0] as never, state.envs[0] as never] })).toThrow(/twice/);
   });
 });
+
+describe("compileLinear", () => {
+  it("matches case-insensitively, keeping escape classes", async () => {
+    const { compileLinear } = await import("../src/modules/ptero/regex.js");
+    const m = compileLinear("\\bWARN(ING)?\\b.*\\d+ ms", "grep")!;
+    expect(m.test("[12:00] warning took 30 ms")).toBe(true);
+    expect(m.test("[12:00] WARN took 30 ms")).toBe(true);
+    expect(m.test("[12:00] WARNED took 30 ms")).toBe(false);
+    expect(compileLinear("\\D+", "grep")!.test("AB")).toBe(true);
+    expect(compileLinear("\\D+", "grep")!.test("12")).toBe(false);
+  });
+
+  it("runs catastrophic patterns in linear time", async () => {
+    const { compileLinear } = await import("../src/modules/ptero/regex.js");
+    const m = compileLinear("(a+)+$", "grep")!;
+    const started = Date.now();
+    expect(m.test(`${"a".repeat(50_000)}!`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("rejects lookahead, backreferences and invalid syntax", async () => {
+    const { compileLinear } = await import("../src/modules/ptero/regex.js");
+    expect(() => compileLinear("(?=x)", "grep")).toThrow(ToolError);
+    expect(() => compileLinear("(a)\\1", "grep")).toThrow(/lookahead or backreferences/);
+    expect(() => compileLinear("(", "grep")).toThrow(/isn't a valid regular expression/);
+  });
+});

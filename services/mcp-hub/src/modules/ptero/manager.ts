@@ -13,6 +13,7 @@ import type { ScopedTransfers } from "../../transfers.js";
 import type { PteroConfig, ServerEntry } from "./config.js";
 import { ConsoleSession, type WsFactory } from "./console.js";
 import { describeDatabase } from "./db.js";
+import { compileLinear } from "./regex.js";
 import {
   applyEdit,
   decodeText,
@@ -52,14 +53,7 @@ export interface ManagerDeps {
 
 export type Progress = (message: string) => void;
 
-function compile(pattern: string | undefined, what: string): RegExp | undefined {
-  if (pattern === undefined || pattern === "") return undefined;
-  try {
-    return new RegExp(pattern, "i");
-  } catch (e) {
-    throw new ToolError(`${what} isn't a valid regular expression: ${(e as Error).message}`);
-  }
-}
+const compile = compileLinear;
 
 function is404(e: unknown): boolean {
   return e instanceof PanelError && e.status === 404;

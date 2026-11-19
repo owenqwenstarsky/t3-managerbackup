@@ -99,6 +99,10 @@ export function validatePtero(d: PteroSettings): string | null {
       } catch {
         return `Server ${s.name}: the ready line pattern isn't a valid regular expression`;
       }
+      // The hub runs patterns on a linear-time engine, which has no lookahead or backreferences.
+      if (/\(\?[=!]|\\[1-9]|\\k</.test(s.readyPattern)) {
+        return `Server ${s.name}: the ready line pattern can't use lookahead or backreferences`;
+      }
     }
   }
   return null;

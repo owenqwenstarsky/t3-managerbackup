@@ -1,5 +1,6 @@
 /** Pure file helpers for the ptero tools: paths, text detection, line views, edits and guards. */
 import { ToolError } from "../../errors.js";
+import type { LineMatcher } from "./regex.js";
 
 // ---------------------------------------------------------------- paths --
 
@@ -83,7 +84,7 @@ export interface LineQuery {
   limit?: number;
   /** Last N lines (instead of offset). */
   tail?: number;
-  grep?: RegExp;
+  grep?: LineMatcher;
   /** Lines of context around grep matches. */
   context?: number;
 }
@@ -139,7 +140,7 @@ export class LineSelector {
     return true;
   }
 
-  private grepOne(no: number, line: string, grep: RegExp): boolean {
+  private grepOne(no: number, line: string, grep: LineMatcher): boolean {
     const ctx = this.q.context ?? 0;
     if (grep.test(line)) {
       this.matches++;
