@@ -17,6 +17,38 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
+func TestCancelledDispatcherLeavesPendingUpdates(t *testing.T) {
+	w := &Watcher{
+		pendingUpdates: map[string]AuthUpdate{"credential": {ID: "credential"}},
+		pendingOrder:   []string{"credential"},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if batch, ok := w.nextPendingBatch(ctx); ok || len(batch) != 0 {
+		t.Fatalf("cancelled dispatcher took pending updates: %v", batch)
+	}
+	if batch, ok := w.nextPendingBatch(t.Context()); !ok || len(batch) != 1 || batch[0].ID != "credential" {
+		t.Fatalf("replacement dispatcher did not receive pending update: %v", batch)
+	}
+}
+
+func TestStoppedWatcherDoesNotStartAnotherDispatcher(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewWatcher(filepath.Join(dir, "config.yaml"), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetAuthUpdateQueue(make(chan AuthUpdate))
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.stopDispatch()
+	w.SetAuthUpdateQueue(make(chan AuthUpdate))
+	if w.getAuthQueue() != nil || w.dispatchCancel != nil {
+		t.Fatal("stopped watcher installed a queue or started a dispatcher")
+	}
+}
+
 // pauseAuthSnapshot suspends a real scan after reading files, before publishing them.
 func pauseAuthSnapshot(t *testing.T, w *Watcher, force bool) func() {
 	t.Helper()

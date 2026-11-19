@@ -868,7 +868,7 @@ func TestDispatchLoopExitsOnContextDoneWhileSending(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		w.dispatchLoop(ctx)
+		w.dispatchLoop(ctx, queue)
 		close(done)
 	}()
 
@@ -1817,7 +1817,7 @@ func TestDispatchLoopExitsWhenQueueNilAndContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		w.dispatchLoop(ctx)
+		w.dispatchLoop(ctx, nil)
 		close(done)
 	}()
 
