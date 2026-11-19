@@ -244,6 +244,11 @@ export function makeThreadOps(callTool: ToolCaller) {
       });
       return { runId: r.runId ?? null, delivery: r.delivery ?? null };
     },
+
+    /** Settles a thread (moves it out of the active list). Applies right away, even mid-turn. */
+    async settle(env: string, threadId: string): Promise<void> {
+      await callTool(env, "t3_thread_organize", { threadId, action: "settle" });
+    },
   };
   return ops;
 }

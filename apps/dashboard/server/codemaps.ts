@@ -32,6 +32,8 @@ const RUN_HISTORY = 20;
 const START_GRACE_MS = 90_000;
 /** How often running maps are checked. */
 export const TICK_MS = 30_000;
+/** A published run's thread that's still busy (or unreachable) this long is left as it is. */
+export const SETTLE_GIVE_UP_MS = 6 * 3600_000;
 
 export interface CodemapModel {
   /** T3 provider instance, e.g. "claudeAgent" or "codex". */
@@ -94,7 +96,16 @@ export interface CodemapRepoSetting {
   lastError?: string;
   lastErrorAt?: number;
   runs: CodemapRunLog[];
+  /** Threads of published runs, settled once their last turn ends. */
+  toSettle?: CodemapThreadToSettle[];
   addedAt: number;
+}
+
+export interface CodemapThreadToSettle {
+  env: string;
+  threadId: string;
+  /** When the run published. */
+  since: number;
 }
 
 export interface CodemapSettings {
@@ -380,6 +391,7 @@ export interface CodemapDeps {
     createProject(env: string, input: { title: string; workspaceRoot: string }): Promise<ApiProject>;
     create(env: string, input: CreateThreadInput): Promise<{ threadId: string; projectId: string; runId: string | null; url?: string }>;
     read(env: string, threadId: string, opts: { limit?: number; runLimit?: number }): Promise<ApiThreadPage>;
+    settle(env: string, threadId: string): Promise<void>;
   };
   now?: () => number;
   log?: (msg: string) => void;
@@ -488,6 +500,7 @@ export class CodemapRunner {
       } catch (e) {
         this.log(`${r.id}: ${errText(e)}`);
       }
+      await this.settleFinished(id).catch((e) => this.log(`${id}: ${errText(e)}`));
     }
     if (headsChanged || due) await this.d.pushHub().catch((e) => this.log(`hub not updated: ${errText(e)}`));
   }
@@ -652,6 +665,7 @@ export class CodemapRunner {
         lastError: undefined,
         lastErrorAt: undefined,
         runs: [{ targetSha: run.targetSha, env: run.env, result: "published" as const, at: now, ...extra }, ...x.runs].slice(0, RUN_HISTORY),
+        ...(run.threadId ? { toSettle: [...(x.toSettle ?? []), { env: run.env, threadId: run.threadId, since: now }].slice(-RUN_HISTORY) } : {}),
       }));
       this.log(`${r.id}: published revision ${status.revision ?? "?"} for ${run.targetSha.slice(0, 12)}`);
       return true;
@@ -682,6 +696,38 @@ export class CodemapRunner {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Settles the threads of published runs once they're done. The agent usually
+   * still writes its closing reply after codemap_publish, and settling from
+   * outside applies at once, so this waits for the thread to go idle. Failed
+   * runs' threads stay active for someone to look at.
+   */
+  private async settleFinished(id: string): Promise<void> {
+    const pending = this.d.load().repos.find((x) => x.id === id)?.toSettle;
+    if (!pending?.length) return;
+    const done = new Set<string>();
+    for (const p of pending) {
+      const key = `${p.env}/${p.threadId}`;
+      try {
+        const t = (await this.d.threads.read(p.env, p.threadId, { limit: 1, runLimit: 1 })).thread;
+        if (t.settled || t.archived) done.add(key);
+        else if (!t.activeRunId && TERMINAL_STATUSES.has(String(t.status))) {
+          await this.d.threads.settle(p.env, p.threadId);
+          done.add(key);
+        }
+      } catch (e) {
+        if ((e as { status?: number }).status === 404) done.add(key); // the thread is gone
+        else this.log(`${id}: couldn't settle thread ${p.threadId} yet: ${errText(e)}`);
+      }
+      if (!done.has(key) && this.now() - p.since > SETTLE_GIVE_UP_MS) done.add(key);
+    }
+    if (!done.size) return;
+    this.patch(id, (x) => {
+      const left = (x.toSettle ?? []).filter((p) => !done.has(`${p.env}/${p.threadId}`));
+      return { ...x, toSettle: left.length ? left : undefined };
+    });
   }
 
   /** Map now: poll this repo and start without waiting for the debounce (and after earlier failures). */
