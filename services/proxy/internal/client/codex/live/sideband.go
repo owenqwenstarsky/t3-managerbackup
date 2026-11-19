@@ -64,9 +64,10 @@ type liveSessionResources struct {
 }
 
 type storedSession struct {
-	session liveSession
-	claimed bool
-	timer   *time.Timer
+	session          liveSession
+	claimed          bool
+	timer            *time.Timer
+	expiryGeneration uint64
 }
 
 type sessionStore struct {
@@ -106,9 +107,7 @@ func (s *sessionStore) put(callID string, session liveSession) liveSession {
 	session.token = s.next
 	previous := s.sessions[callID]
 	entry := &storedSession{session: session}
-	entry.timer = time.AfterFunc(s.expiryDuration(), func() {
-		s.expire(callID, session.token)
-	})
+	s.scheduleExpiryLocked(entry)
 	s.sessions[callID] = entry
 	s.mu.Unlock()
 
@@ -163,9 +162,7 @@ func (s *sessionStore) release(session liveSession) {
 		return
 	}
 	entry.claimed = false
-	entry.timer = time.AfterFunc(s.expiryDuration(), func() {
-		s.expire(session.callID, session.token)
-	})
+	s.scheduleExpiryLocked(entry)
 	s.mu.Unlock()
 }
 
@@ -214,10 +211,18 @@ func (s *sessionStore) expiryDuration() time.Duration {
 	return sessionLifetime
 }
 
-func (s *sessionStore) expire(callID string, token uint64) {
+func (s *sessionStore) scheduleExpiryLocked(entry *storedSession) {
+	entry.expiryGeneration++
+	generation := entry.expiryGeneration
+	entry.timer = time.AfterFunc(s.expiryDuration(), func() {
+		s.expire(entry.session.callID, entry.session.token, generation)
+	})
+}
+
+func (s *sessionStore) expire(callID string, token, generation uint64) {
 	s.mu.Lock()
 	entry := s.sessions[callID]
-	if entry == nil || entry.session.token != token || entry.claimed {
+	if entry == nil || entry.session.token != token || entry.expiryGeneration != generation || entry.claimed {
 		s.mu.Unlock()
 		return
 	}
