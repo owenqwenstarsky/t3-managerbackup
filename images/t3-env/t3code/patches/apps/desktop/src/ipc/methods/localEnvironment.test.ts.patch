@@ -1,0 +1,56 @@
+# Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
+diff --git a/apps/desktop/src/ipc/methods/localEnvironment.test.ts b/apps/desktop/src/ipc/methods/localEnvironment.test.ts
+index 36e89eb880c15b84be4c4e6ed2f05ccd2649e38a..a3f25cd82c59dc81c182833c72096e0c715ba5b9 100644
+--- a/apps/desktop/src/ipc/methods/localEnvironment.test.ts
++++ b/apps/desktop/src/ipc/methods/localEnvironment.test.ts
+@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Path from "effect/Path";
+ import * as Effect from "effect/Effect";
++import * as Exit from "effect/Exit";
+ import * as Layer from "effect/Layer";
+ 
+ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+@@ -16,6 +17,7 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
+ import {
+   getHostEnvironmentId,
+   getLocalEnvironmentEnabled,
++  LocalEnvironmentLockedError,
+   setLocalEnvironmentEnabled,
+ } from "./localEnvironment.ts";
+ 
+@@ -54,7 +56,7 @@ describe("local environment IPC", () => {
+       assert.strictEqual(yield* read, null);
+     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+   );
+-  it.effect("relaunches only when the setting changes and keeps other settings", () => {
++  it.effect("stays off: enabling fails, nothing relaunches, other settings are kept", () => {
+     const relaunchReasons: Array<string> = [];
+     const layer = Layer.mergeAll(
+       DesktopAppSettings.layerTest({
+@@ -70,19 +72,17 @@ describe("local environment IPC", () => {
+       layerUnusedLifecycleRuntime,
+     );
+     return Effect.gen(function* () {
+-      yield* setLocalEnvironmentEnabled.handler(false);
+       assert.isFalse(yield* getLocalEnvironmentEnabled.handler());
+       yield* setLocalEnvironmentEnabled.handler(false);
+-      assert.deepEqual(relaunchReasons, ["localEnvironmentEnabled=false"]);
++      assert.isFalse(yield* getLocalEnvironmentEnabled.handler());
+ 
+-      yield* setLocalEnvironmentEnabled.handler(true);
+-      assert.isTrue(yield* getLocalEnvironmentEnabled.handler());
++      const enabling = yield* Effect.exit(setLocalEnvironmentEnabled.handler(true));
++      assert(Exit.isFailure(enabling));
++      assert.include(String(enabling.cause), new LocalEnvironmentLockedError().message);
++      assert.isFalse(yield* getLocalEnvironmentEnabled.handler());
+       const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+       assert.isTrue((yield* appSettings.get).wslBackendEnabled);
+-      assert.deepEqual(relaunchReasons, [
+-        "localEnvironmentEnabled=false",
+-        "localEnvironmentEnabled=true",
+-      ]);
++      assert.deepEqual(relaunchReasons, []);
+     }).pipe(Effect.provide(layer));
+   });
+ });

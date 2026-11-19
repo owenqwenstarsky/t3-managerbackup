@@ -242,6 +242,25 @@ with official T3 Code. Environments are added through upstream's own
 `connectPairing`, so they're ordinary saved environments; hiding one is
 upstream's enable switch.
 
+### Local environment
+
+The T3 Manager desktop app only talks to remote environments: it never starts a
+local T3 Code server, and the user can't turn one on. This reuses upstream's
+"Local environment off" mode (`DesktopApp.ts` skips the backend pool, and the
+web client reads `desktopBridge.getLocalEnvironmentEnabled()`), with the setting
+pinned off. Keep these when merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `apps/desktop/src/settings/DesktopAppSettings.ts` | `localEnvironmentEnabled` defaults to `false`, ignores a saved `true`, and `setLocalEnvironmentEnabled` can't turn it on |
+| `apps/desktop/src/ipc/methods/localEnvironment.ts` | Turning it on over IPC fails with `LocalEnvironmentLockedError`; nothing relaunches |
+| `apps/web/src/components/settings/LocalEnvironmentSetting.tsx` | Settings → This app shows the row locked off ("Turned off in T3 Manager") with no confirm dialog |
+| `apps/web/src/components/HostedEmptyState.tsx`, `settingsSearch.ts` | The empty home screen and the settings search don't offer to turn it back on |
+| `apps/desktop/src/app/DesktopApp.ts`, `ipc/methods/cliCommand.ts`, `apps/web/src/components/settings/CliCommandSettingsRow.tsx` | The `t3` command runs a local server in `~/.t3manager`, so with the local environment off it isn't installed on first launch, install and add-to-PATH fail with `CliCommandUnavailableError`, and Settings shows it only so an older build's install can be removed |
+
+If upstream adds another way to start a local backend (a new setting, flag,
+IPC method or command), make sure it stays off too.
+
 ## Thread sharing
 
 T3 Manager shares replace upstream's guest links (the dashboard side is

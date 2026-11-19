@@ -1,0 +1,21 @@
+# Local environment (see PATCHING.md → Local environment): it defaults to off, so these upstream tests turn it on to exercise local-mode paths.
+diff --git a/apps/desktop/src/ipc/methods/wsl.test.ts b/apps/desktop/src/ipc/methods/wsl.test.ts
+index af42c7264748d3d2a2e9cafd683303df7cb40335..85f1eb964e311316c34d12c37facf3cdebdadeb4 100644
+--- a/apps/desktop/src/ipc/methods/wsl.test.ts
++++ b/apps/desktop/src/ipc/methods/wsl.test.ts
+@@ -89,6 +89,7 @@ describe("WSL IPC", () => {
+     const layer = Layer.mergeAll(
+       DesktopAppSettings.layerTest({
+         ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
++        localEnvironmentEnabled: true,
+         wslBackendEnabled: false,
+         wslOnly: false,
+       }),
+@@ -126,6 +127,7 @@ describe("WSL IPC", () => {
+     const layer = Layer.mergeAll(
+       DesktopAppSettings.layerTest({
+         ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
++        localEnvironmentEnabled: true,
+         wslBackendEnabled: true,
+         wslOnly: true,
+       }),
