@@ -140,7 +140,6 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 	}
 	newSecretEmpty := cfg.RemoteManagement.SecretKey == ""
 	if s.envManagementSecret {
-		s.registerManagementRoutes()
 		if s.managementRoutesEnabled.CompareAndSwap(false, true) {
 			log.Info("management routes enabled via MANAGEMENT_PASSWORD")
 		} else {
@@ -149,7 +148,6 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 	} else {
 		switch {
 		case prevSecretEmpty && !newSecretEmpty:
-			s.registerManagementRoutes()
 			if s.managementRoutesEnabled.CompareAndSwap(false, true) {
 				log.Info("management routes enabled after secret key update")
 			} else {

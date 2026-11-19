@@ -17,6 +17,41 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
+func TestManagementRoutesStayRegisteredAcrossSecretReload(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "")
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	s := NewServer(cfg, nil, nil, path)
+	const route = "/v8/management/config"
+	registered := false
+	for _, r := range s.engine.Routes() {
+		if r.Method == http.MethodGet && r.Path == route {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		t.Fatal("management route was not registered at construction")
+	}
+	request := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, route, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("status = %d, want %d, body = %s", rec.Code, want, rec.Body.String())
+		}
+	}
+	request(http.StatusNotFound)
+	enabled := cfg.CloneForRuntime()
+	enabled.RemoteManagement.SecretKey = "test-management-key"
+	s.UpdateClients(enabled)
+	request(http.StatusUnauthorized)
+	s.UpdateClients(cfg)
+	request(http.StatusNotFound)
+}
+
 func TestManagementV8RoutesShareAccessControl(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
