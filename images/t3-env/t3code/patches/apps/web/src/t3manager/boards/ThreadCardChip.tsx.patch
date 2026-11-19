@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the thread header chip, Add to board, and the sidebar badge (new file).
 diff --git a/apps/web/src/t3manager/boards/ThreadCardChip.tsx b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d3c9597e8ec56a131694efe57e7966c1f8e5800e
+index 0000000000000000000000000000000000000000..10c021b8406e342f57149f118290a0e6da999d9a
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,258 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import { KanbanSquareIcon, PlusIcon } from "lucide-react";
@@ -18,8 +18,11 @@ index 0000000000000000000000000000000000000000..d3c9597e8ec56a131694efe57e7966c1
 +  PLAN_LABEL,
 +  boardsErrorMessage,
 +  callBoards,
++  changeBoards,
++  threadCardsEnv,
 +  usePolled,
 +  useBoardsAvailable,
++  useBoardsWritable,
 +  useThreadCard,
 +  type BoardDetail,
 +  type BoardSummary,
@@ -38,6 +41,7 @@ index 0000000000000000000000000000000000000000..d3c9597e8ec56a131694efe57e7966c1
 +}) {
 +  const card = useThreadCard(environmentId, threadId);
 +  const available = useBoardsAvailable(environmentId);
++  const { writable } = useBoardsWritable();
 +  const navigate = useNavigate();
 +  if (card) {
 +    const plan = PLAN_LABEL[card.planState];
@@ -59,7 +63,8 @@ index 0000000000000000000000000000000000000000..d3c9597e8ec56a131694efe57e7966c1
 +      </Button>
 +    );
 +  }
-+  if (!available) return null;
++  // Putting a thread on a card is the person's change, so it needs their T3 Manager sign-in.
++  if (!available || !writable) return null;
 +  return <AddToBoard environmentId={environmentId} threadId={threadId} threadTitle={threadTitle} />;
 +}
 +
@@ -149,17 +154,28 @@ index 0000000000000000000000000000000000000000..d3c9597e8ec56a131694efe57e7966c1
 +      ),
 +  );
 +  const run = async (op: "create" | "linkThread") => {
++    const env = threadCardsEnv(environmentId);
++    if (!env) {
++      setError("This environment's boards haven't loaded yet. Try again in a moment.");
++      return;
++    }
 +    setBusy(true);
 +    try {
 +      if (op === "create")
-+        await callBoards(environmentId, "create", {
++        await changeBoards(environmentId, "create", {
 +          key,
 +          title: title.trim(),
++          env,
 +          threadId,
 +          threadTitle,
 +        });
 +      else
-+        await callBoards(environmentId, "linkThread", { id: linkTo, threadId, title: threadTitle });
++        await changeBoards(environmentId, "linkThread", {
++          id: linkTo,
++          env,
++          threadId,
++          title: threadTitle,
++        });
 +      onDone();
 +    } catch (e) {
 +      setError(boardsErrorMessage(e));

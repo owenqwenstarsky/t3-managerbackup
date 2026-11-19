@@ -531,7 +531,8 @@ function ActivityList({ board, item }: { board: BoardDetail; item: BoardItemDeta
     <Section title="Activity">
       <ol className="space-y-3">
         {item.activity.map((a) => {
-          const user = a.actor.userId ? board.users.find((u) => u.id === a.actor.userId) : undefined;
+          // Only people get their avatar; an agent acting in someone's environment gets a bot.
+          const user = a.actor.kind === "user" && a.actor.userId ? board.users.find((u) => u.id === a.actor.userId) : undefined;
           const withBody = a.kind === "comment" || a.kind === "plan_feedback";
           return (
             <li key={a.id} className="flex gap-2.5 text-[13px]">

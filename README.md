@@ -216,8 +216,10 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    own as the thread works and its PR is opened and merged (each rule can be
    switched off per board). Environments need an image with this feature
    (**Update** on the Environments page). In T3 Code, **Boards** in the
-   sidebar shows the same boards, and each thread's header shows its card,
-   or **Add to board** to create or link one.
+   sidebar shows the same boards, and each thread's header shows its card.
+   Changing cards from T3 Code (and **Add to board**) needs the desktop app
+   signed in to T3 Manager; agents in an environment can never act as its
+   owner.
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as
