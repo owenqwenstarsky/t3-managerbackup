@@ -659,12 +659,14 @@ export const envs = {
   async remove(name: string, purge: boolean): Promise<void> {
     await mutateEnv(name, async () => {
       const record = settings.env(name);
+      if (record?.mcpToken) {
+        if (record.features?.ptero) settings.patchEnv(name, { features: { ...record.features, ptero: false } });
+        await pushHubState();
+      }
       if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
       if (directory.ownerOf(name)) await owners.set(name, null, null);
       settings.deleteEnv(name);
-      // Revokes its MCP hub token.
-      if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
     });
   },
 

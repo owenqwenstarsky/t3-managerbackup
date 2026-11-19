@@ -101,6 +101,27 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("environment mutations", () => {
+  it("retains a failed hub revocation for the next delete attempt", async () => {
+    const original = fakeContainer("alpha", "old");
+    vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
+    vi.spyOn(mcpHub, "configured", "get").mockReturnValue(true);
+    const push = vi.spyOn(mcpHub, "pushState").mockRejectedValueOnce(new Error("hub unavailable")).mockResolvedValue({ ok: true, envs: 0 });
+    const ptero = settings.raw.ptero;
+    settings.update({ ptero: { ...ptero, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
+    settings.setEnv("alpha", { createdAt: 0, mcpToken: "test-token", features: { ptero: true } });
+    try {
+      await expect(envs.remove("alpha", false)).rejects.toThrow("hub unavailable");
+      expect(original.remove).not.toHaveBeenCalled();
+      expect(settings.env("alpha")).toMatchObject({ mcpToken: "test-token", features: { ptero: false } });
+      await envs.remove("alpha", false);
+      expect(push.mock.calls.map(([state]) => state.envs)).toEqual([[], []]);
+      expect(original.remove).toHaveBeenCalledOnce();
+    } finally {
+      settings.deleteEnv("alpha");
+      settings.update({ ptero });
+    }
+  });
+
   it("preserves the environment if its proxy credential can't be revoked", async () => {
     const original = fakeContainer("alpha", "old");
     vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
