@@ -18,7 +18,7 @@
  *   "T3 Manager plan", shows their own 5-hour and weekly use, in the same
  *   shape as a Claude account's usage.
  */
-import { timingSafeEqual } from "node:crypto";
+import { envKeyAuth } from "./envauth.js";
 import { Hono, type Context } from "hono";
 import type { Account, AccountLimits, LimitWindow, LimitsResponse, UserUsage } from "./shared/types.js";
 
@@ -86,16 +86,6 @@ interface PoolAccount {
 interface Snapshot {
   at: number;
   accounts: PoolAccount[];
-}
-
-function sameKey(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
-
-function bearer(header: string | undefined): string | undefined {
-  return /^Bearer\s+(\S+)\s*$/i.exec(header ?? "")?.[1];
 }
 
 const epochSeconds = (iso?: string): number | null => {
@@ -206,16 +196,7 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
   });
   api.notFound((c) => c.json({ error: "Not found" }, 404));
 
-  api.use("*", async (c, next) => {
-    const token = bearer(c.req.header("authorization"));
-    const match = token ? deps.envKeys().find((e) => e.key && sameKey(e.key, token)) : undefined;
-    if (!match) {
-      c.header("WWW-Authenticate", 'Bearer realm="t3-manager"');
-      return c.json({ error: "Send this environment's proxy key: Authorization: Bearer t3m-…" }, 401);
-    }
-    c.set("env", match.env);
-    await next();
-  });
+  api.use("*", envKeyAuth(deps));
 
   const plan = async (c: Context<Env>): Promise<AccountLimits | null> => {
     if (!deps.planFor) return null;

@@ -1,0 +1,44 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
+diff --git a/apps/web/src/state/environments.ts b/apps/web/src/state/environments.ts
+index 832a00a01616e53558ab7fbc723d77e8e61a22e2..8b90545ae6c9f29094c40a841339135c65c4d214 100644
+--- a/apps/web/src/state/environments.ts
++++ b/apps/web/src/state/environments.ts
+@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
+ 
+ import { environmentCatalog } from "../connection/catalog";
+ import { appAtomRegistry } from "../rpc/atomRegistry";
++import { shareConnectionMarkersAtom } from "../t3manager/shareState";
+ import {
+   environmentPresentations,
+   environmentSummaries,
+@@ -42,7 +43,13 @@ function projectEnvironmentPresentation(
+ export function useEnvironments() {
+   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+-  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
++  const allPresentations = useAtomValue(environmentPresentations.presentationsAtom);
++  const shareConnections = useAtomValue(shareConnectionMarkersAtom);
++  // Connections that exist only for incoming shares aren't environments the user manages.
++  const presentationById =
++    shareConnections.size === 0
++      ? allPresentations
++      : new Map([...allPresentations].filter(([id]) => !shareConnections.has(id)));
+ 
+   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
+     projectEnvironmentPresentation(environmentId, presentation),
+@@ -56,6 +63,15 @@ export function useEnvironments() {
+   };
+ }
+ 
++/** Every connected environment, including those that exist only for incoming shares. A shared
++    thread's view needs its environment's connection and server config. */
++export function useConnectedEnvironments() {
++  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
++  return [...presentations.entries()].map(([environmentId, presentation]) =>
++    projectEnvironmentPresentation(environmentId, presentation),
++  );
++}
++
+ /** Provider statuses change on every push, so they live apart from the presentations. */
+ export function useEnvironmentProviders() {
+   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);

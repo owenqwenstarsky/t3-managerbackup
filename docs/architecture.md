@@ -429,6 +429,60 @@ Cookie routes `/api/desktop/authorize` (POST) and `/api/desktop/grants`
 (GET, DELETE `/:id`) require a dashboard session and permit regular users;
 grant listings and revocations are restricted to the current user.
 
+## Thread sharing (`apps/dashboard/server/shares.ts`, T3 Code `apps/server/src/t3m/`)
+
+A person can share one T3 Code thread with other people on the same
+dashboard, as **Read** or **Read & send**, for at most 24 hours. Shared threads
+appear in the recipient's sidebar under **Shared**, and open in the normal chat
+view. This replaces upstream's guest links, which need T3 Connect; their
+entry points are hidden.
+
+```
+owner's T3 Code ──proxy key──► dashboard /api/env/shares ◄──proxy key── recipient's T3 Code
+  issues + enforces              who shared what, until when            lists incoming shares
+        ▲                                                                      │ RPC
+        └──── recipient's browser / desktop app: bearer session, straight over the tailnet
+```
+
+- **The dashboard keeps the record** in Postgres (`thread_shares`,
+  `share_connections`): owner, recipient, thread, permission, expiry, and the
+  recipient's session token for the owner's environment. Environments
+  authenticate with their proxy key, as for `/api/env/cliproxy`.
+- **The owner's T3 Code issues and enforces.** Sharing issues one bearer
+  session per recipient on the owner's server, with subject
+  `t3m-share:<user id>`, and keeps per-thread grants beside it. The session
+  only has `orchestration:read`, plus `orchestration:operate` and
+  `filesystem:read` when a grant is Read & send, and expires with the
+  recipient's last grant. On top of the scopes, a share policy covers every RPC
+  method (`SHARE_RPC_POLICY` must name each one, so a method upstream adds
+  doesn't compile until someone classifies it). It allows only the granted
+  threads, filters the shell to them, hides server settings, allows only
+  thread-level commands for Read & send (send, stop the run, answer requests,
+  model and plan mode, queue, revert), and caps the thread's runtime mode at
+  what it was when shared. HTTP routes outside a short allowlist refuse share
+  sessions.
+- **The recipient's T3 Code lists incoming shares** from the dashboard and
+  gives them to its own client (`t3m.share.incoming`, which needs
+  `access:write` because it carries tokens). The client connects to the owner's
+  environment like any bearer environment. Bearer requests aren't
+  origin-checked, and the tailnet policy above already lets members reach
+  `tag:t3` on 443. The desktop app asks the environments the account owns.
+- **When shares end:** on expiry, on Stop (the thread's Share dialog or
+  **Account → Thread sharing**), when the thread is settled, archived or
+  deleted, and when the owner or recipient is disabled, removed or changes
+  password, or the environment changes owner. A settled thread's shares end
+  for good: unsettling it doesn't share it again. The owner's server ends its
+  grants on those thread events, and reconciles with the dashboard on start and
+  every 30 s. When a recipient's last share in an environment ends from the
+  dashboard side, the dashboard also revokes their session there at once.
+- **Attribution.** A message from a recipient carries `sharedBy`, set only by
+  the owner's server, and shows "Sent by <name>". The agent gets the text as
+  written.
+
+**Read & send isn't a sandbox.** The recipient can't open a terminal, but they
+can ask the agent to run commands in the owner's environment. Share Read & send
+only with people you'd let use that environment.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:
@@ -659,8 +713,10 @@ desktop app from turning into stock T3 Code or fighting it:
   (`com.bloxblast.t3manager`), product name, Electron profile and T3 home
   (`~/.t3manager`), Linux desktop entry and deb package name. Sharing `~/.t3`
   would put both apps' local backends on one database and lock. The
-  `t3code://` scheme stays: it is the renderer's origin, and every T3 server
-  (including ours) only accepts requests from `t3code://app`.
+  `t3code://` scheme stays: it is the renderer's origin, which T3 servers
+  trust for cookie sessions. (Only cookie sessions are origin-checked; bearer
+  clients, like the desktop app's paired environments and shared threads, work
+  from any origin.)
 
 The build also bakes in upstream's public T3 Connect config (Clerk key, relay
 URL) from its `.env.example`, like upstream's release does, so sign-in and the

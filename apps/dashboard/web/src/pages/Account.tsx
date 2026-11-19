@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, LogOut, MonitorSmartphone } from "lucide-react";
-import type { DesktopGrant, PublicApiKey } from "../../../server/shared/types";
+import type { DesktopGrant, MyShares, PublicApiKey } from "../../../server/shared/types";
 import { ApiKeysSection } from "../components/ApiKeys";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { Button, Card, CopyButton, Notice, PageHeader, RelativeTime, SectionTitle, Skeleton, StatusBadge } from "../components/ui";
 import { api } from "../lib/api";
-import { platformName } from "../lib/format";
+import { dur, platformName } from "../lib/format";
 import { useDocumentTitle } from "../lib/hooks";
 import { useMe } from "../lib/session";
 
@@ -18,6 +18,13 @@ export function AccountPage() {
   const confirm = useConfirm();
   const grants = useQuery({ queryKey: ["desktop-grants"], queryFn: () => api<DesktopGrant[]>("/desktop/grants") });
   const keys = useQuery({ queryKey: ["/me/api-keys"], queryFn: () => api<PublicApiKey[]>("/me/api-keys") });
+  const shares = useQuery({ queryKey: ["my-shares"], queryFn: () => api<MyShares>("/me/shares"), refetchInterval: 30_000 });
+  const stopShare = useMutation({
+    mutationFn: (id: string) => api<{ ok: true }>(`/me/shares/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+    onSuccess: () => toast.success("Thread sharing stopped"),
+    onError: (e) => toast.error("Could not stop sharing", errorMessage(e)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["my-shares"] }),
+  });
   const revoke = useMutation({
     mutationFn: (g: DesktopGrant) => api<{ ok: true }>(`/desktop/grants/${encodeURIComponent(g.id)}`, { method: "DELETE" }),
     onSuccess: (_, g) => toast.success(`${g.deviceName || "Desktop app"} signed out`),
@@ -121,6 +128,37 @@ export function AccountPage() {
               <CopyButton text={origin} />
             </div>
           </div>
+        ) : null}
+      </Card>
+      <Card className="p-5 space-y-5">
+        <SectionTitle title="Thread sharing" subtitle="Threads shared with other people. Stop a share to remove access." />
+        {shares.error && <Notice tone="critical">{errorMessage(shares.error)}</Notice>}
+        {shares.isLoading ? <Skeleton className="h-24" /> : shares.data ? (
+          (["outgoing", "incoming"] as const).map((direction) => (
+            <div key={direction}>
+              <h3 className="mb-2 text-sm font-medium text-ink">{direction === "outgoing" ? "Shared by you" : "Shared with you"}</h3>
+              {shares.data[direction].length > 0 ? (
+                <ul className="divide-y divide-line rounded-xl border border-line">
+                  {shares.data[direction].map((share) => {
+                    const person = direction === "outgoing" ? share.recipient : share.owner;
+                    const seconds = Math.max(0, Math.ceil((Date.parse(share.expiresAt) - Date.now()) / 1000));
+                    return (
+                      <li key={share.id} className="flex flex-wrap items-center gap-3 p-3">
+                        <div className="min-w-0 flex-1 basis-48">
+                          <div className="truncate text-sm font-medium text-ink">{share.threadTitle || "Untitled thread"}</div>
+                          <div className="text-xs text-ink-3">{person.displayName} (@{person.username}) · {seconds ? `${dur(seconds)} left` : "Expired"}</div>
+                        </div>
+                        <StatusBadge tone="neutral" label={share.permission === "read" ? "Read" : "Read & send"} />
+                        <Button size="sm" loading={stopShare.isPending && stopShare.variables === share.id} onClick={() => stopShare.mutate(share.id)}>
+                          Stop
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p className="rounded-xl border border-dashed border-line p-4 text-sm text-ink-3">{direction === "outgoing" ? "You aren't sharing any threads." : "No threads are shared with you."}</p>}
+            </div>
+          ))
         ) : null}
       </Card>
     </div>

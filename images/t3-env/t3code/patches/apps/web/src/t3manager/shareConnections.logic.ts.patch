@@ -1,0 +1,123 @@
+# Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
+diff --git a/apps/web/src/t3manager/shareConnections.logic.ts b/apps/web/src/t3manager/shareConnections.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c074269f295869e9edd5846f91f7f3fc10a8e03d
+--- /dev/null
++++ b/apps/web/src/t3manager/shareConnections.logic.ts
+@@ -0,0 +1,116 @@
++import type { IncomingShare } from "@t3tools/contracts";
++
++/** A connection this client saved only to open threads shared with its user. */
++export interface ShareConnectionMarker {
++  readonly environmentId: string;
++  readonly baseUrl: string;
++}
++
++export interface ShareConnectionPlanInput {
++  /** Active incoming shares, already deduped and without expired ones. */
++  readonly shares: ReadonlyArray<IncomingShare>;
++  /** Every saved environment, by environment id. */
++  readonly savedEnvironmentIds: ReadonlySet<string>;
++  readonly markers: ReadonlyMap<string, ShareConnectionMarker>;
++  /** Tokens registered by this page load; a reload registers each share connection again. */
++  readonly registeredTokens: ReadonlyMap<string, string>;
++  /** Environments the T3 Manager sign-in linked, which a share must never remove. */
++  readonly linkedEnvironmentIds: ReadonlySet<string>;
++  /** False when some incoming list failed to load, so missing shares may still exist. */
++  readonly complete: boolean;
++}
++
++export type ShareConnectionAction =
++  | {
++      readonly kind: "register";
++      readonly environmentId: string;
++      readonly baseUrl: string;
++      readonly token: string;
++      readonly ownerName: string;
++    }
++  | { readonly kind: "remove"; readonly environmentId: string }
++  | { readonly kind: "unmark"; readonly environmentId: string };
++
++/** The newest share per owner environment carries the session the owner's server issued last. */
++function latestShareByEnvironment(shares: ReadonlyArray<IncomingShare>) {
++  const latest = new Map<string, IncomingShare>();
++  for (const share of shares) {
++    const previous = latest.get(share.environmentId);
++    if (previous === undefined || share.createdAt > previous.createdAt) {
++      latest.set(share.environmentId, share);
++    }
++  }
++  return latest;
++}
++
++export function planShareConnections(input: ShareConnectionPlanInput): ShareConnectionAction[] {
++  const actions: ShareConnectionAction[] = [];
++  const latest = latestShareByEnvironment(input.shares);
++
++  for (const [environmentId, share] of latest) {
++    const marker = input.markers.get(environmentId);
++    if (input.linkedEnvironmentIds.has(environmentId)) {
++      if (marker !== undefined) actions.push({ kind: "unmark", environmentId });
++      continue;
++    }
++    // Saved for other reasons, such as an admin's own connection: reuse it as it is.
++    if (marker === undefined && input.savedEnvironmentIds.has(environmentId)) continue;
++    if (
++      marker !== undefined &&
++      input.savedEnvironmentIds.has(environmentId) &&
++      marker.baseUrl === share.baseUrl &&
++      input.registeredTokens.get(environmentId) === share.token
++    ) {
++      continue;
++    }
++    actions.push({
++      kind: "register",
++      environmentId,
++      baseUrl: share.baseUrl,
++      token: share.token,
++      ownerName: share.owner.displayName,
++    });
++  }
++
++  for (const [environmentId] of input.markers) {
++    if (latest.has(environmentId)) continue;
++    if (input.linkedEnvironmentIds.has(environmentId)) {
++      actions.push({ kind: "unmark", environmentId });
++      continue;
++    }
++    if (!input.complete) continue;
++    actions.push(
++      input.savedEnvironmentIds.has(environmentId)
++        ? { kind: "remove", environmentId }
++        : { kind: "unmark", environmentId },
++    );
++  }
++  return actions;
++}
++
++/** Drops expired shares and the same share listed by more than one environment. */
++export function activeIncomingShares(
++  lists: ReadonlyArray<ReadonlyArray<IncomingShare>>,
++  now: number,
++): IncomingShare[] {
++  const byId = new Map<string, IncomingShare>();
++  for (const list of lists) {
++    for (const share of list) {
++      if (Date.parse(share.expiresAt) <= now) continue;
++      byId.set(share.id, share);
++    }
++  }
++  return [...byId.values()].toSorted((left, right) =>
++    left.expiresAt.localeCompare(right.expiresAt),
++  );
++}
++
++/** When the next share ends, so one timer can drop it on time. */
++export function nextShareExpiry(shares: ReadonlyArray<IncomingShare>): number | null {
++  let next: number | null = null;
++  for (const share of shares) {
++    const at = Date.parse(share.expiresAt);
++    if (next === null || at < next) next = at;
++  }
++  return next;
++}

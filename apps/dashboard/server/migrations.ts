@@ -175,4 +175,35 @@ CREATE TABLE api_keys (
 CREATE INDEX api_keys_user_id ON api_keys (user_id);
 `,
   },
+  {
+    id: 6,
+    name: "thread sharing",
+    sql: `
+CREATE TABLE thread_shares (
+  id uuid PRIMARY KEY,
+  owner_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  owner_env text NOT NULL,
+  owner_environment_id text NOT NULL,
+  thread_id text NOT NULL,
+  thread_title text NOT NULL DEFAULT '',
+  recipient_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  permission text NOT NULL CHECK (permission IN ('read', 'read-send')),
+  created_at bigint NOT NULL,
+  expires_at bigint NOT NULL,
+  ended_at bigint,
+  end_reason text
+);
+CREATE INDEX thread_shares_owner_env_ended ON thread_shares (owner_env, ended_at);
+CREATE INDEX thread_shares_recipient_ended ON thread_shares (recipient_user_id, ended_at);
+CREATE TABLE share_connections (
+  owner_env text NOT NULL,
+  recipient_user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token text NOT NULL,
+  session_id text NOT NULL,
+  environment_id text NOT NULL,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (owner_env, recipient_user_id)
+);
+`,
+  },
 ];

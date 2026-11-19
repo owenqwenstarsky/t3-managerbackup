@@ -1,0 +1,242 @@
+# Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
+diff --git a/apps/web/src/t3manager/shares.ts b/apps/web/src/t3manager/shares.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e071c85bf1596b90588d7d1b886316b78b608b51
+--- /dev/null
++++ b/apps/web/src/t3manager/shares.ts
+@@ -0,0 +1,235 @@
++import { useAtomValue } from "@effect/atom-react";
++import {
++  BearerConnectionCredential,
++  BearerConnectionProfile,
++  BearerConnectionRegistration,
++  BearerConnectionTarget,
++} from "@t3tools/client-runtime/connection";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "@t3tools/shared/advertisedEndpoint";
++import {
++  ExecutionEnvironmentDescriptor,
++  type EnvironmentId,
++  type IncomingShare,
++  type ScopedThreadRef,
++  type SharePermission,
++  type SharePerson,
++} from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++
++import { environmentCatalog } from "../connection/catalog";
++import { appAtomRegistry } from "../rpc/atomRegistry";
++import { serverEnvironment } from "../state/server";
++import {
++  activeIncomingShares,
++  planShareConnections,
++  type ShareConnectionAction,
++} from "./shareConnections.logic";
++import { incomingSharesAtom, shareConnectionMarkersAtom, writeMarkers } from "./shareState";
++import { getT3ManagerState } from "./store";
++
++const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
++
++let lastLists: ReadonlyArray<ReadonlyArray<IncomingShare>> = [];
++let lastComplete = false;
++const registeredTokens = new Map<string, string>();
++let inFlight: Promise<void> | null = null;
++let again = false;
++
++/** Fetches incoming shares from the given environments, then saves or drops share connections. */
++export function refreshIncomingShares(sources: ReadonlyArray<EnvironmentId>): Promise<void> {
++  if (inFlight) {
++    again = true;
++    return inFlight;
++  }
++  inFlight = (async () => {
++    try {
++      do {
++        again = false;
++        await refreshOnce(sources);
++      } while (again);
++    } finally {
++      inFlight = null;
++    }
++  })();
++  return inFlight;
++}
++
++const lastBySource = new Map<EnvironmentId, ReadonlyArray<IncomingShare>>();
++
++async function refreshOnce(sources: ReadonlyArray<EnvironmentId>): Promise<void> {
++  const lists: Array<ReadonlyArray<IncomingShare>> = [];
++  const cached: Array<ReadonlyArray<IncomingShare>> = [];
++  // With no source reachable yet, nothing proves a share connection is unused.
++  let complete = sources.length > 0;
++  for (const environmentId of sources) {
++    if (!appAtomRegistry.get(serverEnvironment.listIncomingShares.permissionAtom(environmentId))) {
++      continue;
++    }
++    const result = await runAtomCommand(
++      appAtomRegistry,
++      serverEnvironment.listIncomingShares,
++      { environmentId, input: {} },
++      { reportFailure: false },
++    );
++    // An unreachable dashboard answers available:false; keep that source's last list meanwhile.
++    if (result._tag === "Success" && result.value.available) {
++      lastBySource.set(environmentId, result.value.shares);
++      lists.push(result.value.shares);
++    } else {
++      complete = false;
++      const previous = lastBySource.get(environmentId);
++      if (previous) cached.push(previous);
++    }
++  }
++  // Later lists win a duplicate share, so a fresh token beats a cached one.
++  lists.unshift(...cached);
++  lastLists = lists;
++  lastComplete = complete;
++  await applyShares();
++}
++
++/** Drops shares whose time is up without waiting for the next fetch. */
++export function pruneExpiredShares(): Promise<void> {
++  return applyShares();
++}
++
++/** A share connection's session was rejected: register the newest token again. */
++export function forgetShareConnectionToken(environmentId: string): void {
++  registeredTokens.delete(environmentId);
++}
++
++async function applyShares(): Promise<void> {
++  const shares = activeIncomingShares(lastLists, Date.now());
++  appAtomRegistry.set(incomingSharesAtom, shares);
++  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
++  if (!catalog.isReady) return;
++  const t3m = getT3ManagerState();
++  const actions = planShareConnections({
++    shares,
++    savedEnvironmentIds: new Set(catalog.entries.keys()),
++    markers: appAtomRegistry.get(shareConnectionMarkersAtom),
++    registeredTokens,
++    linkedEnvironmentIds: new Set(Object.values(t3m.links).map((link) => link.environmentId)),
++    complete: lastComplete,
++  });
++  for (const action of actions) {
++    await applyAction(action).catch((error: unknown) => {
++      console.warn("Couldn't update a shared thread connection.", error);
++    });
++  }
++}
++
++function setMarker(environmentId: string, baseUrl: string | null): void {
++  const next = new Map(appAtomRegistry.get(shareConnectionMarkersAtom));
++  if (baseUrl === null) next.delete(environmentId);
++  else next.set(environmentId, { environmentId, baseUrl });
++  appAtomRegistry.set(shareConnectionMarkersAtom, next);
++  writeMarkers(next);
++}
++
++async function applyAction(action: ShareConnectionAction): Promise<void> {
++  switch (action.kind) {
++    case "unmark":
++      setMarker(action.environmentId, null);
++      registeredTokens.delete(action.environmentId);
++      return;
++    case "remove":
++      registeredTokens.delete(action.environmentId);
++      await runAtomCommand(
++        appAtomRegistry,
++        environmentCatalog.remove,
++        action.environmentId as EnvironmentId,
++        { reportFailure: false },
++      );
++      setMarker(action.environmentId, null);
++      return;
++    case "register": {
++      const httpBaseUrl = normalizeHttpBaseUrl(action.baseUrl);
++      const response = await fetch(new URL("/.well-known/t3/environment", httpBaseUrl));
++      if (!response.ok) throw new Error(`${httpBaseUrl} answered ${response.status}.`);
++      const descriptor = decodeDescriptor(await response.json());
++      if (descriptor.environmentId !== action.environmentId) {
++        throw new Error(`${httpBaseUrl} is a different environment than the share names.`);
++      }
++      const environmentId = descriptor.environmentId;
++      const label = `${action.ownerName}'s environment`;
++      const connectionId = `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
++      const wasSaved = appAtomRegistry
++        .get(environmentCatalog.catalogValueAtom)
++        .entries.has(environmentId);
++      // Marked first, so lists never show the connection while it is being saved.
++      setMarker(environmentId, action.baseUrl);
++      const result = await runAtomCommand(
++        appAtomRegistry,
++        environmentCatalog.register,
++        new BearerConnectionRegistration({
++          target: new BearerConnectionTarget({ environmentId, label, connectionId }),
++          profile: new BearerConnectionProfile({
++            connectionId,
++            environmentId,
++            label,
++            httpBaseUrl,
++            wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
++          }),
++          credential: new BearerConnectionCredential({ token: action.token }),
++        }),
++        { reportFailure: false },
++      );
++      if (result._tag === "Failure" || !result.value) {
++        if (!wasSaved) setMarker(environmentId, null);
++        throw new Error(`Couldn't save the connection to ${label}.`);
++      }
++      registeredTokens.set(environmentId, action.token);
++      return;
++    }
++  }
++}
++
++export type ThreadShareAccess =
++  | { readonly kind: "owner" }
++  | {
++      readonly kind: "shared";
++      readonly shareId: string;
++      readonly permission: SharePermission;
++      readonly owner: SharePerson;
++      readonly expiresAt: string;
++    };
++
++const OWNER_ACCESS: ThreadShareAccess = { kind: "owner" };
++
++export function resolveThreadShareAccess(
++  shares: ReadonlyArray<IncomingShare>,
++  ref: ScopedThreadRef | null,
++): ThreadShareAccess {
++  if (ref === null) return OWNER_ACCESS;
++  // With several shares of one thread, the broadest one applies.
++  let match: IncomingShare | undefined;
++  for (const share of shares) {
++    if (share.environmentId !== ref.environmentId || share.threadId !== ref.threadId) continue;
++    if (match === undefined || (match.permission === "read" && share.permission === "read-send")) {
++      match = share;
++    }
++  }
++  return match === undefined
++    ? OWNER_ACCESS
++    : {
++        kind: "shared",
++        shareId: match.id,
++        permission: match.permission,
++        owner: match.owner,
++        expiresAt: match.expiresAt,
++      };
++}
++
++export function useThreadShareAccess(ref: ScopedThreadRef | null): ThreadShareAccess {
++  return resolveThreadShareAccess(useAtomValue(incomingSharesAtom), ref);
++}
++
++export function readThreadShareAccess(ref: ScopedThreadRef | null): ThreadShareAccess {
++  return resolveThreadShareAccess(appAtomRegistry.get(incomingSharesAtom), ref);
++}
++
++export function useIncomingShares(): ReadonlyArray<IncomingShare> {
++  return useAtomValue(incomingSharesAtom);
++}

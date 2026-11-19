@@ -1,10 +1,25 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 # T3 Manager sign-in: a search entry for the account section in Settings → Environments.
+# Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e906f4bf39549cf1fffd0dc835b86084d5cf4115 100644
+index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..b43f9bd1e2995e33262ce7afd4b390ddb599fe65 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -931,6 +931,18 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -503,13 +503,6 @@ export const SETTINGS_SEARCH_ITEMS = [
+       "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
+     ],
+   },
+-  {
+-    id: "guest-links",
+-    title: "Guest links",
+-    to: "/settings/labs",
+-    scope: "environment",
+-    searchTerms: ["beta share guest invite link teammate watch t3 connect tunnel"],
+-  },
+   {
+     id: "linked-environments-beta",
+     title: "Linked environments",
+@@ -931,6 +924,18 @@ export const SETTINGS_SEARCH_ITEMS = [
      title: "Open source licenses",
      to: "/settings/about",
    },
@@ -23,7 +38,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e906f4bf39549cf1fffd0dc835b86084
    {
      id: "keybindings",
      title: "Keybindings",
-@@ -1332,6 +1344,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -1332,6 +1337,13 @@ export const SETTINGS_SEARCH_ITEMS = [
      targetId: "linked-environments",
      searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
    },
@@ -37,7 +52,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..e906f4bf39549cf1fffd0dc835b86084
    {
      id: "remote-environments",
      title: "Environments",
-@@ -1422,6 +1441,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1422,6 +1434,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

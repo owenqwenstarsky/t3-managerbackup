@@ -20,6 +20,7 @@ import { ProxyKeyRegistry } from "./cpa.js";
 import { createDevApi } from "./devapi.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
+import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -486,6 +487,8 @@ app.route(
   }),
 );
 
+app.route("/api/env/shares", createEnvSharesApi());
+
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);
 
@@ -504,6 +507,8 @@ const USER_ROUTES: [string, RegExp][] = [
   ["POST", /^\/api\/me\/api-keys$/],
   ["PATCH", /^\/api\/me\/api-keys\/[^/]+$/],
   ["DELETE", /^\/api\/me\/api-keys\/[^/]+$/],
+  ["GET", /^\/api\/me\/shares$/],
+  ["POST", /^\/api\/me\/shares\/[^/]+\/stop$/],
   ["GET", /^\/api\/status$/],
   ["GET", /^\/api\/envs$/],
   ["GET", /^\/api\/envs\/[^/]+$/],
@@ -551,6 +556,12 @@ api.get("/me/usage", async (c) => {
   const u = c.get("user");
   const [mine] = await usageFor([u.id]);
   return c.json(u.role === "admin" ? mine : withoutMoney(mine));
+});
+
+api.get("/me/shares", async (c) => c.json(await myShares(c.get("user").id)));
+api.post("/me/shares/:id/stop", async (c) => {
+  await stopShare(c.req.param("id"), c.get("user"));
+  return c.json({ ok: true });
 });
 
 // --- usage limits (admin) ---------------------------------------------------------

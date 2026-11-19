@@ -1,0 +1,39 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/threadShare.logic.test.ts b/apps/web/src/components/chat/threadShare.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..35ede5f4e9e0c0790f40dc90911c52a6fc1b04ed
+--- /dev/null
++++ b/apps/web/src/components/chat/threadShare.logic.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { formatShareTimeLeft, resolveShareExpiry, toDatetimeLocal } from "./threadShare.logic";
++
++const NOW = Date.parse("2026-11-19T12:00:00.000Z");
++
++describe("resolveShareExpiry", () => {
++  it("adds a preset's length to now", () => {
++    expect(resolveShareExpiry("4h", "", NOW)).toEqual({ expiresAt: "2026-11-19T16:00:00.000Z" });
++  });
++
++  it("refuses custom times under a minute away or past 24 hours", () => {
++    const local = toDatetimeLocal;
++    expect(resolveShareExpiry("custom", "", NOW)).toEqual({ error: "Pick when the share ends." });
++    expect(resolveShareExpiry("custom", local(NOW), NOW)).toHaveProperty("error");
++    expect(resolveShareExpiry("custom", local(NOW + 25 * 3_600_000), NOW)).toHaveProperty("error");
++    expect(resolveShareExpiry("custom", local(NOW + 2 * 3_600_000), NOW)).toEqual({
++      expiresAt: "2026-11-19T14:00:00.000Z",
++    });
++  });
++});
++
++describe("formatShareTimeLeft", () => {
++  it.each([
++    ["2026-11-19T12:00:30.000Z", "<1m left"],
++    ["2026-11-19T12:45:00.000Z", "45m left"],
++    ["2026-11-19T15:00:00.000Z", "3h left"],
++    ["2026-11-19T15:20:59.000Z", "3h 20m left"],
++  ])("%s", (expiresAt, label) => {
++    expect(formatShareTimeLeft(expiresAt, NOW)).toBe(label);
++  });
++});

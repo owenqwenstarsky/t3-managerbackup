@@ -1,6 +1,7 @@
 # Multi-repo projects: "New multi-repo project…" in the add-project sources.
+# Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index cd32eeb4a6468251a7f8b052ec93293558ef9615..b7269608608f026c63315a0e21a59de942a5d525 100644
+index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b2d20abc9 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -67,6 +67,7 @@ import {
@@ -11,15 +12,37 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..b7269608608f026c63315a0e21a59de9
    MessageSquareDashedIcon,
    LinkIcon,
    MessageSquareIcon,
-@@ -260,6 +261,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+@@ -260,8 +261,10 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
  import { Checkbox } from "./ui/checkbox";
  import { ProjectFilePicker } from "./files/ProjectFilePicker";
  import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+-import { openGuestShareDialog } from "./chat/guestShareDialogState";
 +import { openMultiRepoProjectDialog } from "./MultiRepoProjectDialog";
- import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
- import { openGuestShareDialog } from "./chat/guestShareDialogState";
++import { canShareThreadAtom } from "./chat/threadShareAvailability";
++import { openThreadShareDialog } from "./chat/threadShareDialogState";
++import { useThreadShareAccess } from "../t3manager/shares";
  import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
-@@ -1088,6 +1090,23 @@ function OpenCommandPaletteDialog(props: {
+ import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
+ import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
+@@ -498,9 +501,14 @@ function OpenCommandPaletteDialog(props: {
+   const activeThreadServerConfig = useServerConfigs().get(
+     activeThread?.environmentId ?? ("" as EnvironmentId),
+   );
+-  const canShareActiveThreadWithGuest = useAtomValue(
+-    canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
++  const canShareInActiveEnvironment = useAtomValue(
++    canShareThreadAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
+   );
++  const activeThreadShareAccess = useThreadShareAccess(
++    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
++  );
++  const canShareActiveThread =
++    canShareInActiveEnvironment && activeThreadShareAccess.kind === "owner";
+   const activeThreadReferenceCopyTarget =
+     referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
+       ? null
+@@ -1088,6 +1096,23 @@ function OpenCommandPaletteDialog(props: {
        });
      }
  
@@ -43,3 +66,25 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..b7269608608f026c63315a0e21a59de9
      const orderedSources: ReadonlyArray<AddProjectRemoteSource> = [
        "url",
        ...sortAddProjectProviderSources(readinessBySource, offeredProvidersFor(environmentId)),
+@@ -1484,16 +1509,16 @@ function OpenCommandPaletteDialog(props: {
+     });
+   }
+ 
+-  if (activeThread !== null && canShareActiveThreadWithGuest) {
++  if (activeThread !== null && canShareActiveThread) {
+     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+     actionItems.push({
+       kind: "action",
+-      value: "action:share-thread-with-guest",
+-      searchTerms: ["share", "guest", "invite", "link", "teammate"],
+-      title: "Share with guest",
++      value: "action:share-thread",
++      searchTerms: ["share", "invite", "teammate", "people"],
++      title: "Share thread…",
+       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
+       run: async () => {
+-        openGuestShareDialog(threadRef);
++        openThreadShareDialog(threadRef);
+       },
+     });
+   }

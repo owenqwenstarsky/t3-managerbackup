@@ -1,0 +1,47 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
+diff --git a/apps/web/src/state/threads.ts b/apps/web/src/state/threads.ts
+index 6d2ce2a07c90b87106bc9e466dd81d92a69b5f7e..6376400ecc92ff2b258164b1b1aa36c113f51f13 100644
+--- a/apps/web/src/state/threads.ts
++++ b/apps/web/src/state/threads.ts
+@@ -13,10 +13,12 @@ import {
+   createThreadFamilyAtoms,
+ } from "@t3tools/client-runtime/state/threads";
+ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+ import * as Option from "effect/Option";
+ import { AsyncResult, Atom } from "effect/reactivity";
+ 
+ import { environmentCatalog } from "../connection/catalog";
++import { incomingSharesAtom, listedCatalogValueAtom } from "../t3manager/shareState";
+ import { connectionAtomRuntime } from "../connection/runtime";
+ import { serverEnvironment } from "./server";
+ import { environmentShell } from "./shell";
+@@ -38,10 +40,27 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
+   environmentThreads.stateAtom,
+ );
+ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
+-  catalogValueAtom: environmentCatalog.catalogValueAtom,
++  catalogValueAtom: listedCatalogValueAtom,
+   snapshotAtom: threadEnvironment.snapshotAtom,
+   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+ });
++/** Shells of threads shared with this user, read point by point; see listedCatalogValueAtom. */
++export const sharedThreadShellsAtom = Atom.make((get) => {
++  const next = get(incomingSharesAtom).flatMap((share) => {
++    const shell = get(
++      environmentThreadShells.quietThreadShellAtom({
++        environmentId: share.environmentId,
++        threadId: share.threadId,
++      }),
++    );
++    return shell === null ? [] : [shell];
++  });
++  const previous = get.self<ReadonlyArray<EnvironmentThreadShell>>();
++  return Option.isSome(previous) && arrayElementsEqual(previous.value, next)
++    ? previous.value
++    : next;
++}).pipe(Atom.withLabel("web-shared-thread-shells"));
++
+ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
+   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

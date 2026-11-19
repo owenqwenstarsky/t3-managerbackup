@@ -11,6 +11,7 @@
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { db, type Queryable } from "./db.js";
 import { HttpError } from "./httperror.js";
+import { endShares, lockShares, revokeShareSessions, type ShareSession } from "./sharestate.js";
 import type { PublicUser, UserRole } from "./shared/types.js";
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 };
@@ -307,7 +308,9 @@ export const users = {
 
   async update(id: string, patch: UserPatch, actor: string | null): Promise<UserRow> {
     let revoked: string[] = [];
+    let shareSessions: ShareSession[] = [];
     const row = await db().tx(async (q) => {
+      await lockShares(q);
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
       if (!cur) throw new HttpError(404, "No such user");
       const losingAdmin = cur.role === "admin" && !cur.disabled && ((patch.role && patch.role !== "admin") || patch.disabled === true);
@@ -332,12 +335,14 @@ export const users = {
       if (patch.disabled === true && !cur.disabled) {
         await q.query("DELETE FROM sessions WHERE user_id = $1", [id]);
         revoked = await deleteDesktopGrants(q, id, actor);
+        shareSessions = await endShares(q, "owner_user_id = $1 OR recipient_user_id = $1", [id], "disabled", Date.now(), actor);
       }
       await audit(q, actor, "user.update", id, patch);
       return next;
     });
     grantsRevoked(revoked);
     await directory.refresh();
+    await revokeShareSessions(shareSessions);
     return row;
   },
 
@@ -349,7 +354,9 @@ export const users = {
   ): Promise<void> {
     checkOrThrow(validatePassword(password));
     const hash = await hashPassword(password);
+    let shareSessions: ShareSession[] = [];
     const revoked = await db().tx(async (q) => {
+      await lockShares(q);
       const rows = await q.query(
         `UPDATE users SET password_hash = $2, must_change_password = $3
          WHERE id = $1 AND ($4::text IS NULL OR (password_hash = $4 AND NOT disabled))
@@ -361,26 +368,32 @@ export const users = {
       if (opts.restoreAdmin) await q.query("UPDATE users SET role = 'admin', disabled = false WHERE id = $1", [id]);
       await q.query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2", [id, opts.keepSession ?? ""]);
       await audit(q, opts.actor, opts.temporary ? "user.password.reset" : "user.password.change", id);
+      shareSessions = await endShares(q, "owner_user_id = $1 OR recipient_user_id = $1", [id], "password-changed", Date.now(), opts.actor);
       return deleteDesktopGrants(q, id, opts.actor);
     });
     grantsRevoked(revoked);
+    await revokeShareSessions(shareSessions);
   },
 
   /** Deletes a user who owns no environments. The last admin can't be deleted. */
   async remove(id: string, actor: string | null): Promise<void> {
+    let shareSessions: ShareSession[] = [];
     const revoked = await db().tx(async (q) => {
+      await lockShares(q);
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
       if (!cur) throw new HttpError(404, "No such user");
       if (cur.role === "admin" && !cur.disabled && (await activeAdmins(q, id)) === 0) throw new HttpError(409, "This is the last admin and can't be deleted");
       const owned = await q.query<{ env_name: string }>("SELECT env_name FROM env_owners WHERE user_id = $1", [id]);
       if (owned.length) throw new HttpError(409, `Give ${owned.map((o) => o.env_name).join(", ")} to someone else first`);
       const ids = await deleteDesktopGrants(q, id, actor);
+      shareSessions = await endShares(q, "owner_user_id = $1 OR recipient_user_id = $1", [id], "user-removed", Date.now(), actor);
       await q.query("DELETE FROM users WHERE id = $1", [id]);
       await audit(q, actor, "user.delete", id, { username: cur.username });
       return ids;
     });
     grantsRevoked(revoked);
     await directory.refresh();
+    await revokeShareSessions(shareSessions);
   },
 
   /** Checks a username and password. Returns the user, or null (after the same work either way). */
@@ -398,7 +411,13 @@ export const users = {
 export const owners = {
   /** Gives an environment to a user, or takes it from everyone (null). */
   async set(env: string, userId: string | null, actor: string | null): Promise<void> {
+    let shareSessions: ShareSession[] = [];
     await db().tx(async (q) => {
+      await lockShares(q);
+      const [previous] = await q.query<{ user_id: string }>("SELECT user_id FROM env_owners WHERE env_name = $1", [env]);
+      if ((previous?.user_id ?? null) !== userId) {
+        shareSessions = await endShares(q, "owner_env = $1", [env], "owner-changed", Date.now(), actor);
+      }
       if (userId === null) {
         await q.query("DELETE FROM env_owners WHERE env_name = $1", [env]);
       } else {
@@ -409,6 +428,7 @@ export const owners = {
       await audit(q, actor, "env.owner", env, { userId });
     });
     await directory.refresh();
+    await revokeShareSessions(shareSessions);
   },
 };
 

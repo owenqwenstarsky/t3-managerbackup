@@ -1,0 +1,117 @@
+# Thread sharing (see PATCHING.md → Thread sharing): per-thread grant checks and a filtered shell for share sessions.
+diff --git a/apps/server/src/orchestration-v2/http.ts b/apps/server/src/orchestration-v2/http.ts
+index b58ce1b14311964d86003d079295888beb6a7d4a..894822a5cedf9828ccf3cfbe6b74c6e17f142426 100644
+--- a/apps/server/src/orchestration-v2/http.ts
++++ b/apps/server/src/orchestration-v2/http.ts
+@@ -1,8 +1,12 @@
++import { EnvironmentAuthenticatedPrincipal, isShareSessionSubject } from "@t3tools/contracts";
++import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
++import * as ShareGrants from "../t3m/ShareGrants.ts";
+ import {
+   AuthOrchestrationReadScope,
+   EnvironmentHttpApi,
+   type OrchestrationProjectShell,
+ } from "@t3tools/contracts";
++import * as Option from "effect/Option";
+ import * as Effect from "effect/Effect";
+ import * as Result from "effect/Result";
+ import * as Predicate from "effect/Predicate";
+@@ -16,6 +20,7 @@ import {
+   failEnvironmentInvalidRequest,
+   failEnvironmentNotFound,
+   requireEnvironmentScope,
++  failEnvironmentScopeRequired,
+ } from "../auth/http.ts";
+ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+ import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+@@ -58,6 +63,18 @@ export const layer = HttpApiBuilder.group(
+   "orchestration",
+   Effect.fnUntraced(function* (handlers) {
+     const sql = yield* SqlClient.SqlClient;
++    const shareService = yield* Effect.serviceOption(ShareGrants.ShareGrants);
++    const shares = Option.getOrNull(shareService);
++    const requireThread = Effect.fn("http.orchestration.requireSharedThread")(function* (
++      threadId: import("@t3tools/contracts").ThreadId,
++    ) {
++      const session = yield* EnvironmentAuthenticatedPrincipal;
++      if (
++        isShareSessionSubject(session.subject) &&
++        (shares === null || !(yield* shares.access(session, threadId)))
++      )
++        return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
++    });
+     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+@@ -187,6 +204,39 @@ export const layer = HttpApiBuilder.group(
+         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
+           yield* annotateEnvironmentRequest(args.endpoint.name);
+           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
++          const session = yield* EnvironmentAuthenticatedPrincipal;
++          if (isShareSessionSubject(session.subject)) {
++            if (shares === null)
++              return yield* failEnvironmentScopeRequired(AuthOrchestrationReadScope);
++            const threadIds = yield* shares.threadIds(session);
++            const snapshot = yield* threadManagement
++              .getShellSnapshot({ threadIds })
++              .pipe(
++                Effect.catch((cause) =>
++                  failEnvironmentInternal("orchestration_snapshot_failed", cause),
++                ),
++              );
++            const projectIds = new Set(
++              [...snapshot.threads, ...snapshot.archivedThreads].map((thread) => thread.projectId),
++            );
++            const projects = yield* projectStore.listShells().pipe(
++              Effect.map((rows) => rows.filter((row) => projectIds.has(row.id))),
++              Effect.catch((cause) =>
++                failEnvironmentInternal("orchestration_snapshot_failed", cause),
++              ),
++            );
++            return {
++              ...snapshot,
++              projects,
++              schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
++              snapshotSequence: yield* applicationEvents.latestApplicationSequence.pipe(
++                Effect.catch((cause) =>
++                  failEnvironmentInternal("orchestration_snapshot_failed", cause),
++                ),
++              ),
++              projectIdentities: projectIdentitiesDigest(projects),
++            };
++          }
+           return yield* answerShellSnapshot(args.query).pipe(
+             traceLocalHandlerWork,
+             Effect.catch((cause) =>
+@@ -200,6 +250,7 @@ export const layer = HttpApiBuilder.group(
+         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
+           yield* annotateEnvironmentRequest(args.endpoint.name);
+           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
++          yield* requireThread(args.params.threadId);
+           const snapshot = yield* loadThreadSnapshot(
+             args.params.threadId,
+             "orchestration_thread_snapshot_failed",
+@@ -215,6 +266,7 @@ export const layer = HttpApiBuilder.group(
+         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
+           yield* annotateEnvironmentRequest(args.endpoint.name);
+           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
++          yield* requireThread(args.params.threadId);
+           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
+             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+             traceLocalHandlerWork,
+@@ -240,6 +292,7 @@ export const layer = HttpApiBuilder.group(
+         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
+           yield* annotateEnvironmentRequest(args.endpoint.name);
+           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
++          yield* requireThread(args.params.threadId);
+           const snapshot = yield* loadThreadSnapshotWindow(
+             args.params.threadId,
+             undefined,
+@@ -266,6 +319,7 @@ export const layer = HttpApiBuilder.group(
+         Effect.fn("environment.orchestration.threadHistoryPage")(function* (args) {
+           yield* annotateEnvironmentRequest(args.endpoint.name);
+           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
++          yield* requireThread(args.params.threadId);
+           const decoded = Result.try(() => decodeThreadHistoryCursor(args.query.cursor));
+           if (Result.isFailure(decoded)) {
+             const cause = decoded.failure;

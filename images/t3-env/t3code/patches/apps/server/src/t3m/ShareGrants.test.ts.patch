@@ -1,0 +1,730 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
+diff --git a/apps/server/src/t3m/ShareGrants.test.ts b/apps/server/src/t3m/ShareGrants.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9be78d572758cbf4a2fe0975eb731d66ef2fd748
+--- /dev/null
++++ b/apps/server/src/t3m/ShareGrants.test.ts
+@@ -0,0 +1,723 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { expect, it } from "@effect/vitest";
++import {
++  ChatAttachmentId,
++  ContextTransferId,
++  MessageId,
++  RunId,
++  TurnItemId,
++  EnvironmentId,
++  EventId,
++  ProjectId,
++  ProviderInstanceId,
++  ShareError,
++  ThreadId,
++  type OrchestrationV2DomainEvent,
++  type ThreadShare,
++} from "@t3tools/contracts";
++import * as Clock from "effect/Clock";
++import * as Context from "effect/Context";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as Schema from "effect/Schema";
++import * as TestClock from "effect/testing/TestClock";
++import * as SessionStore from "../auth/SessionStore.ts";
++import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
++import * as ServerConfig from "../config.ts";
++import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
++import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ShareDashboard from "./ShareDashboard.ts";
++import * as ShareGrants from "./ShareGrants.ts";
++import { authorizeShareRpc } from "../auth/RpcAuthorization.ts";
++import { CurrentShareTokenSession, validateShareToken } from "./ShareTokenAccess.ts";
++import * as AssetSigner from "../assets/AssetSigner.ts";
++import { issueAttachmentUploadUrl } from "../assets/AttachmentUpload.ts";
++
++const threadId = ThreadId.make("shared-thread");
++const otherId = ThreadId.make("other-thread");
++
++const setup = Effect.fn("ShareGrantsTest.setup")(function* (
++  workspaceRoot = process.cwd(),
++  otherWorkspaceRoot: string | null = null,
++) {
++  const state = {
++    outgoing: [] as Array<{ id: string }>,
++    ended: [] as Array<{ id: string; reason: string }>,
++    fail: false,
++    counter: 0,
++  };
++  const dashboard = ShareDashboard.ShareDashboard.of({
++    available: true,
++    request: Effect.fn("FakeShareDashboard.request")(function* <A>(
++      path: string,
++      schema: Schema.Decoder<A>,
++      body?: unknown,
++    ) {
++      if (state.fail) return yield* new ShareError({ reason: "dashboard_failed" });
++      let value: unknown;
++      if (path === "/outgoing") value = { shares: state.outgoing };
++      else if (path.endsWith("/end")) {
++        const input = body as { reason: string };
++        const id = path.split("/")[1]!;
++        state.ended.push({ id, reason: input.reason });
++        state.outgoing = state.outgoing.filter((share) => share.id !== id);
++        value = { ok: true };
++      } else {
++        const input = body as {
++          threadId: ThreadId;
++          permission: "read" | "read-send";
++          expiresAt: string;
++          recipients: Array<{ userId: string }>;
++        };
++        const now = yield* Clock.currentTimeMillis;
++        const shares: Array<ThreadShare> = input.recipients.map((recipient) => ({
++          id: `share-${++state.counter}`,
++          threadId: input.threadId,
++          recipient: {
++            id: recipient.userId,
++            username: recipient.userId,
++            displayName: recipient.userId,
++          },
++          permission: input.permission,
++          createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
++          expiresAt: input.expiresAt,
++        }));
++        state.outgoing.push(...shares.map(({ id }) => ({ id })));
++        value = { shares };
++      }
++      return yield* Schema.decodeEffect(schema)(value).pipe(
++        Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })),
++      );
++    }),
++  });
++  const layer = ShareGrants.layer.pipe(
++    Layer.provideMerge(ProjectionStore.layer),
++    Layer.provideMerge(ProjectStore.layer),
++    Layer.provideMerge(SessionStore.layer),
++    Layer.provideMerge(AssetSigner.layer),
++    Layer.provideMerge(ServerSecretStore.layer),
++    Layer.provideMerge(SqlitePersistence.layerMemory),
++    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-share-test-" })),
++    Layer.provide(
++      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
++        getEnvironmentId: Effect.succeed(EnvironmentId.make("share-test")),
++      }),
++    ),
++    Layer.provide(Layer.succeed(ShareDashboard.ShareDashboard, dashboard)),
++    Layer.provide(NodeServices.layer),
++    Layer.provide(NodeCrypto.layer),
++  );
++  const context = yield* Layer.build(layer);
++  const shares = Context.get(context, ShareGrants.ShareGrants);
++  const sessions = Context.get(context, SessionStore.SessionStore);
++  const projection = Context.get(context, ProjectionStore.ProjectionStoreV2);
++  const now = yield* DateTime.now;
++  for (const id of [threadId, otherId])
++    yield* projection.apply({
++      id: EventId.make(`created-${id}`),
++      type: "thread.created",
++      threadId: id,
++      occurredAt: now,
++      payload: {
++        id,
++        projectId: ProjectId.make("project"),
++        title: id,
++        providerInstanceId: ProviderInstanceId.make("codex"),
++        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
++        runtimeMode: "approval-required",
++        interactionMode: "plan",
++        branch: null,
++        worktreePath: id === threadId ? workspaceRoot : otherWorkspaceRoot,
++        activeProviderThreadId: null,
++        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
++        forkedFrom: null,
++        createdBy: "user",
++        creationSource: "web",
++        createdAt: now,
++        updatedAt: now,
++        archivedAt: null,
++        settledOverride: null,
++        settledAt: null,
++        lastVisitedAt: null,
++        deletedAt: null,
++      },
++    });
++  const payload = yield* projection.getThread(threadId);
++  const event = (type: "thread.settled" | "thread.unsettled"): OrchestrationV2DomainEvent => ({
++    id: EventId.make(type),
++    type,
++    threadId,
++    occurredAt: now,
++    payload: { ...payload, settledAt: type === "thread.settled" ? now : null },
++  });
++  const create = Effect.fn("ShareGrantsTest.create")(function* (
++    permission: "read" | "read-send" = "read",
++    id = threadId,
++  ) {
++    const nowMs = yield* Clock.currentTimeMillis;
++    const result = yield* shares.create({
++      threadId: id,
++      recipientUserIds: ["recipient"],
++      permission,
++      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 120_000)),
++    });
++    const session = (yield* sessions.listActive()).find(
++      (session) => session.subject === "t3m-share:recipient",
++    )!;
++    return {
++      share: result.shares[0]!,
++      session: { sessionId: session.sessionId, subject: session.subject },
++    };
++  });
++  const validateToken = (session: Parameters<typeof shares.grantsForSession>[0], id: ThreadId) =>
++    validateShareToken({ ...session, threadId: id }).pipe(Effect.provide(context));
++  const addAttachment = Effect.fn("ShareGrantsTest.addAttachment")(function* (
++    id: ThreadId,
++    attachmentId: string,
++    ordinal = 1,
++    inputIntent: "turn_start" | "queued_turn" = "turn_start",
++  ) {
++    const runId = RunId.make(`${id}-run-${ordinal}`);
++    const messageId = MessageId.make(`${id}-message-${ordinal}`);
++    const attachments = [
++      {
++        type: "image" as const,
++        id: ChatAttachmentId.make(attachmentId),
++        name: "image.png",
++        mimeType: "image/png",
++        sizeBytes: 1,
++      },
++    ];
++    const thread = yield* projection.getThread(id);
++    yield* projection.apply({
++      id: EventId.make(`run-${runId}`),
++      type: "run.updated",
++      threadId: id,
++      runId,
++      occurredAt: now,
++      payload: {
++        id: runId,
++        threadId: id,
++        ordinal,
++        providerInstanceId: thread.providerInstanceId,
++        modelSelection: thread.modelSelection,
++        providerThreadId: null,
++        userMessageId: messageId,
++        rootNodeId: null,
++        activeAttemptId: null,
++        status: inputIntent === "queued_turn" ? "queued" : "completed",
++        requestedAt: now,
++        startedAt: now,
++        completedAt: now,
++        checkpointId: null,
++        contextHandoffId: null,
++      },
++    });
++    yield* projection.apply({
++      id: EventId.make(`message-${messageId}`),
++      type: "message.updated",
++      threadId: id,
++      occurredAt: now,
++      payload: {
++        id: messageId,
++        threadId: id,
++        runId,
++        nodeId: null,
++        role: "user",
++        createdBy: "user",
++        creationSource: "web",
++        text: "image",
++        attachments,
++        streaming: false,
++        createdAt: now,
++        updatedAt: now,
++      },
++    });
++    yield* projection.apply({
++      id: EventId.make(`item-${messageId}`),
++      type: "turn-item.updated",
++      threadId: id,
++      occurredAt: now,
++      payload: {
++        type: "user_message",
++        createdBy: "user",
++        creationSource: "web",
++        id: TurnItemId.make(`item-${messageId}`),
++        threadId: id,
++        runId,
++        nodeId: null,
++        providerThreadId: null,
++        providerTurnId: null,
++        nativeItemRef: null,
++        parentItemId: null,
++        ordinal,
++        status: "completed",
++        title: null,
++        startedAt: now,
++        completedAt: now,
++        updatedAt: now,
++        messageId,
++        inputIntent,
++        text: "image",
++        attachments,
++      },
++    });
++    return { runId, attachments };
++  });
++  const upload = (session?: Parameters<typeof shares.grantsForSession>[0]) =>
++    issueAttachmentUploadUrl({ name: "upload.png", mimeType: "image/png", sizeBytes: 1 }).pipe(
++      Effect.provideService(CurrentShareTokenSession, session),
++      Effect.provide(context),
++    );
++  return {
++    shares,
++    sessions,
++    state,
++    projection,
++    event,
++    create,
++    validateToken,
++    addAttachment,
++    upload,
++  };
++});
++
++it.effect("expires grants and asset credentials, then revokes the last session", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, create, validateToken } = yield* setup();
++    const { share, session } = yield* create();
++    expect(yield* validateToken(session, threadId)).toBe(true);
++    expect(yield* shares.access(session, threadId)).toBe("read");
++    yield* TestClock.adjust("2 minutes");
++    expect(yield* shares.access(session, threadId)).toBeNull();
++    expect(yield* shares.listForThread(threadId)).toEqual({ shares: [] });
++    expect(yield* validateToken(session, threadId)).toBe(false);
++    yield* shares.reconcile();
++    expect(yield* sessions.listActive()).toEqual([]);
++    expect(state.ended).toContainEqual({ id: share.id, reason: "expired" });
++  }),
++);
++
++it.effect("ends on settlement and does not restore on unsettlement", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, event, create } = yield* setup();
++    const { share, session } = yield* create();
++    yield* shares.onEvent(event("thread.settled"));
++    yield* shares.onEvent(event("thread.unsettled"));
++    expect(yield* shares.access(session, threadId)).toBeNull();
++    expect(yield* sessions.listActive()).toEqual([]);
++    expect(state.ended).toEqual([{ id: share.id, reason: "settled" }]);
++  }),
++);
++
++it.effect("reconciles missing outgoing shares only after a successful broker response", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, create } = yield* setup();
++    const { session } = yield* create();
++    state.outgoing = [];
++    state.fail = true;
++    yield* shares.reconcile();
++    expect(yield* shares.access(session, threadId)).toBe("read");
++    state.fail = false;
++    yield* shares.reconcile();
++    expect(yield* shares.access(session, threadId)).toBeNull();
++    expect(yield* sessions.listActive()).toEqual([]);
++  }),
++);
++
++it.effect(
++  "widens one recipient session, narrows it when send ends, and revokes its last grant",
++  () =>
++    Effect.gen(function* () {
++      const { shares, sessions, create } = yield* setup();
++      const first = yield* create();
++      expect((yield* sessions.listActive())[0]?.scopes).toEqual(["orchestration:read"]);
++      const second = yield* create("read-send", otherId);
++      expect((yield* sessions.listActive())[0]?.scopes).toEqual([
++        "orchestration:read",
++        "orchestration:operate",
++        "filesystem:read",
++      ]);
++      expect(yield* shares.access(first.session, threadId)).toBeNull();
++      expect(yield* shares.access(second.session, threadId)).toBe("read");
++      yield* shares.stop(second.share.id);
++      expect((yield* sessions.listActive())[0]?.scopes).toEqual(["orchestration:read"]);
++      expect(yield* shares.access(second.session, threadId)).toBe("read");
++      yield* shares.stop(first.share.id);
++      expect(yield* sessions.listActive()).toEqual([]);
++    }),
++);
++
++it.effect("enforces share RPC policies for granted and ungranted threads", () =>
++  Effect.gen(function* () {
++    const { shares, create } = yield* setup();
++    const read = yield* create();
++    for (const [method, payload] of [
++      ["terminal.open", {}],
++      ["orchestration.dispatchCommand", { type: "thread.runtime-mode.set", threadId }],
++      ["orchestration.dispatchCommand", { type: "thread.settle", threadId }],
++      ["orchestration.subscribeThread", { threadId: otherId }],
++      ["orchestration.dispatchCommand", { type: "message.dispatch", threadId }],
++    ] as const)
++      expect(
++        yield* authorizeShareRpc(read.session, method, payload, shares).pipe(Effect.flip),
++      ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++    const send = yield* create("read-send");
++    yield* authorizeShareRpc(
++      send.session,
++      "orchestration.dispatchCommand",
++      { type: "message.dispatch", threadId },
++      shares,
++    );
++    yield* authorizeShareRpc(send.session, "orchestration.subscribeThread", { threadId }, shares);
++    const cwd = process.cwd();
++    for (const [method, payload] of [
++      ["projects.readFile", { cwd, relativePath: "not-created-yet.json", allowMissing: true }],
++    ] as const)
++      yield* authorizeShareRpc(send.session, method, payload, shares);
++    for (const [method, payload] of [
++      ["projects.readFile", { cwd, relativePath: "../outside.json" }],
++      ["projects.readFile", { cwd: "/", relativePath: "etc/hostname" }],
++      ["vcs.listRefs", { cwd: "/", limit: 10 }],
++    ] as const)
++      expect(
++        yield* authorizeShareRpc(send.session, method, payload, shares).pipe(Effect.flip),
++      ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++    expect(
++      yield* authorizeShareRpc(
++        send.session,
++        "assets.createUrl",
++        { resource: { _tag: "media-file", threadId, path: "C:\\private\\image.png" } },
++        shares,
++      ).pipe(Effect.flip),
++    ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++  }),
++);
++
++it.effect("revokes freshly issued credentials after the broker rejects creation", () =>
++  Effect.gen(function* () {
++    const { sessions, state, create } = yield* setup();
++    state.fail = true;
++    expect(yield* create().pipe(Effect.flip)).toMatchObject({ reason: "dashboard_failed" });
++    expect(yield* sessions.listActive()).toEqual([]);
++  }),
++);
++
++it.effect("inherits native subagents while keeping independent forks private", () =>
++  Effect.gen(function* () {
++    const { shares, projection, create } = yield* setup();
++    const { session } = yield* create();
++    const parent = yield* projection.getThread(threadId);
++    for (const relationship of ["subagent", "fork"] as const) {
++      const id = ThreadId.make(relationship);
++      yield* projection.apply({
++        id: EventId.make(`created-${relationship}`),
++        type: "thread.created",
++        threadId: id,
++        occurredAt: parent.createdAt,
++        payload: {
++          ...parent,
++          id,
++          lineage: {
++            parentThreadId: threadId,
++            rootThreadId: threadId,
++            relationshipToParent: relationship,
++          },
++        },
++      });
++    }
++    expect(yield* shares.access(session, ThreadId.make("subagent"))).toBe("read");
++    expect(yield* shares.access(session, ThreadId.make("fork"))).toBeNull();
++    expect(yield* shares.threadIds(session)).toEqual([threadId, ThreadId.make("subagent")]);
++  }),
++);
++
++it.effect("invalidates signed assets immediately when the backing session is revoked", () =>
++  Effect.gen(function* () {
++    const { sessions, create, validateToken } = yield* setup();
++    const { session } = yield* create();
++    expect(yield* validateToken(session, threadId)).toBe(true);
++    yield* sessions.revoke(session.sessionId);
++    expect(yield* validateToken(session, threadId)).toBe(false);
++  }),
++);
++
++it.effect.each(["settled", "archived", "deleted"] as const)(
++  "reconciles missed %s events and refuses closed threads",
++  (reason) =>
++    Effect.gen(function* () {
++      const { shares, sessions, state, projection, create } = yield* setup();
++      const { share, session } = yield* create();
++      const thread = yield* projection.getThread(threadId);
++      const now = yield* DateTime.now;
++      yield* projection.apply({
++        id: EventId.make(`closed-${reason}`),
++        type:
++          reason === "settled"
++            ? "thread.settled"
++            : reason === "archived"
++              ? "thread.archived"
++              : "thread.deleted",
++        threadId,
++        occurredAt: now,
++        payload: {
++          ...thread,
++          ...(reason === "settled"
++            ? { settledAt: now }
++            : reason === "archived"
++              ? { archivedAt: now }
++              : { deletedAt: now }),
++        },
++      });
++      expect(yield* shares.access(session, threadId)).toBeNull();
++      expect(yield* create().pipe(Effect.flip)).toMatchObject({ reason: "thread_unavailable" });
++      yield* shares.reconcile();
++      expect(yield* sessions.listActive()).toEqual([]);
++      expect(state.ended).toContainEqual({ id: share.id, reason });
++    }),
++);
++
++it.effect("keeps existing grants and credentials when a later creation fails", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, create, validateToken } = yield* setup();
++    const first = yield* create("read-send");
++    state.fail = true;
++    expect(yield* create("read", otherId).pipe(Effect.flip)).toMatchObject({
++      reason: "dashboard_failed",
++    });
++    expect(yield* shares.access(first.session, threadId)).toBe("read-send");
++    expect(yield* validateToken(first.session, threadId)).toBe(true);
++    expect((yield* sessions.listActive()).map((session) => session.sessionId)).toEqual([
++      first.session.sessionId,
++    ]);
++  }),
++);
++
++it.effect("contains file assets canonically within their target thread workspace", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const directory = yield* fs.makeTempDirectoryScoped();
++    const root = path.join(directory, "workspace");
++    yield* fs.makeDirectory(root);
++    yield* fs.writeFileString(path.join(root, "image.png"), "image");
++    yield* fs.writeFileString(path.join(directory, "outside.png"), "private");
++    yield* fs.symlink(directory, path.join(root, "escape"));
++    yield* fs.symlink(root, path.join(root, "inside"));
++    const { shares, create } = yield* setup(root, directory);
++    yield* create("read-send", otherId);
++    const { session } = yield* create("read-send");
++    expect(yield* shares.canReadPath(session, directory, "outside.png")).toBe(true);
++    for (const tag of ["workspace-file", "media-file"]) {
++      for (const requested of [
++        "image.png",
++        path.join(root, "image.png"),
++        "inside/image.png",
++        "missing.png",
++      ])
++        yield* authorizeShareRpc(
++          session,
++          "assets.createUrl",
++          { resource: { _tag: tag, threadId, path: requested } },
++          shares,
++        );
++      for (const requested of [
++        "escape/outside.png",
++        "escape/missing.png",
++        path.join(directory, "outside.png"),
++        "~/private.png",
++        "C:\\private\\image.png",
++      ])
++        expect(
++          yield* authorizeShareRpc(
++            session,
++            "assets.createUrl",
++            { resource: { _tag: tag, threadId, path: requested } },
++            shares,
++          ).pipe(Effect.flip),
++        ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++    }
++  }).pipe(Effect.provide(NodeServices.layer)),
++);
++
++it.effect("allows repository reads only at a granted repository root", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const root = yield* fs.makeTempDirectoryScoped();
++    const subdirectory = path.join(root, "shared");
++    yield* fs.makeDirectory(subdirectory);
++    yield* fs.makeDirectory(path.join(root, ".git"));
++    const sub = yield* setup(subdirectory);
++    const subShare = yield* sub.create("read-send");
++    const repo = yield* setup(root);
++    const repoShare = yield* repo.create("read-send");
++    for (const method of [
++      "review.getDiffPreview",
++      "review.getDiffFileContents",
++      "review.getBranchCommits",
++      "vcs.listRefs",
++    ]) {
++      expect(
++        yield* authorizeShareRpc(subShare.session, method, { cwd: subdirectory }, sub.shares).pipe(
++          Effect.flip,
++        ),
++      ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++      expect(
++        yield* authorizeShareRpc(
++          repoShare.session,
++          method,
++          { cwd: subdirectory },
++          repo.shares,
++        ).pipe(Effect.flip),
++      ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++      yield* authorizeShareRpc(repoShare.session, method, { cwd: root }, repo.shares);
++    }
++    yield* fs.remove(path.join(root, ".git"), { recursive: true });
++    yield* fs.writeFileString(path.join(root, ".git"), "gitdir: /worktrees/repo");
++    yield* authorizeShareRpc(repoShare.session, "vcs.listRefs", { cwd: root }, repo.shares);
++  }).pipe(Effect.provide(NodeServices.layer)),
++);
++
++it.effect("rejects attachment laundering across dispatch, queue edits, and request answers", () =>
++  Effect.gen(function* () {
++    const { shares, create, addAttachment, upload } = yield* setup();
++    const former = yield* create("read-send", otherId);
++    const foreign = yield* addAttachment(otherId, "foreign-attachment");
++    const oldUpload = yield* upload(former.session);
++    const current = yield* create("read-send");
++    expect(
++      yield* authorizeShareRpc(
++        current.session,
++        "orchestration.dispatchCommand",
++        {
++          type: "message.dispatch",
++          threadId,
++          attachments: foreign.attachments,
++        },
++        shares,
++      ).pipe(Effect.flip),
++    ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++    yield* shares.stop(former.share.id);
++    const visible = yield* addAttachment(threadId, "visible-attachment");
++    const pending = yield* upload(current.session);
++    const ownerPending = yield* upload();
++    for (const type of ["message.dispatch", "queued-run.edit", "runtime-request.respond"]) {
++      const dispatch = (attachments: typeof visible.attachments) =>
++        authorizeShareRpc(
++          current.session,
++          "orchestration.dispatchCommand",
++          {
++            type,
++            threadId,
++            ...(type === "runtime-request.respond"
++              ? { attachmentsByQuestionId: { question: attachments } }
++              : { attachments }),
++          },
++          shares,
++        );
++      yield* dispatch(visible.attachments);
++      yield* dispatch([
++        { ...visible.attachments[0]!, id: ChatAttachmentId.make(pending.attachmentId) },
++      ]);
++      for (const id of [
++        foreign.attachments[0]!.id,
++        oldUpload.attachmentId,
++        ownerPending.attachmentId,
++      ])
++        expect(
++          yield* dispatch([{ ...visible.attachments[0]!, id: ChatAttachmentId.make(id) }]).pipe(
++            Effect.flip,
++          ),
++        ).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
++    }
++    expect(yield* shares.attachmentThread(current.session, foreign.attachments[0]!.id)).toBeNull();
++    // Editing a queued message keeps its image, which the transcript doesn't show yet.
++    const queued = yield* addAttachment(threadId, "queued-attachment", 2, "queued_turn");
++    yield* authorizeShareRpc(
++      current.session,
++      "orchestration.dispatchCommand",
++      { type: "queued-run.edit", threadId, attachments: queued.attachments },
++      shares,
++    );
++    // The composer previews its own upload before sending; nobody else's.
++    const preview = (attachmentId: string) =>
++      authorizeShareRpc(
++        current.session,
++        "assets.createUrl",
++        { resource: { _tag: "attachment", attachmentId } },
++        shares,
++      );
++    yield* preview(pending.attachmentId);
++    for (const id of [oldUpload.attachmentId, ownerPending.attachmentId])
++      expect(yield* preview(id).pipe(Effect.flip)).toMatchObject({
++        _tag: "EnvironmentAuthorizationError",
++      });
++  }),
++);
++
++it.effect(
++  "authorizes retained and inherited transcript attachments through the fork boundary",
++  () =>
++    Effect.gen(function* () {
++      const { shares, projection, create, addAttachment } = yield* setup();
++      const source = yield* addAttachment(threadId, "retained-attachment");
++      yield* addAttachment(threadId, "after-fork-attachment", 2);
++      const parent = yield* projection.getThread(threadId);
++      yield* projection.apply({
++        id: EventId.make("attachment-fork"),
++        type: "thread.created",
++        threadId: otherId,
++        occurredAt: parent.createdAt,
++        payload: {
++          ...parent,
++          id: otherId,
++          lineage: {
++            parentThreadId: threadId,
++            rootThreadId: threadId,
++            relationshipToParent: "fork",
++          },
++          forkedFrom: { type: "run", threadId, runId: source.runId },
++        },
++      });
++      yield* projection.apply({
++        id: EventId.make("attachment-transfer"),
++        type: "context-transfer.updated",
++        threadId: otherId,
++        occurredAt: parent.createdAt,
++        payload: {
++          id: ContextTransferId.make("attachment-transfer"),
++          type: "fork",
++          sourceThreadId: threadId,
++          targetThreadId: otherId,
++          sourcePoint: { threadId, runId: source.runId },
++          basePoint: null,
++          sourceProviderInstanceId: parent.providerInstanceId,
++          targetProviderInstanceId: null,
++          targetRunId: null,
++          status: "pending",
++          resolution: null,
++          createdBy: "user",
++          error: null,
++          createdAt: parent.createdAt,
++          updatedAt: parent.createdAt,
++          consumedAt: null,
++        },
++      });
++      const root = yield* create();
++      expect(yield* projection.getThreadAttachmentIds(threadId)).not.toContain(
++        "retained-attachment",
++      );
++      expect(yield* shares.attachmentThread(root.session, "retained-attachment")).toBe(threadId);
++      const fork = yield* create("read", otherId);
++      yield* shares.stop(root.share.id);
++      expect(yield* shares.attachmentThread(fork.session, "retained-attachment")).toBe(otherId);
++      expect(yield* shares.attachmentThread(fork.session, "after-fork-attachment")).toBeNull();
++    }),
++);

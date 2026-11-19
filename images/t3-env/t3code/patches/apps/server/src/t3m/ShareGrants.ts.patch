@@ -1,0 +1,621 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
+diff --git a/apps/server/src/t3m/ShareGrants.ts b/apps/server/src/t3m/ShareGrants.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fccf77cedef9d85f7afb6b4bd932cffebe3c7c9
+--- /dev/null
++++ b/apps/server/src/t3m/ShareGrants.ts
+@@ -0,0 +1,614 @@
++import {
++  AuthSessionId,
++  ShareError,
++  ThreadId,
++  ThreadShare,
++  ShareUser,
++  IncomingShare,
++  SHARE_MIN_TTL_MS,
++  SHARE_MAX_TTL_MS,
++  SHARE_MAX_RECIPIENTS,
++  SHARE_SESSION_SUBJECT_PREFIX,
++  isShareSessionSubject,
++  type ShareCreateInput,
++  type SharePermission,
++  RuntimeMode,
++  type ProviderInteractionMode,
++  type OrchestrationV2DomainEvent,
++  type OrchestrationV2AppThread,
++} from "@t3tools/contracts";
++import * as Clock from "effect/Clock";
++import * as Context from "effect/Context";
++import * as Duration from "effect/Duration";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as Option from "effect/Option";
++import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
++import * as PubSub from "effect/PubSub";
++import * as Schema from "effect/Schema";
++import * as Semaphore from "effect/Semaphore";
++import * as Stream from "effect/Stream";
++import * as SqlClient from "effect/sql/SqlClient";
++import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
++import * as SessionStore from "../auth/SessionStore.ts";
++import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
++import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
++import * as ShareDashboard from "./ShareDashboard.ts";
++import {
++  htmlRenderFromToolItem,
++  mcpAppFromToolItem,
++  previewRecordingIdFromToolItem,
++} from "@t3tools/shared/toolOutput";
++import {
++  parseThreadSegmentFromAttachmentId,
++  PENDING_ATTACHMENT_THREAD_SEGMENT,
++} from "../attachmentStore.ts";
++
++interface Grant {
++  readonly share: ThreadShare;
++  readonly sessionId: AuthSessionId;
++  readonly runtimeMode: RuntimeMode;
++  readonly interactionMode: ProviderInteractionMode;
++}
++type Session = Pick<AuthenticatedSession, "subject" | "sessionId">;
++type EndReason = "stopped" | "settled" | "archived" | "deleted" | "expired";
++
++export class ShareGrants extends Context.Service<
++  ShareGrants,
++  {
++    readonly users: () => Effect.Effect<{ available: boolean; users: ReadonlyArray<ShareUser> }>;
++    readonly incoming: () => Effect.Effect<{
++      available: boolean;
++      shares: ReadonlyArray<IncomingShare>;
++    }>;
++    readonly create: (
++      input: ShareCreateInput,
++    ) => Effect.Effect<{ shares: ReadonlyArray<ThreadShare> }, ShareError>;
++    readonly listForThread: (
++      threadId: ThreadId,
++    ) => Effect.Effect<{ shares: ReadonlyArray<ThreadShare> }>;
++    readonly stop: (shareId: string) => Effect.Effect<void, ShareError>;
++    readonly grantsForSession: (session: Session) => Effect.Effect<ReadonlyArray<Grant>>;
++    readonly grant: (session: Session, threadId: ThreadId) => Effect.Effect<Grant | null>;
++    readonly access: (
++      session: Session,
++      threadId: ThreadId,
++    ) => Effect.Effect<SharePermission | null>;
++    readonly threadIds: (session: Session) => Effect.Effect<ReadonlyArray<ThreadId>>;
++    readonly attachmentThread: (
++      session: Session,
++      attachmentId: string,
++    ) => Effect.Effect<ThreadId | null>;
++    readonly canReadPath: (
++      session: Session,
++      cwd: string,
++      relativePath?: string,
++    ) => Effect.Effect<boolean>;
++    readonly canReadThreadPath: (
++      session: Session,
++      threadId: ThreadId,
++      requestedPath: string,
++    ) => Effect.Effect<boolean>;
++    readonly canReadRepositoryPath: (session: Session, cwd: string) => Effect.Effect<boolean>;
++    readonly registerPendingUpload: (session: Session, attachmentId: string) => Effect.Effect<void>;
++    readonly ownsPendingUpload: (session: Session, attachmentId: string) => Effect.Effect<boolean>;
++    readonly canUseAttachment: (
++      session: Session,
++      threadId: ThreadId,
++      attachmentId: string,
++    ) => Effect.Effect<boolean>;
++    readonly changes: Stream.Stream<AuthSessionId>;
++    readonly reconcile: () => Effect.Effect<void>;
++    readonly onEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
++  }
++>()("t3/t3m/ShareGrants") {}
++
++const Outgoing = Schema.Struct({ shares: Schema.Array(Schema.Struct({ id: Schema.String })) });
++const Ok = Schema.Struct({ ok: Schema.Boolean });
++
++const GrantSchema = Schema.Struct({
++  share: ThreadShare,
++  sessionId: AuthSessionId,
++  runtimeMode: RuntimeMode,
++  interactionMode: Schema.Literals(["plan", "default"]),
++});
++const decodeGrant = Schema.decodeEffect(Schema.fromJsonString(GrantSchema));
++const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(GrantSchema));
++
++export const layer = Layer.effect(
++  ShareGrants,
++  Effect.gen(function* () {
++    const sql = yield* SqlClient.SqlClient;
++    const projects = yield* ProjectStore.ProjectStoreV2;
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const sessions = yield* SessionStore.SessionStore;
++    const projection = yield* ProjectionStore.ProjectionStoreV2;
++    const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
++    const dashboard = yield* ShareDashboard.ShareDashboard;
++    const changes = yield* PubSub.unbounded<AuthSessionId>();
++    const lock = yield* Semaphore.make(1);
++    yield* sql`CREATE TABLE IF NOT EXISTS t3m_share_grants (
++    share_id TEXT PRIMARY KEY NOT NULL, thread_id TEXT NOT NULL, recipient_user_id TEXT NOT NULL,
++    recipient_name TEXT NOT NULL, permission TEXT NOT NULL, created_at TEXT NOT NULL,
++    expires_at TEXT NOT NULL, session_id TEXT NOT NULL, runtime_mode TEXT NOT NULL,
++    interaction_mode TEXT NOT NULL, grant_json TEXT NOT NULL
++  )`.pipe(Effect.orDie);
++    yield* sql`CREATE TABLE IF NOT EXISTS t3m_share_uploads (
++      attachment_id TEXT PRIMARY KEY NOT NULL, session_id TEXT NOT NULL,
++      subject TEXT NOT NULL, expires_at INTEGER NOT NULL
++    )`.pipe(Effect.orDie);
++    const rows = yield* sql<{
++      grant: string;
++    }>`SELECT grant_json AS "grant" FROM t3m_share_grants`.pipe(Effect.orDie);
++    const grants = new Map<string, Grant>();
++    for (const row of rows) {
++      const grant = yield* decodeGrant(row.grant).pipe(Effect.orDie);
++      grants.set(grant.share.id, grant);
++    }
++    const save = Effect.fn("ShareGrants.save")(function* (grant: Grant) {
++      const share = grant.share;
++      const json = yield* encodeGrant(grant);
++      yield* sql`INSERT OR REPLACE INTO t3m_share_grants VALUES (${share.id}, ${share.threadId}, ${share.recipient.id}, ${share.recipient.displayName}, ${share.permission}, ${share.createdAt}, ${share.expiresAt}, ${grant.sessionId}, ${grant.runtimeMode}, ${grant.interactionMode}, ${json})`;
++      grants.set(share.id, grant);
++    }, Effect.orDie);
++    const active = Effect.fn("ShareGrants.active")(function* () {
++      const now = yield* Clock.currentTimeMillis;
++      return [...grants.values()].filter((grant) => Date.parse(grant.share.expiresAt) > now);
++    });
++    const currentThread = Effect.fn("ShareGrants.currentThread")((threadId: ThreadId) =>
++      projection.getThread(threadId).pipe(Effect.orElseSucceed(() => null)),
++    );
++    const unavailable = (thread: Effect.Success<ReturnType<typeof currentThread>>) =>
++      thread === null ||
++      thread.archivedAt !== null ||
++      thread.deletedAt !== null ||
++      thread.settledAt !== null ||
++      thread.settledOverride === "settled";
++    const grantsForSession = Effect.fn("ShareGrants.grantsForSession")(function* (
++      session: Session,
++    ) {
++      if (!isShareSessionSubject(session.subject)) return [];
++      const userId = session.subject.slice(SHARE_SESSION_SUBJECT_PREFIX.length);
++      const candidates = (yield* active()).filter(
++        (grant) => grant.share.recipient.id === userId && grant.sessionId === session.sessionId,
++      );
++      const valid: Array<Grant> = [];
++      for (const candidate of candidates)
++        if (!unavailable(yield* currentThread(candidate.share.threadId))) valid.push(candidate);
++      return valid;
++    });
++    const grant = Effect.fn("ShareGrants.grant")(function* (session: Session, threadId: ThreadId) {
++      const candidates = yield* grantsForSession(session);
++      const visited = new Set<ThreadId>();
++      let id: ThreadId | null = threadId;
++      while (id !== null && !visited.has(id)) {
++        visited.add(id);
++        const thread: OrchestrationV2AppThread | null = yield* currentThread(id);
++        if (unavailable(thread)) return null;
++        const matches = candidates.filter((candidate) => candidate.share.threadId === id);
++        const match =
++          matches.find((candidate) => candidate.share.permission === "read-send") ?? matches[0];
++        if (match) return match;
++        id =
++          thread?.lineage.relationshipToParent === "subagent"
++            ? thread.lineage.parentThreadId
++            : null;
++      }
++      return null;
++    });
++    const drop = Effect.fn("ShareGrants.drop")(function* (
++      items: ReadonlyArray<Grant>,
++      reason?: EndReason,
++    ) {
++      const sessionIds = new Set(items.map((item) => item.sessionId));
++      // Local revocation takes effect even if the broker is down.
++      for (const item of items) {
++        yield* sql`DELETE FROM t3m_share_grants WHERE share_id = ${item.share.id}`.pipe(
++          Effect.orDie,
++        );
++        grants.delete(item.share.id);
++      }
++      const remaining = yield* active();
++      for (const sessionId of sessionIds) {
++        const kept = remaining.filter((item) => item.sessionId === sessionId);
++        if (kept.length === 0) yield* sessions.revoke(sessionId).pipe(Effect.ignore);
++        else {
++          const scopes = kept.some((item) => item.share.permission === "read-send")
++            ? '["orchestration:read","orchestration:operate","filesystem:read"]'
++            : '["orchestration:read"]';
++          const expiresAt = kept.reduce(
++            (latest, item) =>
++              Date.parse(item.share.expiresAt) > Date.parse(latest) ? item.share.expiresAt : latest,
++            kept[0]!.share.expiresAt,
++          );
++          yield* sql`UPDATE auth_sessions SET scopes = ${scopes}, expires_at = ${expiresAt} WHERE session_id = ${sessionId}`.pipe(
++            Effect.orDie,
++          );
++        }
++        yield* PubSub.publish(changes, sessionId);
++      }
++      if (reason)
++        yield* Effect.forEach(
++          items,
++          (item) =>
++            dashboard
++              .request(`/${encodeURIComponent(item.share.id)}/end`, Ok, { reason })
++              .pipe(Effect.ignore),
++          { concurrency: 4 },
++        );
++    });
++    const ownsPendingUpload = Effect.fn("ShareGrants.ownsPendingUpload")(function* (
++      session: Session,
++      attachmentId: string,
++    ) {
++      if (parseThreadSegmentFromAttachmentId(attachmentId) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
++        return false;
++      const now = yield* Clock.currentTimeMillis;
++      const rows = yield* sql`SELECT attachment_id FROM t3m_share_uploads
++        WHERE attachment_id = ${attachmentId} AND session_id = ${session.sessionId}
++          AND subject = ${session.subject} AND expires_at > ${now}`.pipe(Effect.orDie);
++      return rows.length > 0;
++    });
++    const create = Effect.fn("ShareGrants.create")(
++      function* (input: ShareCreateInput) {
++        if (!dashboard.available) return yield* new ShareError({ reason: "unavailable" });
++        const now = yield* Clock.currentTimeMillis;
++        const ttl = Date.parse(input.expiresAt) - now;
++        if (
++          input.recipientUserIds.length < 1 ||
++          input.recipientUserIds.length > SHARE_MAX_RECIPIENTS ||
++          !Number.isFinite(ttl) ||
++          ttl < SHARE_MIN_TTL_MS ||
++          ttl > SHARE_MAX_TTL_MS ||
++          new Set(input.recipientUserIds).size !== input.recipientUserIds.length
++        )
++          return yield* new ShareError({ reason: "invalid" });
++        const thread = yield* currentThread(input.threadId);
++        if (thread === null || unavailable(thread))
++          return yield* new ShareError({ reason: "thread_unavailable" });
++        const existing = yield* active();
++        const issued: Array<{ userId: string; sessionId: AuthSessionId; sessionToken: string }> =
++          [];
++        return yield* Effect.gen(function* () {
++          for (const userId of input.recipientUserIds) {
++            const previous = existing.filter(
++              (item) =>
++                item.share.recipient.id === userId && item.share.threadId !== input.threadId,
++            );
++            const operate =
++              input.permission === "read-send" ||
++              previous.some((item) => item.share.permission === "read-send");
++            const session = yield* sessions
++              .issue({
++                subject: `${SHARE_SESSION_SUBJECT_PREFIX}${userId}`,
++                method: "bearer-access-token",
++                scopes: operate
++                  ? ["orchestration:read", "orchestration:operate", "filesystem:read"]
++                  : ["orchestration:read"],
++                ttl: Duration.millis(
++                  Math.max(
++                    Date.parse(input.expiresAt),
++                    ...previous.map((item) => Date.parse(item.share.expiresAt)),
++                  ) - now,
++                ),
++              })
++              .pipe(Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })));
++            issued.push({ userId, sessionId: session.sessionId, sessionToken: session.token });
++          }
++          const result = yield* dashboard.request(
++            "",
++            Schema.Struct({ shares: Schema.Array(ThreadShare) }),
++            {
++              threadId: thread.id,
++              threadTitle: thread.title,
++              environmentId: yield* environment.getEnvironmentId,
++              permission: input.permission,
++              expiresAt: input.expiresAt,
++              recipients: issued,
++            },
++          );
++          // The thread may have closed while the broker was answering.
++          const latest = yield* currentThread(input.threadId);
++          if (unavailable(latest)) {
++            yield* Effect.forEach(result.shares, (share) =>
++              dashboard
++                .request(`/${encodeURIComponent(share.id)}/end`, Ok, { reason: "settled" })
++                .pipe(Effect.ignore),
++            );
++            return yield* new ShareError({ reason: "thread_unavailable" });
++          }
++          for (const recipient of issued) {
++            const previousSessionIds = new Set(
++              [...grants.values()]
++                .filter((item) => item.share.recipient.id === recipient.userId)
++                .map((item) => item.sessionId),
++            );
++            const replaced = [...grants.values()].filter(
++              (item) =>
++                item.share.recipient.id === recipient.userId &&
++                item.share.threadId === input.threadId,
++            );
++            for (const item of replaced) {
++              yield* sql`DELETE FROM t3m_share_grants WHERE share_id = ${item.share.id}`.pipe(
++                Effect.orDie,
++              );
++              grants.delete(item.share.id);
++            }
++            for (const item of [...grants.values()].filter(
++              (item) => item.share.recipient.id === recipient.userId,
++            ))
++              yield* save({ ...item, sessionId: recipient.sessionId });
++            for (const share of result.shares.filter(
++              (share) => share.recipient.id === recipient.userId,
++            ))
++              yield* save({
++                share,
++                sessionId: recipient.sessionId,
++                runtimeMode: thread.runtimeMode,
++                interactionMode: thread.interactionMode,
++              });
++            for (const sessionId of previousSessionIds) {
++              yield* sessions.revoke(sessionId).pipe(Effect.ignore);
++              yield* PubSub.publish(changes, sessionId);
++            }
++            yield* PubSub.publish(changes, recipient.sessionId);
++          }
++          return result;
++        }).pipe(
++          Effect.onError(() =>
++            Effect.forEach(issued, (item) => sessions.revoke(item.sessionId).pipe(Effect.ignore)),
++          ),
++        );
++      },
++      Effect.uninterruptible,
++      lock.withPermit,
++    );
++    const reconcile = Effect.fn("ShareGrants.reconcile")(function* () {
++      const now = yield* Clock.currentTimeMillis;
++      yield* drop(
++        [...grants.values()].filter((item) => Date.parse(item.share.expiresAt) <= now),
++        "expired",
++      );
++      for (const item of grants.values()) {
++        const thread = yield* currentThread(item.share.threadId);
++        if (unavailable(thread))
++          yield* drop(
++            [item],
++            thread === null || thread.deletedAt !== null
++              ? "deleted"
++              : thread.archivedAt
++                ? "archived"
++                : "settled",
++          );
++      }
++      const outgoing = yield* dashboard.request("/outgoing", Outgoing).pipe(Effect.option);
++      if (outgoing._tag === "Some") {
++        const ids = new Set(outgoing.value.shares.map((item) => item.id));
++        yield* drop([...grants.values()].filter((item) => !ids.has(item.share.id)));
++      }
++    }, lock.withPermit);
++    const threadIds = Effect.fn("ShareGrants.threadIds")(function* (session: Session) {
++      const shared = new Set(
++        (yield* grantsForSession(session)).map((grant) => grant.share.threadId),
++      );
++      if (shared.size === 0) return [];
++      const records = yield* projection.listActiveThreads().pipe(Effect.orElseSucceed(() => []));
++      const byId = new Map(records.map((thread) => [thread.id, thread]));
++      const ids: Array<ThreadId> = [];
++      for (const record of records) {
++        const visited = new Set<ThreadId>();
++        let current: typeof record | undefined = record;
++        while (current && !visited.has(current.id)) {
++          visited.add(current.id);
++          if (current.settledAt !== null || current.settledOverride === "settled") break;
++          if (shared.has(current.id)) {
++            ids.push(record.id);
++            break;
++          }
++          current =
++            current.lineage.relationshipToParent === "subagent" &&
++            current.lineage.parentThreadId !== null
++              ? byId.get(current.lineage.parentThreadId)
++              : undefined;
++        }
++      }
++      return ids;
++    });
++    const workspaceRoot = Effect.fn("ShareGrants.workspaceRoot")(function* (
++      session: Session,
++      threadId: ThreadId,
++    ) {
++      if ((yield* grant(session, threadId))?.share.permission !== "read-send") return null;
++      const thread = yield* currentThread(threadId);
++      if (!thread) return null;
++      const project = yield* projects
++        .get(thread.projectId)
++        .pipe(Effect.orElseSucceed(() => Option.none()));
++      const root =
++        thread.worktreePath ?? (Option.isSome(project) ? project.value.workspaceRoot : null);
++      if (root === null) return null;
++      return yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => null));
++    });
++    const inside = (root: string, target: string) => {
++      const relative = path.relative(root, target);
++      return (
++        relative === "" ||
++        (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
++      );
++    };
++    const realTarget = (target: string) =>
++      fs.realPath(target).pipe(
++        Effect.catchIf(
++          (error) => error.reason._tag === "NotFound",
++          () =>
++            fs
++              .realPath(path.dirname(target))
++              .pipe(Effect.map((folder) => path.join(folder, path.basename(target)))),
++        ),
++        Effect.option,
++      );
++    const visibleAttachments = Effect.fn("ShareGrants.visibleAttachments")(function* (
++      threadId: ThreadId,
++    ) {
++      const view = yield* projection.getThreadProjection(threadId).pipe(Effect.option);
++      const ids = new Set<string>();
++      if (Option.isNone(view)) return ids;
++      for (const { item } of view.value.visibleTurnItems) {
++        if (item.type === "user_message" || item.type === "assistant_message") {
++          for (const attachment of item.attachments ?? []) ids.add(attachment.id);
++        } else if (item.type === "user_input_request") {
++          for (const attachments of Object.values(
++            item.questionAnswer?.attachmentsByQuestionId ?? {},
++          ))
++            for (const attachment of attachments) ids.add(attachment.id);
++        } else if (item.type === "dynamic_tool") {
++          const id =
++            htmlRenderFromToolItem(item)?.attachmentId ??
++            mcpAppFromToolItem(item)?.attachmentId ??
++            previewRecordingIdFromToolItem(item);
++          if (id !== undefined) ids.add(id);
++        }
++      }
++      // Queued messages are the thread's own items but stay out of the visible transcript.
++      for (const item of view.value.turnItems)
++        if (item.type === "user_message")
++          for (const attachment of item.attachments ?? []) ids.add(attachment.id);
++      return ids;
++    });
++    return ShareGrants.of({
++      users: Effect.fn("ShareGrants.users")(() =>
++        dashboard.request("/users", Schema.Struct({ users: Schema.Array(ShareUser) })).pipe(
++          Effect.map((value) => ({ available: true, ...value })),
++          Effect.orElseSucceed(() => ({ available: false, users: [] })),
++        ),
++      ),
++      incoming: Effect.fn("ShareGrants.incoming")(() =>
++        dashboard.request("/incoming", Schema.Struct({ shares: Schema.Array(IncomingShare) })).pipe(
++          Effect.map((value) => ({ available: true, ...value })),
++          Effect.orElseSucceed(() => ({ available: false, shares: [] })),
++        ),
++      ),
++      create,
++      listForThread: Effect.fn("ShareGrants.listForThread")(function* (threadId) {
++        if (unavailable(yield* currentThread(threadId))) return { shares: [] };
++        return {
++          shares: (yield* active())
++            .filter((item) => item.share.threadId === threadId)
++            .map((item) => item.share),
++        };
++      }),
++      stop: Effect.fn("ShareGrants.stop")(function* (shareId) {
++        const item = grants.get(shareId);
++        if (!item) return yield* new ShareError({ reason: "not_found" });
++        yield* dashboard.request(`/${encodeURIComponent(shareId)}/end`, Ok, { reason: "stopped" });
++        yield* drop([item]);
++      }, lock.withPermit),
++      grantsForSession,
++      grant,
++      access: Effect.fn("ShareGrants.access")((session, threadId) =>
++        grant(session, threadId).pipe(Effect.map((value) => value?.share.permission ?? null)),
++      ),
++      threadIds,
++      attachmentThread: Effect.fn("ShareGrants.attachmentThread")(
++        function* (session, attachmentId) {
++          const ids = yield* threadIds(session);
++          for (const id of ids) {
++            if (!(yield* grant(session, id))) continue;
++            if ((yield* visibleAttachments(id)).has(attachmentId)) return id;
++          }
++          return null;
++        },
++      ),
++      canReadPath: Effect.fn("ShareGrants.canReadPath")(function* (
++        session,
++        cwd,
++        relativePath = "",
++      ) {
++        if (
++          path.isAbsolute(relativePath) ||
++          /^(?:[A-Za-z]:|[\\/])/.test(relativePath) ||
++          relativePath.split(/[\\/]/).includes("..") ||
++          relativePath.startsWith("~")
++        )
++          return false;
++        const realCwd = yield* fs.realPath(cwd).pipe(Effect.option);
++        const target = yield* realTarget(path.resolve(cwd, relativePath));
++        if (Option.isNone(realCwd) || Option.isNone(target)) return false;
++        for (const id of yield* threadIds(session)) {
++          const root = yield* workspaceRoot(session, id);
++          if (root !== null && inside(root, realCwd.value) && inside(root, target.value))
++            return true;
++        }
++        return false;
++      }),
++      canReadThreadPath: Effect.fn("ShareGrants.canReadThreadPath")(
++        function* (session, threadId, requestedPath) {
++          if (
++            requestedPath.startsWith("~") ||
++            (!path.isAbsolute(requestedPath) && /^[A-Za-z]:/.test(requestedPath)) ||
++            (path.sep !== "\\" && requestedPath.includes("\\"))
++          )
++            return false;
++          const root = yield* workspaceRoot(session, threadId);
++          if (root === null) return false;
++          const target = yield* realTarget(path.resolve(root, requestedPath));
++          return Option.isSome(target) && inside(root, target.value);
++        },
++      ),
++      canReadRepositoryPath: Effect.fn("ShareGrants.canReadRepositoryPath")(
++        function* (session, cwd) {
++          const realCwd = yield* fs.realPath(cwd).pipe(Effect.option);
++          if (Option.isNone(realCwd)) return false;
++          for (const id of yield* threadIds(session)) {
++            const root = yield* workspaceRoot(session, id);
++            if (root !== realCwd.value) continue;
++            const git = yield* fs.stat(path.join(root, ".git")).pipe(Effect.option);
++            if (Option.isSome(git) && (git.value.type === "File" || git.value.type === "Directory"))
++              return true;
++          }
++          return false;
++        },
++      ),
++      registerPendingUpload: Effect.fn("ShareGrants.registerPendingUpload")(
++        function* (session, attachmentId) {
++          const now = yield* Clock.currentTimeMillis;
++          yield* sql`DELETE FROM t3m_share_uploads WHERE expires_at <= ${now}`.pipe(Effect.orDie);
++          yield* sql`INSERT INTO t3m_share_uploads VALUES (${attachmentId}, ${session.sessionId}, ${session.subject}, ${now + 24 * 60 * 60_000})`.pipe(
++            Effect.orDie,
++          );
++        },
++      ),
++      ownsPendingUpload,
++      canUseAttachment: Effect.fn("ShareGrants.canUseAttachment")(
++        function* (session, threadId, attachmentId) {
++          if ((yield* grant(session, threadId))?.share.permission !== "read-send") return false;
++          if (
++            parseThreadSegmentFromAttachmentId(attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT
++          )
++            return yield* ownsPendingUpload(session, attachmentId);
++          return (yield* visibleAttachments(threadId)).has(attachmentId);
++        },
++      ),
++      changes: Stream.fromPubSub(changes),
++      reconcile,
++      onEvent: Effect.fn("ShareGrants.onEvent")(function* (event) {
++        const reason =
++          event.type === "thread.settled"
++            ? "settled"
++            : event.type === "thread.archived"
++              ? "archived"
++              : event.type === "thread.deleted"
++                ? "deleted"
++                : null;
++        if (reason)
++          yield* drop(
++            [...grants.values()].filter((item) => item.share.threadId === event.threadId),
++            reason,
++          );
++      }, lock.withPermit),
++    });
++  }),
++);

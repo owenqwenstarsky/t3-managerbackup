@@ -1,0 +1,22 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
+diff --git a/apps/web/src/state/presentation.ts b/apps/web/src/state/presentation.ts
+index e970c64f23c7ed4a8b9680fbb0470dbcf4021972..1219722aa503c692e39bcb0427a97a248de7c069 100644
+--- a/apps/web/src/state/presentation.ts
++++ b/apps/web/src/state/presentation.ts
+@@ -8,6 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
+ import { Atom } from "effect/reactivity";
+ 
+ import { environmentCatalog } from "../connection/catalog";
++import { listedCatalogValueAtom } from "../t3manager/shareState";
+ import { serverEnvironment } from "./server";
+ 
+ export const environmentPresentations = createEnvironmentPresentationAtoms({
+@@ -17,7 +18,7 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
+ });
+ 
+ export const environmentSummaries = createEnvironmentSummaryAtoms({
+-  catalogValueAtom: environmentCatalog.catalogValueAtom,
++  catalogValueAtom: listedCatalogValueAtom,
+   presentationAtom: environmentPresentations.presentationAtom,
+ });
+ 

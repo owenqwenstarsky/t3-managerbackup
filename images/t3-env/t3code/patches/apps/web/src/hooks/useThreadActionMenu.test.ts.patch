@@ -1,0 +1,22 @@
+# Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
+diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
+index 3c8255b04c088a5ec87abaf133e742f42aeb9a33..3cd4111a1f07639c09738c83104ec9816ff5e241 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.test.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
+@@ -62,6 +62,7 @@ vi.mock("../state/entities", () => ({
+   useProjects: () => [{ id: "project", environmentId: "secondary" }],
+ }));
+ vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
++vi.mock("../t3manager/shares", () => ({ readThreadShareAccess: () => ({ kind: "owner" }) }));
+ vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+ vi.mock("../state/use-atom-command", () => ({
+   useAtomCommand: () => async () => {
+@@ -155,7 +156,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
+     projectCwd: "/project",
+     onStartRename: () => recordEffect("rename"),
+     onFind: options.onFind,
+-    canShareWithGuest: false,
++    canShare: false,
+   });
+ 
+ beforeEach(() => {
