@@ -11,6 +11,7 @@ export const LABEL_NAME = "t3m.name";
 export const LABEL_OWNER = "t3m.owner";
 
 export const containerName = (env: string) => `t3-env-${env}`;
+export const backupContainerName = (id: string) => `t3m-backup-${id}`;
 export const homeVolume = (env: string) => `t3env-${env}-home`;
 export const tsVolume = (env: string) => `t3env-${env}-ts`;
 
@@ -198,15 +199,17 @@ export async function imageExists(image: string): Promise<boolean> {
 }
 
 export async function listEnvContainers() {
-  return docker.listContainers({ all: true, filters: { label: [`${LABEL}=1`] } });
+  const list = await docker.listContainers({ all: true, filters: { label: [`${LABEL}=1`] } });
+  return list.filter((c) => !c.Names.includes(`/${backupContainerName(c.Id)}`));
 }
 
-export async function findEnvContainer(name: string) {
+export async function findEnvContainer(name: string, includeBackup = false) {
   const list = await docker.listContainers({
     all: true,
     filters: { label: [`${LABEL}=1`, `${LABEL_NAME}=${name}`] },
   });
-  return list[0];
+  return list.find((c) => c.Names.includes(`/${containerName(name)}`))
+    ?? list.find((c) => includeBackup || !c.Names.includes(`/${backupContainerName(c.Id)}`));
 }
 
 export async function createEnvContainer(input: {

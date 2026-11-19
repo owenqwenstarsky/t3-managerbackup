@@ -4,10 +4,10 @@ import { config } from "./config.js";
 import {
   LABEL_NAME,
   LABEL_OWNER,
+  backupContainerName,
   createEnvContainer,
   docker,
   exec,
-  containerName,
   findEnvContainer,
   imageExists,
   imageId,
@@ -224,6 +224,17 @@ interface TsProbe {
   serveConfigured: boolean;
 }
 const tsCache = new Map<string, TsProbe>();
+const envMutations = new Set<string>();
+
+async function mutateEnv<T>(name: string, run: () => Promise<T>): Promise<T> {
+  if (envMutations.has(name)) throw new HttpError(409, `Another change to ${name} is in progress`);
+  envMutations.add(name);
+  try {
+    return await run();
+  } finally {
+    envMutations.delete(name);
+  }
+}
 
 /** Reads Tailscale and Serve state inside a running container (cached briefly). */
 async function probeTailscale(containerId: string, fresh = false): Promise<TsProbe> {
@@ -316,20 +327,25 @@ async function startEnvContainer(input: {
       ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs, T3M_DASHBOARD_URL: config.dashboardUrlForEnvs } : {}),
     },
   });
-  const files = [];
-  if (input.tsAuthKey) files.push({ name: "ts_authkey", content: input.tsAuthKey });
-  if (input.proxyKey) files.push({ name: "proxy_key", content: input.proxyKey });
-  if (files.length) await putFiles(container.id, "/etc/t3m", files);
-  await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
-  // gt logs in at start (see the image's entrypoint).
-  await writeGiteaFiles(container.id);
-  await withSkills((skills) => writeAgentFiles(container.id, skills, false));
-  // The entrypoint registers the MCP server (configure-mcp.sh) at start.
-  await writeSandboxFiles(container.id, input.name);
-  // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
-  await writeHubFiles(container.id, input.name);
-  if (input.start !== false) await container.start();
-  return container;
+  try {
+    const files = [];
+    if (input.tsAuthKey) files.push({ name: "ts_authkey", content: input.tsAuthKey });
+    if (input.proxyKey) files.push({ name: "proxy_key", content: input.proxyKey });
+    if (files.length) await putFiles(container.id, "/etc/t3m", files);
+    await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
+    // gt logs in at start (see the image's entrypoint).
+    await writeGiteaFiles(container.id);
+    await withSkills((skills) => writeAgentFiles(container.id, skills, false));
+    // The entrypoint registers the MCP server (configure-mcp.sh) at start.
+    await writeSandboxFiles(container.id, input.name);
+    // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
+    await writeHubFiles(container.id, input.name);
+    if (input.start !== false) await container.start();
+    return container;
+  } catch (e) {
+    await container.remove({ force: true }).catch((error) => console.warn(`Could not remove incomplete container ${container.id}: ${error.message}`));
+    throw e;
+  }
 }
 
 export const envs = {
@@ -349,41 +365,42 @@ export const envs = {
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
-    if (await findEnvContainer(name)) throw new HttpError(409, `An environment named ${name} already exists`);
-    const image = input.image?.trim() || settings.raw.image;
-    if (!(await imageExists(image))) {
-      throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
-    }
-    const ownerUser = input.ownerId ? directory.user(input.ownerId) : undefined;
-    if (input.ownerId && !ownerUser) throw new HttpError(400, "No such user");
-    const owner = ownerUser?.displayName;
-    const tsAuthKey = input.tsAuthKey?.trim() || settings.raw.tsAuthKey;
-    const hostname = `${settings.raw.hostnamePrefix}${name}`;
+    return mutateEnv(name, async () => {
+      if (await findEnvContainer(name, true)) throw new HttpError(409, `An environment named ${name} already exists`);
+      const image = input.image?.trim() || settings.raw.image;
+      if (!(await imageExists(image))) {
+        throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
+      }
+      const ownerUser = input.ownerId ? directory.user(input.ownerId) : undefined;
+      if (input.ownerId && !ownerUser) throw new HttpError(400, "No such user");
+      const owner = ownerUser?.displayName;
+      const tsAuthKey = input.tsAuthKey?.trim() || settings.raw.tsAuthKey;
+      const hostname = `${settings.raw.hostnamePrefix}${name}`;
 
-    // A dedicated proxy key per environment, so usage is attributed to it.
-    let proxyKey: string | undefined;
-    if (config.proxyManagementKey) {
-      proxyKey = newProxyKey(name, randomBytes(18).toString("base64url"));
-      await proxy.addKey(proxyKey, name);
-    }
+      // A dedicated proxy key per environment, so usage is attributed to it.
+      let proxyKey: string | undefined;
+      if (config.proxyManagementKey) {
+        proxyKey = newProxyKey(name, randomBytes(18).toString("base64url"));
+        await proxy.addKey(proxyKey, name);
+      }
 
-    // The record comes first: the container's first start reads its opt-ins.
-    const features = input.features?.ptero ? { ptero: true } : undefined;
-    settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
-    try {
-      // Owners come before the proxy key is used, so the first request is metered to them.
-      if (ownerUser) await owners.set(name, ownerUser.id, input.actor ?? null);
-      if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
-      await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
-    } catch (e) {
-      if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
-      await removeEnvContainer(name, false).catch(() => undefined);
-      settings.deleteEnv(name);
-      if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
-      if (features) await pushHubState().catch(() => undefined);
-      throw e;
-    }
-    return this.get(name);
+      // The record comes first: the container's first start reads its opt-ins.
+      const features = input.features?.ptero ? { ptero: true } : undefined;
+      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: features ? newMcpToken() : undefined });
+      try {
+        // Owners come before the proxy key is used, so the first request is metered to them.
+        if (ownerUser) await owners.set(name, ownerUser.id, input.actor ?? null);
+        if (features) await pushHubState().catch((e) => console.warn(`MCP hub not updated for ${name}: ${(e as Error).message}`));
+        await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
+      } catch (e) {
+        if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
+        settings.deleteEnv(name);
+        if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
+        if (features) await pushHubState().catch(() => undefined);
+        throw e;
+      }
+      return this.get(name);
+    });
   },
 
   /**
@@ -392,38 +409,58 @@ export const envs = {
    * stopped) until the new one has started, and put back if anything fails.
    */
   async update(name: string): Promise<EnvSummary> {
-    const c = await findEnvContainer(name);
-    if (!c) throw new HttpError(404, `No environment named ${name}`);
-    const image = settings.raw.image;
-    if (!(await imageExists(image))) throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
-    const old = docker.getContainer(c.Id);
-    const inspect = await old.inspect();
-    const wasRunning = inspect.State.Running;
-    const record = settings.env(name);
-    const backup = `${containerName(name)}-previous`;
-    await docker.getContainer(backup).remove({ force: true }).catch(() => undefined);
-    if (wasRunning) await old.stop({ t: 15 });
-    await old.rename({ name: backup });
-    tsCache.delete(c.Id);
-    try {
-      const fresh = await startEnvContainer({
-        name,
-        image,
-        hostname: inspect.Config.Hostname,
-        owner: ownerName(name, c.Labels[LABEL_OWNER]),
-        proxyKey: record?.proxyKey,
-        // Only used if the node isn't logged in yet; its tailnet state is in the kept volume.
-        tsAuthKey: settings.raw.tsAuthKey || undefined,
-        start: wasRunning,
-      });
-      await old.remove({ force: true }).catch(() => undefined);
-      return summarize((await listEnvContainers()).find((x) => x.Id === fresh.id)!, await imageId(image));
-    } catch (e) {
-      await docker.getContainer(containerName(name)).remove({ force: true }).catch(() => undefined);
-      await old.rename({ name: containerName(name) }).catch(() => undefined);
-      if (wasRunning) await old.start().catch(() => undefined);
-      throw new HttpError(500, `Could not update ${name}, so it was left on its old image: ${(e as Error).message}`);
-    }
+    return mutateEnv(name, async () => {
+      const c = await findEnvContainer(name, true);
+      if (!c) throw new HttpError(404, `No environment named ${name}`);
+      const image = settings.raw.image;
+      if (!(await imageExists(image))) throw new HttpError(400, `Image ${image} is not built. Run "docker compose build" on the host first.`);
+      const old = docker.getContainer(c.Id);
+      const inspect = await old.inspect();
+      const wasRunning = inspect.State.Running;
+      const record = settings.env(name);
+      const originalName = inspect.Name.replace(/^\//, "");
+      const backup = backupContainerName(c.Id);
+      let stopped = false;
+      let renamed = false;
+      let fresh: Awaited<ReturnType<typeof startEnvContainer>> | undefined;
+      let summary: EnvSummary;
+      try {
+        if (wasRunning) {
+          await old.stop({ t: 15 });
+          stopped = true;
+        }
+        if (originalName !== backup) {
+          await old.rename({ name: backup });
+          renamed = true;
+        }
+        tsCache.delete(c.Id);
+        fresh = await startEnvContainer({
+          name,
+          image,
+          hostname: inspect.Config.Hostname,
+          owner: ownerName(name, c.Labels[LABEL_OWNER]),
+          proxyKey: record?.proxyKey,
+          // Only used if the node isn't logged in yet; its tailnet state is in the kept volume.
+          tsAuthKey: settings.raw.tsAuthKey || undefined,
+          start: wasRunning,
+        });
+        const current = (await listEnvContainers()).find((x) => x.Id === fresh?.id);
+        if (!current) throw new Error("The replacement container disappeared");
+        summary = await summarize(current, await imageId(image));
+      } catch (e) {
+        try {
+          if (fresh) await fresh.remove({ force: true });
+          if (renamed) await old.rename({ name: originalName });
+          if (stopped) await old.start();
+        } catch (rollback) {
+          console.error(`Could not restore container ${c.Id} for ${name}:`, rollback);
+          throw new HttpError(500, `Could not update ${name} or restore its original container`);
+        }
+        throw new HttpError(500, `Could not update ${name}: ${(e as Error).message}`);
+      }
+      await old.remove({ force: true }).catch((e) => console.warn(`Could not remove backup container ${c.Id}: ${e.message}`));
+      return summary;
+    });
   },
 
   /** Pushes the current git credentials and author into every environment. */
@@ -584,33 +621,39 @@ export const envs = {
 
   /** Turns per-environment features (the Pterodactyl tools) on or off, and applies it now. */
   async setFeatures(name: string, features: { ptero?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
-    const c = await findEnvContainer(name);
-    if (!c) throw new HttpError(404, `No environment named ${name}`);
-    const rec = settings.env(name);
-    const next = { ...rec?.features, ...features };
-    settings.patchEnv(name, { features: next, ...(next.ptero && !rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
-    const sync = await this.syncHub(name);
-    return { env: await this.get(name), sync };
+    return mutateEnv(name, async () => {
+      const c = await findEnvContainer(name);
+      if (!c) throw new HttpError(404, `No environment named ${name}`);
+      const rec = settings.env(name);
+      const next = { ...rec?.features, ...features };
+      settings.patchEnv(name, { features: next, ...(next.ptero && !rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+      const sync = await this.syncHub(name);
+      return { env: await this.get(name), sync };
+    });
   },
 
   async action(name: string, action: "start" | "stop" | "restart"): Promise<void> {
-    const c = await findEnvContainer(name);
-    if (!c) throw new HttpError(404, `No environment named ${name}`);
-    const container = docker.getContainer(c.Id);
-    tsCache.delete(c.Id);
-    if (action === "start") await container.start();
-    if (action === "stop") await container.stop({ t: 15 });
-    if (action === "restart") await container.restart({ t: 15 });
+    await mutateEnv(name, async () => {
+      const c = await findEnvContainer(name);
+      if (!c) throw new HttpError(404, `No environment named ${name}`);
+      const container = docker.getContainer(c.Id);
+      tsCache.delete(c.Id);
+      if (action === "start") await container.start();
+      if (action === "stop") await container.stop({ t: 15 });
+      if (action === "restart") await container.restart({ t: 15 });
+    });
   },
 
   async remove(name: string, purge: boolean): Promise<void> {
-    const record = settings.env(name);
-    await removeEnvContainer(name, purge);
-    if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
-    settings.deleteEnv(name);
-    if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
-    // Revokes its MCP hub token.
-    if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
+    await mutateEnv(name, async () => {
+      const record = settings.env(name);
+      await removeEnvContainer(name, purge);
+      if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
+      settings.deleteEnv(name);
+      if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
+      // Revokes its MCP hub token.
+      if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
+    });
   },
 
   async logs(name: string, tail: number): Promise<string> {

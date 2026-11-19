@@ -1,0 +1,118 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type Docker from "dockerode";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { docker as dockerClient } from "../server/docker.js";
+import type { envs as envService } from "../server/envs.js";
+
+const dataDir = mkdtempSync(path.join(tmpdir(), "t3m-envs-"));
+let docker: typeof dockerClient;
+let envs: typeof envService;
+let containers: Map<string, Docker.ContainerInfo>;
+
+beforeAll(async () => {
+  vi.stubEnv("DATA_DIR", dataDir);
+  vi.stubEnv("PROXY_MANAGEMENT_PASSWORD", "");
+  ({ docker } = await import("../server/docker.js"));
+  ({ envs } = await import("../server/envs.js"));
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+function fakeContainer(env: string, id: string, running = false) {
+  const info = {
+    Id: id,
+    Names: [`/t3-env-${env}`],
+    Labels: { "t3m.env": "1", "t3m.name": env },
+    State: running ? "running" : "exited",
+    Image: "t3-env:latest",
+    Created: 1,
+  } as Docker.ContainerInfo;
+  containers.set(id, info);
+  return {
+    id,
+    inspect: vi.fn(async () => ({
+      Name: info.Names[0],
+      State: { Running: info.State === "running", StartedAt: new Date(0).toISOString() },
+      Config: { Hostname: env },
+      Image: "image-id",
+    })),
+    rename: vi.fn(async ({ name }: { name: string }) => { info.Names = [`/${name}`]; }),
+    stop: vi.fn(async () => { info.State = "exited"; }),
+    start: vi.fn(async () => { info.State = "running"; }),
+    remove: vi.fn(async () => { containers.delete(id); }),
+    putArchive: vi.fn(async () => undefined),
+  };
+}
+
+beforeEach(() => {
+  containers = new Map();
+  vi.spyOn(docker, "listContainers").mockImplementation(async (opts) => {
+    const label = (opts?.filters as { label: string[] }).label.find((entry) => entry.startsWith("t3m.name="));
+    return [...containers.values()].filter((c) => !label || label === `t3m.name=${c.Labels["t3m.name"]}`);
+  });
+  vi.spyOn(docker, "getImage").mockReturnValue({ inspect: async () => ({ Id: "image-id" }) } as Docker.Image);
+  vi.spyOn(docker, "createVolume").mockResolvedValue({} as Docker.Volume);
+  vi.spyOn(docker, "listNetworks").mockResolvedValue([{ Name: "t3-net" } as Docker.NetworkInspectInfo]);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("environment mutations", () => {
+  it("updates without addressing another environment by its name", async () => {
+    const original = fakeContainer("alpha", "old");
+    const neighbor = fakeContainer("alpha-previous", "neighbor");
+    const lookup = vi.spyOn(docker, "getContainer").mockImplementation((id) => {
+      if (id === "old") return original as unknown as Docker.Container;
+      if (id === "neighbor" || id === "t3-env-alpha-previous") return neighbor as unknown as Docker.Container;
+      if (id === "fresh") return fresh as unknown as Docker.Container;
+      throw new Error(`Unexpected container lookup: ${id}`);
+    });
+    let fresh: ReturnType<typeof fakeContainer>;
+    vi.spyOn(docker, "createContainer").mockImplementation(async () => {
+      fresh = fakeContainer("alpha", "fresh");
+      return fresh as unknown as Docker.Container;
+    });
+    await expect(envs.update("alpha")).resolves.toMatchObject({ containerId: "fresh" });
+    expect(lookup).not.toHaveBeenCalledWith("t3-env-alpha-previous");
+    expect(neighbor.remove).not.toHaveBeenCalled();
+    expect(original.remove).toHaveBeenCalledOnce();
+  });
+
+  it("restores the original when reading the replacement fails", async () => {
+    const original = fakeContainer("alpha", "old");
+    let fresh: ReturnType<typeof fakeContainer>;
+    vi.spyOn(docker, "getContainer").mockImplementation((id) => (id === "old" ? original : fresh) as unknown as Docker.Container);
+    vi.spyOn(docker, "createContainer").mockImplementation(async () => {
+      fresh = fakeContainer("alpha", "fresh");
+      fresh.inspect.mockRejectedValueOnce(new Error("inspect failed"));
+      return fresh as unknown as Docker.Container;
+    });
+    await expect(envs.update("alpha")).rejects.toThrow("inspect failed");
+    expect(containers.get("old")?.Names).toEqual(["/t3-env-alpha"]);
+    expect(containers.has("fresh")).toBe(false);
+    expect(original.remove).not.toHaveBeenCalled();
+  });
+
+  it("rejects a delete or create while the same environment is updating", async () => {
+    const original = fakeContainer("alpha", "old");
+    vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
+    const reachedCreate = Promise.withResolvers<void>();
+    const failCreate = Promise.withResolvers<Docker.Container>();
+    vi.spyOn(docker, "createContainer").mockImplementation(() => {
+      reachedCreate.resolve();
+      return failCreate.promise;
+    });
+    const update = envs.update("alpha");
+    await reachedCreate.promise;
+    await expect(envs.remove("alpha", false)).rejects.toMatchObject({ status: 409 });
+    await expect(envs.create({ name: "ALPHA" })).rejects.toMatchObject({ status: 409 });
+    failCreate.reject(new Error("create failed"));
+    await expect(update).rejects.toThrow("create failed");
+    expect(containers.get("old")?.Names).toEqual(["/t3-env-alpha"]);
+  });
+});
