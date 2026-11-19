@@ -6,12 +6,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { docker as dockerClient } from "../server/docker.js";
 import type { envs as envService } from "../server/envs.js";
 import type { mcpHub as hubClient } from "../server/mcphub.js";
+import type { proxy as proxyClient } from "../server/proxy.js";
 import type { settings as store } from "../server/settings.js";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "t3m-envs-"));
 let docker: typeof dockerClient;
 let envs: typeof envService;
 let mcpHub: typeof hubClient;
+let proxy: typeof proxyClient;
 let settings: typeof store;
 let containers: Map<string, Docker.ContainerInfo>;
 
@@ -21,6 +23,7 @@ beforeAll(async () => {
   ({ docker } = await import("../server/docker.js"));
   ({ envs } = await import("../server/envs.js"));
   ({ mcpHub } = await import("../server/mcphub.js"));
+  ({ proxy } = await import("../server/proxy.js"));
   ({ settings } = await import("../server/settings.js"));
 });
 
@@ -97,6 +100,24 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("environment mutations", () => {
+  it("preserves the environment if its proxy credential can't be revoked", async () => {
+    const original = fakeContainer("alpha", "old");
+    vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
+    const revoke = vi.spyOn(proxy, "removeKey").mockRejectedValueOnce(new Error("proxy unavailable")).mockResolvedValue(undefined);
+    settings.setEnv("alpha", { createdAt: 0, proxyKey: "test-key" });
+    try {
+      await expect(envs.remove("alpha", false)).rejects.toThrow("proxy unavailable");
+      expect(original.remove).not.toHaveBeenCalled();
+      expect(settings.env("alpha")?.proxyKey).toBe("test-key");
+      await envs.remove("alpha", false);
+      expect(revoke).toHaveBeenCalledTimes(2);
+      expect(original.remove).toHaveBeenCalledOnce();
+      expect(settings.env("alpha")).toBeUndefined();
+    } finally {
+      settings.deleteEnv("alpha");
+    }
+  });
+
   it("updates without addressing another environment by its name", async () => {
     const original = fakeContainer("alpha", "old");
     const neighbor = fakeContainer("alpha-previous", "neighbor");

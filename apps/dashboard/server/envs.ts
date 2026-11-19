@@ -650,8 +650,8 @@ export const envs = {
   async remove(name: string, purge: boolean): Promise<void> {
     await mutateEnv(name, async () => {
       const record = settings.env(name);
+      if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
-      if (record?.proxyKey) await proxy.removeKey(record.proxyKey).catch(() => undefined);
       settings.deleteEnv(name);
       if (directory.ownerOf(name)) await owners.set(name, null, null).catch((e) => console.warn(`Owner of ${name} not cleared: ${(e as Error).message}`));
       // Revokes its MCP hub token.
