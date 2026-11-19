@@ -1,11 +1,12 @@
 # Boards (see PATCHING.md → Boards): snapshot tests (new file).
 diff --git a/apps/server/src/t3m/BoardSnapshot.test.ts b/apps/server/src/t3m/BoardSnapshot.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..be365723646055722d839c0cc0c43aae285b3a2a
+index 0000000000000000000000000000000000000000..f2e0f56482e5bbb1983221e7f24ce6e89bf78066
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardSnapshot.test.ts
-@@ -0,0 +1,82 @@
-+import { describe, expect, it } from "vitest";
+@@ -0,0 +1,83 @@
++import { describe, expect, it } from "@effect/vitest";
++import * as DateTime from "effect/DateTime";
 +import { PlanId, ThreadId, type OrchestrationV2PlanArtifact } from "@t3tools/contracts";
 +import { boardThreadSnapshot } from "./BoardSnapshot.ts";
 +
@@ -34,7 +35,7 @@ index 0000000000000000000000000000000000000000..be365723646055722d839c0cc0c43aae
 +          kind: "todo_list",
 +          status: "active",
 +          steps: [],
-+        } as OrchestrationV2PlanArtifact,
++        } as unknown as OrchestrationV2PlanArtifact,
 +        plan("plan:3", "draft", "# half-written"),
 +      ],
 +    });
@@ -49,7 +50,7 @@ index 0000000000000000000000000000000000000000..be365723646055722d839c0cc0c43aae
 +    const settled = {
 +      ...thread,
 +      interactionMode: "default" as const,
-+      settledAt: new Date("2026-11-01T00:00:00Z") as never,
++      settledAt: DateTime.makeUnsafe("2026-11-01T00:00:00Z"),
 +    };
 +    expect(
 +      boardThreadSnapshot({ thread: settled, runs: [{ status: "waiting", ordinal: 2 }], plans: [] })
@@ -69,7 +70,7 @@ index 0000000000000000000000000000000000000000..be365723646055722d839c0cc0c43aae
 +    ).toBe("settled");
 +    expect(
 +      boardThreadSnapshot({
-+        thread: { ...settled, archivedAt: new Date("2026-11-02T00:00:00Z") as never },
++        thread: { ...settled, archivedAt: DateTime.makeUnsafe("2026-11-02T00:00:00Z") },
 +        runs: [],
 +        plans: [],
 +      }).state,

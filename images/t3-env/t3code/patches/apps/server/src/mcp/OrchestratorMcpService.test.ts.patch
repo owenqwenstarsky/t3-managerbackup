@@ -1,9 +1,9 @@
 # Boards (see PATCHING.md → Boards): t3_thread_send interactionMode, including the ceiling check.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-index f49bcc7c9412f95f0fdacf307311a748552c89c4..52664f58ec38532048363c37ac8550bf810cc6c0 100644
+index f49bcc7c9412f95f0fdacf307311a748552c89c4..41bdd09933a84d7f38b110f5a3ce141ab87c27d6 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-@@ -4611,6 +4611,66 @@ describe("OrchestratorMcpService thread lookup", () => {
+@@ -4611,6 +4611,70 @@ describe("OrchestratorMcpService thread lookup", () => {
      }),
    );
  
@@ -62,8 +62,12 @@ index f49bcc7c9412f95f0fdacf307311a748552c89c4..52664f58ec38532048363c37ac8550bf
 +      const denied = yield* sendWith(planOnly, "default");
 +      assert.deepStrictEqual(denied.steps, []);
 +      assert.isTrue(Result.isFailure(denied.result));
-+      if (Result.isFailure(denied.result))
++      if (
++        Result.isFailure(denied.result) &&
++        denied.result.failure._tag === "OrchestratorMcpFailure"
++      )
 +        assert.equal(denied.result.failure.code, "interaction_mode_escalation_denied");
++      else assert.fail("expected an OrchestratorMcpFailure");
 +    }),
 +  );
 +
