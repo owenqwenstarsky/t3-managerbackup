@@ -141,6 +141,12 @@ describe("hub endpoints", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("returns a 413 response for an oversized admin request", async () => {
+    const r = await admin("PUT", "/admin/state", "x".repeat(4 * 1024 * 1024));
+    expect(r.status).toBe(413);
+    expect(r.json.error).toMatch(/request body over/);
+  });
+
   it("lists every tool with annotations", async () => {
     const { tools } = await mcp.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOL_NAMES].sort());

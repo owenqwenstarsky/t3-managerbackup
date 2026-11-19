@@ -65,7 +65,7 @@ function requestPath(req: IncomingMessage): string {
 async function readBody(req: IncomingMessage, limit: number): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += chunk.length;
     if (size > limit) throw new HttpError(413, `request body over ${limit} bytes`);
     chunks.push(chunk);
@@ -157,7 +157,10 @@ export function createHub(opts: HubOptions): Hub {
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
     } catch (e) {
-      if (e instanceof HttpError) return rpcError(res, e.status, e.message);
+      if (e instanceof HttpError) {
+        if (e.status === 413) res.setHeader("Connection", "close");
+        return rpcError(res, e.status, e.message);
+      }
       log(`agent request failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) rpcError(res, 500, "internal error in the MCP hub");
       else res.end();
@@ -243,7 +246,10 @@ export function createHub(opts: HubOptions): Hub {
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (e) {
-      if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message });
+      if (e instanceof HttpError) {
+        if (e.status === 413) res.setHeader("Connection", "close");
+        return sendJson(res, e.status, { error: e.message });
+      }
       log(`admin request failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       sendJson(res, 500, { error: "internal error in the MCP hub" });
     }
