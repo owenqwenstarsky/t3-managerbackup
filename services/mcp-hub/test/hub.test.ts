@@ -297,6 +297,18 @@ describe("ptero tools", () => {
     expect(await response.json()).toMatchObject({ ok: true, path: "/plugins/" + name });
   });
 
+  it("downloads files with Unicode names", async () => {
+    const path = "/plugins/日本語.txt";
+    panel.setFile(LOBBY, path, "content");
+    const r = await call("ptero_download_file", { server: "Lobby", path });
+    const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];
+    expect(url).toBeDefined();
+    const response = await fetch(url as string);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toContain("filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E.txt");
+    expect(await response.text()).toBe("content");
+  });
+
   it("runs console commands and refuses stop", async () => {
     const r = await call("ptero_send_command", { server: "Lobby", command: "list", wait_seconds: 5, until_regex: "players online" });
     expect(r.text).toContain("There are 0 of a max of 20 players online");

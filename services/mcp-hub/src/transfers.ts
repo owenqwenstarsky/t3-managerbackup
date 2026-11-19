@@ -154,9 +154,12 @@ export class TransferService {
     } catch (e) {
       return sendJson(res, 502, { error: t.describe ? t.describe(e) : (e as Error).message });
     }
+    const name = opened.name.replace(/[\u0000-\u001f\u007f\p{Surrogate}]/gu, "_");
+    const fallbackName = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    const encodedName = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
     const headers: Record<string, string> = {
       "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${opened.name.replace(/["\\\r\n]/g, "_")}"`,
+      "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
     };
     if (opened.size !== undefined) headers["Content-Length"] = String(opened.size);
     res.writeHead(200, headers);
