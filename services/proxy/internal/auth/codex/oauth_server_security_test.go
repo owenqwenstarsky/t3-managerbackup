@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,5 +30,28 @@ func TestOAuthSuccessEscapesPlatformLinks(t *testing.T) {
 				t.Fatalf("found %d safe platform links, want 2", count)
 			}
 		})
+	}
+}
+
+func TestOAuthServerBindsLoopbackBeforeReturning(t *testing.T) {
+	server := NewOAuthServer(0)
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := server.Stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	host, port, err := net.SplitHostPort(server.server.Addr)
+	if err != nil || host != "127.0.0.1" || port == "0" {
+		t.Fatalf("callback address = %q, want bound loopback address", server.server.Addr)
+	}
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.server.Addr)
+	if err != nil {
+		t.Fatalf("callback listener not reachable at %s: %v", server.server.Addr, err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Error(err)
 	}
 }
