@@ -1,0 +1,10 @@
+# hadolint settings for every Dockerfile in this repo.
+ignored:
+  # Debian mirrors drop superseded package versions, so pinning apt versions
+  # breaks builds; images are rebuilt from pinned base tags instead.
+  - DL3008
+  # The HEALTHCHECK commands use the shell on purpose: redirects, `|| exit 1`
+  # and ${T3_PORT} expansion.
+  - DL3025
+  # USER node: the node:*-slim base images define it with a fixed uid (1000).
+  - DL3066

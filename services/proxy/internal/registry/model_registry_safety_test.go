@@ -56,6 +56,28 @@ func TestGetModelsForClientReturnsClones(t *testing.T) {
 	}
 }
 
+func TestRegistryIsolatesToolSearchAndEmptyHeaderOverrides(t *testing.T) {
+	r := newTestModelRegistry()
+	toolSearch := true
+	model := &ModelInfo{
+		ID:                 "tool-search",
+		NativeCapabilities: &NativeCapabilities{ToolSearch: &toolSearch},
+		Config:             &ModelConfig{OverrideHeader: make(map[string]string)},
+	}
+	r.RegisterClient("client-1", "claude", []*ModelInfo{model})
+	first := r.GetModelInfo(model.ID, "claude")
+	*first.NativeCapabilities.ToolSearch = false
+	first.Config.OverrideHeader["User-Agent"] = "fixture"
+
+	second := r.GetModelInfo(model.ID, "claude")
+	if !*second.NativeCapabilities.ToolSearch || !toolSearch {
+		t.Fatal("mutating a lookup changed registered tool-search capability")
+	}
+	if len(second.Config.OverrideHeader) != 0 || len(model.Config.OverrideHeader) != 0 {
+		t.Fatal("mutating a lookup changed registered header overrides")
+	}
+}
+
 func TestGetAvailableModelsByProviderReturnsClones(t *testing.T) {
 	r := newTestModelRegistry()
 	r.RegisterClient("client-1", "gemini", []*ModelInfo{{

@@ -18,7 +18,7 @@ var (
 const lockfileExclusiveLock = 0x00000002
 
 func acquireInterProcessLockFile(authFilePath string) (func(), error) {
-	lockPath := canonicalLockPath(authFilePath) + ".lock"
+	lockPath := lockFilePath(authFilePath)
 	f, errOpen := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if errOpen != nil {
 		return nil, fmt.Errorf("failed to open credential lock file %s: %w", lockPath, errOpen)

@@ -10,12 +10,14 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { ToolError } from "./errors.js";
 
 export const TICKET_TTL_MS = 5 * 60_000;
 const MAX_TICKETS_PER_ENV = 50;
 
 interface BaseTicket {
   env: string;
+  module: string;
   /** What it moves, for logs ("ptero upload Lobby:/plugins/x.jar"). */
   label: string;
   describe?: (e: unknown) => string;
@@ -46,6 +48,11 @@ export interface TransferOptions {
   log?: (msg: string) => void;
 }
 
+export interface ScopedTransfers {
+  createUpload(spec: Omit<UploadSpec, "env" | "module">): TicketLink;
+  createDownload(spec: Omit<DownloadSpec, "env" | "module">): TicketLink;
+}
+
 export class TransferService {
   private readonly tickets = new Map<string, Ticket & { expiresAt: number }>();
   private readonly ttlMs: number;
@@ -56,17 +63,26 @@ export class TransferService {
     this.now = opts.now ?? Date.now;
   }
 
-  createUpload(spec: UploadSpec): TicketLink {
-    return this.add({ kind: "upload", ...spec });
-  }
-
-  createDownload(spec: DownloadSpec): TicketLink {
-    return this.add({ kind: "download", ...spec });
+  scope(env: string, module: string, isAuthorized: () => boolean): ScopedTransfers {
+    const add = (ticket: Ticket) => {
+      if (!isAuthorized()) throw new ToolError("Transfer permissions changed. Request a new link with the current configuration.");
+      return this.add(ticket);
+    };
+    return {
+      createUpload: (spec) => add({ kind: "upload", ...spec, env, module }),
+      createDownload: (spec) => add({ kind: "download", ...spec, env, module }),
+    };
   }
 
   get pending(): number {
     this.sweep();
     return this.tickets.size;
+  }
+
+  revoke(shouldRevoke: (env: string, module: string) => boolean): void {
+    for (const [id, t] of this.tickets) {
+      if (shouldRevoke(t.env, t.module)) this.tickets.delete(id);
+    }
   }
 
   private sweep(): void {
@@ -138,9 +154,12 @@ export class TransferService {
     } catch (e) {
       return sendJson(res, 502, { error: t.describe ? t.describe(e) : (e as Error).message });
     }
+    const name = opened.name.replace(/[\u0000-\u001f\u007f\p{Surrogate}]/gu, "_");
+    const fallbackName = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    const encodedName = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
     const headers: Record<string, string> = {
       "Content-Type": "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${opened.name.replace(/["\\\r\n]/g, "_")}"`,
+      "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
     };
     if (opened.size !== undefined) headers["Content-Length"] = String(opened.size);
     res.writeHead(200, headers);

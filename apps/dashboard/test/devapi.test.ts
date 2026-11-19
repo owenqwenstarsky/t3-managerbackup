@@ -121,6 +121,17 @@ describe("developer API threads", () => {
     expect((await req("/envs/dev/threads", { method: "POST", body: "not json" })).status).toBe(400);
   });
 
+  it("rejects oversized bodies before parsing them", async () => {
+    const { req, calls } = setup();
+    const before = calls.length;
+    const huge = await req("/envs/dev/threads", { method: "POST", body: JSON.stringify({ projectId: "p1", message: "x".repeat(2_000_000) }) });
+    expect(huge.status).toBe(413);
+    expect(calls.length).toBe(before);
+    // The largest valid message still fits, even when every character is escaped.
+    const escaped = await req("/envs/dev/threads", { method: "POST", body: JSON.stringify({ projectId: "p1", message: "\u0001".repeat(120_000) }) });
+    expect(escaped.status).toBe(201);
+  });
+
   it("reads a thread and sends messages", async () => {
     const { req, calls } = setup();
     const r = await req("/envs/dev/threads/t1?view=activity&after=0&limit=5&fullText=1");

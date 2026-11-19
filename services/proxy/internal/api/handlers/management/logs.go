@@ -42,11 +42,15 @@ func (h *Handler) GetLogs(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "handler unavailable"})
 		return
 	}
-	if h.cfg == nil {
+	h.mu.Lock()
+	configured := h.cfg != nil
+	loggingToFile := configured && h.cfg.LoggingToFile
+	h.mu.Unlock()
+	if !configured {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "configuration unavailable"})
 		return
 	}
-	if !h.cfg.LoggingToFile {
+	if !loggingToFile {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "logging to file disabled"})
 		return
 	}
@@ -137,11 +141,15 @@ func (h *Handler) DeleteLogs(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "handler unavailable"})
 		return
 	}
-	if h.cfg == nil {
+	h.mu.Lock()
+	configured := h.cfg != nil
+	loggingToFile := configured && h.cfg.LoggingToFile
+	h.mu.Unlock()
+	if !configured {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "configuration unavailable"})
 		return
 	}
-	if !h.cfg.LoggingToFile {
+	if !loggingToFile {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "logging to file disabled"})
 		return
 	}
@@ -489,6 +497,8 @@ func (h *Handler) logDirectory() string {
 	if h.logDir != "" {
 		return h.logDir
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return logging.ResolveLogDirectory(h.cfg)
 }
 

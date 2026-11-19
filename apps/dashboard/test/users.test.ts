@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../server/db";
 
 // settings.ts writes settings.json on import: keep it out of the repo.
@@ -113,6 +113,36 @@ describe("users and sessions", () => {
     await expect(U.sessions.create(u.id, undefined, checked!.password_hash)).rejects.toThrow(/Wrong username/);
     const fresh = (await U.users.authenticate("erin", "temporary-2"))!;
     await expect(U.sessions.create(u.id, undefined, fresh.password_hash)).resolves.toMatchObject({ token: expect.any(String) });
+  });
+
+  it("keeps an admin reset when a password change was validated against an older hash", async () => {
+    const user = await U.users.create({ username: "erin", displayName: "Erin", password: "password-1", role: "user" }, null);
+    await U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null });
+    await expect(U.users.setPassword(user.id, "new-password", {
+      temporary: false, actor: user.id, expectedHash: user.password_hash,
+    })).rejects.toMatchObject({ status: 401 });
+    expect(await U.users.authenticate("erin", "temporary-2")).toMatchObject({ must_change_password: true });
+  });
+
+  it("rolls back an admin recovery if revoking old sessions fails", async () => {
+    const user = await U.users.create({ username: "erin", displayName: "Erin", password: "password-1", role: "user" }, null);
+    const { token } = await U.sessions.create(user.id);
+    await db.exec(`
+      CREATE FUNCTION fail_revoke() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'revocation failed'; END;
+      $$;
+      CREATE TRIGGER fail_revoke BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fail_revoke();
+    `);
+    try {
+      await expect(U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null, restoreAdmin: true }))
+        .rejects.toThrow("revocation failed");
+    } finally {
+      await db.exec("DROP TRIGGER fail_revoke ON sessions; DROP FUNCTION fail_revoke();");
+    }
+    expect((await U.sessions.resolve(token))?.user).toMatchObject({ role: "user", password_hash: user.password_hash });
+    await U.users.setPassword(user.id, "temporary-2", { temporary: true, actor: null, restoreAdmin: true });
+    expect(await U.sessions.resolve(token)).toBeNull();
+    expect(await U.users.authenticate("erin", "temporary-2")).toMatchObject({ role: "admin", must_change_password: true });
   });
 
   it("makes a forced password change pick a new password", async () => {
@@ -303,5 +333,52 @@ describe("setup", () => {
     expect(res.status).toBe(415);
     const cross = await app.request("/api/login", { method: "POST", headers: { "sec-fetch-site": "cross-site", "content-type": "application/json" }, body: "{}" });
     expect(cross.status).toBe(403);
+    const plain = await app.request("/api/login", {
+      method: "POST", headers: { "content-type": "text/plain; charset=application/json" }, body: "{}",
+    });
+    expect(plain.status).toBe(415);
+  });
+
+  it("rejects oversized sign-in JSON and malformed optional bodies", async () => {
+    const user = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const login = await req("POST", "/api/login", { body: { username: "root", password: "x".repeat(16 * 1024) } });
+    expect(login.status).toBe(413);
+    const cookie = await signIn("root", "password-1");
+    const malformed = await app.request(`/api/users/${user.id}`, {
+      method: "PATCH", headers: { cookie, "content-type": "application/json" }, body: "{",
+    });
+    expect(malformed.status).toBe(400);
+    expect((await req("PATCH", `/api/users/${user.id}`, { cookie })).status).toBe(200);
+  });
+
+  it("keeps the session after a same-site or foreign-origin logout request", async () => {
+    await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const cookie = await signIn("root", "password-1");
+    for (const headers of [{ "sec-fetch-site": "same-site" }, { origin: "https://other.example" }]) {
+      const logout = await app.request("/api/logout", { method: "POST", headers: { cookie, ...headers } });
+      expect(logout.status).toBe(403);
+    }
+    expect((await req("GET", "/api/me", { cookie })).status).toBe(200);
+    const logout = await app.request("http://dashboard.example/api/logout", {
+      method: "POST", headers: { cookie, origin: "https://dashboard.example", "x-forwarded-proto": "https" },
+    });
+    expect(logout.status).toBe(200);
+    expect((await req("GET", "/api/me", { cookie })).status).toBe(401);
+  });
+
+  it("allows retrying sign-out if session revocation fails", async () => {
+    await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const cookie = await signIn("root", "password-1");
+    const remove = vi.spyOn(U.sessions, "remove").mockRejectedValueOnce(new Error("database unavailable"));
+    try {
+      const logout = await req("POST", "/api/logout", { cookie });
+      expect(logout.status).toBe(503);
+      expect(logout.headers.getSetCookie()).toEqual([]);
+      expect((await req("GET", "/api/me", { cookie })).status).toBe(200);
+      expect((await req("POST", "/api/logout", { cookie })).status).toBe(200);
+      expect((await req("GET", "/api/me", { cookie })).status).toBe(401);
+    } finally {
+      remove.mockRestore();
+    }
   });
 });

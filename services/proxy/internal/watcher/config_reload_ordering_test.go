@@ -29,6 +29,74 @@ func writeIssue6631Config(configPath, authDir string, requestRetry int) error {
 	return os.WriteFile(configPath, []byte(raw), 0o600)
 }
 
+func TestWatcherReloadsAfterRepeatedAtomicConfigSaves(t *testing.T) {
+	configPath, authDir := newIssue6631ConfigFile(t)
+	if err := writeIssue6631Config(configPath, authDir, 1); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := make(chan int, 4)
+	w, err := NewWatcher(configPath, authDir, func(cfg *config.Config) { applied <- cfg.RequestRetry })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Stop() })
+	w.SetConfig(cfg)
+	if err := w.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitForApplied := func(want int) {
+		t.Helper()
+		select {
+		case got := <-applied:
+			if got != want {
+				t.Fatalf("reloaded request-retry = %d, want %d", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("watcher did not reload request-retry = %d", want)
+		}
+	}
+	waitForApplied(1)
+	for _, retry := range []int{2, 3} {
+		staged := configPath + ".tmp"
+		if err := writeIssue6631Config(staged, authDir, retry); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(staged, configPath); err != nil {
+			t.Fatal(err)
+		}
+		waitForApplied(retry)
+	}
+}
+
+func TestStoppedWatcherIgnoresConfigReloads(t *testing.T) {
+	configPath, authDir := newIssue6631ConfigFile(t)
+	if err := writeIssue6631Config(configPath, authDir, 1); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWatcher(configPath, authDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	w.ReloadConfigIfChanged()
+	if w.config != nil {
+		t.Fatal("stopped watcher applied a config reload")
+	}
+	w.scheduleConfigReload()
+	w.configReloadMu.Lock()
+	defer w.configReloadMu.Unlock()
+	if w.configReloadTimer != nil {
+		w.configReloadTimer.Stop()
+		t.Fatal("stopped watcher scheduled a config reload")
+	}
+}
+
 func TestReloadConfigIfChangedReloadsWriteLandingDuringReload_Issue6631(t *testing.T) {
 	configPath, authDir := newIssue6631ConfigFile(t)
 	if errWrite := writeIssue6631Config(configPath, authDir, 1); errWrite != nil {

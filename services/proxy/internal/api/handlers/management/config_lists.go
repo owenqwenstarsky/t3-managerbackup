@@ -155,7 +155,9 @@ func (h *Handler) deleteFromStringList(c *gin.Context, targetOf func() *[]string
 }
 
 // api-keys
-func (h *Handler) GetAPIKeys(c *gin.Context) { c.JSON(200, gin.H{"api-keys": h.cfg.APIKeys}) }
+func (h *Handler) GetAPIKeys(c *gin.Context) {
+	h.configJSON(c, "api-keys", func(cfg *config.Config) any { return append([]string(nil), cfg.APIKeys...) })
+}
 func (h *Handler) PutAPIKeys(c *gin.Context) {
 	h.putStringList(c, func(v []string) {
 		h.cfg.APIKeys = append([]string(nil), v...)
@@ -1222,7 +1224,7 @@ func (h *Handler) DeleteVertexCompatKey(c *gin.Context) {
 
 // oauth-excluded-models: map[string][]string
 func (h *Handler) GetOAuthExcludedModels(c *gin.Context) {
-	c.JSON(200, gin.H{"oauth-excluded-models": config.NormalizeOAuthExcludedModels(h.cfg.OAuthExcludedModels)})
+	h.configJSON(c, "oauth-excluded-models", func(cfg *config.Config) any { return config.NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels) })
 }
 
 func (h *Handler) PutOAuthExcludedModels(c *gin.Context) {
@@ -1313,7 +1315,7 @@ func (h *Handler) DeleteOAuthExcludedModels(c *gin.Context) {
 
 // oauth-model-alias: map[string][]OAuthModelAlias
 func (h *Handler) GetOAuthModelAlias(c *gin.Context) {
-	c.JSON(200, gin.H{"oauth-model-alias": sanitizedOAuthModelAlias(h.cfg.OAuthModelAlias)})
+	h.configJSON(c, "oauth-model-alias", func(cfg *config.Config) any { return sanitizedOAuthModelAlias(cfg.OAuthModelAlias) })
 }
 
 func (h *Handler) PutOAuthModelAlias(c *gin.Context) {
@@ -1416,7 +1418,7 @@ func (h *Handler) DeleteOAuthModelAlias(c *gin.Context) {
 
 // oauth-request-scoped-errors: map[string][]RequestScopedErrorRule
 func (h *Handler) GetOAuthRequestScopedErrors(c *gin.Context) {
-	c.JSON(200, gin.H{"oauth-request-scoped-errors": sanitizedOAuthRequestScopedErrors(h.cfg.OAuthRequestScopedErrors)})
+	h.configJSON(c, "oauth-request-scoped-errors", func(cfg *config.Config) any { return sanitizedOAuthRequestScopedErrors(cfg.OAuthRequestScopedErrors) })
 }
 
 func (h *Handler) PutOAuthRequestScopedErrors(c *gin.Context) {

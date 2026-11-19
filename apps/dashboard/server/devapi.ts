@@ -5,6 +5,7 @@
  * See docs/developer-api.md.
  */
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { bearerToken, keyAllowsEnv, type ApiKeyRecord } from "./apikeys.js";
@@ -36,6 +37,7 @@ type Env = { Variables: { apiKey: Pick<ApiKeyRecord, "id" | "name" | "envs"> } }
 const THREAD_ID = /^[\w:.-]{1,200}$/;
 const STATUSES = ["idle", "preparing", "queued", "starting", "running", "waiting", "completed", "interrupted", "failed", "cancelled", "rolled_back"] as const;
 const MAX_MESSAGE = 120_000;
+const MAX_BODY = MAX_MESSAGE * 6 + 64 * 1024;
 
 const createSchema = z
   .object({
@@ -105,6 +107,9 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
     c.set("apiKey", key);
     await next();
   });
+  // Stops a large body before it's buffered; the biggest valid one is a message
+  // of MAX_MESSAGE characters, which JSON escaping can grow up to 6 bytes each.
+  api.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "JSON body is too large" }, 413) }));
 
   /** The :env param, if this key may use it. Other environments look like they don't exist. */
   const envOf = (c: Context<Env>): string => {

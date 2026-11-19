@@ -633,37 +633,40 @@ type queueItem struct {
 type Manager struct {
 	once     sync.Once
 	stopOnce sync.Once
-	cancel   context.CancelFunc
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []queueItem
-	closed bool
+	mu      sync.Mutex
+	cond    *sync.Cond
+	queue   []queueItem
+	closed  bool
+	limit   int
+	dropped uint64
 
 	pluginsMu sync.RWMutex
 	plugins   []Plugin
 	named     map[string]int
 }
 
-// NewManager constructs a manager with a buffered queue.
+// maxQueuedRecords bounds the queue when a sink can't keep up. Publishers never
+// block; past the bound new records are dropped and logged, which beats growing
+// memory until the process dies and loses every queued record anyway.
+const maxQueuedRecords = 100_000
+
+// NewManager constructs a manager whose queue holds up to max(buffer,
+// maxQueuedRecords) undelivered records.
 func NewManager(buffer int) *Manager {
-	m := &Manager{}
+	m := &Manager{limit: max(buffer, maxQueuedRecords)}
 	m.cond = sync.NewCond(&m.mu)
 	return m
 }
 
-// Start launches the background dispatcher. Calling Start multiple times is safe.
-func (m *Manager) Start(ctx context.Context) {
+// Start launches the background dispatcher, which runs until Stop is called.
+// Calling Start multiple times is safe.
+func (m *Manager) Start(_ context.Context) {
 	if m == nil {
 		return
 	}
 	m.once.Do(func() {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		var workerCtx context.Context
-		workerCtx, m.cancel = context.WithCancel(ctx)
-		go m.run(workerCtx)
+		go m.run()
 	})
 }
 
@@ -673,9 +676,6 @@ func (m *Manager) Stop() {
 		return
 	}
 	m.stopOnce.Do(func() {
-		if m.cancel != nil {
-			m.cancel()
-		}
 		m.mu.Lock()
 		m.closed = true
 		m.mu.Unlock()
@@ -767,12 +767,21 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 		m.mu.Unlock()
 		return
 	}
+	if m.limit > 0 && len(m.queue) >= m.limit {
+		m.dropped++
+		dropped := m.dropped
+		m.mu.Unlock()
+		if dropped == 1 || dropped%1000 == 0 {
+			log.Errorf("usage: queue full (%d records), dropped %d record(s); a usage plugin is not keeping up", m.limit, dropped)
+		}
+		return
+	}
 	m.queue = append(m.queue, queueItem{ctx: ctx, record: record})
 	m.mu.Unlock()
 	m.cond.Signal()
 }
 
-func (m *Manager) run(ctx context.Context) {
+func (m *Manager) run() {
 	for {
 		m.mu.Lock()
 		for !m.closed && len(m.queue) == 0 {

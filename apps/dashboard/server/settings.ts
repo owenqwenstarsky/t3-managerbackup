@@ -57,10 +57,20 @@ const file = () => path.join(config.dataDir, "settings.json");
 function load(): StoredSettings {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   let stored: Partial<StoredSettings> & { daytona?: unknown } = {};
+  let text: string | undefined;
   try {
-    stored = JSON.parse(readFileSync(file(), "utf8")) as Partial<StoredSettings>;
-  } catch {
-    // first start
+    text = readFileSync(file(), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  if (text !== undefined) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+      stored = parsed;
+    } catch {
+      throw new Error(`Invalid settings file: ${file()}`);
+    }
   }
   // The Daytona integration was replaced by cloud sandboxes (boat.dev). Its
   // key doesn't work there, so it isn't carried over; the next save drops it,
@@ -84,12 +94,13 @@ function load(): StoredSettings {
 }
 
 let current = load();
-save();
+save(current);
 
-function save(): void {
+function save(next: StoredSettings): void {
   const tmp = `${file()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(current, null, 2), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
   renameSync(tmp, file());
+  current = next;
 }
 
 export const settings = {
@@ -97,28 +108,24 @@ export const settings = {
     return current;
   },
   update(patch: Partial<Omit<StoredSettings, "envs" | "sessionSecret">>): void {
-    current = { ...current, ...patch };
-    save();
+    save({ ...current, ...patch });
   },
   env(name: string): EnvRecord | undefined {
     return current.envs[name];
   },
   setEnv(name: string, rec: EnvRecord): void {
-    current = { ...current, envs: { ...current.envs, [name]: rec } };
-    save();
+    save({ ...current, envs: { ...current.envs, [name]: rec } });
   },
   /** Changes an environment's record, creating it if the container predates records. */
   patchEnv(name: string, patch: Partial<EnvRecord>): EnvRecord {
     const rec: EnvRecord = { ...(current.envs[name] ?? { createdAt: Date.now() }), ...patch };
-    current = { ...current, envs: { ...current.envs, [name]: rec } };
-    save();
+    save({ ...current, envs: { ...current.envs, [name]: rec } });
     return rec;
   },
   deleteEnv(name: string): void {
     const envs = { ...current.envs };
     delete envs[name];
-    current = { ...current, envs };
-    save();
+    save({ ...current, envs });
   },
   public(): Settings {
     const key = current.tsAuthKey;

@@ -5,11 +5,29 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 )
+
+func TestAuthenticateManagementKeyPrunesIdleAttempts(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "test-secret")
+	h := NewHandlerWithoutConfigFilePath(&config.Config{}, nil)
+	now := time.Now()
+	h.failedAttempts["idle"] = &attemptInfo{lastActivity: now.Add(-3 * time.Hour)}
+	h.failedAttempts["banned"] = &attemptInfo{lastActivity: now.Add(-3 * time.Hour), blockedUntil: now.Add(time.Hour)}
+	if ok, _, _ := h.AuthenticateManagementKey("127.0.0.1", true, "test-secret"); !ok {
+		t.Fatal("valid key was rejected")
+	}
+	if _, exists := h.failedAttempts["idle"]; exists {
+		t.Fatal("idle attempt was retained")
+	}
+	if _, exists := h.failedAttempts["banned"]; !exists {
+		t.Fatal("active ban was removed")
+	}
+}
 
 func TestAuthenticateManagementKey_LocalhostIPBan_BlocksCorrectKeyDuringBan(t *testing.T) {
 	h := &Handler{

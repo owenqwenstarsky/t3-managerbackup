@@ -1,5 +1,6 @@
 /** The ptero module's config, pushed by the dashboard (Settings → Pterodactyl). */
 import { z } from "zod";
+import { compileLinear } from "./regex.js";
 
 export const SERVER_ID = /^[0-9a-f]{8}$/;
 export const MODES = ["read-only", "full"] as const;
@@ -16,7 +17,7 @@ const serverEntry = z.object({
     .string()
     .max(200)
     .optional()
-    .refine((p) => p === undefined || compiles(p), "readyPattern isn't a valid regular expression"),
+    .refine((p) => p === undefined || compiles(p), "readyPattern isn't a valid regular expression without lookahead or backreferences"),
 });
 
 export const pteroConfigSchema = z.object({
@@ -32,7 +33,7 @@ export type ServerEntry = z.infer<typeof serverEntry>;
 
 function compiles(p: string): boolean {
   try {
-    new RegExp(p);
+    compileLinear(p, "readyPattern");
     return true;
   } catch {
     return false;

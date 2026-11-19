@@ -29,8 +29,7 @@ async function resetAdmin(rawName: string | undefined): Promise<number> {
     const password = temporaryPassword();
     const [existing] = await db.query<{ id: string }>("SELECT id FROM users WHERE username = $1", [username]);
     if (existing) {
-      await db.query("UPDATE users SET role = 'admin', disabled = false WHERE id = $1", [existing.id]);
-      await users.setPassword(existing.id, password, { temporary: true, actor: null });
+      await users.setPassword(existing.id, password, { temporary: true, actor: null, restoreAdmin: true });
       console.log(`${username} is an admin again, with a new temporary password:`);
     } else {
       await users.create({ username, displayName: username, password, role: "admin", mustChangePassword: true }, null);

@@ -207,6 +207,9 @@ func applyCustomHeaders(r *http.Request, headers map[string]string) {
 	if r == nil || len(headers) == 0 {
 		return
 	}
+	if r.Header == nil {
+		r.Header = make(http.Header, len(headers))
+	}
 	for k, v := range headers {
 		if k == "" || v == "" {
 			continue

@@ -6,11 +6,53 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
+
+func TestStreamBridgeCleanupWithLiveContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := neverCancelledStreamContext{Context: context.Background(), done: make(chan struct{})}
+		bridge := newStreamBridge()
+		_, chunks, cleanup := bridge.open(ctx)
+		cleanup()
+		if _, ok := <-chunks; ok {
+			t.Fatal("cleanup left stream open")
+		}
+	})
+}
+
+// Use a bubble-local cancellation channel so the test detects a goroutine that
+// remains blocked on it after the stream is cleaned up.
+type neverCancelledStreamContext struct {
+	context.Context
+	done <-chan struct{}
+}
+
+func (c neverCancelledStreamContext) Done() <-chan struct{} { return c.done }
+
+func TestCleanupWhenStreamDoneCancelsIdleStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		chunks := make(chan pluginapi.ExecutorStreamChunk)
+		cleaned := false
+		out := cleanupWhenStreamDone(ctx, chunks, func() { cleaned = true })
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if !cleaned {
+			close(chunks)
+			t.Fatal("cancellation left the idle stream waiting for input")
+		}
+		if _, ok := <-out; ok {
+			t.Fatal("cancellation left the stream open")
+		}
+	})
+}
 
 func TestRPCExecuteStreamKeepsHostCallbackScopeUntilStreamCloses(t *testing.T) {
 	host := New()

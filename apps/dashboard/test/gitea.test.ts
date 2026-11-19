@@ -88,7 +88,7 @@ case "$1 $2" in
   "auth login")
     token=$(cat)
     echo "login $host $token" >> "${log}"
-    case "$token" in bad*) echo "HTTP 401: invalid token" >&2; exit 4 ;; esac
+    case "$token" in bad*) echo "HTTP 401: invalid token $token" >&2; exit 4 ;; esac
     # Like the real gt: replacing a stored login needs --yes.
     if [ -z "$yes" ] && grep -qxF "$host" "$logins" 2>/dev/null; then
       echo "Error: confirmation required to replace the stored credential on $host; rerun with --yes" >&2; exit 1
@@ -96,6 +96,7 @@ case "$1 $2" in
     grep -vxF "$host" "$logins" 2>/dev/null > "$logins.new"; echo "$host" >> "$logins.new"; mv "$logins.new" "$logins" ;;
   "auth logout")
     echo "logout $host" >> "${log}"
+    [ "$host" != "$FAIL_LOGOUT" ] || exit 5
     grep -vxF "$host" "$logins" > "$logins.new"; mv "$logins.new" "$logins" ;;
   "config set")
     echo "default $4" >> "${log}" ;;
@@ -104,11 +105,11 @@ esac
     { mode: 0o755 },
   );
   writeFileSync(script, GITEA_SYNC_SCRIPT.replaceAll(GITEA_SERVERS_FILE, serversFile), { mode: 0o755 });
-  const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: "" };
-  const run = (servers: GiteaServer[]) => {
+  const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: "", GITEA_CLI_CONFIG_DIR: "" };
+  const run = (servers: GiteaServer[], failLogout = "") => {
     writeFileSync(serversFile, renderGiteaServers(servers));
     writeFileSync(log, "");
-    const out = execFileSync("sh", [script], { env, encoding: "utf8" });
+    const out = execFileSync("sh", [script], { env: { ...env, FAIL_LOGOUT: failLogout }, encoding: "utf8" });
     return { out, calls: readFileSync(log, "utf8").trim().split("\n").filter(Boolean), logins: readFileSync(path.join(home, "logins"), "utf8").trim().split("\n") };
   };
 
@@ -119,8 +120,9 @@ esac
     ]);
     expect(r.calls).toEqual(["login http://10.0.0.5:3000 badTok", "login https://a.example.com tokA", "default http://10.0.0.5:3000"]);
     expect(r.out).not.toContain("tokA");
+    expect(r.out).not.toContain("badTok");
     expect(parseGiteaSync(r.out).checks).toEqual([
-      { url: "http://10.0.0.5:3000", ok: false, detail: "HTTP 401: invalid token" },
+      { url: "http://10.0.0.5:3000", ok: false, detail: "gt auth login failed (exit status 4)" },
       { url: "https://a.example.com", ok: true },
     ]);
     expect(readFileSync(path.join(home, ".config/gitea-cli/.t3m-managed"), "utf8")).toBe("http://10.0.0.5:3000\nhttps://a.example.com\n");
@@ -141,6 +143,20 @@ esac
     expect(r.calls).toEqual(["login https://b.example.com tokB2"]);
     expect(parseGiteaSync(r.out).checks).toEqual([{ url: "https://b.example.com", ok: true }]);
     expect(parseGiteaSync(run(servers).out).checks).toEqual([{ url: "https://b.example.com", ok: true }]);
+  });
+
+  it("retries failed logouts and clears the marker when the last server is removed", () => {
+    const url = "https://b.example.com";
+    const marker = path.join(home, ".config/gitea-cli/.t3m-managed");
+    run([{ url, token: "tokB", updatedAt: 0 }]);
+    const failed = run([], url);
+    expect(failed.out).toContain(`warn couldn't log out of ${url}`);
+    expect(failed.logins).toContain(url);
+    expect(readFileSync(marker, "utf8")).toBe(`${url}\n`);
+
+    expect(run([]).out).toContain(`removed ${url}`);
+    expect(readFileSync(marker, "utf8")).toBe("");
+    expect(run([]).calls).toEqual([]);
   });
 
   it("does nothing and says why when gt isn't installed", () => {

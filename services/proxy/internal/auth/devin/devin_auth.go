@@ -250,15 +250,16 @@ func (s *OAuthServer) Start() (int, error) {
 		http.NotFound(w, r)
 	})
 
-	s.server = &http.Server{
+	server := &http.Server{
 		Handler:      mux,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
 
+	s.server = server
 	s.running = true
 	go func() {
-		if errServe := s.server.Serve(ln); errServe != nil && !errors.Is(errServe, http.ErrServerClosed) {
+		if errServe := server.Serve(ln); errServe != nil && !errors.Is(errServe, http.ErrServerClosed) {
 			log.Debugf("devin oauth server error: %v", errServe)
 			select {
 			case s.errorChan <- errServe:
@@ -280,7 +281,10 @@ func (s *OAuthServer) Stop(ctx context.Context) error {
 	}
 	s.running = false
 	if s.server != nil {
-		return s.server.Shutdown(ctx)
+		err := s.server.Shutdown(ctx)
+		// Shutdown can run before Serve has registered the listener.
+		_ = s.listener.Close()
+		return err
 	}
 	return nil
 }

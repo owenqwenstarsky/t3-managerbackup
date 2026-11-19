@@ -47,6 +47,7 @@ type Handler struct {
 	appliedReloadGeneration uint64
 	attemptsMu              sync.Mutex
 	failedAttempts          map[string]*attemptInfo // keyed by client IP
+	nextAttemptCleanup      time.Time
 	authManager             *coreauth.Manager
 	tokenStore              coreauth.Store
 	localPassword           string
@@ -85,28 +86,15 @@ func NewHandler(cfg *config.Config, configFilePath string, manager *coreauth.Man
 		allowRemoteOverride: envSecret != "",
 		envSecret:           envSecret,
 	}
-	h.startAttemptCleanup()
 	return h
 }
 
-// startAttemptCleanup launches a background goroutine that periodically
-// removes stale IP entries from failedAttempts to prevent memory leaks.
-func (h *Handler) startAttemptCleanup() {
-	go func() {
-		ticker := time.NewTicker(attemptCleanupInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			h.purgeStaleAttempts()
-		}
-	}()
-}
-
-// purgeStaleAttempts removes IP entries that have been idle beyond attemptMaxIdleTime
-// and whose ban (if any) has expired.
-func (h *Handler) purgeStaleAttempts() {
-	now := time.Now()
-	h.attemptsMu.Lock()
-	defer h.attemptsMu.Unlock()
+// purgeStaleAttemptsLocked periodically removes idle IP entries during auth checks.
+func (h *Handler) purgeStaleAttemptsLocked(now time.Time) {
+	if now.Before(h.nextAttemptCleanup) {
+		return
+	}
+	h.nextAttemptCleanup = now.Add(attemptCleanupInterval)
 	for ip, ai := range h.failedAttempts {
 		// Skip if still banned
 		if !ai.blockedUntil.IsZero() && now.Before(ai.blockedUntil) {
@@ -293,7 +281,11 @@ func (h *Handler) reloadConfigAfterManagementSaveAsync(ctx context.Context, snap
 }
 
 // SetLocalPassword configures the runtime-local password accepted for localhost requests.
-func (h *Handler) SetLocalPassword(password string) { h.localPassword = password }
+func (h *Handler) SetLocalPassword(password string) {
+	h.mu.Lock()
+	h.localPassword = password
+	h.mu.Unlock()
+}
 
 // SetLogDirectory updates the directory where main.log should be looked up.
 func (h *Handler) SetLogDirectory(dir string) {
@@ -374,6 +366,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		allowRemote = cfg.RemoteManagement.AllowRemote
 		secretHash = cfg.RemoteManagement.SecretKey
 	}
+	localPassword := h.localPassword
 	h.mu.Unlock()
 	if h.allowRemoteOverride {
 		allowRemote = true
@@ -382,6 +375,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 
 	now := time.Now()
 	h.attemptsMu.Lock()
+	h.purgeStaleAttemptsLocked(now)
 	ai := h.failedAttempts[clientIP]
 	if ai != nil && !ai.blockedUntil.IsZero() {
 		if now.Before(ai.blockedUntil) {
@@ -424,7 +418,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		h.attemptsMu.Unlock()
 	}
 
-	if secretHash == "" && envSecret == "" {
+	if secretHash == "" && envSecret == "" && (!localClient || localPassword == "") {
 		return false, http.StatusForbidden, "remote management key not set"
 	}
 
@@ -433,13 +427,9 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		return false, http.StatusUnauthorized, "missing management key"
 	}
 
-	if localClient {
-		if lp := h.localPassword; lp != "" {
-			if subtle.ConstantTimeCompare([]byte(provided), []byte(lp)) == 1 {
-				reset()
-				return true, 0, ""
-			}
-		}
+	if localClient && localPassword != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(localPassword)) == 1 {
+		reset()
+		return true, 0, ""
 	}
 
 	if envSecret != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(envSecret)) == 1 {
@@ -477,6 +467,32 @@ func (h *Handler) persistLocked(c *gin.Context) bool {
 
 // Helper methods for simple types. The setter and the save run under h.mu, so a
 // reload publishing h.cfg cannot replace it between the change and the save.
+// configJSON responds with one value read from the live config under h.mu.
+// Put handlers mutate h.cfg in place under h.mu, so reading it unlocked races.
+// read must not return config storage (copy slices and maps): the value is
+// serialized after the lock is released.
+func (h *Handler) configJSON(c *gin.Context, key string, read func(cfg *config.Config) any) {
+	var value any
+	h.mu.Lock()
+	if h.cfg != nil {
+		value = read(h.cfg)
+	}
+	h.mu.Unlock()
+	c.JSON(http.StatusOK, gin.H{key: value})
+}
+
+// configClone returns a deep copy of the live config taken under h.mu, for
+// code that reads its fields outside the lock while Put handlers may mutate
+// them in place. It is nil when no config is loaded.
+func (h *Handler) configClone() *config.Config {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg.CloneForRuntime()
+}
+
 func (h *Handler) updateBoolField(c *gin.Context, set func(bool)) {
 	var body struct {
 		Value *bool `json:"value"`

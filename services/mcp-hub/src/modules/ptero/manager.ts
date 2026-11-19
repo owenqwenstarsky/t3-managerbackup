@@ -3,16 +3,17 @@
  * the server through the allowlist first (scope.resolve), so unlisted servers
  * can't be reached and read-only ones can't be changed.
  */
-import { createHash } from "node:crypto";
-import { Readable } from "node:stream";
+import { createHash, randomUUID } from "node:crypto";
+import { compose, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ToolError } from "../../errors.js";
 import { formatAge, formatBytes, shq, truncateMiddle } from "../../output.js";
-import type { TransferService } from "../../transfers.js";
+import type { ScopedTransfers } from "../../transfers.js";
 import type { PteroConfig, ServerEntry } from "./config.js";
 import { ConsoleSession, type WsFactory } from "./console.js";
 import { describeDatabase } from "./db.js";
+import { compileLinear } from "./regex.js";
 import {
   applyEdit,
   decodeText,
@@ -31,6 +32,7 @@ import {
   syntaxWarning,
   WORLD_MARKERS,
   worldNames,
+  holdsWorld,
 } from "./files.js";
 import { describeError, HttpPanelClient, PanelError, type FileEntry, type PanelClient, type PowerSignal } from "./panel.js";
 import { resolve, type Need } from "./scope.js";
@@ -52,14 +54,7 @@ export interface ManagerDeps {
 
 export type Progress = (message: string) => void;
 
-function compile(pattern: string | undefined, what: string): RegExp | undefined {
-  if (pattern === undefined || pattern === "") return undefined;
-  try {
-    return new RegExp(pattern, "i");
-  } catch (e) {
-    throw new ToolError(`${what} isn't a valid regular expression: ${(e as Error).message}`);
-  }
-}
+const compile = compileLinear;
 
 function is404(e: unknown): boolean {
   return e instanceof PanelError && e.status === 404;
@@ -104,8 +99,7 @@ export class PteroManager {
 
   constructor(
     readonly cfg: PteroConfig,
-    readonly env: string,
-    readonly transfers: TransferService,
+    readonly transfers: ScopedTransfers,
     private readonly deps: ManagerDeps = {},
   ) {
     this.client = deps.clientFor ? deps.clientFor(cfg) : new HttpPanelClient(cfg.panelUrl, cfg.apiKey);
@@ -258,8 +252,8 @@ export class PteroManager {
     }
     const url = await this.client.downloadUrl(s.id, path);
     const { body } = await this.client.wingsDownload(url);
-    let stream: AsyncIterable<Uint8Array> = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
-    if (gz) stream = (stream as Readable).pipe(createGunzip());
+    const source = Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>);
+    const stream = gz ? compose(source, createGunzip()) : source;
     const sel = new LineSelector(q);
     let complete = true;
     try {
@@ -274,7 +268,7 @@ export class PteroManager {
       if (gz && (e as NodeJS.ErrnoException).code?.startsWith("Z_")) throw new ToolError(`${path} isn't a valid gzip file.`);
       throw e;
     } finally {
-      (stream as Readable).destroy?.();
+      stream.destroy();
     }
     return { sel, complete };
   }
@@ -309,7 +303,6 @@ export class PteroManager {
     if (!st.isFile) throw new ToolError(`${path} is a folder. Compress it first (ptero_compress, full access only) or download its files one by one.`);
     const local = localPath || `./${st.name}`;
     const link = this.transfers.createDownload({
-      env: this.env,
       label: `ptero download ${s.name}:${path}`,
       describe: describeError,
       open: async () => {
@@ -625,19 +618,30 @@ export class PteroManager {
     const s = this.srv(ref, "full");
     const dir = normalizePath(directory);
     const fileName = name || localPath.split(/[\\/]/).filter(Boolean).pop() || "";
-    if (!fileName || fileName.includes("/") || fileName === "." || fileName === "..") throw new ToolError("Give a file name (name) for the upload.");
+    if (!fileName || /[\\/]/.test(fileName) || fileName === "." || fileName === "..") throw new ToolError("Give a plain file name (name) for the upload.");
     const path = joinPath(dir, fileName);
-    const st = await this.stat(s.id, path);
-    if (st && !st.isFile) throw new ToolError(`${path} is a folder.`);
-    if (st && !overwrite) throw new ToolError(`${path} already exists (${formatBytes(st.size)}). Pass overwrite: true to replace it.`);
+    const checkTarget = async () => {
+      const st = await this.stat(s.id, path);
+      if (st && !st.isFile) throw new ToolError(`${path} is a folder.`);
+      if (st && !overwrite) throw new ToolError(`${path} already exists (${formatBytes(st.size)}). Pass overwrite: true to replace it.`);
+      return st;
+    };
+    const st = await checkTarget();
     const link = this.transfers.createUpload({
-      env: this.env,
       label: `ptero upload ${s.name}:${path}`,
       maxBytes: UPLOAD_LIMIT,
       describe: describeError,
       handle: async (body, size) => {
         await this.ensureDir(s.id, dir);
-        await this.client.wingsUpload(await this.client.uploadUrl(s.id), dir, fileName, body, size);
+        const url = await this.client.uploadUrl(s.id);
+        await checkTarget();
+        if (!overwrite) {
+          // Wings has no conditional upload, but its rename refuses an existing
+          // target: upload under a temporary name, then rename into place.
+          await this.uploadNoClobber(s.id, url, dir, fileName, body, size);
+          return { ok: true, server: s.name, path, size };
+        }
+        await this.client.wingsUpload(url, dir, fileName, body, size);
         const after = await this.stat(s.id, path);
         if (!after) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
         if (after.size !== size) throw new ToolError(`Uploaded ${size} bytes but ${path} is ${after.size} bytes; try again.`);
@@ -651,6 +655,33 @@ export class PteroManager {
       "",
       'It prints {"ok": true, ...} when the file is on the server.',
     ].join("\n");
+  }
+
+  private async uploadNoClobber(id: string, url: string, dir: string, fileName: string, body: Parameters<PanelClient["wingsUpload"]>[3], size: number): Promise<void> {
+    // Not *.jar, so a server scanning /plugins never loads the partial file.
+    const tmpName = `.${fileName}.${randomUUID().slice(0, 8)}.t3m-upload`;
+    const tmpPath = joinPath(dir, tmpName);
+    const path = joinPath(dir, fileName);
+    const discard = () => this.client.deleteFiles(id, dir, [tmpName]).catch(() => undefined);
+    try {
+      await this.client.wingsUpload(url, dir, tmpName, body, size);
+      const uploaded = await this.stat(id, tmpPath);
+      if (!uploaded) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
+      if (uploaded.size !== size) throw new ToolError(`Uploaded ${size} bytes but the node has ${uploaded.size}; try again.`);
+      try {
+        await this.client.rename(id, dir, [{ from: tmpName, to: fileName }]);
+      } catch (e) {
+        const existing = await this.stat(id, path).catch(() => undefined);
+        if (existing) throw new ToolError(`${path} was created while uploading (${formatBytes(existing.size)}), so it was kept. Pass overwrite: true to replace it.`);
+        throw e;
+      }
+    } catch (e) {
+      await discard();
+      throw e;
+    }
+    const after = await this.stat(id, path);
+    if (!after) throw new ToolError(`The node accepted the upload but ${path} isn't there.`);
+    if (after.size !== size) throw new ToolError(`Uploaded ${size} bytes but ${path} is ${after.size} bytes; try again.`);
   }
 
   async pullUrl(ref: string, url: string, directory: string, filename: string | undefined): Promise<string> {
@@ -695,17 +726,14 @@ export class PteroManager {
     let props: string | undefined;
     try {
       props = new TextDecoder().decode(await this.client.fileContents(id, "/server.properties"));
-    } catch {
-      props = undefined;
+    } catch (e) {
+      if (!is404(e)) throw e;
     }
     const names = worldNames(props);
     const isWorldDir = async (p: string) => {
-      try {
-        const entries = await this.client.listFiles(id, p);
-        return entries.some((f) => WORLD_MARKERS.includes(f.name));
-      } catch {
-        return false;
-      }
+      const entry = await this.stat(id, p);
+      if (!entry || entry.isFile) return false;
+      return holdsWorld(p, (dir) => this.client.listFiles(id, dir));
     };
     return (p) => guardPath(p, names, isWorldDir);
   }

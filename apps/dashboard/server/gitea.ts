@@ -102,27 +102,32 @@ default=
 while IFS="$tab" read -r url token def; do
   [ -n "$url" ] || continue
   [ "$def" = default ] && default=$url
-  if out=$(printf '%s\\n' "$token" | gt auth login --host "$url" --with-token --credential-store file --yes --no-input 2>&1); then
+  if printf '%s\\n' "$token" | gt auth login --host "$url" --with-token --credential-store file --yes --no-input >/dev/null 2>&1; then
     echo "ok $url"
   else
-    echo "fail $url $(printf '%s' "$out" | tr '\\n' ' ' | cut -c1-500)"
+    # The CLI or remote server can echo the credential in an error.
+    echo "fail $url gt auth login failed (exit status $?)"
   fi
 done < "$servers"
 # Log out of servers this script logged in to that are no longer in the list.
+cut -f1 "$servers" > "$marker.tmp" || exit 1
 if [ -r "$marker" ]; then
   while IFS= read -r old; do
     [ -n "$old" ] || continue
-    if ! cut -f1 "$servers" | grep -qxF "$old"; then
-      gt auth logout --host "$old" --yes --no-input </dev/null >/dev/null 2>&1
-      echo "removed $old"
+    if ! grep -qxF "$old" "$marker.tmp"; then
+      if gt auth logout --host "$old" --yes --no-input </dev/null >/dev/null 2>&1; then
+        echo "removed $old"
+      else
+        echo "warn couldn't log out of $old (exit status $?)"
+        printf '%s\\n' "$old" >> "$marker.tmp" || exit 1
+      fi
     fi
   done < "$marker"
 fi
-cut -f1 "$servers" | grep -v '^$' > "$marker.tmp" && mv "$marker.tmp" "$marker"
+mv "$marker.tmp" "$marker" || exit 1
 if [ -n "$default" ]; then
-  if ! out=$(gt config set default_host "$default" --no-input </dev/null 2>&1); then
-    echo "warn couldn't make $default the default server: $(printf '%s' "$out" | tr '\\n' ' ' | cut -c1-300)"
-  fi
+  gt config set default_host "$default" --no-input </dev/null >/dev/null 2>&1 ||
+    echo "warn couldn't make $default the default server (exit status $?)"
 fi
 exit 0
 `;

@@ -16,6 +16,8 @@ set -eu
 SOCK=/var/run/tailscale/tailscaled.sock
 TS_HOSTNAME="${MCP_HUB_HOSTNAME:-t3-mcp-hub}"
 PROXY_ADDR=127.0.0.1:1055
+ts_authkey="${TS_AUTHKEY:-}"
+unset TS_AUTHKEY
 log() { echo "[mcp-hub] $*" >&2; }
 
 ts_state() {
@@ -32,10 +34,24 @@ if [ "${MCP_HUB_TAILSCALE:-true}" != "false" ]; then
   while [ ! -S "$SOCK" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 
   if [ "$(ts_state)" != "Running" ]; then
-    if [ -n "${TS_AUTHKEY:-}" ]; then
+    if [ -n "$ts_authkey" ]; then
+      keyfile=
+      case "$ts_authkey" in
+        file:*) keyarg="$ts_authkey" ;;
+        *)
+          keyfile="$(mktemp)"
+          trap 'rm -f -- "$keyfile"' EXIT
+          printf '%s\n' "$ts_authkey" >"$keyfile"
+          keyarg="file:$keyfile"
+          ;;
+      esac
       tailscale --socket="$SOCK" up --hostname="$TS_HOSTNAME" --shields-up --accept-dns=true \
-        --auth-key="$TS_AUTHKEY" --timeout=45s \
+        --auth-key="$keyarg" --timeout=45s \
         || log "tailscale up failed; see /var/lib/tailscale/tailscaled.log"
+      if [ -n "$keyfile" ]; then
+        rm -f -- "$keyfile"
+        trap - EXIT
+      fi
     else
       log "TS_AUTHKEY not set; log the hub in to Tailscale with the URL below, then restart it."
       tailscale --socket="$SOCK" up --hostname="$TS_HOSTNAME" --shields-up --accept-dns=true &

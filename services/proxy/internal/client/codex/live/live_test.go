@@ -1293,6 +1293,30 @@ func TestSessionStoreCloseAllReleasesMediaAndResources(t *testing.T) {
 	}
 }
 
+func TestSessionStoreIgnoresExpiryFromBeforeRelease(t *testing.T) {
+	store := newSessionStore()
+	store.lifetime = time.Hour
+	t.Cleanup(func() { store.closeAll("test_shutdown") })
+	session := store.put("call-released", liveSession{})
+	previousGeneration := store.sessions[session.callID].expiryGeneration
+	if _, claim := store.claim(session.callID); claim != sessionClaimAcquired {
+		t.Fatalf("claim = %v, want acquired", claim)
+	}
+	store.release(session)
+
+	// Simulate the stopped timer's callback reaching the store after release.
+	store.expire(session.callID, session.token, previousGeneration)
+	if _, ok := store.peek(session.callID); !ok {
+		t.Fatal("previous timer expired the released session")
+	}
+	currentGeneration := store.sessions[session.callID].expiryGeneration
+	store.sessions[session.callID].timer.Stop()
+	store.expire(session.callID, session.token, currentGeneration)
+	if _, ok := store.peek(session.callID); ok {
+		t.Fatal("current timer did not expire the session")
+	}
+}
+
 func TestSidebandURLShapes(t *testing.T) {
 	if got := buildSidebandURL(defaultSidebandAPIBaseURL, sidebandFrameless, "rtc_1"); got != "wss://api.openai.com/v1/live/rtc_1" {
 		t.Fatalf("Frameless sideband URL = %q", got)
