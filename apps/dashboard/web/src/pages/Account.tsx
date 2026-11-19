@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, LogOut, MonitorSmartphone } from "lucide-react";
-import type { DesktopGrant } from "../../../server/shared/types";
+import type { DesktopGrant, PublicApiKey } from "../../../server/shared/types";
+import { ApiKeysSection } from "../components/ApiKeys";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { Button, Card, CopyButton, Notice, PageHeader, RelativeTime, SectionTitle, Skeleton, StatusBadge } from "../components/ui";
 import { api } from "../lib/api";
@@ -16,6 +17,7 @@ export function AccountPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const grants = useQuery({ queryKey: ["desktop-grants"], queryFn: () => api<DesktopGrant[]>("/desktop/grants") });
+  const keys = useQuery({ queryKey: ["/me/api-keys"], queryFn: () => api<PublicApiKey[]>("/me/api-keys") });
   const revoke = useMutation({
     mutationFn: (g: DesktopGrant) => api<{ ok: true }>(`/desktop/grants/${encodeURIComponent(g.id)}`, { method: "DELETE" }),
     onSuccess: (_, g) => toast.success(`${g.deviceName || "Desktop app"} signed out`),
@@ -35,7 +37,7 @@ export function AccountPage() {
 
   return (
     <div className="space-y-5 max-w-3xl">
-      <PageHeader title="Account" description="Your profile, and the desktop apps signed in as you." />
+      <PageHeader title="Account" description="Your profile, your API keys, and the desktop apps signed in as you." />
 
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-4">
@@ -48,6 +50,26 @@ export function AccountPage() {
           </div>
           <StatusBadge tone="neutral" label={me.role === "admin" ? "Admin" : "User"} />
         </div>
+      </Card>
+
+      <Card className="p-5">
+        <SectionTitle
+          title="API keys"
+          subtitle={
+            <>
+              For your scripts and tools: run agents in your environments, and call models at <span className="font-mono">{origin}/api/v1/cpa/openai</span> or{" "}
+              <span className="font-mono">/cpa/anthropic</span>. Model use with your keys counts towards your usage limits.
+            </>
+          }
+        />
+        <ApiKeysSection
+          kind="user"
+          endpoint="/me/api-keys"
+          keys={keys.data}
+          loading={keys.isLoading}
+          error={keys.error}
+          envChoices={me.envs.map((name) => ({ name }))}
+        />
       </Card>
 
       <Card className="p-5">

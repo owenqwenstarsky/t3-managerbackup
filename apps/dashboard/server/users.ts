@@ -305,7 +305,7 @@ export const users = {
     return row;
   },
 
-  async update(id: string, patch: UserPatch, actor: string): Promise<UserRow> {
+  async update(id: string, patch: UserPatch, actor: string | null): Promise<UserRow> {
     let revoked: string[] = [];
     const row = await db().tx(async (q) => {
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
@@ -367,7 +367,7 @@ export const users = {
   },
 
   /** Deletes a user who owns no environments. The last admin can't be deleted. */
-  async remove(id: string, actor: string): Promise<void> {
+  async remove(id: string, actor: string | null): Promise<void> {
     const revoked = await db().tx(async (q) => {
       const [cur] = await q.query<UserRow>("SELECT * FROM users WHERE id = $1 FOR UPDATE", [id]);
       if (!cur) throw new HttpError(404, "No such user");

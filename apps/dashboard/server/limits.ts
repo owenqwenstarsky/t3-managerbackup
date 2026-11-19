@@ -14,10 +14,12 @@
  *   started before the current window opened, and after the previous one
  *   ended, was really the first: the window moves back to start with it.
  *   One that started in an earlier window, or before a reset, doesn't count.
- * - While a user is over either limit, their environments' proxy keys are
- *   blocked in the proxy until the window resets (see meter.ts, pushBlocks).
+ * - While a user is over either limit, their environments' proxy keys, and
+ *   their developer API keys' proxy keys, are blocked in the proxy until the
+ *   window resets (see meter.ts, pushBlocks).
  */
 import { createHash } from "node:crypto";
+import { userKeys } from "./apikeys.js";
 import { db, type Queryable } from "./db.js";
 import { HttpError } from "./httperror.js";
 import { settings } from "./settings.js";
@@ -134,7 +136,7 @@ export function windowView(kind: UsageWindowKind, win: WindowRow | undefined, li
  * requests from before the reset that the meter hasn't counted yet don't
  * count (see chargeWindow).
  */
-export async function resetWindows(userId: string, kinds: UsageWindowKind[], actor: string, now = Date.now()): Promise<void> {
+export async function resetWindows(userId: string, kinds: UsageWindowKind[], actor: string | null, now = Date.now()): Promise<void> {
   await db().tx(async (q) => {
     // The user row lock orders this with the meter's charges for the same user.
     const [u] = await q.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
@@ -217,11 +219,16 @@ export function computeBlocks(input: {
   disabled: Set<string>;
   envKeys: { env: string; key: string }[];
   ownerOf: (env: string) => string | undefined;
+  /** Users' developer API keys' proxy client keys. */
+  apiKeys?: ApiClientKey[];
 }): Block[] {
   const usage = new Map(input.users.map((u) => [u.userId, u]));
   const blocks: Block[] = [];
-  for (const { env, key } of input.envKeys) {
-    const owner = input.ownerOf(env);
+  const keys = [
+    ...input.envKeys.map(({ env, key }) => ({ key, owner: input.ownerOf(env) })),
+    ...(input.apiKeys ?? []).map(({ key, userId }) => ({ key, owner: userId })),
+  ];
+  for (const { key, owner } of keys) {
     if (!owner) continue;
     if (input.disabled.has(owner)) {
       blocks.push({ key: keyFingerprint(key), message: "This T3 Manager account is disabled. Ask an admin.", until: null });
@@ -248,8 +255,25 @@ export function envKeys(): { env: string; key: string }[] {
   return Object.entries(settings.raw.envs).flatMap(([env, r]) => (r.proxyKey ? [{ env, key: r.proxyKey }] : []));
 }
 
+/** A user API key's proxy client key: its usage is charged to `userId`, under the name `env` ("api:<key name>"). */
+export interface ApiClientKey {
+  key: string;
+  userId: string;
+  env: string;
+}
+
+/**
+ * Every user API key's proxy client key, from the in-memory mirror. Throws
+ * until it has loaded, so the meter doesn't read (and skip for good) requests
+ * whose key it doesn't know yet.
+ */
+export function apiClientKeys(): ApiClientKey[] {
+  if (!userKeys.loaded()) throw new Error("User API keys aren't loaded yet");
+  return userKeys.all().map((k) => ({ key: k.proxyKey, userId: k.userId, env: `api:${k.name}` }));
+}
+
 export async function currentBlocks(now = Date.now()): Promise<Block[]> {
   const users = await usageFor("all", now);
   const disabled = new Set(directory.users().filter((u) => u.disabled).map((u) => u.id));
-  return computeBlocks({ users, disabled, envKeys: envKeys(), ownerOf: (env) => directory.ownerOf(env)?.id });
+  return computeBlocks({ users, disabled, envKeys: envKeys(), ownerOf: (env) => directory.ownerOf(env)?.id, apiKeys: apiClientKeys() });
 }

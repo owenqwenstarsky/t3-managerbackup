@@ -1,5 +1,6 @@
 // Types shared by the dashboard server and web UI.
 
+import type { ApiKeyKind, Scope } from "./scopes.js";
 import type { PublicPtero } from "../ptero.js";
 import type { PublicSandbox } from "../sandbox.js";
 
@@ -400,22 +401,37 @@ export interface GiteaSyncResult {
 
 // --- Developer API ----------------------------------------------------------
 
-/** A developer API key as the admin UI sees it (never the key or its hash). */
+/** A developer API key as the dashboard shows it (never the key or its hash). */
 export interface PublicApiKey {
   id: string;
+  /** "user": a user's own key. "management": an admin's management key. */
+  kind: ApiKeyKind;
   name: string;
   /** Last 4 characters of the key. */
   hint: string;
-  /** "*" for every environment, or the environments it may use. */
+  /** "*" for every environment (a user key: every one they own), or the environments it may use. */
   envs: "*" | string[];
+  scopes: Scope[];
   createdAt: number;
   lastUsedAt?: number;
+  /** User keys, in the admin's list of everyone's keys. */
+  owner?: { id: string; username: string; displayName: string };
 }
 
 /** Returned once, when a key is created. */
 export interface CreatedApiKey {
   key: string;
   apiKey: PublicApiKey;
+}
+
+/** GET /api/v1/me */
+export interface ApiMe {
+  id: string;
+  name: string;
+  kind: ApiKeyKind;
+  envs: "*" | string[];
+  scopes: Scope[];
+  user?: { id: string; username: string; displayName: string };
 }
 
 /** GET /api/v1/envs */

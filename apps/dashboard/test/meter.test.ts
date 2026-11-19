@@ -71,6 +71,8 @@ async function setup() {
     { env: "alice-env", key: "t3m-alice-env-key" },
     { env: "admin-env", key: "t3m-admin-env-key" },
   ];
+  /** Users' developer API keys' proxy keys (tests add some); management keys' proxy keys aren't listed. */
+  const apiKeys: { key: string; userId: string; env: string }[] = [];
   const proxy = fakeProxy();
   let now = T0;
   const meter = new M.Meter({
@@ -78,12 +80,14 @@ async function setup() {
     putBlocks: proxy.putBlocks,
     envKeys: () => keys,
     ownerOf: (env) => U.directory.ownerOf(env)?.id,
+    apiKeys: () => apiKeys,
     disabledUsers: () => new Set(U.directory.users().filter((u) => u.disabled).map((u) => u.id)),
     pricing: () => PRICING,
     now: () => now,
   });
-  const fp = (env: string) => L.keyFingerprint(keys.find((k) => k.env === env)!.key);
+  const fp = (env: string) => L.keyFingerprint((keys.find((k) => k.env === env) ?? apiKeys.find((k) => k.env === env))!.key);
   return {
+    apiKeys,
     admin,
     alice,
     proxy,
@@ -165,6 +169,48 @@ describe("meter", () => {
     // Priced since: no longer listed, though its old charges keep the flag.
     expect(await M.recentUnpricedModels([...PRICING, { match: "myst*", input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }], T0 + HOUR)).toEqual([]);
     expect(await db.query("SELECT * FROM usage_charges")).toHaveLength(4);
+  });
+
+  it("charges a user's API key to them, and never a management key", async () => {
+    const t = await setup();
+    t.apiKeys.push({ key: "t3m-api-alice-laptop", userId: t.alice.id, env: "api:laptop" });
+    await L.setPolicy(db, { enabled: true, fiveHourMicros: 5_000_000, weeklyMicros: null }, null);
+    await t.meter.tick();
+    t.spend("alice-env", T0, 1);
+    t.spend("api:laptop", T0 + 60_000, 2);
+    t.proxy.add({ ts: T0, key: L.keyFingerprint("t3m-api-management-key"), model: "model-a", input: 10_000_000, output: 0 });
+    await t.meter.tick();
+    const a = await usage(t.alice.id, T0 + HOUR);
+    expect(a.fiveHour.usedMicros).toBe(3_000_000);
+    expect(a.envs).toEqual([
+      { env: "api:laptop", micros: 2_000_000, share: 2 / 3 },
+      { env: "alice-env", micros: 1_000_000, share: 1 / 3 },
+    ]);
+    expect(await db.query("SELECT env_name FROM usage_charges ORDER BY env_name")).toEqual([{ env_name: "alice-env" }, { env_name: "api:laptop" }]);
+
+    // Over the limit: the environment's key and the API key are both blocked.
+    t.spend("api:laptop", T0 + 2 * 60_000, 2.5);
+    await t.meter.tick();
+    expect(t.proxy.state.blocks.map((b) => b.key).sort()).toEqual([t.fp("alice-env"), t.fp("api:laptop")].sort());
+  });
+
+  it("waits while user API keys aren't known yet, then charges what it read", async () => {
+    const t = await setup();
+    await t.meter.tick();
+    t.apiKeys.push({ key: "t3m-api-alice-ci", userId: t.alice.id, env: "api:ci" });
+    t.spend("api:ci", T0, 1);
+    const keys = [...t.apiKeys];
+    t.apiKeys.length = 0;
+    // Simulates the mirror not having loaded: the tick reads nothing.
+    (t.meter as unknown as { deps: { apiKeys: () => unknown } }).deps.apiKeys = () => {
+      throw new Error("User API keys aren't loaded yet");
+    };
+    await t.meter.tick();
+    expect(t.meter.state().error).toMatch(/aren't loaded/);
+    expect((await usage(t.alice.id, T0 + HOUR)).fiveHour.usedMicros).toBe(0);
+    (t.meter as unknown as { deps: { apiKeys: () => unknown } }).deps.apiKeys = () => keys;
+    await t.meter.tick();
+    expect((await usage(t.alice.id, T0 + HOUR)).fiveHour.usedMicros).toBe(1_000_000);
   });
 
   it("charges each event once, even when replayed", async () => {

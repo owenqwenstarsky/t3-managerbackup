@@ -651,7 +651,7 @@ export const envs = {
     }
   },
 
-  async setOwner(name: string, userId: string | null, actor: string): Promise<EnvSummary> {
+  async setOwner(name: string, userId: string | null, actor: string | null): Promise<EnvSummary> {
     return mutateEnv(name, async () => {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
       await owners.set(name, userId, actor);
