@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b308869284a610b2
+index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f001d8d950c
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,358 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useState, useSyncExternalStore } from "react";
@@ -14,6 +14,12 @@ index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b3088692
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { serverEnvironment } from "../../state/server";
 +import { t3ManagerBridge, useT3Manager } from "../store";
++import {
++  availabilityAfterFailure,
++  boardsEnvironments,
++  boardsFailure,
++  type BoardsEnvironments,
++} from "./environments.logic";
 +
 +// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
 +export type StatusCategory = "todo" | "in_progress" | "review" | "done";
@@ -212,15 +218,6 @@ index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b3088692
 +  else void fetchThreadCards(environmentId);
 +}
 +
-+function isUnavailable(error: unknown): boolean {
-+  return (
-+    typeof error === "object" &&
-+    error !== null &&
-+    (error as { _tag?: unknown })._tag === "BoardsError" &&
-+    (error as { reason?: unknown }).reason === "unavailable"
-+  );
-+}
-+
 +async function fetchThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId) ?? {
 +    cards: null,
@@ -253,13 +250,17 @@ index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b3088692
 +        entry.json = json;
 +      }
 +      entry.available = true;
-+    } else if (entry.available === null || isUnavailable(squashAtomCommandFailure(result))) {
-+      // Environments without T3 Manager answer "unavailable": show nothing there. A passing
-+      // failure (T3 Manager restarting) keeps the cards already shown.
-+      changed = entry.available !== false;
-+      entry.available = false;
-+      entry.cards = {};
-+      entry.json = "{}";
++    } else {
++      const available = availabilityAfterFailure(
++        entry.available,
++        boardsFailure(squashAtomCommandFailure(result)),
++      );
++      if (available === false) {
++        changed = entry.available !== false;
++        entry.available = false;
++        entry.cards = {};
++        entry.json = "{}";
++      }
 +    }
 +  } finally {
 +    entry.fetchedAt = Date.now();
@@ -318,6 +319,34 @@ index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b3088692
 +  return useSyncExternalStore(subscribe, () =>
 +    environmentId ? (cardsByEnvironment.get(environmentId)?.available ?? null) : null,
 +  );
++}
++
++/**
++ * Which of these environments answer board requests. Watches each one, so the answer follows
++ * environments that connect, disconnect or start answering.
++ */
++export function useBoardsEnvironments(
++  environmentIds: readonly EnvironmentId[],
++): BoardsEnvironments {
++  // One string, so the effect and the snapshot only change when the list or an answer does.
++  const key = environmentIds.join("\n");
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches T3 Manager, an external system
++  useEffect(() => {
++    if (key === "") return undefined;
++    const stops = (key.split("\n") as EnvironmentId[]).map(watchEnvironment);
++    return () => {
++      for (const stop of stops) stop();
++    };
++  }, [key]);
++  const snapshot = useSyncExternalStore(subscribe, () =>
++    JSON.stringify(
++      boardsEnvironments(
++        key === "" ? [] : (key.split("\n") as EnvironmentId[]),
++        (environmentId) => cardsByEnvironment.get(environmentId)?.available ?? null,
++      ),
++    ),
++  );
++  return JSON.parse(snapshot) as BoardsEnvironments;
 +}
 +
 +export const CATEGORY_DOT: Record<StatusCategory, string> = {

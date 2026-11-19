@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a45907f01b2f
+index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424003b99df
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,699 @@
 +import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -32,12 +32,14 @@ index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a459
 +  callBoards,
 +  changeBoards,
 +  usePolled,
++  useBoardsEnvironments,
 +  useBoardsWritable,
 +  type BoardDetail,
 +  type BoardItem,
 +  type BoardItemDetail,
 +  type BoardSummary,
 +} from "./api";
++import { pickBoardsEnvironment } from "./environments.logic";
 +
 +export interface BoardsSearch {
 +  board?: string | undefined;
@@ -54,13 +56,20 @@ index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a459
 +  search: BoardsSearch;
 +  onSearch: (next: BoardsSearch) => void;
 +}) {
-+  const { environments } = useEnvironments();
++  const { environments, isReady } = useEnvironments();
 +  const primary = usePrimaryEnvironmentId();
-+  const environmentId =
-+    (search.environment as EnvironmentId | undefined) ??
-+    primary ??
-+    environments[0]?.environmentId ??
-+    null;
++  const known = environments.map((env) => env.environmentId);
++  const withBoards = useBoardsEnvironments(known);
++  const environmentId = pickBoardsEnvironment({
++    requested: search.environment as EnvironmentId | undefined,
++    primary,
++    known,
++    boards: withBoards,
++  });
++  const checking = !isReady || withBoards.unanswered.length > 0;
++  const environmentOptions = environments.filter(
++    (env) => env.environmentId === environmentId || withBoards.ids.includes(env.environmentId),
++  );
 +  const boards = usePolled(
 +    environmentId ? `boards:${environmentId}` : null,
 +    () => callBoards<BoardSummary[]>(environmentId!, "boards"),
@@ -79,14 +88,14 @@ index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a459
 +      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
 +        <KanbanSquareIcon className="size-4 text-muted-foreground" />
 +        <h1 className="text-sm font-semibold">Boards</h1>
-+        {environments.length > 1 && environmentId && (
++        {environmentOptions.length > 1 && environmentId && (
 +          <select
 +            aria-label="Environment"
 +            className="h-7 rounded-md border bg-background px-2 text-xs"
 +            value={environmentId}
 +            onChange={(e) => onSearch({ environment: e.target.value })}
 +          >
-+            {environments.map((env) => (
++            {environmentOptions.map((env) => (
 +              <option key={env.environmentId} value={env.environmentId}>
 +                {env.label}
 +              </option>
@@ -130,7 +139,11 @@ index 0000000000000000000000000000000000000000..3b206bd459dc75ddb1ca89e930f9a459
 +        </div>
 +      </header>
 +      <div className="min-h-0 flex-1 overflow-auto p-4">
-+        {boards.error ? (
++        {!environmentId && !checking ? (
++          <p className="text-sm text-muted-foreground">
++            None of your environments are connected to T3 Manager, so there are no boards here.
++          </p>
++        ) : boards.error ? (
 +          <p className="text-sm text-muted-foreground">{boards.error}</p>
 +        ) : boards.data && boards.data.length === 0 ? (
 +          <p className="text-sm text-muted-foreground">

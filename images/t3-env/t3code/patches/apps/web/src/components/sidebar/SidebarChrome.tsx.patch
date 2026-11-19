@@ -1,7 +1,7 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): the account chip in the sidebar footer.
 # Boards (see PATCHING.md → Boards): a Boards entry next to Settings and Usage in T3 Manager environments.
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705663f9970 100644
+index dd41ddd2a0213113428c5e8d380172fe2288d65a..26fa32c1661d0dfa1241578e56aaa989c119e311 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
 @@ -1,4 +1,11 @@
@@ -13,7 +13,7 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705
 +  KanbanSquareIcon,
 +  SettingsIcon,
 +} from "lucide-react";
-+import { useBoardsAvailable, useThreadCard } from "../../t3manager/boards/api";
++import { useBoardsEnvironments } from "../../t3manager/boards/api";
  import type { ReactNode } from "react";
  import { memo } from "react";
  import { Link, useLocation, useNavigate } from "@tanstack/react-router";
@@ -22,7 +22,7 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705
  import { primaryServerKeybindingsAtom } from "../../state/server";
  import { cn } from "../../lib/utils";
 -import { usePullRequestsSupported } from "../../state/environments";
-+import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
++import { useEnvironments, usePullRequestsSupported } from "../../state/environments";
  import { T3Wordmark } from "../T3Wordmark";
  import {
    resolveEnvironmentIdentificationPillLabel,
@@ -34,18 +34,19 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
    isElectron,
-@@ -226,6 +234,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -226,6 +234,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
      select: (location) => isSidebarUtilityPage(location.pathname),
    });
    const pullRequestsSupported = usePullRequestsSupported();
-+  // T3 Manager boards: shown once the primary environment answers board requests.
-+  const primaryEnvironmentId = usePrimaryEnvironmentId();
-+  useThreadCard(primaryEnvironmentId, null);
-+  const boardsAvailable = useBoardsAvailable(primaryEnvironmentId) === true;
++  // T3 Manager boards: shown once any environment answers board requests. In the desktop app
++  // the primary environment is the app's local server, so boards are on a remote one.
++  const { environments } = useEnvironments();
++  const boardsAvailable =
++    useBoardsEnvironments(environments.map((env) => env.environmentId)).ids.length > 0;
    const closeMobileSidebar = () => {
      if (isMobile) {
        setOpenMobile(false);
-@@ -238,6 +250,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -238,6 +251,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
        search: readPullRequestListPreferences(),
      });
    };
@@ -56,7 +57,7 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705
    const handleSettingsClick = () => {
      closeMobileSidebar();
      void navigate({ to: "/settings" });
-@@ -278,6 +294,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -278,6 +295,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handlePullRequestsClick}
              />
            ) : null}
@@ -70,7 +71,7 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705
            <SidebarUtilityItem
              icon={<ChartNoAxesColumnIcon />}
              label="Usage"
-@@ -294,6 +317,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -294,6 +318,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
  export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
    return (
      <SidebarFooter>
