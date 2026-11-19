@@ -1,9 +1,32 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): the account chip in the sidebar footer.
+# Boards (see PATCHING.md → Boards): a Boards entry next to Settings and Usage in T3 Manager environments.
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index dd41ddd2a0213113428c5e8d380172fe2288d65a..c99db9c40ae364a7baebf808a9c5e34dcbd7d7d3 100644
+index dd41ddd2a0213113428c5e8d380172fe2288d65a..8dae7772c28f6b0ce3c635d69654a705663f9970 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -39,6 +39,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+@@ -1,4 +1,11 @@
+-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
++import {
++  ArrowLeftIcon,
++  ArrowRightIcon,
++  ChartNoAxesColumnIcon,
++  KanbanSquareIcon,
++  SettingsIcon,
++} from "lucide-react";
++import { useBoardsAvailable, useThreadCard } from "../../t3manager/boards/api";
+ import type { ReactNode } from "react";
+ import { memo } from "react";
+ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+@@ -13,7 +20,7 @@ import {
+ } from "../../navigationHistory";
+ import { primaryServerKeybindingsAtom } from "../../state/server";
+ import { cn } from "../../lib/utils";
+-import { usePullRequestsSupported } from "../../state/environments";
++import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
+ import { T3Wordmark } from "../T3Wordmark";
+ import {
+   resolveEnvironmentIdentificationPillLabel,
+@@ -39,6 +46,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
  import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
  import { observeResize } from "~/lib/observeResize";
@@ -11,7 +34,43 @@ index dd41ddd2a0213113428c5e8d380172fe2288d65a..c99db9c40ae364a7baebf808a9c5e34d
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
    isElectron,
-@@ -294,6 +295,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -226,6 +234,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+     select: (location) => isSidebarUtilityPage(location.pathname),
+   });
+   const pullRequestsSupported = usePullRequestsSupported();
++  // T3 Manager boards: shown once the primary environment answers board requests.
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
++  useThreadCard(primaryEnvironmentId, null);
++  const boardsAvailable = useBoardsAvailable(primaryEnvironmentId) === true;
+   const closeMobileSidebar = () => {
+     if (isMobile) {
+       setOpenMobile(false);
+@@ -238,6 +250,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+       search: readPullRequestListPreferences(),
+     });
+   };
++  const handleBoardsClick = () => {
++    closeMobileSidebar();
++    void navigate({ to: "/boards" });
++  };
+   const handleSettingsClick = () => {
+     closeMobileSidebar();
+     void navigate({ to: "/settings" });
+@@ -278,6 +294,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+               onClick={handlePullRequestsClick}
+             />
+           ) : null}
++          {boardsAvailable ? (
++            <SidebarUtilityItem
++              icon={<KanbanSquareIcon />}
++              label="Boards"
++              onClick={handleBoardsClick}
++            />
++          ) : null}
+           <SidebarUtilityItem
+             icon={<ChartNoAxesColumnIcon />}
+             label="Usage"
+@@ -294,6 +317,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
  export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
    return (
      <SidebarFooter>

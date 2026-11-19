@@ -21,7 +21,7 @@ import { directory } from "./users.js";
 export interface EnvBoardDeps extends EnvKeyDeps {
   board: BoardDeps;
   directory: Pick<typeof directory, "ensureLoaded" | "ownerOf">;
-  /** Writes allowed per environment per minute (agent tools and syncs). */
+  /** Agent writes allowed per environment per minute. */
   writesPerMinute?: number;
 }
 
@@ -169,7 +169,7 @@ export type EnvBoardRoutes = (api: EnvHono, ctx: { store: BoardStore; deps: EnvB
 export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra: EnvBoardRoutes[] = []): EnvHono {
   const deps = { ...defaultEnvBoardDeps, ...overrides };
   const store = createBoardStore(deps.board);
-  const rate = new RateLimit(deps.writesPerMinute ?? 120, deps.board.now);
+  const rate = new RateLimit(deps.writesPerMinute ?? 60, deps.board.now);
   const api: EnvHono = new Hono();
   api.onError((e, c) => {
     if (e instanceof HttpError) return c.json({ error: e.message }, e.status as 400);

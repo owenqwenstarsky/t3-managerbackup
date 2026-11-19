@@ -1,0 +1,59 @@
+# Boards (see PATCHING.md → Boards): maps t3m.boards.call operations to the dashboard's /api/env/boards/ui (new file).
+diff --git a/apps/server/src/t3m/BoardUi.ts b/apps/server/src/t3m/BoardUi.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8be72e5024fcf9a58252b0ed461130787e34067a
+--- /dev/null
++++ b/apps/server/src/t3m/BoardUi.ts
+@@ -0,0 +1,52 @@
++import { BoardsError, type BoardsCallInput } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as BoardDashboard from "./BoardDashboard.ts";
++
++export interface BoardUiRequest {
++  readonly method: "GET";
++  readonly path: string;
++}
++
++const str = (args: Record<string, unknown>, key: string): string => {
++  const v = args[key];
++  if (typeof v !== "string" || v.length === 0 || v.length > 200)
++    throw new BoardsError({ reason: "invalid", detail: `${key} is required` });
++  return encodeURIComponent(v);
++};
++
++/** The dashboard read for each board view operation (T3 Manager's /api/env/boards/view). */
++export function boardUiRequest(input: BoardsCallInput): BoardUiRequest {
++  const args = input.args ?? {};
++  switch (input.op) {
++    case "boards":
++      return { method: "GET", path: "/view/boards" };
++    case "board":
++      return { method: "GET", path: `/view/boards/${str(args, "key")}` };
++    case "item":
++      return { method: "GET", path: `/view/items/${str(args, "id")}` };
++    case "threadCards":
++      return { method: "GET", path: "/view/threads" };
++  }
++}
++
++const isBoardsError = Schema.is(BoardsError);
++
++export const callBoards = Effect.fn("BoardUi.call")(function* (input: BoardsCallInput) {
++  const dashboard = yield* BoardDashboard.BoardDashboard;
++  const request = yield* Effect.try({
++    try: () => boardUiRequest(input),
++    catch: (error) => (isBoardsError(error) ? error : new BoardsError({ reason: "invalid" })),
++  });
++  return yield* dashboard.request(request.method, request.path, Schema.Unknown).pipe(
++    Effect.mapError((error) =>
++      error.reason === "unavailable"
++        ? new BoardsError({ reason: "unavailable" })
++        : new BoardsError({
++            reason: "dashboard_failed",
++            ...(error.detail === undefined ? {} : { detail: error.detail }),
++            ...(error.status === undefined ? {} : { status: error.status }),
++          }),
++    ),
++  );
++});

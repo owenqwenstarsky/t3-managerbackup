@@ -1,0 +1,54 @@
+# Boards (see PATCHING.md → Boards): board tool request and error mapping tests (new file).
+diff --git a/apps/server/src/mcp/toolkits/board/handlers.test.ts b/apps/server/src/mcp/toolkits/board/handlers.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc59e8568111b59a046e10a418796e9756f9069c
+--- /dev/null
++++ b/apps/server/src/mcp/toolkits/board/handlers.test.ts
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from "@effect/vitest";
++import { BoardDashboardError } from "../../../t3m/BoardDashboard.ts";
++import { boardFailure, boardRequest } from "./handlers.ts";
++
++describe("board tools", () => {
++  it("default to the calling thread's card and carry the thread for attribution", () => {
++    expect(boardRequest({ name: "board_item_current" }, "thread:1")).toEqual({
++      method: "GET",
++      path: "/agent/current?threadId=thread%3A1",
++    });
++    expect(boardRequest({ name: "board_comment", body: "Done with step 1" }, "thread:1")).toEqual({
++      method: "POST",
++      path: "/agent/items/current/comments",
++      body: { body: "Done with step 1", threadId: "thread:1" },
++    });
++    expect(
++      boardRequest(
++        { name: "board_item_update", ref: "T3M-12", patch: { status: "review" } },
++        undefined,
++      ),
++    ).toEqual({ method: "POST", path: "/agent/items/T3M-12/update", body: { status: "review" } });
++    expect(
++      boardRequest({ name: "board_item_search", query: "usage banner", limit: 5 }, "thread:1"),
++    ).toEqual({ method: "GET", path: "/agent/search?query=usage%20banner&limit=5" });
++  });
++
++  it("pass the dashboard's own 4xx message to the agent, and hide outages", () => {
++    expect(
++      boardFailure(
++        new BoardDashboardError({
++          reason: "dashboard_failed",
++          status: 404,
++          detail: "This thread isn't linked to a board card.",
++        }),
++      ),
++    ).toMatchObject({
++      code: "invalid_request",
++      message: "This thread isn't linked to a board card.",
++    });
++    expect(
++      boardFailure(new BoardDashboardError({ reason: "dashboard_failed", status: 502 })),
++    ).toMatchObject({ code: "orchestration_error" });
++    expect(boardFailure(new BoardDashboardError({ reason: "unavailable" })).message).toContain(
++      "T3 Manager",
++    );
++  });
++});

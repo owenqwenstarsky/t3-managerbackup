@@ -23,6 +23,8 @@ import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
 import { createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createEnvBoardsApi } from "./boards-env.js";
+import { agentRoutes } from "./boards-agent.js";
+import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
 import { startGiteaSweep } from "./boards-sync.js";
 import { planRoutes } from "./boardplan.js";
 import { docker, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -470,7 +472,7 @@ const desktopAuth = createDesktopAuth(desktopDeps);
 // The grants' cleanup rows are already committed; this only works through them sooner.
 onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
 app.route("/api/desktop", desktopAuth.tokenApi);
-app.route("/api/desktop/v1", createDesktopApi(desktopDeps));
+app.route("/api/desktop/v1", createDesktopApi(desktopDeps, [desktopBoardRoutes()]));
 
 // --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
 // T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
@@ -492,8 +494,10 @@ app.route(
 );
 
 app.route("/api/env/shares", createEnvSharesApi());
-// T3 Code reports the threads linked to board cards here (and its agents use the board tools).
-app.route("/api/env/boards", createEnvBoardsApi());
+// T3 Code reports the threads linked to board cards here, its agents use the board tools, and its
+// board view reads. The environment's key never acts as its owner: people change cards from T3 Code
+// through /api/desktop/v1/boards with their own sign-in.
+app.route("/api/env/boards", createEnvBoardsApi({}, [agentRoutes, viewRoutes]));
 
 const api = new Hono<AuthEnv>();
 api.use("*", requireAuth);

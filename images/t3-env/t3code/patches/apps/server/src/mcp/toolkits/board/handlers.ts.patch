@@ -1,0 +1,172 @@
+# Boards (see PATCHING.md → Boards): board_* tools forward to T3 Manager's /api/env/boards/agent (new file).
+diff --git a/apps/server/src/mcp/toolkits/board/handlers.ts b/apps/server/src/mcp/toolkits/board/handlers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727ce6ec6f05
+--- /dev/null
++++ b/apps/server/src/mcp/toolkits/board/handlers.ts
+@@ -0,0 +1,165 @@
++import { OrchestratorMcpFailure } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as BoardDashboard from "../../../t3m/BoardDashboard.ts";
++import * as McpInvocationContext from "../../McpInvocationContext.ts";
++import * as McpToolAccess from "../../McpToolAccess.ts";
++import { BoardToolkit } from "./tools.ts";
++
++const Card = Schema.Record(Schema.String, Schema.Unknown);
++
++export interface BoardRequest {
++  readonly method: "GET" | "POST";
++  readonly path: string;
++  readonly body?: Record<string, unknown>;
++}
++
++const enc = encodeURIComponent;
++const query = (params: Record<string, string | number | undefined>) => {
++  const q = Object.entries(params)
++    .filter(([, v]) => v !== undefined && v !== "")
++    .map(([k, v]) => `${enc(k)}=${enc(String(v))}`)
++    .join("&");
++  return q ? `?${q}` : "";
++};
++
++/** The dashboard call behind each tool. A missing ref means the calling thread's card. */
++export function boardRequest(
++  tool:
++    | { readonly name: "board_list" }
++    | { readonly name: "board_item_current" }
++    | { readonly name: "board_item_read"; readonly ref: string }
++    | {
++        readonly name: "board_item_search";
++        readonly query?: string;
++        readonly board?: string;
++        readonly status?: string;
++        readonly assignee?: string;
++        readonly limit?: number;
++      }
++    | { readonly name: "board_item_update"; readonly ref?: string; readonly patch: object }
++    | { readonly name: "board_comment"; readonly ref?: string; readonly body: string }
++    | { readonly name: "board_item_link"; readonly ref?: string; readonly url: string },
++  threadId: string | undefined,
++): BoardRequest {
++  const thread = threadId === undefined ? {} : { threadId };
++  switch (tool.name) {
++    case "board_list":
++      return { method: "GET", path: "/agent/boards" };
++    case "board_item_current":
++      return { method: "GET", path: `/agent/current${query({ threadId })}` };
++    case "board_item_read":
++      return { method: "GET", path: `/agent/items/${enc(tool.ref)}${query({ threadId })}` };
++    case "board_item_search": {
++      const { name: _name, ...params } = tool;
++      return { method: "GET", path: `/agent/search${query(params)}` };
++    }
++    case "board_item_update":
++      return {
++        method: "POST",
++        path: `/agent/items/${enc(tool.ref ?? "current")}/update`,
++        body: { ...tool.patch, ...thread },
++      };
++    case "board_comment":
++      return {
++        method: "POST",
++        path: `/agent/items/${enc(tool.ref ?? "current")}/comments`,
++        body: { body: tool.body, ...thread },
++      };
++    case "board_item_link":
++      return {
++        method: "POST",
++        path: `/agent/items/${enc(tool.ref ?? "current")}/links`,
++        body: { url: tool.url, ...thread },
++      };
++  }
++}
++
++/** The dashboard's 4xx messages are written for the agent; anything else is a retryable outage. */
++export function boardFailure(error: BoardDashboard.BoardDashboardError): OrchestratorMcpFailure {
++  if (error.reason === "unavailable")
++    return new OrchestratorMcpFailure({
++      code: "invalid_request",
++      message: "Boards need T3 Manager; this environment isn't connected to its dashboard.",
++    });
++  if (error.detail !== undefined && error.status !== undefined && error.status < 500)
++    return new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });
++  return new OrchestratorMcpFailure({
++    code: "orchestration_error",
++    message: "T3 Manager's board didn't answer. Try again shortly.",
++  });
++}
++
++const call = Effect.fn("BoardTools.call")(function* <A>(
++  request: BoardRequest,
++  schema: Schema.Decoder<A>,
++) {
++  const dashboard = yield* BoardDashboard.BoardDashboard;
++  return yield* dashboard
++    .request(request.method, request.path, schema, request.body)
++    .pipe(Effect.mapError(boardFailure));
++});
++
++const callerThread = McpInvocationContext.McpInvocationContext.pipe(
++  Effect.map((scope) => scope.thread?.threadId),
++);
++
++const run = <A>(build: (threadId: string | undefined) => BoardRequest, schema: Schema.Decoder<A>) =>
++  callerThread.pipe(Effect.flatMap((threadId) => call(build(threadId), schema)));
++
++export const layer = McpToolAccess.toLayer(BoardToolkit, {
++  board_list: McpToolAccess.reads(() =>
++    run(
++      (threadId) => boardRequest({ name: "board_list" }, threadId),
++      Schema.Struct({ boards: Schema.Array(Card) }),
++    ),
++  ),
++  board_item_current: McpToolAccess.readsAsCaller(() =>
++    run(
++      (threadId) => boardRequest({ name: "board_item_current" }, threadId),
++      Schema.Struct({ card: Schema.NullOr(Card) }),
++    ),
++  ),
++  board_item_read: McpToolAccess.reads(({ ref }) =>
++    run(
++      (threadId) => boardRequest({ name: "board_item_read", ref }, threadId),
++      Schema.Struct({ card: Card }),
++    ),
++  ),
++  board_item_search: McpToolAccess.reads((params) =>
++    run(
++      (threadId) => boardRequest({ name: "board_item_search", ...params }, threadId),
++      Schema.Struct({ cards: Schema.Array(Card) }),
++    ),
++  ),
++  board_item_update: McpToolAccess.writes(({ ref, ...patch }) =>
++    run(
++      (threadId) =>
++        boardRequest(
++          { name: "board_item_update", ...(ref === undefined ? {} : { ref }), patch },
++          threadId,
++        ),
++      Schema.Struct({ card: Card }),
++    ),
++  ),
++  board_comment: McpToolAccess.writes(({ ref, body }) =>
++    run(
++      (threadId) =>
++        boardRequest(
++          { name: "board_comment", ...(ref === undefined ? {} : { ref }), body },
++          threadId,
++        ),
++      Schema.Struct({ ok: Schema.Boolean, ref: Schema.String }),
++    ),
++  ),
++  board_item_link: McpToolAccess.writes(({ ref, url }) =>
++    run(
++      (threadId) =>
++        boardRequest(
++          { name: "board_item_link", ...(ref === undefined ? {} : { ref }), url },
++          threadId,
++        ),
++      Schema.Struct({ card: Card }),
++    ),
++  ),
++});

@@ -272,6 +272,12 @@ T3 Manager's boards link a card to one thread (the dashboard side is
 | `packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/mcp/OrchestratorMcpService.ts` | Optional `interactionMode` on `t3_thread_send`: Implement leaves plan mode in the same thread, Request changes stays in it. Capped at the caller's mode like everything else |
 | `apps/server/src/t3m/Board*.ts` (new) | The dashboard client (`/api/env/boards`, proxy key) and the reactor that sends snapshots (state, mode, finished plan, PRs) of linked threads |
 | `apps/server/src/server.ts` | Starts the reactor |
+| `apps/server/src/mcp/toolkits/board/` (new), `McpHttpServer.ts` | The `board_*` tools for thread agents (read, search, update, comment, link; never create or delete). Hidden from outside MCP clients. Parameterless tools leave out `parameters`: an explicit empty `Schema.Struct({})` advertises an invalid input schema and clients reject the whole server |
+
+| `packages/contracts/src/t3mBoards.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `apps/server/src/t3m/BoardUi.ts` (new), `ws.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `client-runtime/src/state/server.ts` | One RPC, `t3m.boards.call`, that only **reads** (`/api/env/boards/view`). The proxy key is readable by agents, so the environment never changes boards. Share sessions are denied it |
+| `packages/contracts/src/ipc.ts`, `apps/desktop/src/t3manager/T3ManagerAccount.ts`, `apps/desktop/src/ipc/methods/t3Manager.ts`, `apps/desktop/src/preload.ts` | Board changes (`T3ManagerBoardsOp`) sent by the desktop main process with the person's T3 Manager sign-in to `/api/desktop/v1/boards`. The renderer names an operation; `boardsRequest` maps it to a fixed route |
+| `apps/web/src/t3manager/boards/` (new), `routes/_chat.boards.tsx` (new), `routeTree.gen.ts` | The `/boards` view (Kanban, Table, card panel with Plan / Implement / Request changes), the thread header chip with **Add to board**, and the sidebar badge. Changes go through `changeBoards` (the desktop sign-in); without one the view is read-only. Regenerate `routeTree.gen.ts` instead of merging it by hand |
+| `ChatHeader.tsx`, `SidebarChrome.tsx`, `SidebarThreadRow.tsx`, `sidebar/mainAppLocation.ts` | Where the chip, the Boards entry and the badge show. The Boards entry appears only once the primary environment answers board requests |
 
 The reactor reads `plan.updated` (proposed plans that aren't `draft`),
 `run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events
