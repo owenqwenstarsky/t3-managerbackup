@@ -318,14 +318,22 @@ func requestClientCertificate(ctx context.Context, claims homeJWTClaims, csrPEM 
 	defer func() {
 		_ = conn.Close()
 	}()
+	stopClose := context.AfterFunc(dialCtx, func() { _ = conn.Close() })
+	defer stopClose()
 	if deadline, ok := dialCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
 	if _, errWrite := conn.Write(encodeRESPArray("CERTIFICATE", "REQUEST", claims.CertificateID, claims.EnrollmentSecret, string(csrPEM))); errWrite != nil {
+		if errContext := dialCtx.Err(); errContext != nil {
+			return response, errContext
+		}
 		return response, errWrite
 	}
 	raw, errRead := readRESPBulk(bufio.NewReader(conn))
 	if errRead != nil {
+		if errContext := dialCtx.Err(); errContext != nil {
+			return response, errContext
+		}
 		return response, errRead
 	}
 	if errUnmarshal := json.Unmarshal(raw, &response); errUnmarshal != nil {
