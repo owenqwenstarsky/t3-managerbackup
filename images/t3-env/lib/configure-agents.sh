@@ -56,6 +56,7 @@ user_part="$(awk '
   { print }
 ' "$config")"
 tmp="$(mktemp "$config.XXXXXX")"
+base_url="$(jq -nc --arg url "${PROXY_URL}/v1" '$url')"
 {
   echo '# >>> t3-manager head (managed)'
   echo 'model_provider = "t3proxy"'
@@ -64,7 +65,7 @@ tmp="$(mktemp "$config.XXXXXX")"
   echo '# >>> t3-manager provider (managed)'
   echo '[model_providers.t3proxy]'
   echo 'name = "T3 Manager proxy"'
-  echo "base_url = \"${PROXY_URL}/v1\""
+  printf 'base_url = %s\n' "$base_url"
   echo 'wire_api = "responses"'
   echo 'env_key = "T3PROXY_API_KEY"'
   echo 'requires_openai_auth = false'

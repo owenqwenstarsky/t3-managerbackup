@@ -7,9 +7,13 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 export HOME="$fixture/home"
 export PROXY_URL=https://proxy.example PROXY_KEY=test-proxy-key
-export T3M_HUB_CONFIG="$fixture/hub.json" T3M_SANDBOX_CONFIG="$fixture/disabled.json"
+export T3M_HUB_CONFIG="$fixture/hub.json" T3M_SANDBOX_CONFIG="$fixture/sandbox.json"
+export T3M_SANDBOX_SERVER="$fixture/paths with \"quotes\"/server.mjs"
 unset T3M_DASHBOARD_URL T3CODE_HOME
 mkdir -p "$HOME/.codex" "$HOME/.config/t3m"
+mkdir -p "$(dirname "$T3M_SANDBOX_SERVER")"
+touch "$T3M_SANDBOX_SERVER"
+printf '%s\n' '{"enabled":true,"apiKey":"test-sandbox-key"}' >"$T3M_SANDBOX_CONFIG"
 printf '%s\n' '{"numStartups":4}' >"$HOME/.claude.json"
 printf '%s\n' '{"url":"https://hub.example","token":"test-hub-token","modules":["ptero"]}' >"$T3M_HUB_CONFIG"
 printf '%s\n' '"model_provider" = "old-root-provider"' '[profiles.user]' 'model_provider = "user-provider"' \
@@ -27,6 +31,8 @@ wait "$mcp"
 config="$HOME/.codex/config.toml"
 grep -Fxq '[mcp_servers.user]' "$config"
 grep -Fxq '[mcp_servers.ptero]' "$config"
+grep -Fxq '[mcp_servers.sandbox]' "$config"
+grep -Fq 'paths with \"quotes\"/server.mjs"]' "$config"
 grep -Fxq '[model_providers.t3proxy]' "$config"
 grep -Fxq 'model_provider = "t3proxy"' "$config"
 grep -Fxq 'model_provider = "user-provider"' "$config"

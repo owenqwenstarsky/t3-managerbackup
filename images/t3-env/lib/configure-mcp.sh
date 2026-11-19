@@ -99,19 +99,23 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$config" ]; then
   {
     [ -n "$rest" ] && printf '%s\n' "$rest"
     if [ -n "$enabled" ]; then
+      command="$(jq -nc --arg path "$node" '$path')"
+      args="$(jq -nc --arg path "$server" '[$path]')"
       echo "$begin"
       echo '[mcp_servers.sandbox]'
-      echo "command = \"$node\""
-      echo "args = [\"$server\"]"
+      printf 'command = %s\n' "$command"
+      printf 'args = %s\n' "$args"
       echo 'startup_timeout_sec = 30'
       echo 'tool_timeout_sec = 3660'
       echo "$end"
     fi
     for m in "${hub_on[@]}"; do
+      url="$(jq -nc --arg url "$hub_url/mcp/$m" '$url')"
+      auth="$(T3M_HUB_TOKEN="$hub_token" jq -nc '"Bearer " + env.T3M_HUB_TOKEN')"
       hub_begin "$m"
       echo "[mcp_servers.$m]"
-      echo "url = \"$hub_url/mcp/$m\""
-      echo "http_headers = { Authorization = \"Bearer $hub_token\" }"
+      printf 'url = %s\n' "$url"
+      printf 'http_headers = { Authorization = %s }\n' "$auth"
       echo 'startup_timeout_sec = 30'
       echo 'tool_timeout_sec = 360'
       hub_end "$m"
