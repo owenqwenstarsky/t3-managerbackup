@@ -14,7 +14,7 @@ import {
   yamlScalar,
 } from "../server/skills";
 import { ConflictError, SkillStore, looksLikeText, serialQueue, staleGenerationFiles } from "../server/skillstore";
-import { readZip, writeZip } from "../server/zip";
+import { readZip, writeZip, ZipError } from "../server/zip";
 
 const SCRIPT = path.resolve(__dirname, "../../../images/t3-env/lib/agent-guidance.sh");
 const tmp = (p: string) => mkdtempSync(path.join(tmpdir(), p));
@@ -81,6 +81,13 @@ describe("SKILL.md frontmatter", () => {
 });
 
 describe("zip", () => {
+  it("reports an out-of-bounds file header as a damaged archive", () => {
+    const zip = writeZip([{ path: "SKILL.md", data: Buffer.from("description") }]);
+    const directory = zip.readUInt32LE(zip.length - 22 + 16);
+    zip.writeUInt32LE(zip.length, directory + 42);
+    expect(() => readZip(zip, { maxEntries: 1, maxEntryBytes: 1024, maxTotalBytes: 1024 })).toThrow(ZipError);
+  });
+
   it("round-trips and enforces limits", () => {
     const zip = writeZip([
       { path: "s/SKILL.md", data: Buffer.from("hello") },
