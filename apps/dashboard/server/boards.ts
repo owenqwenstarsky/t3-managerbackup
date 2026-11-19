@@ -638,6 +638,7 @@ export function createBoardStore(deps: BoardDeps) {
 
     /** Replaces the board's statuses (order = position). Cards in removed statuses move. */
     async setStatuses(key: string, input: z.infer<typeof statusesSchema>, actor: string): Promise<void> {
+      const movedCards: { id: string; from: string; to: string }[] = [];
       const id = await q0().tx(async (q) => {
         const b = await boardByKey(q, key, true);
         const current = await statusesOf(q, b.id);
@@ -665,7 +666,10 @@ export function createBoardStore(deps: BoardDeps) {
              WHERE status_id = $1 RETURNING id`,
             [gone.id, target.id, now, target.category],
           );
-          for (const m of moved) await addActivity(q, m.id, { kind: "user", userId: actor }, "status_change", { from: gone.name, to: targetName, reason: "status removed" }, now);
+          for (const m of moved) {
+            await addActivity(q, m.id, { kind: "user", userId: actor }, "status_change", { from: gone.name, to: targetName, reason: "status removed" }, now);
+            movedCards.push({ id: m.id, from: gone.name, to: targetName });
+          }
           await q.query("DELETE FROM board_statuses WHERE id = $1", [gone.id]);
         }
         // A status whose category changed to or from done opens or closes its cards.
@@ -680,6 +684,11 @@ export function createBoardStore(deps: BoardDeps) {
         return b.id;
       });
       deps.streams.publish(id, { type: "board" });
+      // Cards moved out of a removed status: their watching threads hear about it like any move.
+      for (const m of movedCards) {
+        const item = await itemById(q0(), m.id).catch(() => null);
+        if (item) changed(item, { kind: "user", userId: actor }, [{ kind: "status_change", data: { from: m.from, to: m.to, reason: "status removed" } }]);
+      }
     },
 
     /** Replaces the board's custom fields. Values of removed fields and options are dropped from cards. */
@@ -807,7 +816,9 @@ export function createBoardStore(deps: BoardDeps) {
           const from = statuses.find((s) => s.id === row.status_id);
           set.status_id = to.id;
           set.closed_at = to.category === "done" ? (row.closed_at ?? deps.now()) : null;
-          if (actor.kind !== "system") set.manual_move_at = deps.now();
+          // A person's move holds automation off for a while; an agent's doesn't, or its own early
+          // status edit would swallow the PR-opened / merged moves that follow.
+          if (actor.kind === "user") set.manual_move_at = deps.now();
           activity.push({ kind: "status_change", data: { from: from?.name ?? null, to: to.name } });
           if (!patch.move) set.rank = await rankFor(q, row.board_id, to.id, row.id, "top");
         }

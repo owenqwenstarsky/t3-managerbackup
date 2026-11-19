@@ -618,8 +618,8 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
     merging back to in progress.
   - Settling with no PR moves it to done; this rule is off by default.
 
-  A manual move in the last 10 minutes wins. Moves are written as `system`
-  activity.
+  A person's manual move in the last 10 minutes wins (an agent's status edit
+  doesn't hold automation off). Moves are written as `system` activity.
 - **Gitea sweep.** Every minute the dashboard re-reads up to 100 open or
   unreadable PR and issue links with the server's token, so a PR merged on
   Gitea moves its card even when no thread reports it.
@@ -657,6 +657,9 @@ wakes a thread that watches a pull request.
 - **Linking tells the thread.** Add to board (create or link) sends the thread
   an immediate message naming the card and asking the agent to keep it
   current (`boardwatch.ts → linkedMessage`).
+- Sends run on one queue per thread, so a hung environment only delays its own
+  threads. The watch ends only when T3 Code says the thread is gone (deleted or
+  archived), not when its environment is stopped.
 - Pending wakes live in memory; a dashboard restart drops ones not yet sent.
 
 ### Agent board tools (`boards-agent.ts`, T3 Code `mcp/toolkits/board/`)

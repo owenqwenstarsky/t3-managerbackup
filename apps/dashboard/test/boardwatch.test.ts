@@ -6,6 +6,7 @@ import type { BoardDeps } from "../server/boards";
 import { BoardStreams } from "../server/boardstream";
 import type { BoardWatcher, WatchNotification } from "../server/boardwatch";
 import type { Db } from "../server/db";
+import { HttpError } from "../server/httperror";
 
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-boardwatch-"));
 let db: Db;
@@ -84,6 +85,14 @@ describe("card watches", () => {
     expect(sent[0].message).toContain("board_item_unwatch");
   });
 
+  it("tell watching threads when removing a status moves their card", async () => {
+    const b = await store.get("T3M");
+    const [todo, ...rest] = b.statuses;
+    await store.setStatuses("T3M", { statuses: rest.map(({ id, name, color, category }) => ({ id, name, color, category })) }, alice.id);
+    await watcher.flush();
+    expect(sent.at(-1)?.message).toContain(`- Alice moved it to ${rest.find((s) => s.category === todo.category)?.name ?? rest[0].name}.`);
+  });
+
   it("skip the thread's own writes, automation and unwatched threads", async () => {
     await store.comment(cardId, "Step 1 done", agent("thread-1"));
     await store.automate(cardId, { kind: "pr", state: "open" });
@@ -116,7 +125,12 @@ describe("card watches", () => {
     await watcher.flush();
     expect(sent).toHaveLength(1);
     expect(sent[0].notification).toBeUndefined();
-    failNext = [new Error("Thread thread-1 was not found")];
+    // An environment that's stopped (or a failed sign-in) keeps the watch; a gone thread ends it.
+    failNext = [new HttpError(409, "archive-bot is not running")];
+    await store.comment(cardId, "anyone?", { kind: "user", userId: alice.id });
+    await watcher.flush();
+    expect((await store.itemById(db, cardId)).links.find((l) => l.kind === "thread")?.watching).toBe(true);
+    failNext = [new HttpError(404, "Thread thread-1 was not found")];
     await store.comment(cardId, "still there?", { kind: "user", userId: alice.id });
     await watcher.flush();
     expect((await store.itemById(db, cardId)).links.find((l) => l.kind === "thread")?.watching).toBe(false);

@@ -1,17 +1,17 @@
 # Boards (see PATCHING.md → Boards): board_* tools forward to T3 Manager's /api/env/boards/agent (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/handlers.ts b/apps/server/src/mcp/toolkits/board/handlers.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b66f67acd4ebaaaeb007dc341e74697e935b528f
+index 0000000000000000000000000000000000000000..1f8f0aaedbb7427b882b143e685a2750fe8a1f83
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/handlers.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,241 @@
 +import { OrchestratorMcpFailure } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
 +import * as Schema from "effect/Schema";
 +import * as BoardDashboard from "../../../t3m/BoardDashboard.ts";
 +import * as McpInvocationContext from "../../McpInvocationContext.ts";
 +import * as McpToolAccess from "../../McpToolAccess.ts";
-+import { BoardToolkit } from "./tools.ts";
++import { BoardListResult, BoardToolkit } from "./tools.ts";
 +
 +const Card = Schema.Record(Schema.String, Schema.Unknown);
 +
@@ -159,10 +159,7 @@ index 0000000000000000000000000000000000000000..b66f67acd4ebaaaeb007dc341e74697e
 +
 +export const layer = McpToolAccess.toLayer(BoardToolkit, {
 +  board_list: McpToolAccess.reads(() =>
-+    run(
-+      (threadId) => boardRequest({ name: "board_list" }, threadId),
-+      Schema.Struct({ boards: Schema.Array(Card) }),
-+    ),
++    run((threadId) => boardRequest({ name: "board_list" }, threadId), BoardListResult),
 +  ),
 +  board_item_current: McpToolAccess.readsAsCaller(() =>
 +    run(

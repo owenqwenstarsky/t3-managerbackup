@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board_* tool definitions; read, update, comment, link, never create (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/tools.ts b/apps/server/src/mcp/toolkits/board/tools.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2ce253f84823c494711b0ea2e23fb2f4cbec907d
+index 0000000000000000000000000000000000000000..25f631861ca564b172d8c3cb0b4a6f789325b9ac
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/tools.ts
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,198 @@
 +import { OrchestratorMcpFailure, clampedPositiveInt } from "@t3tools/contracts";
 +import * as Schema from "effect/Schema";
 +import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -27,6 +27,12 @@ index 0000000000000000000000000000000000000000..2ce253f84823c494711b0ea2e23fb2f4
 +};
 +
 +const Card = Schema.Record(Schema.String, Schema.Unknown);
++
++/** Boards, and the usernames cards can be assigned to (older dashboards send no `users`). */
++export const BoardListResult = Schema.Struct({
++  boards: Schema.Array(Card),
++  users: Schema.optionalKey(Schema.Array(Card)),
++});
 +
 +/** Custom field values. `Schema.Finite`, not `Schema.Number`: the latter advertises "Infinity"/"NaN" strings, which clients then send. */
 +const FieldValues = Schema.Record(
@@ -60,7 +66,7 @@ index 0000000000000000000000000000000000000000..2ce253f84823c494711b0ea2e23fb2f4
 +  ...shared,
 +  description:
 +    "List T3 Manager boards with their statuses and custom fields, and the usernames cards can be assigned to.",
-+  success: Schema.Struct({ boards: Schema.Array(Card) }),
++  success: BoardListResult,
 +})
 +  .annotate(Tool.Readonly, true)
 +  .annotate(Tool.Destructive, false);

@@ -1,15 +1,18 @@
 # Boards (see PATCHING.md → Boards): board tool request and error mapping tests (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/handlers.test.ts b/apps/server/src/mcp/toolkits/board/handlers.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..98f79fa7688ab6a887c632b07790916fbdcd7a0a
+index 0000000000000000000000000000000000000000..0f5cbf8c62a624adabd6db953e96f413975a48fd
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/handlers.test.ts
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,83 @@
 +import { describe, expect, it } from "@effect/vitest";
 +import { Tool } from "effect/ai";
 +import { BoardDashboardError } from "../../../t3m/BoardDashboard.ts";
 +import { boardFailure, boardRequest } from "./handlers.ts";
-+import { BoardToolkit } from "./tools.ts";
++import * as Schema from "effect/Schema";
++import { BoardListResult, BoardToolkit } from "./tools.ts";
++
++const decodeBoardList = Schema.decodeSync(BoardListResult);
 +
 +describe("board tools", () => {
 +  it("default to the calling thread's card and carry the thread for attribution", () => {
@@ -46,6 +49,12 @@ index 0000000000000000000000000000000000000000..98f79fa7688ab6a887c632b07790916f
 +      path: "/agent/items/current/unwatch",
 +      body: { threadId: "thread:1" },
 +    });
++  });
++
++  it("keep board_list's usernames for the agent", () => {
++    const answer = { boards: [{ key: "T3M" }], users: [{ username: "alice", name: "Alice" }] };
++    expect(decodeBoardList(answer)).toEqual(answer);
++    expect(decodeBoardList({ boards: [] })).toEqual({ boards: [] });
 +  });
 +
 +  it("never advertise number inputs as Infinity/NaN strings", () => {

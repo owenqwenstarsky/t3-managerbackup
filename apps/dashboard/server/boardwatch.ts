@@ -9,9 +9,12 @@
  *   reactor snapshots of that thread and automation moves don't.
  * - Changes are coalesced per thread: one message 15 s after the last change,
  *   at most 60 s after the first.
- * - The message is sent with `t3_thread_send` (mode "auto": it steers a running
- *   turn or starts one) as a notification row, falling back to a plain message
- *   on images without the notification argument.
+ * - The message is sent with `t3_thread_send` and a notification: T3 Code shows
+ *   it as a notification row and queues it behind a running turn or starts one,
+ *   like a PR watch's wake. Images without the argument get a plain message
+ *   (mode "auto", which steers a running turn).
+ * - Sends run on one queue per thread, so a slow or hung environment never
+ *   delays other threads' wakes.
  * - After 10 wakes in a row caused only by agents, the watch stops (a loop
  *   guard, like T3 Code's PR watch) and the thread is told.
  */
@@ -144,18 +147,43 @@ export function linkedMessage(input: { who: string; ref: string; title: string; 
 
 const key = (env: string, threadId: string) => `${env}\u0000${threadId}`;
 
+/**
+ * T3 Code says the thread is gone (deleted: 404 for a thread; archived: refused). Anything else,
+ * such as an environment that's stopped or a failed sign-in, leaves the watch on.
+ */
+export function threadGone(e: unknown): boolean {
+  const status = (e as { status?: unknown }).status;
+  const text = (e as Error).message ?? "";
+  if (status === 404) return /thread/i.test(text);
+  if (status === 422) return /thread/i.test(text) && /archived/i.test(text);
+  return false;
+}
+
 export function createBoardWatcher(deps: BoardWatchDeps) {
   const quietMs = deps.quietMs ?? WATCH_QUIET_MS;
   const maxWaitMs = deps.maxWaitMs ?? WATCH_MAX_WAIT_MS;
   const pending = new Map<string, Pending>();
   /** Consecutive agent-only wakes per thread. */
   const agentWakes = new Map<string, number>();
+  /** Card lookups and buffering, in the order changes commit. Fast: no environment calls. */
   let chain: Promise<void> = Promise.resolve();
-  /** Keeps the order of changes and lets tests wait for them. */
   const enqueue = (fn: () => Promise<void>) => {
     chain = chain.then(fn).catch((e: unknown) => console.error("[boards] card watch failed:", e));
     return chain;
   };
+  /** Sends, one queue per thread: a hung environment only holds up its own threads. */
+  const sends = new Map<string, Promise<void>>();
+  const enqueueSend = (k: string, fn: () => Promise<void>) => {
+    const next = (sends.get(k) ?? Promise.resolve())
+      .then(fn)
+      .catch((e: unknown) => console.error("[boards] card watch send failed:", e));
+    sends.set(k, next);
+    void next.then(() => {
+      if (sends.get(k) === next) sends.delete(k);
+    });
+    return next;
+  };
+  const allSends = () => Promise.all([...sends.values()]).then(() => undefined);
 
   async function watchers(itemId: string): Promise<WatchLink[]> {
     return deps
@@ -184,11 +212,16 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
     }
   }
 
-  async function flushOne(k: string): Promise<void> {
+  /** Takes a thread's buffered changes and sends them on that thread's own queue. */
+  function flushOne(k: string): void {
     const p = pending.get(k);
     if (!p) return;
     pending.delete(k);
     if (p.timer) clearTimeout(p.timer);
+    void enqueueSend(k, () => sendOne(k, p));
+  }
+
+  async function sendOne(k: string, p: Pending): Promise<void> {
     // Still watching? (An unwatch or unlink while changes were buffered wins.)
     const still = (await watchers(p.itemId)).some((w) => w.env === p.env && w.thread_id === p.threadId);
     if (!still) return;
@@ -203,16 +236,15 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
         await stopWatching(p.env, p.threadId);
       }
     } catch (e) {
-      const text = (e as Error).message ?? "";
-      if (/archiv|not found|no such thread|unknown thread|deleted/i.test(text)) await stopWatching(p.env, p.threadId);
-      else console.error(`[boards] couldn't wake thread ${p.threadId} in ${p.env} about ${p.ref}: ${text}`);
+      if (threadGone(e)) await stopWatching(p.env, p.threadId);
+      else console.error(`[boards] couldn't wake thread ${p.threadId} in ${p.env} about ${p.ref}: ${(e as Error).message}`);
     }
   }
 
   function schedule(k: string, p: Pending, now: number): void {
     if (p.timer) clearTimeout(p.timer);
     const wait = Math.max(0, Math.min(quietMs, p.first + maxWaitMs - now));
-    p.timer = setTimeout(() => void enqueue(() => flushOne(k)), wait);
+    p.timer = setTimeout(() => void enqueue(async () => flushOne(k)), wait);
     p.timer.unref?.();
   }
 
@@ -256,7 +288,7 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
 
     /** A card was just linked to a thread by someone (Add to board): tell it now. */
     linked(env: string, threadId: string, input: Parameters<typeof linkedMessage>[0]): Promise<void> {
-      return enqueue(async () => {
+      return enqueueSend(key(env, threadId), async () => {
         agentWakes.delete(key(env, threadId));
         try {
           await deliver(env, threadId, linkedMessage(input), { summary: `${input.created ? "Created" : "Added to"} ${input.ref}`.slice(0, 200), outcome: "updated" });
@@ -266,22 +298,19 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
       });
     },
 
-    /** Sends everything buffered now (tests, shutdown). */
-    flush(): Promise<void> {
+    /** Sends everything buffered now and waits for the sends (tests). */
+    async flush(): Promise<void> {
       // Queued after any change still being looked up, so those are included.
-      return enqueue(async () => {
-        for (const k of [...pending.keys()]) await flushOne(k);
+      await enqueue(async () => {
+        for (const k of [...pending.keys()]) flushOne(k);
       });
+      await allSends();
     },
 
-    /** Waits for queued work (tests). */
-    idle(): Promise<void> {
-      return chain;
-    },
-
-    /** Resets the agent-only wake count (a person watched again). */
-    reset(env: string, threadId: string): void {
-      agentWakes.delete(key(env, threadId));
+    /** Waits for queued lookups and sends (tests). */
+    async idle(): Promise<void> {
+      await chain;
+      await allSends();
     },
   };
 }

@@ -155,6 +155,13 @@ describe("agent board endpoints", () => {
     expect(r.body.card.links.find((l) => l.thisThread)).toMatchObject({ primary: true });
   });
 
+  it("let automation move a card right after the agent moved it", async () => {
+    expect((await req("POST", "/agent/items/current/update", { threadId: "thread-1", status: "in progress" })).status).toBe(200);
+    await store.automate(cardId, { kind: "pr", state: "open" });
+    const b = await store.get("T3M");
+    expect(b.statuses.find((s) => s.id === b.items[0].statusId)?.category).toBe("review");
+  });
+
   it("search errors name what exists", async () => {
     expect((await req<{ error: string }>("GET", "/agent/search?board=NOPE")).body.error).toContain("Boards: T3M");
     expect((await req<{ error: string }>("GET", "/agent/search?status=shipped")).body.error).toContain("Todo");
