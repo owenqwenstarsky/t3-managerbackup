@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { packFiles, parseToolchains, readTarEntry } from "../server/docker.js";
+import type Docker from "dockerode";
+import { describe, expect, it, vi } from "vitest";
+import { docker, packFiles, parseToolchains, readTarEntry, removeEnvContainer } from "../server/docker.js";
 
 const sample = {
   built: "2026-11-07T19:00:00Z",
@@ -10,6 +11,21 @@ const sample = {
   ],
   missing: ["pnpm"],
 };
+
+it("skips missing volumes on a purge retry and surfaces other volume errors", async () => {
+  const containers = vi.spyOn(docker, "listContainers").mockResolvedValue([]);
+  const remove = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error("missing volume"), { statusCode: 404 }))
+    .mockRejectedValueOnce(Object.assign(new Error("volume is in use"), { statusCode: 409 }));
+  const volume = vi.spyOn(docker, "getVolume").mockReturnValue({ remove } as unknown as Docker.Volume);
+  try {
+    await expect(removeEnvContainer("alpha", true)).rejects.toThrow("volume is in use");
+    expect(remove).toHaveBeenCalledTimes(2);
+  } finally {
+    containers.mockRestore();
+    volume.mockRestore();
+  }
+});
 
 describe("readTarEntry", () => {
   it("finds a file by name in an archive like docker's getArchive returns", async () => {

@@ -251,7 +251,11 @@ export async function removeEnvContainer(name: string, purgeVolumes: boolean): P
   }
   if (purgeVolumes) {
     for (const vol of [homeVolume(name), tsVolume(name)]) {
-      await docker.getVolume(vol).remove().catch(() => undefined);
+      try {
+        await docker.getVolume(vol).remove();
+      } catch (e) {
+        if ((e as { statusCode?: number }).statusCode !== 404) throw e;
+      }
     }
   }
 }
