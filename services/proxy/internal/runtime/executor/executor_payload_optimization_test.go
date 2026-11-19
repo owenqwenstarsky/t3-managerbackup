@@ -522,9 +522,9 @@ func TestClaudeCacheControlDocChecksDoNotMaterializeLargeMessagesArray(t *testin
 		if allocated > 64*1024 {
 			t.Fatalf("split messages: cache control doc helpers allocated %d bytes (> 64 KiB)", allocated)
 		}
-		if elapsed > 20*time.Millisecond {
-			t.Fatalf("split messages took %v (> 20ms); expected O(N) single-pass traversal", elapsed)
-		}
+		// Wall-clock time is only logged: it flakes under load and -race. The
+		// allocation bound above is the deterministic check for a single pass.
+		t.Logf("split messages took %v", elapsed)
 	})
 
 	t.Run("unsplit 1024 messages runs in single-pass O(N) time and <64KiB allocs", func(t *testing.T) {
@@ -566,9 +566,9 @@ func TestClaudeCacheControlDocChecksDoNotMaterializeLargeMessagesArray(t *testin
 		if allocated > 64*1024 {
 			t.Fatalf("unsplit 1024 messages: allocated %d bytes (> 64 KiB)", allocated)
 		}
-		if elapsed > 20*time.Millisecond {
-			t.Fatalf("unsplit 1024 messages took %v (> 20ms); expected O(N) single-pass traversal", elapsed)
-		}
+		// Wall-clock time is only logged: it flakes under load and -race. The
+		// allocation bound above is the deterministic check for a single pass.
+		t.Logf("unsplit 1024 messages took %v", elapsed)
 	})
 }
 
