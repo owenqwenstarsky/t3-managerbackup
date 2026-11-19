@@ -221,6 +221,7 @@ function harness() {
   const hubRuns = new Map<string, RunStatus>();
   let nextRun = 0;
   let threadState: ApiThread = thread();
+  let readError: Error | undefined;
   const deps: CodemapDeps = {
     load: () => state,
     save: (next) => {
@@ -262,7 +263,14 @@ function harness() {
       projects: async () => [],
       createProject: async (env, input) => (calls.push({ op: "createProject", args: { env, ...input } }), { id: "p1", ...input }),
       create: async (env, input) => (calls.push({ op: "create", args: { env, ...input } }), { threadId: `t${nextRun}`, projectId: "p1", runId: "r1", url: "https://t3/x" }),
-      read: async (): Promise<ApiThreadPage> => ({ thread: threadState, runs: [], items: [], nextPosition: null, hasMore: false }),
+      read: async (): Promise<ApiThreadPage> => {
+        if (readError) throw readError;
+        return { thread: threadState, runs: [], items: [], nextPosition: null, hasMore: false };
+      },
+      settle: async (env, threadId) => {
+        calls.push({ op: "settle", args: { env, threadId } });
+        threadState = { ...threadState, settled: true };
+      },
     },
     now: () => now,
     log: () => {},
@@ -284,6 +292,9 @@ function harness() {
     publish: (runId: string, commit: string) => hubRuns.set(runId, { state: "published", commit, revision: 1 }),
     setThread: (t: Partial<ApiThread>) => {
       threadState = thread(t);
+    },
+    setReadError: (e: Error | undefined) => {
+      readError = e;
     },
     setBaseOk: (v: boolean) => {
       baseOk = v;
@@ -330,6 +341,63 @@ describe("CodemapRunner", () => {
     expect(h.repo).toMatchObject({ mappedSha: SHA1, run: undefined, failures: 0 });
     expect(h.repo.runs[0]).toMatchObject({ result: "published", targetSha: SHA1 });
     expect(repoStatus(h.repo)).toBe("current");
+  });
+
+  it("settles a published run's thread once its last turn ends, and leaves failed runs' threads active", async () => {
+    const h = harness();
+    await h.runner.tick();
+    h.publish("run1", SHA1);
+    // Still writing its closing reply: not settled yet.
+    await h.runner.tick();
+    expect(h.repo.run).toBeUndefined();
+    expect(h.ops("settle")).toEqual([]);
+    expect(h.repo.toSettle).toMatchObject([{ env: "mapper", threadId: "t1" }]);
+
+    h.setThread({ status: "idle", activeRunId: null });
+    await h.runner.tick();
+    expect(h.ops("settle")).toEqual([{ op: "settle", args: { env: "mapper", threadId: "t1" } }]);
+    expect(h.repo.toSettle).toBeUndefined();
+    await h.runner.tick();
+    expect(h.ops("settle")).toHaveLength(1);
+
+    // A failed run: its thread stays active.
+    h.remote.sha = SHA2;
+    h.runner.mapNow("a-b", false);
+    await h.runner.tick();
+    h.setThread({ status: "idle", activeRunId: null });
+    h.advance(120_000);
+    await h.runner.tick();
+    expect(h.repo.runs[0]).toMatchObject({ result: "failed" });
+    expect(h.ops("settle")).toHaveLength(1);
+    expect(h.repo.toSettle).toBeUndefined();
+  });
+
+  it("drops a thread to settle that's gone, already settled, or busy for too long", async () => {
+    const h = harness();
+    await h.runner.tick();
+    h.publish("run1", SHA1);
+    h.setReadError(Object.assign(new Error("Thread not found"), { status: 404 }));
+    await h.runner.tick();
+    expect(h.repo.toSettle).toBeUndefined();
+
+    const h2 = harness();
+    await h2.runner.tick();
+    h2.publish("run1", SHA1);
+    h2.setReadError(new Error("environment restarting"));
+    await h2.runner.tick();
+    expect(h2.repo.toSettle).toHaveLength(1);
+    h2.advance(7 * 3600_000);
+    await h2.runner.tick();
+    expect(h2.repo.toSettle).toBeUndefined();
+    expect(h2.ops("settle")).toEqual([]);
+
+    const h3 = harness();
+    await h3.runner.tick();
+    h3.publish("run1", SHA1);
+    h3.setThread({ status: "idle", activeRunId: null, settled: true });
+    await h3.runner.tick();
+    expect(h3.repo.toSettle).toBeUndefined();
+    expect(h3.ops("settle")).toEqual([]);
   });
 
   it("debounces new heads, coalesces pushes during a run and updates incrementally", async () => {

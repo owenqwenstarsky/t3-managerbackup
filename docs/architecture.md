@@ -346,6 +346,12 @@ the map itself never passes through it.
   publishing (after a 90 s grace period), an expired or cancelled run, and the
   timeout. On a failure the run is cancelled and the old map stays. After 3
   failures for the same head it waits for a newer head or **Map now**.
+- **Settling.** After a publish the runner settles the mapping thread
+  (`t3_thread_organize`, `settle`) once its last turn has ended, so finished
+  maps don't pile up in the mapper environment's active threads. Settling from
+  outside applies at once, even mid-turn, so it waits for the thread to go idle
+  (`toSettle` on the repo); it stops trying after 6 hours or when the thread is
+  gone. Threads of failed runs stay active for someone to look at.
 - **Hub state.** `buildHubState` pushes the repos and heads (no secrets) and
   adds `codemap` to every environment's modules while code maps are on.
   Environments get a hub token at creation for this, and `syncHub` runs when
@@ -649,7 +655,8 @@ The session cookie doesn't work there, and the keys don't work anywhere else.
   records that used tokens (see `services/proxy/T3_PATCHES.md`).
 - **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
   endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
-  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the
+  `t3_thread_launch`, `t3_thread_send` and `t3_thread_read` (plus
+  `t3_thread_organize` for settling code map threads). The first five are the
   tools the `t3 thread` CLI itself uses. `t3mcp.ts` is a small Streamable HTTP
   client for it: `initialize`, keep `Mcp-Session-Id`, `tools/call`, with JSON
   or SSE replies. It starts a new MCP session when T3 forgets one (after a
