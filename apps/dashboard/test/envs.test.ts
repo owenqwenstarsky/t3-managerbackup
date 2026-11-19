@@ -194,3 +194,38 @@ describe("environment mutations", () => {
     expect(containers.get("old")?.Names).toEqual(["/t3-env-alpha"]);
   });
 });
+
+describe("recovering unfinished image updates", () => {
+  const asBackup = (c: ReturnType<typeof fakeContainer>) => {
+    containers.get(c.id)!.Names = [`/t3m-backup-${c.id}`];
+    return c;
+  };
+  const route = (...cs: ReturnType<typeof fakeContainer>[]) =>
+    vi.spyOn(docker, "getContainer").mockImplementation((id: string) => cs.find((c) => c.id === id) as unknown as Docker.Container);
+
+  it("puts the old container back when no replacement exists", async () => {
+    const old = asBackup(fakeContainer("alpha", "old"));
+    route(old);
+    await envs.recoverBackups();
+    expect(old.rename).toHaveBeenCalledWith({ name: "t3-env-alpha" });
+    expect(old.remove).not.toHaveBeenCalled();
+  });
+
+  it("removes the old container once the replacement is running", async () => {
+    const old = asBackup(fakeContainer("alpha", "old"));
+    const fresh = fakeContainer("alpha", "new", true);
+    route(old, fresh);
+    await envs.recoverBackups();
+    expect(old.remove).toHaveBeenCalledOnce();
+    expect(fresh.remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps both when the replacement isn't running", async () => {
+    const old = asBackup(fakeContainer("alpha", "old"));
+    const fresh = fakeContainer("alpha", "new");
+    route(old, fresh);
+    await envs.recoverBackups();
+    expect(old.remove).not.toHaveBeenCalled();
+    expect(old.rename).not.toHaveBeenCalled();
+  });
+});

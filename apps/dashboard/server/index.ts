@@ -1081,6 +1081,7 @@ function start(): void {
     console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);
     if (!config.proxyManagementKey) console.warn("PROXY_MANAGEMENT_PASSWORD is not set: model proxy features are disabled.");
     if (!config.mcpHubManagementKey) console.warn("MCP_HUB_MANAGEMENT_PASSWORD is not set: the Pterodactyl tools (MCP hub) are disabled.");
+    void envs.recoverBackups().catch((e) => console.warn(`Could not check for unfinished image updates: ${(e as Error).message}`));
     // Bring every environment's git setup in line with the saved settings.
     envs
       .syncGit()

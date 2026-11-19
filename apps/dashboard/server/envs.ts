@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { config } from "./config.js";
 import {
+  LABEL,
   LABEL_NAME,
+  containerName,
   LABEL_OWNER,
   backupContainerName,
   createEnvContainer,
@@ -621,6 +623,33 @@ export const envs = {
 
   /** Sends the MCP hub its state only (no environment changes). */
   pushHubState,
+
+  /**
+   * Cleans up after an image update the dashboard didn't finish (it was
+   * stopped mid-way). The old container waits as t3m-backup-<id>: it's put back
+   * when no replacement exists, and removed once the replacement is running.
+   * A replacement that exists but isn't running is left for an admin to check.
+   */
+  async recoverBackups(): Promise<void> {
+    const list = await docker.listContainers({ all: true, filters: { label: [`${LABEL}=1`] } });
+    for (const c of list.filter((x) => x.Names.includes(`/${backupContainerName(x.Id)}`))) {
+      const name = c.Labels[LABEL_NAME];
+      if (!name) continue;
+      await mutateEnv(name, async () => {
+        const current = await findEnvContainer(name);
+        const backup = docker.getContainer(c.Id);
+        if (!current) {
+          await backup.rename({ name: containerName(name) });
+          console.warn(`Restored ${name}'s container from an unfinished image update; start it from the dashboard.`);
+        } else if (current.State === "running") {
+          await backup.remove({ force: true });
+          console.log(`Removed ${name}'s old container left by an unfinished image update.`);
+        } else {
+          console.warn(`${name} has an old container (${c.Id.slice(0, 12)}) from an unfinished image update; check the new one, then remove the old one.`);
+        }
+      }).catch((e) => console.warn(`Could not recover ${name}'s old container: ${(e as Error).message}`));
+    }
+  },
 
   async setOwner(name: string, userId: string | null, actor: string): Promise<EnvSummary> {
     return mutateEnv(name, async () => {
