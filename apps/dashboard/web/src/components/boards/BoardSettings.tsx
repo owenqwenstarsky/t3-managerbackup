@@ -2,18 +2,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { AUTOMATION_LABELS, CATEGORY_LABELS, STATUS_CATEGORIES, type BoardAutomation, type BoardDetail, type FieldKind, type StatusCategory } from "../../../../server/shared/boards";
+import { removedWithCards } from "../../lib/boardlogic";
 import { COLOR_NAMES, boardKey, colorVar } from "../../lib/boards";
 import { api } from "../../lib/api";
+import { confirmDiscard, useUnsavedChangesGuard } from "../../lib/hooks";
 import { errorMessage, useConfirm, useToast } from "../feedback";
 import { Button, Field, IconButton, Modal, Segmented, Select, Toggle, cx, inputClass } from "../ui";
 
 type Tab = "general" | "statuses" | "fields" | "automation";
 
+type Draft<T> = [T | null, (v: T | null) => void];
+
 /** Admin settings for one board: name, statuses, custom fields, automation, delete. */
 export function BoardSettings({ board, onClose, onDeleted }: { board: BoardDetail; onClose: () => void; onDeleted: () => void }) {
   const [tab, setTab] = useState<Tab>("general");
+  const confirm = useConfirm();
+  // Each tab's unsaved edits live here (null = nothing changed), so switching tabs keeps them.
+  const general = useState<GeneralDraft | null>(null);
+  const statuses = useState<StatusesDraft | null>(null);
+  const fields = useState<FieldDraft[] | null>(null);
+  const dirty =
+    (general[0] !== null && generalDirty(general[0], board)) ||
+    (statuses[0] !== null && JSON.stringify(statuses[0].list) !== JSON.stringify(statusRows(board))) ||
+    (fields[0] !== null && JSON.stringify(fields[0]) !== JSON.stringify(fieldRows(board)));
+  useUnsavedChangesGuard(dirty, "Your board settings changes aren't saved. Discard them?");
+  const close = async () => {
+    if (await confirmDiscard(confirm)) onClose();
+  };
   return (
-    <Modal open onClose={onClose} title={`${board.title} settings`} subtitle={`Board ${board.key}. Changes apply to everyone right away.`} width="max-w-2xl">
+    <Modal open onClose={() => void close()} title={`${board.title} settings`} subtitle={`Board ${board.key}. Changes apply to everyone right away.`} width="max-w-2xl">
       <div className="mb-4">
         <Segmented
           label="Settings section"
@@ -27,9 +44,9 @@ export function BoardSettings({ board, onClose, onDeleted }: { board: BoardDetai
           ]}
         />
       </div>
-      {tab === "general" && <General board={board} onDeleted={onDeleted} />}
-      {tab === "statuses" && <Statuses board={board} />}
-      {tab === "fields" && <Fields board={board} />}
+      {tab === "general" && <General board={board} onDeleted={onDeleted} draft={general} />}
+      {tab === "statuses" && <Statuses board={board} draft={statuses} />}
+      {tab === "fields" && <Fields board={board} draft={fields} />}
       {tab === "automation" && <Automation board={board} />}
     </Modal>
   );
@@ -58,20 +75,27 @@ function useSave(board: BoardDetail) {
   return { save, saving };
 }
 
-function General({ board, onDeleted }: { board: BoardDetail; onDeleted: () => void }) {
+interface GeneralDraft {
+  title: string;
+  description: string;
+}
+const generalDirty = (d: GeneralDraft, board: BoardDetail) => d.title.trim() !== board.title || d.description !== board.description;
+
+function General({ board, onDeleted, draft: [draft, setDraft] }: { board: BoardDetail; onDeleted: () => void; draft: Draft<GeneralDraft> }) {
   const { save, saving } = useSave(board);
   const confirm = useConfirm();
   const toast = useToast();
   const qc = useQueryClient();
-  const [title, setTitle] = useState(board.title);
-  const [description, setDescription] = useState(board.description);
-  const dirty = title !== board.title || description !== board.description;
+  const { title, description } = draft ?? { title: board.title, description: board.description };
+  const setTitle = (t: string) => setDraft({ title: t, description });
+  const setDescription = (d: string) => setDraft({ title, description: d });
+  const dirty = generalDirty({ title, description }, board);
   return (
     <div className="space-y-4">
       <Field label="Name">
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} className={inputClass} />
       </Field>
-      <Field label="Description" hint="Shown on the boards list.">
+      <Field label="Description" hint="Markdown. Shown on the boards list and under the board's name.">
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
@@ -95,6 +119,7 @@ function General({ board, onDeleted }: { board: BoardDetail; onDeleted: () => vo
             if (!ok) return;
             try {
               await api(`/boards/${board.key}`, { method: "DELETE" });
+              setDraft(null);
               qc.removeQueries({ queryKey: boardKey(board.key) });
               void qc.invalidateQueries({ queryKey: ["boards"] });
               toast.success(`${board.title} deleted`);
@@ -106,7 +131,9 @@ function General({ board, onDeleted }: { board: BoardDetail; onDeleted: () => vo
         >
           Delete board
         </Button>
-        <Button variant="primary" loading={saving} disabled={!dirty || !title.trim()} onClick={() => void save("", "PATCH", { title: title.trim(), description })}>
+        <Button variant="primary" loading={saving} disabled={!dirty || !title.trim()} onClick={async () => {
+            if (await save("", "PATCH", { title: title.trim(), description })) setDraft(null);
+          }}>
           Save
         </Button>
       </div>
@@ -141,15 +168,40 @@ interface StatusDraft {
   category: StatusCategory;
 }
 
-const statusDrafts = (board: BoardDetail): StatusDraft[] =>
+interface StatusesDraft {
+  list: StatusDraft[];
+  /** Removed status id → where its cards go ("" = the server's default: same category). */
+  moveTo: Record<string, string>;
+}
+const statusRows = (board: BoardDetail): StatusDraft[] =>
   [...board.statuses].sort((a, b) => a.position - b.position).map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
 
-function Statuses({ board }: { board: BoardDetail }) {
+function Statuses({ board, draft: [draft, setDraft] }: { board: BoardDetail; draft: Draft<StatusesDraft> }) {
   const { save, saving } = useSave(board);
-  const initial = statusDrafts(board);
-  const [list, setList] = useState<StatusDraft[]>(initial);
+  const confirm = useConfirm();
+  const initial = statusRows(board);
+  const list = draft?.list ?? initial;
+  const moveTo = draft?.moveTo ?? {};
+  const setList = (next: StatusDraft[]) => setDraft({ list: next, moveTo });
   const dirty = JSON.stringify(list) !== JSON.stringify(initial);
   const counts = (id?: string) => (id ? board.items.filter((i) => i.statusId === id).length : 0);
+  const removed = removedWithCards(board, list.map((s) => s.id));
+  const targets = list.filter((s): s is StatusDraft & { id: string } => !!s.id);
+  const remove = async (i: number) => {
+    const s = list[i];
+    const n = counts(s.id);
+    if (
+      n > 0 &&
+      !(await confirm({
+        title: `Remove ${s.name || "this status"}?`,
+        body: `${n} ${n === 1 ? "card is" : "cards are"} in it. After removing it, choose below where ${n === 1 ? "it goes" : "they go"}, then save.`,
+        confirmLabel: "Remove status",
+        danger: true,
+      }))
+    )
+      return;
+    setList(list.filter((_, j) => j !== i));
+  };
   const set = (i: number, patch: Partial<StatusDraft>) => setList(list.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const swap = (i: number, j: number) => {
     const next = [...list];
@@ -176,7 +228,7 @@ function Statuses({ board }: { board: BoardDetail }) {
               <div className="flex">
                 <IconButton label="Move up (earlier column)" icon={<ArrowUp className="size-4" />} disabled={i === 0} onClick={() => swap(i, i - 1)} />
                 <IconButton label="Move down (later column)" icon={<ArrowDown className="size-4" />} disabled={i === list.length - 1} onClick={() => swap(i, i + 1)} />
-                <IconButton label={`Remove ${s.name || "status"}`} icon={<Trash2 className="size-4" />} disabled={list.length === 1} onClick={() => setList(list.filter((_, j) => j !== i))} />
+                <IconButton label={`Remove ${s.name || "status"}`} icon={<Trash2 className="size-4" />} disabled={list.length === 1} onClick={() => void remove(i)} />
               </div>
             </div>
             <div className="mt-2 flex items-center justify-between gap-2">
@@ -186,6 +238,23 @@ function Statuses({ board }: { board: BoardDetail }) {
           </li>
         ))}
       </ul>
+      {removed.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-2.5">
+          {removed.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+              <span className="flex-1">
+                Move {r.count} {r.count === 1 ? "card" : "cards"} from removed <b className="font-medium text-ink">{r.name}</b> to
+              </span>
+              <Select
+                label={`Where ${r.name}'s cards go`}
+                value={moveTo[r.id] && targets.some((t) => t.id === moveTo[r.id]) ? moveTo[r.id] : ""}
+                onChange={(v) => setDraft({ list, moveTo: { ...moveTo, [r.id]: v } })}
+                options={[{ value: "", label: "First status of the same category" }, ...targets.map((t) => ({ value: t.id, label: t.name || "(unnamed)" }))]}
+              />
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap justify-between gap-2">
         <Button icon={<Plus className="size-4" />} disabled={list.length >= 20} onClick={() => setList([...list, { name: "", color: "gray", category: "in_progress" }])}>
           Add status
@@ -195,9 +264,10 @@ function Statuses({ board }: { board: BoardDetail }) {
           loading={saving}
           disabled={!dirty || list.some((s) => !s.name.trim())}
           onClick={async () => {
-            // Take the saved statuses (with the new ones' ids), or saving again would add them twice.
-            const next = await save("/statuses", "PUT", { statuses: list.map((s) => ({ ...s, name: s.name.trim() })) }, "Statuses saved");
-            if (next) setList(statusDrafts(next));
+            const chosen = Object.fromEntries(removed.flatMap((r) => (moveTo[r.id] && targets.some((t) => t.id === moveTo[r.id]) ? [[r.id, moveTo[r.id]]] : [])));
+            const body = { statuses: list.map((s) => ({ ...s, name: s.name.trim() })), ...(Object.keys(chosen).length ? { moveTo: chosen } : {}) };
+            // Saved: start again from the board the server answered with, so new rows get their ids.
+            if (await save("/statuses", "PUT", body, "Statuses saved")) setDraft(null);
           }}
         >
           Save statuses
@@ -216,14 +286,21 @@ interface FieldDraft {
 
 const KIND_LABELS: Record<FieldKind, string> = { text: "Text", number: "Number", select: "Single select", date: "Date" };
 
-const fieldDrafts = (board: BoardDetail): FieldDraft[] => board.fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options.map((o) => ({ ...o })) }));
+const fieldRows = (board: BoardDetail): FieldDraft[] =>
+  [...board.fields].sort((a, b) => a.position - b.position).map((f) => ({ id: f.id, name: f.name, kind: f.kind, options: f.options.map((o) => ({ ...o })) }));
 
-function Fields({ board }: { board: BoardDetail }) {
+function Fields({ board, draft: [draft, setDraft] }: { board: BoardDetail; draft: Draft<FieldDraft[]> }) {
   const { save, saving } = useSave(board);
-  const initial = fieldDrafts(board);
-  const [list, setList] = useState<FieldDraft[]>(initial);
+  const initial = fieldRows(board);
+  const list = draft ?? initial;
+  const setList = setDraft;
   const dirty = JSON.stringify(list) !== JSON.stringify(initial);
   const set = (i: number, patch: Partial<FieldDraft>) => setList(list.map((f, j) => (j === i ? { ...f, ...patch } : f)));
+  const swap = (i: number, j: number) => {
+    const next = [...list];
+    [next[i], next[j]] = [next[j], next[i]];
+    setList(next);
+  };
   return (
     <div className="space-y-3">
       <p className="text-[13px] text-ink-3">
@@ -243,7 +320,11 @@ function Fields({ board }: { board: BoardDetail }) {
                 onChange={(kind) => set(i, { kind })}
                 options={(Object.keys(KIND_LABELS) as FieldKind[]).map((k) => ({ value: k, label: KIND_LABELS[k] }))}
               />
-              <IconButton label={`Remove ${f.name || "field"}`} icon={<Trash2 className="size-4" />} onClick={() => setList(list.filter((_, j) => j !== i))} />
+              <div className="flex">
+                <IconButton label="Move up" icon={<ArrowUp className="size-4" />} disabled={i === 0} onClick={() => swap(i, i - 1)} />
+                <IconButton label="Move down" icon={<ArrowDown className="size-4" />} disabled={i === list.length - 1} onClick={() => swap(i, i + 1)} />
+                <IconButton label={`Remove ${f.name || "field"}`} icon={<Trash2 className="size-4" />} onClick={() => setList(list.filter((_, j) => j !== i))} />
+              </div>
             </div>
             {f.kind === "select" && (
               <div className="mt-2 space-y-1.5 border-l-2 border-line pl-3">
@@ -278,14 +359,14 @@ function Fields({ board }: { board: BoardDetail }) {
           loading={saving}
           disabled={!dirty || list.some((f) => !f.name.trim() || (f.kind === "select" && f.options.some((o) => !o.name.trim())))}
           onClick={async () => {
-            const next = await save(
+            const ok = await save(
               "/fields",
               "PUT",
               { fields: list.map((f) => ({ ...(f.id ? { id: f.id } : {}), name: f.name.trim(), kind: f.kind, ...(f.kind === "select" ? { options: f.options.map((o) => ({ ...o, name: o.name.trim() })) } : {}) })) },
               "Fields saved",
             );
-            // New fields and options get their ids from the server: without them, saving again would add them twice.
-            if (next) setList(fieldDrafts(next));
+            // Saved: start again from the board the server answered with, so new rows get their ids.
+            if (ok) setDraft(null);
           }}
         >
           Save fields

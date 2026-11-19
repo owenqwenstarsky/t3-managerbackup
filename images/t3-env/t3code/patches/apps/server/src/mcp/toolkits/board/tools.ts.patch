@@ -1,11 +1,11 @@
 # Boards (see PATCHING.md → Boards): board_* tool definitions; read, update, comment, link, never create (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/tools.ts b/apps/server/src/mcp/toolkits/board/tools.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d5e7d6343
+index 0000000000000000000000000000000000000000..25f631861ca564b172d8c3cb0b4a6f789325b9ac
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/tools.ts
-@@ -0,0 +1,117 @@
-+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+@@ -0,0 +1,198 @@
++import { OrchestratorMcpFailure, clampedPositiveInt } from "@t3tools/contracts";
 +import * as Schema from "effect/Schema";
 +import { McpSchema, Tool, Toolkit } from "effect/ai";
 +import * as BoardDashboard from "../../../t3m/BoardDashboard.ts";
@@ -28,10 +28,45 @@ index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d
 +
 +const Card = Schema.Record(Schema.String, Schema.Unknown);
 +
++/** Boards, and the usernames cards can be assigned to (older dashboards send no `users`). */
++export const BoardListResult = Schema.Struct({
++  boards: Schema.Array(Card),
++  users: Schema.optionalKey(Schema.Array(Card)),
++});
++
++/** Custom field values. `Schema.Finite`, not `Schema.Number`: the latter advertises "Infinity"/"NaN" strings, which clients then send. */
++const FieldValues = Schema.Record(
++  Schema.String,
++  Schema.NullOr(Schema.Union([Schema.String, Schema.Finite])),
++).annotate({ description: "Custom field name → value (select fields take an option name)." });
++
++/** What a card can be given on create or update. Names, not ids. */
++const CardEdits = {
++  status: Schema.optionalKey(
++    Schema.String.annotate({
++      description: "Status name, or a category: todo, in_progress, review, done.",
++    }),
++  ),
++  assignee: Schema.optionalKey(
++    Schema.NullOr(Schema.String).annotate({
++      description: "Username (board_list lists them); null clears.",
++    }),
++  ),
++  priority: Schema.optionalKey(Schema.Literals(["none", "low", "medium", "high", "urgent"])),
++  labels: Schema.optionalKey(
++    Schema.Array(Schema.String).annotate({ description: "Replaces all labels." }),
++  ),
++  repo: Schema.optionalKey(
++    Schema.NullOr(Schema.String).annotate({ description: "Repository, like owner/name." }),
++  ),
++  fields: Schema.optionalKey(FieldValues),
++};
++
 +const BoardListTool = Tool.make("board_list", {
 +  ...shared,
-+  description: "List T3 Manager boards with their statuses and custom fields.",
-+  success: Schema.Struct({ boards: Schema.Array(Card) }),
++  description:
++    "List T3 Manager boards with their statuses and custom fields, and the usernames cards can be assigned to.",
++  success: BoardListResult,
 +})
 +  .annotate(Tool.Readonly, true)
 +  .annotate(Tool.Destructive, false);
@@ -63,7 +98,11 @@ index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d
 +    board: Schema.optionalKey(Schema.String),
 +    status: Schema.optionalKey(Schema.String),
 +    assignee: Schema.optionalKey(Schema.String),
-+    limit: Schema.optionalKey(Schema.Number),
++    limit: Schema.optionalKey(
++      clampedPositiveInt(50).annotate({
++        description: "Most cards to return (default 20, max 50).",
++      }),
++    ),
 +  }),
 +  success: Schema.Struct({ cards: Schema.Array(Card) }),
 +})
@@ -73,19 +112,52 @@ index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d
 +const BoardItemUpdateTool = Tool.make("board_item_update", {
 +  ...shared,
 +  description:
-+    "Update a card: `status` (name or category), `assignee` (username, null to clear), `priority`, `labels` (replaces), `fields` (custom field name → value). Cards move on their own as the thread runs and its PR opens and merges, so change status only when that's wrong.",
++    "Update a card: `title`, `description` (Markdown; replaces it, so keep what's still true), `status`, `assignee`, `priority`, `labels`, `repo`, `fields`. Keep the description an accurate summary of the work as the scope becomes clear. Cards move on their own as the thread runs and its PR opens and merges, so change status only when that's wrong.",
 +  parameters: Schema.Struct({
 +    ref: Schema.optionalKey(Ref),
-+    status: Schema.optionalKey(Schema.String),
-+    assignee: Schema.optionalKey(Schema.NullOr(Schema.String)),
-+    priority: Schema.optionalKey(Schema.Literals(["none", "low", "medium", "high", "urgent"])),
-+    labels: Schema.optionalKey(Schema.Array(Schema.String)),
-+    fields: Schema.optionalKey(
-+      Schema.Record(Schema.String, Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
++    title: Schema.optionalKey(Schema.String),
++    description: Schema.optionalKey(Schema.String),
++    contentVersion: Schema.optionalKey(
++      Schema.Int.annotate({
++        description:
++          "The card's contentVersion you read. With it, a title/description edit fails if someone changed them since; without it, it applies on top.",
++      }),
 +    ),
++    ...CardEdits,
 +  }),
 +  success: Schema.Struct({ card: Card }),
 +}).annotate(Tool.Destructive, true);
++
++const BoardItemCreateTool = Tool.make("board_item_create", {
++  ...shared,
++  description:
++    "Create a board card for this thread's work and link this thread to it, like linking a PR. T3 Code watches the card for you and wakes you when someone else comments on it or changes it. One thread works on one card and one PR: for work outside this thread's task, comment on its card instead. Call board_item_unwatch before you hand the work back to the user.",
++  parameters: Schema.Struct({
++    board: Schema.String.annotate({ description: "Board key, like T3M (board_list)." }),
++    title: Schema.String,
++    description: Schema.optionalKey(
++      Schema.String.annotate({ description: "Markdown: what the change is and why." }),
++    ),
++    ...CardEdits,
++  }),
++  success: Schema.Struct({ card: Card }),
++}).annotate(Tool.Destructive, false);
++
++const BoardItemWatchTool = Tool.make("board_item_watch", {
++  ...shared,
++  description:
++    "Watch a card for this thread, making this thread the card's thread first if it has none running. T3 Code wakes you when someone else comments on the card or changes it. A card created for or linked to this thread is already watched; the watch stays on after each wake, so don't call this again on a wake.",
++  parameters: Schema.Struct({ ref: Schema.optionalKey(Ref) }),
++  success: Schema.Struct({ card: Card }),
++}).annotate(Tool.Destructive, false);
++
++const BoardItemUnwatchTool = Tool.make("board_item_unwatch", {
++  ...shared,
++  description:
++    "Stop watching this thread's card. It stays linked. Call it before you hand the work back to the user.",
++  parameters: Schema.Struct({ ref: Schema.optionalKey(Ref) }),
++  success: Schema.Struct({ card: Card }),
++}).annotate(Tool.Destructive, false);
 +
 +const BoardCommentTool = Tool.make("board_comment", {
 +  ...shared,
@@ -98,9 +170,9 @@ index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d
 +const BoardItemLinkTool = Tool.make("board_item_link", {
 +  ...shared,
 +  description:
-+    "Link a Gitea pull request or issue URL to a card. PRs this thread opens are linked on their own.",
++    "Link a Gitea pull request or issue URL to a card. PRs this thread opens are linked on their own. For a PR of this thread's own work, also call link_pull_request so T3 Code shows and follows it on the thread.",
 +  parameters: Schema.Struct({ ref: Schema.optionalKey(Ref), url: Schema.String }),
-+  success: Schema.Struct({ card: Card }),
++  success: Schema.Struct({ card: Card, next: Schema.optionalKey(Schema.String) }),
 +}).annotate(Tool.Destructive, false);
 +
 +/** T3 Manager boards. Only thread agents see them; the dashboard's own MCP client doesn't need them. */
@@ -121,4 +193,13 @@ index 0000000000000000000000000000000000000000..920bef0039ca6d2bbc3e98c44cadf47d
 +  ),
 +  BoardCommentTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
 +  BoardItemLinkTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++  BoardItemCreateTool.annotate(
++    McpSchema.EnabledWhen,
++    McpInvocationContext.hiddenFromOutsideClients,
++  ),
++  BoardItemWatchTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
++  BoardItemUnwatchTool.annotate(
++    McpSchema.EnabledWhen,
++    McpInvocationContext.hiddenFromOutsideClients,
++  ),
 +);

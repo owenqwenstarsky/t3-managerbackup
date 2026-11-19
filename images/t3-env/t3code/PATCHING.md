@@ -288,19 +288,22 @@ T3 Manager's boards link a card to one thread (the dashboard side is
 
 | Patch | Does |
 | --- | --- |
-| `packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/mcp/OrchestratorMcpService.ts` | Optional `interactionMode` on `t3_thread_send`: Implement leaves plan mode in the same thread, Request changes stays in it. Capped at the caller's mode like everything else |
+| `packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/mcp/OrchestratorMcpService.ts` | Optional `interactionMode` on `t3_thread_send`: Implement leaves plan mode in the same thread, Request changes stays in it. Capped at the caller's mode like everything else. Optional `notification` (outside clients only, refused from threads): the dashboard's card watch wakes are sent as server-created notification messages, queued behind a running turn like a PR watch's |
+| `apps/server/src/orchestration-v2/ThreadManagementService.ts` | `sendToThread` passes an optional `notification` into `message.dispatch` |
 | `apps/server/src/t3m/Board*.ts` (new) | The dashboard client (`/api/env/boards`, proxy key) and the reactor that sends snapshots (state, mode, finished plan, PRs) of linked threads |
 | `apps/server/src/server.ts` | Starts the reactor |
-| `apps/server/src/mcp/toolkits/board/` (new), `McpHttpServer.ts` | The `board_*` tools for thread agents (read, search, update, comment, link; never create or delete). Hidden from outside MCP clients. Parameterless tools leave out `parameters`: an explicit empty `Schema.Struct({})` advertises an invalid input schema and clients reject the whole server |
+| `apps/server/src/mcp/toolkits/board/` (new), `McpHttpServer.ts` | The `board_*` tools for thread agents: read, search, update (title and description too), comment, link, `board_item_create` (a card for the calling thread, linked and watched), `board_item_watch` / `board_item_unwatch`. Never delete. Hidden from outside MCP clients. Parameterless tools leave out `parameters`: an explicit empty `Schema.Struct({})` advertises an invalid input schema and clients reject the whole server. Numbers use `Schema.Int`/`Schema.Finite`, never `Schema.Number` (it advertises `"Infinity"`/`"NaN"` strings, and clients then send strings) |
 
 | `packages/contracts/src/t3mBoards.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `apps/server/src/t3m/BoardUi.ts` (new), `ws.ts`, `RpcAuthorization.ts`, `RpcInstrumentation.ts`, `client-runtime/src/state/server.ts` | One RPC, `t3m.boards.call`, that only **reads** (`/api/env/boards/view`). The proxy key is readable by agents, so the environment never changes boards. Share sessions are denied it |
 | `packages/contracts/src/ipc.ts`, `apps/desktop/src/t3manager/T3ManagerAccount.ts`, `apps/desktop/src/ipc/methods/t3Manager.ts`, `apps/desktop/src/preload.ts` | Board changes (`T3ManagerBoardsOp`) sent by the desktop main process with the person's T3 Manager sign-in to `/api/desktop/v1/boards`. The renderer names an operation; `boardsRequest` maps it to a fixed route |
-| `apps/web/src/t3manager/boards/` (new), `routes/_chat.boards.tsx` (new), `routeTree.gen.ts` | The `/boards` view (Kanban, Table, card panel with Plan / Implement / Request changes), the thread header chip with **Add to board**, and the sidebar badge. Changes go through `changeBoards` (the desktop sign-in); without one the view is read-only. Regenerate `routeTree.gen.ts` instead of merging it by hand |
+| `apps/web/src/t3manager/boards/` (new), `routes/_chat.boards.tsx` (new), `routeTree.gen.ts` | The `/boards` view (Kanban, Table, card panel with Plan / Implement / Request changes and title, description, priority and label editing), the thread header chip (like a PR's: watch / stop watching, remove from card) with **Add to board**, and the sidebar badge. Changes go through `changeBoards` (the desktop sign-in); without one the view is read-only. Regenerate `routeTree.gen.ts` instead of merging it by hand |
 | `ChatHeader.tsx`, `SidebarChrome.tsx`, `SidebarThreadRow.tsx`, `sidebar/mainAppLocation.ts` | Where the chip, the Boards entry and the badge show. The Boards entry appears once any environment answers board requests (in the desktop app the primary environment is the local server, which never does), and the page opens on one that does (`boards/environments.logic.ts`) |
 
 The reactor reads `plan.updated` (proposed plans that aren't `draft`),
 `run.*`, `thread.interaction-mode-updated`, the settle/archive/delete events
-and `thread.pull-request-link-updated`. When upstream renames one of these or
+and `thread.pull-request-link-updated`. Events of threads it doesn't follow yet
+(a card an agent just created) trigger an early reconcile. A thread the projection
+store no longer has is reported `deleted`. When upstream renames one of these or
 changes `OrchestrationV2PlanArtifact`, update `BoardSnapshot.ts` and its test.
 
 ## Setting locks

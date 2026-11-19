@@ -238,15 +238,23 @@ export function makeThreadOps(callTool: ToolCaller) {
     async send(
       env: string,
       threadId: string,
-      input: { message: string; mode?: "queue" | "auto" | "steer" | "restart"; clientRequestId?: string; interactionMode?: "default" | "plan" },
+      input: {
+        message: string;
+        mode?: "queue" | "auto" | "steer" | "restart";
+        clientRequestId?: string;
+        interactionMode?: "default" | "plan";
+        /** Shown as a notification row (like T3 Code's PR watch wakes) instead of a message bubble. */
+        notification?: { summary: string; outcome?: "updated" | "completed" | "failed" };
+      },
     ): Promise<{ runId: string | null; delivery: string | null }> {
       const r = await callTool<{ runId?: string | null; delivery?: string }>(env, "t3_thread_send", {
         threadId,
         message: input.message,
         mode: input.mode ?? "queue",
         ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
-        // Needs T3 Code with the boards patch (older images reject the argument).
+        // Need T3 Code with the boards patches (older images reject these arguments).
         ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
+        ...(input.notification ? { notification: input.notification } : {}),
       });
       return { runId: r.runId ?? null, delivery: r.delivery ?? null };
     },

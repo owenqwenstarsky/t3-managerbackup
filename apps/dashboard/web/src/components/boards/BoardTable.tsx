@@ -1,12 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Columns3 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { PRIORITIES, byRank, type BoardDetail, type BoardField, type BoardItem, type CustomValue, type ItemPatch } from "../../../../server/shared/boards";
-import { PRIORITY_LABELS, patchItem, useLocalSetting } from "../../lib/boards";
+import { compareSortValues, type SortValue } from "../../lib/boardlogic";
+import { PRIORITY_LABELS, conflictItem, patchItem, useLocalSetting } from "../../lib/boards";
 import { ago } from "../../lib/format";
 import { errorMessage, useToast } from "../feedback";
 import { Button, cx } from "../ui";
-import { CardBadges, LabelChip, PriorityIcon, StatusDot } from "./bits";
+import { CardBadges, DateInput, LabelChip, PriorityIcon, StatusDot } from "./bits";
 
 type ColId = "status" | "assignee" | "priority" | "labels" | "repo" | "links" | "updated" | `f:${string}`;
 type SortKey = "rank" | "ref" | "title" | ColId;
@@ -15,6 +17,7 @@ const cellInput = "h-7 w-full min-w-0 rounded-md border border-transparent bg-tr
 
 /** Spreadsheet view: sortable columns, inline edits, show/hide columns (remembered per board in this browser). */
 export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items: BoardItem[]; onOpen: (id: string) => void }) {
+  const pickerButton = useRef<HTMLDivElement>(null);
   const qc = useQueryClient();
   const toast = useToast();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "rank", dir: 1 });
@@ -33,35 +36,37 @@ export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items
   ];
   const shown = columns.filter((c) => !hidden.includes(c.id));
 
-  const edit = async (item: BoardItem, patch: ItemPatch) => {
+  /** Saves a cell; false when it was refused (the cell then shows the card's current value again). */
+  const edit = async (item: BoardItem, patch: ItemPatch): Promise<boolean> => {
     try {
       await patchItem(qc, board.key, item, patch);
+      return true;
     } catch (e) {
-      toast.error(`Could not update ${item.ref}`, errorMessage(e));
+      toast.error(conflictItem(e) ? `Someone else changed ${item.ref}` : `Could not update ${item.ref}`, errorMessage(e));
+      return false;
     }
   };
 
-  const value = (i: BoardItem, k: SortKey): string | number => {
+  // Empty cells are null and always sort last.
+  const value = (i: BoardItem, k: SortKey): SortValue => {
     if (k === "ref") return i.number;
     if (k === "title") return i.title.toLowerCase();
     if (k === "status") return statuses.findIndex((s) => s.id === i.statusId);
-    if (k === "assignee") return board.users.find((u) => u.id === i.assigneeId)?.displayName.toLowerCase() ?? "￿";
+    if (k === "assignee") return board.users.find((u) => u.id === i.assigneeId)?.displayName.toLowerCase() ?? (i.assigneeId ? "￿" : null);
     if (k === "priority") return -PRIORITIES.indexOf(i.priority);
-    if (k === "labels") return i.labels.join(",") || "￿";
-    if (k === "repo") return i.repo ?? "￿";
+    if (k === "labels") return i.labels.join(",") || null;
+    if (k === "repo") return i.repo || null;
     if (k === "updated") return -Date.parse(i.updatedAt);
     if (k === "links") return -i.links.length;
     if (k.startsWith("f:")) {
       const v = i.custom[k.slice(2)];
-      return v === null || v === undefined ? "￿" : typeof v === "number" ? v : v.toLowerCase();
+      return v === null || v === undefined || v === "" ? null : typeof v === "number" ? v : v.toLowerCase();
     }
     return 0;
   };
   const rows = [...items].sort((a, b) => {
     if (sort.key === "rank") return statuses.findIndex((s) => s.id === a.statusId) - statuses.findIndex((s) => s.id === b.statusId) || byRank(a, b);
-    const x = value(a, sort.key);
-    const y = value(b, sort.key);
-    return (x < y ? -1 : x > y ? 1 : byRank(a, b)) * sort.dir;
+    return compareSortValues(value(a, sort.key), value(b, sort.key), sort.dir) || byRank(a, b) * sort.dir;
   });
   const header = (key: SortKey, label: string, cls = "") => {
     const active = sort.key === key;
@@ -83,12 +88,13 @@ export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items
     <div className="card overflow-hidden">
       <div className="flex items-center justify-end gap-2 border-b border-line px-3 py-2">
         <span className="text-xs text-ink-3">{rows.length} cards</span>
-        <div className="relative">
+        <div ref={pickerButton} className="relative">
           <Button size="sm" variant="ghost" icon={<Columns3 className="size-4" />} aria-expanded={picker} onClick={() => setPicker((p) => !p)}>
             Columns
           </Button>
           {picker && (
             <ColumnPicker
+              anchor={pickerButton}
               columns={columns}
               hidden={hidden}
               onChange={setHidden}
@@ -119,7 +125,7 @@ export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items
                 </td>
                 {shown.map((c) => (
                   <td key={c.id} className="px-1 py-1 align-middle">
-                    <Cell board={board} item={item} col={c} onEdit={(p) => void edit(item, p)} />
+                    <Cell board={board} item={item} col={c} onEdit={(p) => edit(item, p)} />
                   </td>
                 ))}
               </tr>
@@ -127,7 +133,7 @@ export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items
             {!rows.length && (
               <tr>
                 <td colSpan={shown.length + 2} className="px-3 py-10 text-center text-ink-3">
-                  No cards match.
+                  {board.items.length ? "No cards match." : "No cards yet. Add one with New card."}
                 </td>
               </tr>
             )}
@@ -138,10 +144,38 @@ export function BoardTable({ board, items, onOpen }: { board: BoardDetail; items
   );
 }
 
-function ColumnPicker({ columns, hidden, onChange, onClose }: { columns: { id: string; label: string }[]; hidden: string[]; onChange: (h: string[]) => void; onClose: () => void }) {
+/** The column list, in a portal so the table card's overflow doesn't clip it. */
+function ColumnPicker({
+  anchor,
+  columns,
+  hidden,
+  onChange,
+  onClose,
+}: {
+  anchor: RefObject<HTMLDivElement | null>;
+  columns: { id: string; label: string }[];
+  hidden: string[];
+  onChange: (h: string[]) => void;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [anchor]);
   useEffect(() => {
-    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && onClose();
+    // A mousedown on the Columns button is left to its own click (which toggles), so it doesn't close and reopen.
+    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && !anchor.current?.contains(e.target as Node) && onClose();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
@@ -149,9 +183,15 @@ function ColumnPicker({ columns, hidden, onChange, onClose }: { columns: { id: s
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", esc);
     };
-  }, [onClose]);
-  return (
-    <div ref={ref} role="group" aria-label="Visible columns" className="absolute right-0 z-30 mt-1 w-56 card p-1.5 shadow-xl">
+  }, [onClose, anchor]);
+  return createPortal(
+    <div
+      ref={ref}
+      role="group"
+      aria-label="Visible columns"
+      style={{ top: pos?.top ?? 0, right: pos?.right ?? 0, visibility: pos ? undefined : "hidden" }}
+      className="fixed z-50 max-h-[70vh] w-56 overflow-y-auto card p-1.5 shadow-xl"
+    >
       {columns.map((c) => (
         <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-2">
           <input
@@ -163,11 +203,12 @@ function ColumnPicker({ columns, hidden, onChange, onClose }: { columns: { id: s
           {c.label}
         </label>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
-function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardItem; col: { id: ColId; label: string; field?: BoardField }; onEdit: (p: ItemPatch) => void }) {
+function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardItem; col: { id: ColId; label: string; field?: BoardField }; onEdit: (p: ItemPatch) => Promise<boolean> }) {
   const statuses = [...board.statuses].sort((a, b) => a.position - b.position);
   switch (col.id) {
     case "status": {
@@ -175,7 +216,7 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
       return (
         <div className="flex items-center gap-1 pl-1.5">
           <StatusDot status={s} />
-          <select aria-label={`Status of ${item.ref}`} value={item.statusId} onChange={(e) => onEdit({ statusId: e.target.value })} className={cx(cellInput, "cursor-pointer")}>
+          <select aria-label={`Status of ${item.ref}`} value={item.statusId} onChange={(e) => void onEdit({ statusId: e.target.value })} className={cx(cellInput, "cursor-pointer")}>
             {statuses.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.name}
@@ -187,8 +228,9 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
     }
     case "assignee":
       return (
-        <select aria-label={`Assignee of ${item.ref}`} value={item.assigneeId ?? ""} onChange={(e) => onEdit({ assigneeId: e.target.value || null })} className={cx(cellInput, "cursor-pointer")}>
+        <select aria-label={`Assignee of ${item.ref}`} value={item.assigneeId ?? ""} onChange={(e) => void onEdit({ assigneeId: e.target.value || null })} className={cx(cellInput, "cursor-pointer")}>
           <option value="">Unassigned</option>
+          {item.assigneeId && !board.users.some((u) => u.id === item.assigneeId) && <option value={item.assigneeId}>(disabled user)</option>}
           {board.users.map((u) => (
             <option key={u.id} value={u.id}>
               {u.displayName}
@@ -200,7 +242,7 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
       return (
         <div className="flex items-center gap-1 pl-1.5">
           <PriorityIcon priority={item.priority} />
-          <select aria-label={`Priority of ${item.ref}`} value={item.priority} onChange={(e) => onEdit({ priority: e.target.value as BoardItem["priority"] })} className={cx(cellInput, "cursor-pointer")}>
+          <select aria-label={`Priority of ${item.ref}`} value={item.priority} onChange={(e) => void onEdit({ priority: e.target.value as BoardItem["priority"] })} className={cx(cellInput, "cursor-pointer")}>
             {PRIORITIES.map((p) => (
               <option key={p} value={p}>
                 {PRIORITY_LABELS[p]}
@@ -218,7 +260,7 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
         </div>
       );
     case "repo":
-      return <TextCell label={`Repository of ${item.ref}`} value={item.repo ?? ""} onSave={(v) => onEdit({ version: item.version, repo: v || null })} />;
+      return <TextCell label={`Repository of ${item.ref}`} value={item.repo ?? ""} onSave={(v) => onEdit({ contentVersion: item.contentVersion, repo: v || null })} />;
     case "links":
       return (
         <div className="px-1.5">
@@ -230,10 +272,10 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
     default: {
       const f = col.field!;
       const v = item.custom[f.id] ?? null;
-      const save = (next: CustomValue) => onEdit({ version: item.version, custom: { [f.id]: next } });
+      const save = (next: CustomValue) => onEdit({ contentVersion: item.contentVersion, custom: { [f.id]: next } });
       if (f.kind === "select")
         return (
-          <select aria-label={`${f.name} of ${item.ref}`} value={(v as string) ?? ""} onChange={(e) => save(e.target.value || null)} className={cx(cellInput, "cursor-pointer")}>
+          <select aria-label={`${f.name} of ${item.ref}`} value={(v as string) ?? ""} onChange={(e) => void save(e.target.value || null)} className={cx(cellInput, "cursor-pointer")}>
             <option value="">—</option>
             {f.options.map((o) => (
               <option key={o.id} value={o.id}>
@@ -243,7 +285,7 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
           </select>
         );
       if (f.kind === "date")
-        return <input type="date" aria-label={`${f.name} of ${item.ref}`} value={(v as string) ?? ""} onChange={(e) => save(e.target.value || null)} className={cellInput} />;
+        return <DateInput label={`${f.name} of ${item.ref}`} value={(v as string) ?? ""} onSave={(d) => void save(d)} className={cellInput} />;
       return (
         <TextCell
           label={`${f.name} of ${item.ref}`}
@@ -256,7 +298,7 @@ function Cell({ board, item, col, onEdit }: { board: BoardDetail; item: BoardIte
   }
 }
 
-function TextCell({ value, onSave, label, numeric }: { value: string; onSave: (v: string) => void; label: string; numeric?: boolean }) {
+function TextCell({ value, onSave, label, numeric }: { value: string; onSave: (v: string) => Promise<boolean>; label: string; numeric?: boolean }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
@@ -266,7 +308,7 @@ function TextCell({ value, onSave, label, numeric }: { value: string; onSave: (v
       setDraft(value);
       return;
     }
-    onSave(v);
+    void onSave(v).then((ok) => !ok && setDraft(value));
   };
   return (
     <input

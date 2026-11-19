@@ -1,13 +1,18 @@
 # Boards (see PATCHING.md → Boards): board tool request and error mapping tests (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/handlers.test.ts b/apps/server/src/mcp/toolkits/board/handlers.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc59e8568111b59a046e10a418796e9756f9069c
+index 0000000000000000000000000000000000000000..0f5cbf8c62a624adabd6db953e96f413975a48fd
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/handlers.test.ts
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,83 @@
 +import { describe, expect, it } from "@effect/vitest";
++import { Tool } from "effect/ai";
 +import { BoardDashboardError } from "../../../t3m/BoardDashboard.ts";
 +import { boardFailure, boardRequest } from "./handlers.ts";
++import * as Schema from "effect/Schema";
++import { BoardListResult, BoardToolkit } from "./tools.ts";
++
++const decodeBoardList = Schema.decodeSync(BoardListResult);
 +
 +describe("board tools", () => {
 +  it("default to the calling thread's card and carry the thread for attribution", () => {
@@ -29,6 +34,34 @@ index 0000000000000000000000000000000000000000..bc59e8568111b59a046e10a418796e97
 +    expect(
 +      boardRequest({ name: "board_item_search", query: "usage banner", limit: 5 }, "thread:1"),
 +    ).toEqual({ method: "GET", path: "/agent/search?query=usage%20banner&limit=5" });
++    expect(
++      boardRequest(
++        { name: "board_item_create", board: " t3m ", card: { title: "Banner", status: "todo" } },
++        "thread:1",
++      ),
++    ).toEqual({
++      method: "POST",
++      path: "/agent/boards/T3M/items",
++      body: { title: "Banner", status: "todo", threadId: "thread:1" },
++    });
++    expect(boardRequest({ name: "board_item_unwatch" }, "thread:1")).toEqual({
++      method: "POST",
++      path: "/agent/items/current/unwatch",
++      body: { threadId: "thread:1" },
++    });
++  });
++
++  it("keep board_list's usernames for the agent", () => {
++    const answer = { boards: [{ key: "T3M" }], users: [{ username: "alice", name: "Alice" }] };
++    expect(decodeBoardList(answer)).toEqual(answer);
++    expect(decodeBoardList({ boards: [] })).toEqual({ boards: [] });
++  });
++
++  it("never advertise number inputs as Infinity/NaN strings", () => {
++    // Schema.Number's JSON schema adds a string enum ["Infinity", "-Infinity", "NaN"]; clients
++    // then sent `limit` as a string and the call failed.
++    for (const tool of Object.values(BoardToolkit.tools))
++      expect(JSON.stringify(Tool.getJsonSchema(tool)), tool.name).not.toContain("Infinity");
 +  });
 +
 +  it("pass the dashboard's own 4xx message to the agent, and hide outages", () => {
@@ -50,5 +83,8 @@ index 0000000000000000000000000000000000000000..bc59e8568111b59a046e10a418796e97
 +    expect(boardFailure(new BoardDashboardError({ reason: "unavailable" })).message).toContain(
 +      "T3 Manager",
 +    );
++    expect(
++      boardFailure(new BoardDashboardError({ reason: "decode_failed", status: 200 })).message,
++    ).toContain("Retrying won't help");
 +  });
 +});

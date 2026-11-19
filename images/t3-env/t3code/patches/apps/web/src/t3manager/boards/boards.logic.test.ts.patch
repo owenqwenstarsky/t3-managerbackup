@@ -1,0 +1,51 @@
+# Boards (see PATCHING.md → Boards): tests for the board view's pure helpers (new file).
+diff --git a/apps/web/src/t3manager/boards/boards.logic.test.ts b/apps/web/src/t3manager/boards/boards.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d6b0b60ec4cd643839ce9fa2399f2359310f6bf0
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/boards.logic.test.ts
+@@ -0,0 +1,44 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { activityText, latestPr, prNumber } from "./boards.logic";
++
++describe("boards logic", () => {
++  it("reads PR numbers from Gitea and GitHub URLs with trailing paths", () => {
++    expect(prNumber("https://git.example.com/o/r/pulls/44")).toBe("44");
++    expect(prNumber("https://git.example.com/o/r/pulls/44/files")).toBe("44");
++    expect(prNumber("https://github.com/o/r/pull/7#issuecomment-1")).toBe("7");
++    expect(prNumber("https://github.com/o/r/pull/7/")).toBe("7");
++    expect(prNumber("https://git.example.com/o/r/issues/3")).toBeNull();
++    expect(prNumber(null)).toBeNull();
++  });
++
++  it("shows the newest PR that isn't closed", () => {
++    const pr = (url: string, state: string) => ({ kind: "pull_request", url, state });
++    const links = [
++      { kind: "thread", url: null, state: "idle" },
++      pr("a/1", "merged"),
++      pr("a/2", "open"),
++      pr("a/3", "closed"),
++    ];
++    expect(latestPr(links)?.url).toBe("a/2");
++    expect(latestPr([pr("a/3", "closed")])).toBeNull();
++  });
++
++  it("says what each activity did, with from and to", () => {
++    expect(activityText("status_change", { from: "Todo", to: "In review" })).toBe(
++      "moved it from Todo to In review",
++    );
++    expect(activityText("field_change", { field: "priority", from: "none", to: "high" })).toBe(
++      "set the priority to High",
++    );
++    expect(activityText("field_change", { field: "assignee", from: "Alice", to: null })).toBe(
++      "unassigned it",
++    );
++    expect(
++      activityText("link", { action: "added", kind: "pull_request", url: "https://x/pulls/1" }),
++    ).toBe("linked PR https://x/pulls/1");
++    expect(activityText("implement", { version: 2, via: "T3 Code" })).toBe(
++      "approved plan v2 in T3 Code",
++    );
++  });
++});

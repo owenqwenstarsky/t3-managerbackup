@@ -1,13 +1,13 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f001d8d950c
+index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068cdd9d4eb
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,420 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-+import { useEffect, useState, useSyncExternalStore } from "react";
++import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 +
 +import { useStableCallback } from "../../hooks/useStableCallback";
 +
@@ -41,6 +41,8 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  title: string;
 +  state: string;
 +  mode: "plan" | "default" | null;
++  /** Thread links: T3 Code wakes the thread when someone else changes the card. */
++  watching?: boolean;
 +}
 +export interface BoardItem {
 +  id: string;
@@ -54,6 +56,8 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  repo: string | null;
 +  rank: string;
 +  version: number;
++  /** Sent back with title/description edits so they don't overwrite someone else's. */
++  contentVersion?: number;
 +  plan: { state: PlanState; version: number; stale: boolean };
 +  links: BoardLink[];
 +  warnings: string[];
@@ -88,6 +92,7 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  id: string;
 +  key: string;
 +  title: string;
++  description?: string;
 +  statuses: BoardStatus[];
 +  items: BoardItem[];
 +  users: { id: string; username: string; displayName: string }[];
@@ -102,6 +107,7 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  color: string;
 +  planState: PlanState;
 +  primary: boolean;
++  watching?: boolean;
 +}
 +
 +/** Reads a board through the environment's server (which can only read). */
@@ -164,21 +170,36 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +    data: null,
 +    error: null,
 +  });
++  // Only the newest request may answer: a slow poll for an old key (or from before a change)
++  // would otherwise overwrite what's shown.
++  const latest = useRef(0);
 +  const refresh = useStableCallback(async () => {
 +    if (key === null) return;
++    const request = ++latest.current;
 +    try {
 +      const data = await load();
-+      setState({ key, data, error: null });
++      if (request === latest.current) setState({ key, data, error: null });
 +    } catch (error) {
-+      setState((s) => ({ ...s, key, error: boardsErrorMessage(error) }));
++      if (request === latest.current)
++        setState((s) => ({ ...s, key, error: boardsErrorMessage(error) }));
 +    }
 +  });
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager, an external system
 +  useEffect(() => {
 +    if (key === null) return;
 +    void refresh();
-+    const timer = window.setInterval(() => void refresh(), intervalMs);
-+    return () => window.clearInterval(timer);
++    // Hidden windows don't poll; coming back refreshes at once.
++    const timer = window.setInterval(() => {
++      if (document.visibilityState === "visible") void refresh();
++    }, intervalMs);
++    const onVisible = () => {
++      if (document.visibilityState === "visible") void refresh();
++    };
++    document.addEventListener("visibilitychange", onVisible);
++    return () => {
++      window.clearInterval(timer);
++      document.removeEventListener("visibilitychange", onVisible);
++    };
 +  }, [key, refresh, intervalMs]);
 +  const current = state.key === key;
 +  return {
@@ -210,7 +231,7 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +}
 +
 +/** Fetches the environment's thread cards now, after a change made from this client. */
-+function refreshThreadCards(environmentId: EnvironmentId) {
++export function refreshThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId);
 +  if (!entry) return;
 +  entry.fetchedAt = 0;
@@ -246,7 +267,7 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +      const json = JSON.stringify(cards);
 +      changed = entry.available !== true || json !== entry.json;
 +      if (json !== entry.json) {
-+        entry.cards = cards;
++        entry.cards = keepUnchanged(entry.cards, cards);
 +        entry.json = json;
 +      }
 +      entry.available = true;
@@ -270,6 +291,20 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  }
 +}
 +
++/** Keeps each unchanged card's old object, so only rows whose card changed re-render. */
++function keepUnchanged(
++  previous: Record<string, ThreadCard> | null,
++  next: Record<string, ThreadCard>,
++): Record<string, ThreadCard> {
++  if (!previous) return next;
++  const out: Record<string, ThreadCard> = {};
++  for (const [threadId, card] of Object.entries(next)) {
++    const old = previous[threadId];
++    out[threadId] = old && JSON.stringify(old) === JSON.stringify(card) ? old : card;
++  }
++  return out;
++}
++
 +function subscribe(listener: () => void) {
 +  listeners.add(listener);
 +  return () => listeners.delete(listener);
@@ -282,7 +317,9 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +  if (existing) existing.count++;
 +  else {
 +    void fetchThreadCards(environmentId);
-+    const timer = window.setInterval(() => void fetchThreadCards(environmentId), STALE_MS);
++    const timer = window.setInterval(() => {
++      if (document.visibilityState === "visible") void fetchThreadCards(environmentId);
++    }, STALE_MS);
 +    watchers.set(environmentId, { count: 1, timer });
 +  }
 +  return () => {
@@ -293,6 +330,31 @@ index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f00
 +      watchers.delete(environmentId);
 +    }
 +  };
++}
++
++const OPEN_THREAD_MS = 5_000;
++
++/**
++ * The open thread's header follows its environment's cards more closely (every 5 s while the
++ * window is visible, and at once on focus), so a card an agent creates, moves or links shows
++ * up without waiting for the sidebar's 15 s refresh.
++ */
++export function useOpenThreadCards(environmentId: EnvironmentId | null) {
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager, an external system
++  useEffect(() => {
++    if (!environmentId) return;
++    const tick = () => {
++      if (document.visibilityState === "visible") refreshThreadCards(environmentId);
++    };
++    const timer = window.setInterval(tick, OPEN_THREAD_MS);
++    window.addEventListener("focus", tick);
++    document.addEventListener("visibilitychange", tick);
++    return () => {
++      window.clearInterval(timer);
++      window.removeEventListener("focus", tick);
++      document.removeEventListener("visibilitychange", tick);
++    };
++  }, [environmentId]);
 +}
 +
 +/**

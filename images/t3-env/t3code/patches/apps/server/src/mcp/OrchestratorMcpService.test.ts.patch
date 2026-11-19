@@ -1,9 +1,9 @@
 # Boards (see PATCHING.md → Boards): t3_thread_send interactionMode, including the ceiling check.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-index f49bcc7c9412f95f0fdacf307311a748552c89c4..41bdd09933a84d7f38b110f5a3ce141ab87c27d6 100644
+index f49bcc7c9412f95f0fdacf307311a748552c89c4..3ce16908892eed0952c5c4c6b49dd23f37578e5e 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-@@ -4611,6 +4611,70 @@ describe("OrchestratorMcpService thread lookup", () => {
+@@ -4611,6 +4611,137 @@ describe("OrchestratorMcpService thread lookup", () => {
      }),
    );
  
@@ -67,6 +67,73 @@ index f49bcc7c9412f95f0fdacf307311a748552c89c4..41bdd09933a84d7f38b110f5a3ce141a
 +        denied.result.failure._tag === "OrchestratorMcpFailure"
 +      )
 +        assert.equal(denied.result.failure.code, "interaction_mode_escalation_denied");
++      else assert.fail("expected an OrchestratorMcpFailure");
++    }),
++  );
++
++  it.effect("sends a dashboard notification as a queued server notice, never from a thread", () =>
++    Effect.gen(function* () {
++      const target = liveThreadShell(ThreadId.make("thread:watched"));
++      const sendAs = (scope: McpInvocationScope) =>
++        Effect.gen(function* () {
++          const inputs: Array<ThreadManagementService.ThreadManagementSendInput> = [];
++          const sent = yield* Ref.make(0);
++          const result = yield* Effect.gen(function* () {
++            const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
++            return yield* mcp.sendToThread(scope, {
++              threadId: target.id,
++              message: "Update on board card T3M-1",
++              mode: "auto",
++              notification: { summary: "T3M-1: Alice commented" },
++            });
++          }).pipe(
++            Effect.provide(
++              service([target], sent, {
++                getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
++                sendToThread: (input) => {
++                  inputs.push(input);
++                  return Effect.succeed({
++                    run: { id: RunId.make("run:sent"), status: "queued" },
++                    delivery: "queued",
++                  } as never);
++                },
++              }),
++            ),
++            Effect.result,
++          );
++          return { inputs, result };
++        });
++
++      const fromDashboard = yield* sendAs(client);
++      assert.isTrue(Result.isSuccess(fromDashboard.result));
++      assert.deepStrictEqual(
++        {
++          mode: fromDashboard.inputs[0]?.mode,
++          createdBy: fromDashboard.inputs[0]?.createdBy,
++          creationSource: fromDashboard.inputs[0]?.creationSource,
++          notification: fromDashboard.inputs[0]?.notification,
++        },
++        {
++          mode: "queue",
++          createdBy: "agent",
++          creationSource: "server",
++          notification: {
++            source: { kind: "system" },
++            outcome: "updated",
++            summary: "T3M-1: Alice commented",
++          },
++        },
++      );
++      const fromThread = yield* sendAs({
++        ...client,
++        thread: { threadId: ThreadId.make("thread:agent") } as McpInvocationScope["thread"],
++      });
++      assert.deepStrictEqual(fromThread.inputs, []);
++      if (
++        Result.isFailure(fromThread.result) &&
++        fromThread.result.failure._tag === "OrchestratorMcpFailure"
++      )
++        assert.equal(fromThread.result.failure.code, "invalid_request");
 +      else assert.fail("expected an OrchestratorMcpFailure");
 +    }),
 +  );

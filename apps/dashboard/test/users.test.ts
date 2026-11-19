@@ -24,7 +24,8 @@ beforeAll(async () => {
   S = await import("../server/setup");
   A = await import("../server/auth");
   app = (await import("../server/index")).app as unknown as import("hono").Hono;
-});
+  // Migrating PGlite and importing the whole server takes over 10 s when every test file runs at once.
+}, 60_000);
 afterAll(async () => {
   await db.close();
 });

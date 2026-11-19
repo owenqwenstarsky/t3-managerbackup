@@ -40,12 +40,17 @@ export async function sweepGitea(deps: BoardDeps, store: BoardStore = createBoar
       continue;
     }
     changed++;
-    await store.withItem(link.item_id, { kind: "system" }, async (q) => {
-      await q.query("UPDATE board_item_links SET state = $2, title = $3, updated_at = $4 WHERE id = $1", [link.id, info.state, title, now]);
-      return null;
-    });
-    if (link.kind === "pull_request" && info.state !== link.state && (info.state === "open" || info.state === "merged" || info.state === "closed")) {
-      await store.automate(link.item_id, { kind: "pr", state: info.state });
+    // One card deleted or failing mid-sweep mustn't stop the rest.
+    try {
+      await store.withItem(link.item_id, { kind: "system" }, async (q) => {
+        await q.query("UPDATE board_item_links SET state = $2, title = $3, updated_at = $4 WHERE id = $1", [link.id, info.state, title, now]);
+        return null;
+      });
+      if (link.kind === "pull_request" && info.state !== link.state && (info.state === "open" || info.state === "merged" || info.state === "closed")) {
+        await store.automate(link.item_id, { kind: "pr", state: info.state });
+      }
+    } catch (e) {
+      console.error(`[boards] Gitea sweep couldn't update ${link.url}: ${(e as Error).message}`);
     }
   }
   return { checked: links.length, changed };

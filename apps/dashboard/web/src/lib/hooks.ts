@@ -43,20 +43,24 @@ export function buildHash(path: string, params: Record<string, string | number |
 /**
  * Reads and writes query params of the current hash route, so a page's view
  * (range, filters, section) survives reloads and can be shared as a link.
- * Writes replace the history entry instead of adding one per click.
+ * Writes replace the history entry instead of adding one per click, unless
+ * `{ push: true }` is passed (for steps Back should undo, like opening a card).
  */
-export function useHashParams(): [URLSearchParams, (patch: Record<string, string | number | undefined | null>) => void] {
+export type HashParamsUpdate = (patch: Record<string, string | number | undefined | null>, opts?: { push?: boolean; state?: unknown }) => void;
+export function useHashParams(): [URLSearchParams, HashParamsUpdate] {
   const [params, setParams] = useState(() => splitHash(window.location.hash).params);
   useEffect(() => {
     const sync = () => setParams(splitHash(window.location.hash).params);
     window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
     window.addEventListener(HASH_EVENT, sync);
     return () => {
       window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
       window.removeEventListener(HASH_EVENT, sync);
     };
   }, []);
-  const update = useCallback((patch: Record<string, string | number | undefined | null>) => {
+  const update = useCallback<HashParamsUpdate>((patch, opts) => {
     const { path, params: cur } = splitHash(window.location.hash);
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || v === null || v === "") cur.delete(k);
@@ -64,7 +68,8 @@ export function useHashParams(): [URLSearchParams, (patch: Record<string, string
     }
     const next = buildHash(path, cur);
     if (next !== window.location.hash) {
-      window.history.replaceState(window.history.state, "", next);
+      if (opts?.push) window.history.pushState(opts.state ?? null, "", next);
+      else window.history.replaceState(window.history.state, "", next);
       window.dispatchEvent(new Event(HASH_EVENT));
     }
   }, []);
@@ -93,4 +98,14 @@ export function useUnsavedChangesGuard(when: boolean, message = "You have unsave
 /** The message of the first active unsaved-changes guard, if any. */
 export function pendingNavigationBlock(): string | undefined {
   return blockers.values().next().value;
+}
+
+/**
+ * Asks before closing something (a panel, a modal, a board) while an unsaved-changes
+ * guard is active. Resolves true when there's nothing to lose or the user agreed.
+ */
+export async function confirmDiscard(confirm: (o: { title: string; body?: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>): Promise<boolean> {
+  const block = pendingNavigationBlock();
+  if (!block) return true;
+  return confirm({ title: "Discard unsaved changes?", body: block, confirmLabel: "Discard", danger: true });
 }

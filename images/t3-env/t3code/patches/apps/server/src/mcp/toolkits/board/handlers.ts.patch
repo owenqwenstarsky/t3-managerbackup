@@ -1,17 +1,17 @@
 # Boards (see PATCHING.md → Boards): board_* tools forward to T3 Manager's /api/env/boards/agent (new file).
 diff --git a/apps/server/src/mcp/toolkits/board/handlers.ts b/apps/server/src/mcp/toolkits/board/handlers.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727ce6ec6f05
+index 0000000000000000000000000000000000000000..1f8f0aaedbb7427b882b143e685a2750fe8a1f83
 --- /dev/null
 +++ b/apps/server/src/mcp/toolkits/board/handlers.ts
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,241 @@
 +import { OrchestratorMcpFailure } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
 +import * as Schema from "effect/Schema";
 +import * as BoardDashboard from "../../../t3m/BoardDashboard.ts";
 +import * as McpInvocationContext from "../../McpInvocationContext.ts";
 +import * as McpToolAccess from "../../McpToolAccess.ts";
-+import { BoardToolkit } from "./tools.ts";
++import { BoardListResult, BoardToolkit } from "./tools.ts";
 +
 +const Card = Schema.Record(Schema.String, Schema.Unknown);
 +
@@ -46,7 +46,10 @@ index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727c
 +      }
 +    | { readonly name: "board_item_update"; readonly ref?: string; readonly patch: object }
 +    | { readonly name: "board_comment"; readonly ref?: string; readonly body: string }
-+    | { readonly name: "board_item_link"; readonly ref?: string; readonly url: string },
++    | { readonly name: "board_item_link"; readonly ref?: string; readonly url: string }
++    | { readonly name: "board_item_create"; readonly board: string; readonly card: object }
++    | { readonly name: "board_item_watch"; readonly ref?: string }
++    | { readonly name: "board_item_unwatch"; readonly ref?: string },
 +  threadId: string | undefined,
 +): BoardRequest {
 +  const thread = threadId === undefined ? {} : { threadId };
@@ -79,6 +82,19 @@ index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727c
 +        path: `/agent/items/${enc(tool.ref ?? "current")}/links`,
 +        body: { url: tool.url, ...thread },
 +      };
++    case "board_item_create":
++      return {
++        method: "POST",
++        path: `/agent/boards/${enc(tool.board.trim().toUpperCase())}/items`,
++        body: { ...tool.card, ...thread },
++      };
++    case "board_item_watch":
++    case "board_item_unwatch":
++      return {
++        method: "POST",
++        path: `/agent/items/${enc(tool.ref ?? "current")}/${tool.name === "board_item_watch" ? "watch" : "unwatch"}`,
++        body: { ...thread },
++      };
 +  }
 +}
 +
@@ -91,11 +107,24 @@ index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727c
 +    });
 +  if (error.detail !== undefined && error.status !== undefined && error.status < 500)
 +    return new OrchestratorMcpFailure({ code: "invalid_request", message: error.detail });
++  if (error.reason === "decode_failed")
++    return new OrchestratorMcpFailure({
++      code: "orchestration_error",
++      message:
++        "T3 Manager answered in a shape this T3 Code doesn't understand; the environment may need an Update. Retrying won't help.",
++    });
 +  return new OrchestratorMcpFailure({
 +    code: "orchestration_error",
 +    message: "T3 Manager's board didn't answer. Try again shortly.",
 +  });
 +}
++
++/** Tools that act for the calling thread itself (create, watch) need one. */
++const needsThread = (tool: string) =>
++  new OrchestratorMcpFailure({
++    code: "invalid_request",
++    message: `${tool} works for the calling thread, and this call has none.`,
++  });
 +
 +const call = Effect.fn("BoardTools.call")(function* <A>(
 +  request: BoardRequest,
@@ -114,12 +143,23 @@ index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727c
 +const run = <A>(build: (threadId: string | undefined) => BoardRequest, schema: Schema.Decoder<A>) =>
 +  callerThread.pipe(Effect.flatMap((threadId) => call(build(threadId), schema)));
 +
++const runForThread = <A>(
++  tool: string,
++  build: (threadId: string) => BoardRequest,
++  schema: Schema.Decoder<A>,
++) =>
++  callerThread.pipe(
++    Effect.flatMap((threadId) =>
++      threadId === undefined ? Effect.fail(needsThread(tool)) : call(build(threadId), schema),
++    ),
++  );
++
++/** A PR URL (GitHub- or Gitea-style). */
++const PR_URL = /\/pulls?\/\d+(?:[/?#]|$)/;
++
 +export const layer = McpToolAccess.toLayer(BoardToolkit, {
 +  board_list: McpToolAccess.reads(() =>
-+    run(
-+      (threadId) => boardRequest({ name: "board_list" }, threadId),
-+      Schema.Struct({ boards: Schema.Array(Card) }),
-+    ),
++    run((threadId) => boardRequest({ name: "board_list" }, threadId), BoardListResult),
 +  ),
 +  board_item_current: McpToolAccess.readsAsCaller(() =>
 +    run(
@@ -164,6 +204,42 @@ index 0000000000000000000000000000000000000000..38aa320061674864ee9734fe5817727c
 +      (threadId) =>
 +        boardRequest(
 +          { name: "board_item_link", ...(ref === undefined ? {} : { ref }), url },
++          threadId,
++        ),
++      Schema.Struct({ card: Card }),
++    ).pipe(
++      Effect.map((result) =>
++        // The card links it; the thread's own PR list (header chip, merge settle) needs link_pull_request.
++        ref === undefined && PR_URL.test(url)
++          ? {
++              ...result,
++              next: "If this PR is this thread's own work, call link_pull_request with the same URL so T3 Code shows and follows it here.",
++            }
++          : result,
++      ),
++    ),
++  ),
++  board_item_create: McpToolAccess.writes(({ board, ...card }) =>
++    runForThread(
++      "board_item_create",
++      (threadId) => boardRequest({ name: "board_item_create", board, card }, threadId),
++      Schema.Struct({ card: Card }),
++    ),
++  ),
++  board_item_watch: McpToolAccess.writes(({ ref }) =>
++    runForThread(
++      "board_item_watch",
++      (threadId) =>
++        boardRequest({ name: "board_item_watch", ...(ref === undefined ? {} : { ref }) }, threadId),
++      Schema.Struct({ card: Card }),
++    ),
++  ),
++  board_item_unwatch: McpToolAccess.writes(({ ref }) =>
++    runForThread(
++      "board_item_unwatch",
++      (threadId) =>
++        boardRequest(
++          { name: "board_item_unwatch", ...(ref === undefined ? {} : { ref }) },
 +          threadId,
 +        ),
 +      Schema.Struct({ card: Card }),

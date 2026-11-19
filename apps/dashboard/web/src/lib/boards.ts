@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useEffect, useState } from "react";
 import { byRank, type BoardDetail, type BoardEvent, type BoardItem, type BoardItemDetail, type ItemPatch } from "../../../server/shared/boards";
 import { ApiError, api } from "./api";
+import { PRIORITY_NAMES, reconnectDelay, rollbackCard } from "./boardlogic";
 
 export const boardKey = (key: string) => ["board", key] as const;
 export const itemKey = (id: string) => ["board-item", id] as const;
@@ -42,7 +43,7 @@ export function applyItem(qc: QueryClient, key: string, item: BoardItem | { id: 
 
 export type StreamState = "connecting" | "live" | "offline";
 
-/** A board, kept current by its event stream. */
+/** A board, kept current by its event stream (reconnecting with backoff if it drops). */
 export function useBoard(key: string | null) {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: boardKey(key ?? ""), enabled: !!key, queryFn: () => api<BoardDetail>(`/boards/${encodeURIComponent(key!)}`) });
@@ -50,38 +51,74 @@ export function useBoard(key: string | null) {
   const loaded = !!query.data;
   useEffect(() => {
     if (!key || !loaded) return;
-    const seq = qc.getQueryData<BoardDetail>(boardKey(key))?.seq;
-    const es = new EventSource(`/api/boards/${encodeURIComponent(key)}/stream${seq !== undefined ? `?after=${seq}` : ""}`);
-    setStream("connecting");
-    es.onopen = () => setStream("live");
-    es.onerror = () => setStream(es.readyState === EventSource.CLOSED ? "offline" : "connecting");
-    es.addEventListener("reset", () => void qc.invalidateQueries({ queryKey: boardKey(key) }));
-    es.addEventListener("board", (msg) => {
-      const e = JSON.parse((msg as MessageEvent<string>).data) as BoardEvent;
-      if (e.type === "item") {
-        applyItem(qc, key, e.item);
-        // The open card panel shows activity, which the snapshot doesn't carry.
-        void qc.invalidateQueries({ queryKey: itemKey(e.item.id) });
-      } else if (e.type === "item.deleted") applyItem(qc, key, { id: e.id, deleted: true });
-      else void qc.invalidateQueries({ queryKey: boardKey(key) });
-    });
-    return () => es.close();
+    let es: EventSource | null = null;
+    let timer: number | undefined;
+    let attempt = 0;
+    let stopped = false;
+    const connect = (reconnect: boolean) => {
+      const seq = qc.getQueryData<BoardDetail>(boardKey(key))?.seq;
+      const src = new EventSource(`/api/boards/${encodeURIComponent(key)}/stream${seq !== undefined ? `?after=${seq}` : ""}`);
+      es = src;
+      setStream("connecting");
+      src.onopen = () => {
+        setStream("live");
+        attempt = 0;
+        // Events may have been missed while the stream was closed: read the board again.
+        if (reconnect) void qc.invalidateQueries({ queryKey: boardKey(key) });
+        reconnect = false;
+      };
+      src.onerror = () => {
+        if (src.readyState !== EventSource.CLOSED) return setStream("connecting");
+        setStream("offline");
+        src.close();
+        if (stopped) return;
+        timer = window.setTimeout(() => connect(true), reconnectDelay(attempt++));
+      };
+      src.addEventListener("reset", () => void qc.invalidateQueries({ queryKey: boardKey(key) }));
+      src.addEventListener("board", (msg) => {
+        const e = JSON.parse((msg as MessageEvent<string>).data) as BoardEvent;
+        if (e.type === "item") {
+          // The open card panel shows activity, which the snapshot doesn't carry: re-read it,
+          // unless the panel already has this change (e.g. the answer to our own edit).
+          const cached = qc.getQueryData<BoardItemDetail>(itemKey(e.item.id));
+          const stale = !!cached && cached.version < e.item.version;
+          applyItem(qc, key, e.item);
+          if (stale) void qc.invalidateQueries({ queryKey: itemKey(e.item.id) });
+        } else if (e.type === "item.deleted") applyItem(qc, key, { id: e.id, deleted: true });
+        else void qc.invalidateQueries({ queryKey: boardKey(key) });
+      });
+    };
+    connect(false);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      es?.close();
+    };
   }, [key, loaded, qc]);
   return { ...query, stream };
 }
 
-/** PATCHes a card, applying it to the cache first (and rolling back on failure). */
+/** The current card a 409 answer carries, if any. */
+export function conflictItem(e: unknown): BoardItem | null {
+  if (!(e instanceof ApiError) || e.status !== 409) return null;
+  const item = (e.data as { item?: BoardItem } | undefined)?.item;
+  return item && typeof item === "object" && typeof item.id === "string" ? item : null;
+}
+
+/** PATCHes a card, applying it to the cache first (and rolling back that card on failure). */
 export async function patchItem(qc: QueryClient, boardKeyStr: string, item: BoardItem, patch: ItemPatch, optimistic?: Partial<BoardItem>): Promise<BoardItem> {
-  const before = qc.getQueryData<BoardDetail>(boardKey(boardKeyStr));
+  const before = qc.getQueryData<BoardDetail>(boardKey(boardKeyStr))?.items.find((i) => i.id === item.id);
   if (optimistic) qc.setQueryData<BoardDetail>(boardKey(boardKeyStr), (b) => (b ? { ...b, items: b.items.map((i) => (i.id === item.id ? { ...i, ...optimistic } : i)) } : b));
   try {
     const next = await api<BoardItem>(`/boards/items/${item.id}`, { method: "PATCH", body: patch });
     applyItem(qc, boardKeyStr, next);
     return next;
   } catch (e) {
-    if (before && optimistic) qc.setQueryData(boardKey(boardKeyStr), before);
+    if (before && optimistic) qc.setQueryData<BoardDetail>(boardKey(boardKeyStr), (b) => (b ? rollbackCard(b, before, optimistic) : b));
     // A conflict answer carries the current card: show it.
-    if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: boardKey(boardKeyStr) });
+    const current = conflictItem(e);
+    if (current) applyItem(qc, boardKeyStr, current);
+    else if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: boardKey(boardKeyStr) });
     throw e;
   }
 }
@@ -113,7 +150,7 @@ export function matches(item: BoardItem, f: BoardFilter, meId: string): boolean 
   return true;
 }
 
-export const PRIORITY_LABELS: Record<string, string> = { none: "No priority", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
+export const PRIORITY_LABELS: Record<string, string> = PRIORITY_NAMES;
 
 /** Remembers a per-viewer setting (column visibility, view) in localStorage when it's available. */
 export function useLocalSetting<T>(name: string, initial: T): [T, (v: T) => void] {

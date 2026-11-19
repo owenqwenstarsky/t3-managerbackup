@@ -93,7 +93,7 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
       </div>
     );
   } else if (p.state === "planning") {
-    body = (
+    body = ended ? null : (
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink-2">
         <Loader2 className="size-4 animate-spin" style={{ color: "var(--accent)" }} />
         <span className="flex-1">Planning{thread?.env ? ` in ${thread.env}` : ""}… The plan shows up here when the agent finishes it.</span>
@@ -150,7 +150,7 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
         ) : (
           <Skeleton className="h-24" />
         )}
-        {ready && feedback === null && (
+        {ready && feedback === null && thread && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="primary" icon={<Hammer className="size-4" />} loading={implement.isPending} onClick={() => implement.mutate()}>
               Implement
@@ -190,18 +190,22 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
             </div>
           </form>
         )}
-        {ended && thread && p.state !== "approved" && (
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
-            <AlertTriangle className="size-3.5" style={{ color: "var(--warning)" }} />
-            The card's thread is {thread.state}.
-            <Button size="sm" variant="ghost" onClick={() => setDialog("plan")}>
-              Plan again in a new thread
-            </Button>
-          </div>
-        )}
       </div>
     );
   }
+  // With no live thread the card can always start over, whatever its plan state says.
+  const restart = p.state !== "none" && ended && (
+    <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
+      <AlertTriangle className="size-3.5" style={{ color: "var(--warning)" }} />
+      <span>{thread ? `The card's thread is ${thread.state}.` : "The card has no thread."}</span>
+      <Button size="sm" variant="ghost" icon={<NotebookPen className="size-3.5" />} onClick={() => setDialog("plan")}>
+        Plan again in a new thread
+      </Button>
+      <Button size="sm" variant="ghost" icon={<Play className="size-3.5" />} onClick={() => setDialog("run")}>
+        Run without plan
+      </Button>
+    </div>
+  );
 
   return (
     <Section
@@ -214,7 +218,10 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
         )
       }
     >
-      {body}
+      <div className="space-y-3">
+        {body}
+        {restart}
+      </div>
       {history && (
         <ol className="mt-3 space-y-2">
           {[...versions].reverse().map((a) => (
@@ -300,7 +307,11 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
         </>
       }
     >
-      {noEnvs ? (
+      {targets.error ? (
+        <Notice tone="critical" title="Could not read where this card can run">
+          {errorMessage(targets.error)}
+        </Notice>
+      ) : noEnvs ? (
         <Notice tone="warning" title="You don't have an environment">
           An admin gives you one on the Environments page. Then you can plan and run cards there.
         </Notice>
@@ -340,6 +351,11 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
               )}
             </Field>
           </div>
+          {projects.data && projects.data.projects.length === 0 && (
+            <Notice tone="warning" title={`${chosenEnv} has no projects`}>
+              Add or clone {item.repo ?? "the repository"} as a project in T3 Code there, then try again.
+            </Notice>
+          )}
           {projects.error && (
             <Notice tone="critical" title={`Could not read ${chosenEnv}'s projects`}>
               {errorMessage(projects.error)}

@@ -1,22 +1,25 @@
 # Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424003b99df
+index 0000000000000000000000000000000000000000..d7007a3318851d9444e96b2b887adc4f0862c5a1
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,699 @@
+@@ -0,0 +1,960 @@
 +import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
 +  ExternalLinkIcon,
++  EyeIcon,
 +  HammerIcon,
 +  KanbanSquareIcon,
 +  LoaderIcon,
 +  MessageSquareDiffIcon,
 +  NotebookPenIcon,
++  PencilIcon,
 +  PlayIcon,
 +} from "lucide-react";
 +import { useState, type DragEvent } from "react";
++import { formatRelativeTimeLabel } from "../../timestampFormat";
 +import ChatMarkdown from "../../components/ChatMarkdown";
 +
 +import { Badge } from "../../components/ui/badge";
@@ -39,6 +42,7 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +  type BoardItemDetail,
 +  type BoardSummary,
 +} from "./api";
++import { activityText, latestPr, prNumber } from "./boards.logic";
 +import { pickBoardsEnvironment } from "./environments.logic";
 +
 +export interface BoardsSearch {
@@ -75,7 +79,10 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +    () => callBoards<BoardSummary[]>(environmentId!, "boards"),
 +    30_000,
 +  );
-+  const boardKey = search.board ?? boards.data?.[0]?.key ?? null;
++  // A stale link can name a board that's gone; show the first one instead of loading forever.
++  const boardKnown =
++    !search.board || !boards.data || boards.data.some((b) => b.key === search.board);
++  const boardKey = (boardKnown ? search.board : undefined) ?? boards.data?.[0]?.key ?? null;
 +  const board = usePolled(
 +    environmentId && boardKey ? `board:${environmentId}:${boardKey}` : null,
 +    () => callBoards<BoardDetail>(environmentId!, "board", { key: boardKey }),
@@ -139,6 +146,20 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +        </div>
 +      </header>
 +      <div className="min-h-0 flex-1 overflow-auto p-4">
++        {!boardKnown && (
++          <p className="mb-3 text-xs text-muted-foreground">
++            There's no board {search.board} any more; showing {boardKey}.
++          </p>
++        )}
++        {board.data?.description?.trim() && (
++          <div className="mb-3 max-w-3xl text-xs text-muted-foreground">
++            <ChatMarkdown
++              text={board.data.description}
++              cwd={undefined}
++              environmentId={environmentId!}
++            />
++          </div>
++        )}
 +        {!environmentId && !checking ? (
 +          <p className="text-sm text-muted-foreground">
 +            None of your environments are connected to T3 Manager, so there are no boards here.
@@ -149,6 +170,8 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +          <p className="text-sm text-muted-foreground">
 +            No boards yet. An admin creates them on T3 Manager's Boards page.
 +          </p>
++        ) : board.error && !board.data ? (
++          <p className="text-sm text-muted-foreground">{board.error}</p>
 +        ) : !board.data ? (
 +          <p className="flex items-center gap-2 text-sm text-muted-foreground">
 +            <LoaderIcon className="size-4 animate-spin" /> Loading…
@@ -178,15 +201,40 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +  );
 +}
 +
++const PRIORITY_NAMES: Record<BoardItem["priority"], string> = {
++  none: "None",
++  low: "Low",
++  medium: "Medium",
++  high: "High",
++  urgent: "Urgent",
++};
++
 +function statusesOf(board: BoardDetail) {
 +  return [...board.statuses].sort((a, b) => a.position - b.position);
 +}
 +
-+function CardBadges({ item }: { item: BoardItem }) {
++function CardBadges({ item, board }: { item: BoardItem; board: BoardDetail }) {
 +  const plan = PLAN_LABEL[item.plan.state];
-+  const pr = item.links.find((l) => l.kind === "pull_request" && l.state !== "closed");
++  const pr = latestPr(item.links);
++  const number = pr ? prNumber(pr.url) : null;
++  const assignee = board.users.find((u) => u.id === item.assigneeId);
 +  return (
-+    <div className="flex flex-wrap gap-1">
++    <div className="flex min-w-0 flex-wrap gap-1">
++      {item.priority !== "none" && (
++        <Badge variant={item.priority === "urgent" ? "error" : "outline"} size="sm">
++          {PRIORITY_NAMES[item.priority]}
++        </Badge>
++      )}
++      {item.labels.slice(0, 3).map((l) => (
++        <Badge key={l} variant="outline" size="sm">
++          <span className="max-w-32 truncate">{l}</span>
++        </Badge>
++      ))}
++      {assignee && (
++        <Badge variant="secondary" size="sm">
++          <span className="max-w-32 truncate">@{assignee.username}</span>
++        </Badge>
++      )}
 +      {plan && (
 +        <Badge variant="info" size="sm">
 +          {plan}
@@ -195,12 +243,12 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +      )}
 +      {pr && (
 +        <Badge variant={pr.state === "merged" ? "secondary" : "success"} size="sm">
-+          PR {pr.url?.match(/\/(\d+)$/)?.[1] ? `#${pr.url.match(/\/(\d+)$/)![1]}` : ""} {pr.state}
++          {number ? `PR #${number}` : "PR"} {pr.state}
 +        </Badge>
 +      )}
 +      {item.warnings.length > 0 && (
 +        <Badge variant="warning" size="sm">
-+          {item.warnings[0]}
++          <span className="max-w-48 truncate">{item.warnings[0]}</span>
 +        </Badge>
 +      )}
 +    </div>
@@ -216,19 +264,25 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +  board: BoardDetail;
 +  environmentId: EnvironmentId;
 +  onOpen: (id: string) => void;
-+  onChanged: () => void;
++  onChanged: () => Promise<void> | void;
 +}) {
 +  const [dragging, setDragging] = useState<string | null>(null);
 +  const [error, setError] = useState<string | null>(null);
++  // Moves shown before the board answers (card id → status id), dropped once it does.
++  const [moving, setMoving] = useState<Record<string, string>>({});
 +  const { writable } = useBoardsWritable();
++  const statusOf = (item: BoardItem) => moving[item.id] ?? item.statusId;
 +  const move = async (item: BoardItem, statusId: string) => {
-+    if (item.statusId === statusId) return;
++    if (statusOf(item) === statusId) return;
++    setMoving((m) => ({ ...m, [item.id]: statusId }));
 +    try {
 +      await changeBoards(environmentId, "update", { id: item.id, patch: { statusId } });
 +      setError(null);
-+      onChanged();
++      await onChanged();
 +    } catch (e) {
 +      setError(boardsErrorMessage(e));
++    } finally {
++      setMoving(({ [item.id]: _done, ...rest }) => rest);
 +    }
 +  };
 +  return (
@@ -237,7 +291,7 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +      <div className="flex min-h-[60vh] gap-3 overflow-x-auto pb-2">
 +        {statusesOf(board).map((s) => {
 +          const items = board.items
-+            .filter((i) => i.statusId === s.id)
++            .filter((i) => statusOf(i) === s.id)
 +            .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.number - b.number));
 +          return (
 +            <section
@@ -271,13 +325,13 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +                  onDragEnd={() => setDragging(null)}
 +                  onClick={() => onOpen(item.id)}
 +                  className={cn(
-+                    "space-y-1.5 rounded-md border bg-background p-2 text-left shadow-xs hover:border-foreground/20",
-+                    dragging === item.id && "opacity-40",
++                    "min-w-0 space-y-1.5 rounded-md border bg-background p-2 text-left shadow-xs hover:border-foreground/20",
++                    (dragging === item.id || moving[item.id]) && "opacity-40",
 +                  )}
 +                >
 +                  <div className="font-mono text-3xs text-muted-foreground">{item.ref}</div>
-+                  <div className="text-sm leading-snug">{item.title}</div>
-+                  <CardBadges item={item} />
++                  <div className="text-sm leading-snug [overflow-wrap:anywhere]">{item.title}</div>
++                  <CardBadges item={item} board={board} />
 +                </button>
 +              ))}
 +            </section>
@@ -295,6 +349,8 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +      statuses.findIndex((s) => s.id === a.statusId) -
 +        statuses.findIndex((s) => s.id === b.statusId) || a.number - b.number,
 +  );
++  if (rows.length === 0)
++    return <p className="text-sm text-muted-foreground">No cards on this board yet.</p>;
 +  return (
 +    <table className="w-full text-sm">
 +      <thead className="text-left text-xs text-muted-foreground">
@@ -304,6 +360,8 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +          <th className="px-2 py-1.5 font-medium">Status</th>
 +          <th className="px-2 py-1.5 font-medium">Assignee</th>
 +          <th className="px-2 py-1.5 font-medium">Priority</th>
++          <th className="px-2 py-1.5 font-medium">Plan</th>
++          <th className="px-2 py-1.5 font-medium">PR</th>
 +        </tr>
 +      </thead>
 +      <tbody>
@@ -315,7 +373,7 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +              <td className="px-2 py-1.5">
 +                <button
 +                  type="button"
-+                  className="text-left hover:underline"
++                  className="text-left [overflow-wrap:anywhere] hover:underline"
 +                  onClick={() => onOpen(item.id)}
 +                >
 +                  {item.title}
@@ -325,8 +383,22 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +              <td className="px-2 py-1.5 text-xs">
 +                {board.users.find((u) => u.id === item.assigneeId)?.displayName ?? "Unassigned"}
 +              </td>
-+              <td className="px-2 py-1.5 text-xs capitalize">
-+                {item.priority === "none" ? "None" : item.priority}
++              <td className="px-2 py-1.5 text-xs">{PRIORITY_NAMES[item.priority]}</td>
++              <td className="px-2 py-1.5 text-xs text-muted-foreground">
++                {PLAN_LABEL[item.plan.state] ??
++                  (item.plan.state === "approved" ? `v${item.plan.version} approved` : "")}
++              </td>
++              <td className="px-2 py-1.5 text-xs">
++                {(() => {
++                  const pr = latestPr(item.links);
++                  if (!pr?.url) return null;
++                  const number = prNumber(pr.url);
++                  return (
++                    <a href={pr.url} target="_blank" rel="noreferrer" className="hover:underline">
++                      {number ? `#${number}` : "PR"} {pr.state}
++                    </a>
++                  );
++                })()}
 +              </td>
 +            </tr>
 +          );
@@ -360,6 +432,12 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +  const [comment, setComment] = useState("");
 +  const [feedback, setFeedback] = useState<string | null>(null);
 +  const [starting, setStarting] = useState<"plan" | "run" | null>(null);
++  const [editing, setEditing] = useState<{ title: string; body: string; base: number } | null>(
++    null,
++  );
++  const [preview, setPreview] = useState(false);
++  const [labelDraft, setLabelDraft] = useState("");
++  const [showAll, setShowAll] = useState(false);
 +  const { writable, reason } = useBoardsWritable();
 +  const navigate = useNavigate();
 +  const act = async (
@@ -386,6 +464,20 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +  const threadHere =
 +    !!thread?.threadId && thread.env === item?.viewerEnv && thread.state !== "deleted";
 +  const ended = !thread || ["settled", "archived", "deleted"].includes(thread.state);
++  const quick = (name: string, patch: Record<string, unknown>) =>
++    void act(name, "update", { patch });
++  const saveText = async () => {
++    if (!item || !editing) return;
++    const patch: Record<string, unknown> = { contentVersion: editing.base };
++    if (editing.title.trim() !== item.title) patch.title = editing.title.trim();
++    if (editing.body !== item.body) patch.body = editing.body;
++    if (Object.keys(patch).length === 1) {
++      setEditing(null);
++      return;
++    }
++    if (await act("text", "update", { patch })) setEditing(null);
++  };
++  const activity = item ? (showAll ? item.activity : item.activity.slice(-15)) : [];
 +  const startForm =
 +    starting && item ? (
 +      <StartForm
@@ -407,9 +499,9 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +    <Sheet open onOpenChange={(open) => !open && onClose()}>
 +      <SheetPopup side="right" className="w-[min(92vw,34rem)] overflow-y-auto">
 +        <SheetHeader>
-+          <SheetTitle>
++          <SheetTitle className="[overflow-wrap:anywhere]">
 +            <span className="mr-2 font-mono text-xs text-muted-foreground">{item?.ref}</span>
-+            {item?.title ?? "Loading…"}
++            {editing ? "Edit card" : (item?.title ?? (detail.error ? "Card" : "Loading…"))}
 +          </SheetTitle>
 +        </SheetHeader>
 +        {item && (
@@ -427,11 +519,9 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +              <select
 +                aria-label="Status"
 +                className="h-7 rounded-md border bg-background px-2"
-+                disabled={!writable}
++                disabled={!writable || busy !== null}
 +                value={item.statusId}
-+                onChange={(e) =>
-+                  void act("status", "update", { patch: { statusId: e.target.value } })
-+                }
++                onChange={(e) => quick("status", { statusId: e.target.value })}
 +              >
 +                {statusesOf(board).map((s) => (
 +                  <option key={s.id} value={s.id}>
@@ -443,19 +533,76 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +              <select
 +                aria-label="Assignee"
 +                className="h-7 rounded-md border bg-background px-2"
-+                disabled={!writable}
++                disabled={!writable || busy !== null}
 +                value={item.assigneeId ?? ""}
-+                onChange={(e) =>
-+                  void act("assignee", "update", { patch: { assigneeId: e.target.value || null } })
-+                }
++                onChange={(e) => quick("assignee", { assigneeId: e.target.value || null })}
 +              >
 +                <option value="">Unassigned</option>
++                {item.assigneeId && !board.users.some((u) => u.id === item.assigneeId) && (
++                  <option value={item.assigneeId}>(disabled user)</option>
++                )}
 +                {board.users.map((u) => (
 +                  <option key={u.id} value={u.id}>
 +                    {u.displayName}
 +                  </option>
 +                ))}
 +              </select>
++              <span className="text-muted-foreground">Priority</span>
++              <select
++                aria-label="Priority"
++                className="h-7 rounded-md border bg-background px-2"
++                disabled={!writable || busy !== null}
++                value={item.priority}
++                onChange={(e) => quick("priority", { priority: e.target.value })}
++              >
++                {(Object.keys(PRIORITY_NAMES) as BoardItem["priority"][]).map((p) => (
++                  <option key={p} value={p}>
++                    {PRIORITY_NAMES[p]}
++                  </option>
++                ))}
++              </select>
++              <span className="text-muted-foreground">Labels</span>
++              <div className="flex min-w-0 flex-wrap items-center gap-1">
++                {item.labels.map((l) => (
++                  <Badge key={l} variant="outline" size="sm">
++                    {l}
++                    {writable && (
++                      <button
++                        type="button"
++                        aria-label={`Remove label ${l}`}
++                        className="ml-1 text-muted-foreground hover:text-foreground"
++                        disabled={busy !== null}
++                        onClick={() =>
++                          quick("labels", { labels: item.labels.filter((x) => x !== l) })
++                        }
++                      >
++                        ×
++                      </button>
++                    )}
++                  </Badge>
++                ))}
++                {writable && item.labels.length < 20 && (
++                  <input
++                    aria-label="Add a label"
++                    className="h-6 w-24 min-w-0 rounded-md border bg-background px-1.5"
++                    placeholder="Add label"
++                    maxLength={40}
++                    value={labelDraft}
++                    onChange={(e) => setLabelDraft(e.target.value)}
++                    onKeyDown={(e) => {
++                      const label = labelDraft.trim();
++                      if (e.key !== "Enter" || !label || busy !== null) return;
++                      e.preventDefault();
++                      if (!item.labels.includes(label))
++                        quick("labels", { labels: [...item.labels, label] });
++                      setLabelDraft("");
++                    }}
++                  />
++                )}
++                {!writable && item.labels.length === 0 && (
++                  <span className="text-muted-foreground">None</span>
++                )}
++              </div>
 +              {item.repo && (
 +                <>
 +                  <span className="text-muted-foreground">Repository</span>
@@ -471,9 +618,95 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +                {w}: one card should end in one pull request.
 +              </p>
 +            ))}
-+            {item.body.trim() && (
-+              <section>
-+                <ChatMarkdown text={item.body} cwd={undefined} environmentId={environmentId} />
++            {editing ? (
++              <section className="space-y-2">
++                <input
++                  aria-label="Title"
++                  className="h-8 w-full rounded-md border bg-background px-2 text-sm font-medium"
++                  maxLength={300}
++                  value={editing.title}
++                  onChange={(e) => setEditing({ ...editing, title: e.target.value })}
++                />
++                <div className="flex gap-1 text-xs">
++                  <Button
++                    size="xs"
++                    variant={preview ? "ghost" : "outline"}
++                    onClick={() => setPreview(false)}
++                  >
++                    Write
++                  </Button>
++                  <Button
++                    size="xs"
++                    variant={preview ? "outline" : "ghost"}
++                    onClick={() => setPreview(true)}
++                  >
++                    <EyeIcon /> Preview
++                  </Button>
++                </div>
++                {preview ? (
++                  <div className="min-h-32 rounded-md border p-3">
++                    <ChatMarkdown
++                      text={editing.body || "_Nothing yet._"}
++                      cwd={undefined}
++                      environmentId={environmentId}
++                    />
++                  </div>
++                ) : (
++                  <textarea
++                    aria-label="Description (Markdown)"
++                    className="min-h-40 w-full rounded-md border bg-background p-2 font-mono text-xs"
++                    value={editing.body}
++                    maxLength={64_000}
++                    placeholder="What the change is and why (Markdown)."
++                    onChange={(e) => setEditing({ ...editing, body: e.target.value })}
++                    onKeyDown={(e) => {
++                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void saveText();
++                      if (e.key === "Escape") setEditing(null);
++                    }}
++                  />
++                )}
++                {item.body !== editing.body && (item.contentVersion ?? 0) !== editing.base && (
++                  <p className="text-xs text-warning-foreground">
++                    Someone else changed this card while you were editing. Saving will be refused;
++                    copy your text, cancel and edit again.
++                  </p>
++                )}
++                <div className="flex justify-end gap-2">
++                  <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
++                    Cancel
++                  </Button>
++                  <Button
++                    size="sm"
++                    disabled={!editing.title.trim() || busy !== null}
++                    onClick={() => void saveText()}
++                  >
++                    Save
++                  </Button>
++                </div>
++              </section>
++            ) : (
++              <section className="space-y-1">
++                {item.body.trim() ? (
++                  <ChatMarkdown text={item.body} cwd={undefined} environmentId={environmentId} />
++                ) : (
++                  <p className="text-xs text-muted-foreground">No description.</p>
++                )}
++                {writable && (
++                  <Button
++                    size="xs"
++                    variant="ghost"
++                    onClick={() => {
++                      setPreview(false);
++                      setEditing({
++                        title: item.title,
++                        body: item.body,
++                        base: item.contentVersion ?? 0,
++                      });
++                    }}
++                  >
++                    <PencilIcon /> Edit title and description
++                  </Button>
++                )}
 +              </section>
 +            )}
 +
@@ -572,9 +805,13 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +                      </div>
 +                    </div>
 +                  )}
-+                  {writable && ended && thread && item.plan.state !== "approved" && (
++                  {writable && ended && (
 +                    <div className="space-y-2 text-xs text-muted-foreground">
-+                      <p>The card's thread is {thread.state}.</p>
++                      <p>
++                        {thread
++                          ? `The card's thread is ${thread.state}.`
++                          : "The card has no thread now."}
++                      </p>
 +                      {startForm ?? (
 +                        <Button size="sm" variant="outline" onClick={() => setStarting("plan")}>
 +                          <NotebookPenIcon /> Plan again in a new thread
@@ -602,26 +839,50 @@ index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424
 +
 +            <section className="space-y-2">
 +              <h3 className="text-xs font-semibold">Activity</h3>
-+              <ol className="space-y-1.5 text-xs text-muted-foreground">
-+                {item.activity.slice(-15).map((a) => (
-+                  <li key={a.id}>
++              {!showAll && item.activity.length > 15 && (
++                <Button size="xs" variant="ghost" onClick={() => setShowAll(true)}>
++                  Show {item.activity.length - 15} earlier
++                </Button>
++              )}
++              <ol className="space-y-2 text-xs text-muted-foreground">
++                {activity.map((a) => (
++                  <li key={a.id} className="min-w-0">
 +                    <span className="font-medium text-foreground">{actorName(a.actor)}</span>{" "}
-+                    {a.kind === "comment" ? (
-+                      <span className="text-foreground">{String(a.data.body)}</span>
-+                    ) : (
-+                      a.kind.replace(/_/g, " ")
++                    {a.kind === "comment" ? "commented" : activityText(a.kind, a.data)}
++                    <span className="ml-1.5 text-3xs">{formatRelativeTimeLabel(a.at)}</span>
++                    {a.kind === "comment" && (
++                      <div className="mt-1 rounded-md border px-2.5 py-1.5 text-foreground [overflow-wrap:anywhere]">
++                        <ChatMarkdown
++                          text={String(a.data.body ?? "")}
++                          cwd={undefined}
++                          environmentId={environmentId}
++                        />
++                      </div>
 +                    )}
 +                  </li>
 +                ))}
 +              </ol>
 +              {writable && (
 +                <div className="flex gap-2">
-+                  <input
++                  <textarea
 +                    aria-label="Comment"
-+                    className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
++                    rows={2}
++                    className="min-h-8 min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm"
 +                    value={comment}
++                    maxLength={16_000}
 +                    onChange={(e) => setComment(e.target.value)}
-+                    placeholder="Comment"
++                    onKeyDown={(e) => {
++                      if (
++                        e.key === "Enter" &&
++                        (e.metaKey || e.ctrlKey) &&
++                        comment.trim() &&
++                        busy === null
++                      )
++                        void act("comment", "comment", { body: comment.trim() }).then(
++                          (ok) => ok && setComment(""),
++                        );
++                    }}
++                    placeholder="Comment (Markdown)"
 +                  />
 +                  <Button
 +                    size="sm"

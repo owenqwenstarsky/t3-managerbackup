@@ -1,0 +1,74 @@
+# Boards (see PATCHING.md → Boards): PR numbers and activity text for the board view (new file).
+diff --git a/apps/web/src/t3manager/boards/boards.logic.ts b/apps/web/src/t3manager/boards/boards.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5412710cd57baf4ec8a1ae4a1f30da7746dc54
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/boards.logic.ts
+@@ -0,0 +1,67 @@
++/** The newest pull request on a card that isn't closed (links come oldest first). */
++export function latestPr<L extends { kind: string; state: string }>(links: readonly L[]): L | null {
++  return links.findLast((l) => l.kind === "pull_request" && l.state !== "closed") ?? null;
++}
++
++/** The pull request number in a GitHub- or Gitea-style PR URL, even with a trailing path or hash. */
++export function prNumber(url: string | null): string | null {
++  return url?.match(/\/pulls?\/(\d+)(?:[/?#]|$)/)?.[1] ?? null;
++}
++
++const PRIORITY_NAMES: Record<string, string> = {
++  none: "none",
++  low: "Low",
++  medium: "Medium",
++  high: "High",
++  urgent: "Urgent",
++};
++
++const show = (v: unknown): string =>
++  v === null || v === undefined || v === ""
++    ? "nothing"
++    : Array.isArray(v)
++      ? v.length
++        ? v.join(", ")
++        : "none"
++      : String(v);
++
++/** What a non-comment activity entry did, after its actor's name ("moved it to In review"). */
++export function activityText(kind: string, data: Record<string, unknown>): string {
++  switch (kind) {
++    case "created":
++      return "created the card";
++    case "status_change":
++      return `moved it ${data.from ? `from ${show(data.from)} ` : ""}to ${show(data.to)}${
++        data.reason ? ` (${show(data.reason)})` : ""
++      }`;
++    case "field_change": {
++      const field = String(data.field ?? "a field");
++      if (field === "description") return "changed the description";
++      if (field === "title") return `renamed it to "${show(data.to)}"`;
++      if (field === "assignee")
++        return data.to ? `assigned it to ${show(data.to)}` : "unassigned it";
++      if (field === "priority")
++        return `set the priority to ${PRIORITY_NAMES[String(data.to)] ?? show(data.to)}`;
++      if (field === "labels") return `set the labels to ${show(data.to)}`;
++      if (field === "repo") return `set the repository to ${show(data.to)}`;
++      return `changed ${field}`;
++    }
++    case "link": {
++      const what =
++        data.kind === "thread"
++          ? `thread ${show(data.title)}`
++          : `${data.kind === "pull_request" ? "PR" : "issue"} ${show(data.url ?? data.title)}`;
++      return `${data.action === "removed" ? "unlinked" : "linked"} ${what}`;
++    }
++    case "plan":
++      return `proposed plan v${show(data.version)}`;
++    case "plan_feedback":
++      return `requested changes to plan v${show(data.version)}`;
++    case "implement":
++      return `approved plan v${show(data.version)}${data.via ? ` in ${show(data.via)}` : ""}`;
++    case "run":
++      return data.mode === "plan" ? "started planning in a thread" : "started a thread";
++    default:
++      return kind.replace(/_/g, " ");
++  }
++}

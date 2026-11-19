@@ -1,5 +1,6 @@
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  /** `data`: the parsed JSON body of the error answer (e.g. a 409's current `item`). */
+  constructor(message: string, readonly status: number, readonly code?: string, readonly data?: unknown) {
     super(message);
   }
 }
@@ -28,7 +29,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (!res.ok) {
     const body = data as { error?: string; code?: string } | undefined;
     if (res.status === 401 || SESSION_CODES.has(body?.code ?? "")) window.dispatchEvent(new Event("t3m:unauthorized"));
-    throw new ApiError(body?.error ?? `${res.status} ${res.statusText}`, res.status, body?.code);
+    throw new ApiError(body?.error ?? `${res.status} ${res.statusText}`, res.status, body?.code, data);
   }
   return data as T;
 }

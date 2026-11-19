@@ -552,9 +552,12 @@ so this feature is **Boards** and its items are **cards** (`KEY-12`).
 - **One write path.** Every card change locks the row, bumps `version`, writes
   activity and publishes the new card to the board's stream after the
   transaction commits. Content edits (title, description, repository, custom
-  values) must send the version they started from; a stale one gets `409` with
-  the current card. Moves and quick edits (status, assignee, priority, labels)
-  don't, so dragging never conflicts.
+  values) also bump `content_version` (migration 9) and must send the
+  `contentVersion` they started from; a stale one gets `409` with the current
+  card. Moves, quick edits (status, assignee, priority, labels), comments,
+  links and automation don't touch `content_version`, so they never make
+  someone's open edit conflict. (The legacy `version` check still works for
+  old clients.)
 - **Order.** `rank` is a base-62 string between its neighbours
   (`shared/boards.ts → rankBetween`), so a move writes one row. Ties sort by
   card number.
@@ -615,13 +618,49 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
     merging back to in progress.
   - Settling with no PR moves it to done; this rule is off by default.
 
-  A manual move in the last 10 minutes wins. Moves are written as `system`
-  activity.
+  A person's manual move in the last 10 minutes wins (an agent's status edit
+  doesn't hold automation off). Moves are written as `system` activity.
 - **Gitea sweep.** Every minute the dashboard re-reads up to 100 open or
   unreadable PR and issue links with the server's token, so a PR merged on
   Gitea moves its card even when no thread reports it.
 - **Second PR.** A card with more than one PR that isn't closed shows a
   warning. Nothing is done automatically.
+- **One at a time.** Plan, Run, Request changes and Implement for one card
+  run one after another (`boardplan.ts → oneAtATime`), so a double click or
+  the dashboard and desktop app at once can't launch two threads or send a
+  prompt twice.
+- **Snapshots are checked one by one.** `/links/sync` validates each thread's
+  snapshot on its own and cuts long titles and plans to size, so one bad
+  thread never blocks the others. It answers `{ applied, rejected }`.
+
+### Card watches (`boardwatch.ts`)
+
+A card's thread is told when someone else changes the card, the way T3 Code
+wakes a thread that watches a pull request.
+
+- **Who watches.** The card's one thread, once linked: Plan, Run, Add to board,
+  or an agent's `board_item_create` / `board_item_watch` set
+  `board_item_links.watching`. The agent stops with `board_item_unwatch`, a
+  person with the thread chip in T3 Code (`POST /api/desktop/v1/boards/items/:id/watch`).
+- **What wakes it.** Changes by people and by other agents: comments, title
+  and description, status, assignee, priority, labels, links. The thread's own
+  writes (its tools and its reactor snapshots) and automation never do.
+  `boards.ts` calls `BoardDeps.onItemChange` after every committed change.
+- **How.** Changes are coalesced per thread (15 s after the last, at most 60 s
+  after the first) into one message, "Update on board card T3M-12 …, which T3
+  Code is watching for you:", sent with `t3_thread_send` and a `notification`
+  (the T3 Code patch). T3 Code shows it as a notification row and, like a PR
+  watch's wake, queues it behind a running turn or starts one. Images without
+  the argument get a plain message instead.
+- **Loop guard.** After 10 wakes in a row caused only by agents, the watch
+  stops and the thread is told. A person's change resets the count.
+- **Linking tells the thread.** Add to board (create or link) sends the thread
+  an immediate message naming the card and asking the agent to keep it
+  current (`boardwatch.ts → linkedMessage`).
+- Sends run on one queue per thread, so a hung environment only delays its own
+  threads. The watch ends only when T3 Code says the thread is gone (deleted or
+  archived), not when its environment is stopped.
+- Pending wakes live in memory; a dashboard restart drops ones not yet sent.
 
 ### Agent board tools (`boards-agent.ts`, T3 Code `mcp/toolkits/board/`)
 
@@ -636,13 +675,21 @@ are attributed to that thread. The tools forward to
   - `board_item_current` and `board_item_read` return one card: description,
     plan, links, recent comments.
   - `board_item_update` takes names, not ids. Status is a name or a
-    category, assignee a username, custom fields field name → value. It never
-    touches the plan.
+    category (key or label), assignee a username (`board_list` lists them),
+    custom fields field name → value. It edits the title and description too:
+    without a `contentVersion` the edit applies on top of the current card
+    (retried once if a person saved in between). It never touches the plan.
   - `board_comment` and `board_item_link` default to the calling thread's
     card.
-- **No card creation or deletion.** One card is one thread and one PR, so
-  agents mention follow-up work in a comment or the PR instead of filing
-  cards. A card's plan only ever comes from its thread's own plan.
+  - `board_item_create` makes a card for the calling thread's own work and
+    links the thread as its one thread, watching it (like `link_pull_request`
+    plus `watch_pull_request`). A thread already on a card gets `409`.
+  - `board_item_watch` puts the calling thread on a card that has no running
+    thread and watches it; `board_item_unwatch` stops the wakes and keeps the
+    link.
+- **No deletion, and one card is one thread and one PR.** An agent creates a
+  card only for its own thread; follow-up work goes in a comment or the PR.
+  A card's plan only ever comes from its thread's own plan.
 - **Limits:** 60 agent writes per minute per environment, and bodies up to
   64 KB.
 - **Errors:** the dashboard's 4xx messages are written for the agent ("This
@@ -666,8 +713,9 @@ a card panel. Board settings stay in the dashboard.
 - **Reading.** The app calls one RPC, `t3m.boards.call` (`boards`, `board`,
   `item`, `threadCards`), which the server forwards to `/api/env/boards/view/*`.
   It needs `orchestration:operate`; share sessions are denied it.
-- **Changing.** Status, assignee, comments, Add to board, Plan, Run, Request
-  changes and Implement are the person's own changes. The desktop app sends
+- **Changing.** Title, description, status, assignee, priority, labels,
+  comments, Add to board, watch / stop watching, remove from card, Plan, Run,
+  Request changes and Implement are the person's own changes. The desktop app sends
   them from its main process with its T3 Manager sign-in (the `t3md_` grant,
   which stays encrypted on the computer) to `/api/desktop/v1/boards/*`.
   - The renderer names an operation, not a path; the main process maps it to
@@ -678,13 +726,17 @@ a card panel. Board settings stay in the dashboard.
   - In a browser, or a desktop app that isn't signed in, boards are read-only,
     with a note saying where to change them.
 - **Threads and cards.**
-  - A thread's header shows its card (`T3M-12 · In review`, or the plan state
-    while planning). A signed-in desktop app shows **Add to board** on a
-    thread without one, which creates a card with the thread as its one
-    thread, or links it to a card that has no running thread.
+  - A thread's header shows its card like its PR (`T3M-12 · In review`, the
+    plan state while planning, an eye while watched, dimmed for a previous
+    thread). Its menu opens the card, watches or stops, or removes the thread
+    from the card. A signed-in desktop app shows **Add to board** on a thread
+    without one, which creates a card with the thread as its one thread, or
+    links it to a card that has no running thread; elsewhere it's shown
+    disabled with the reason.
   - Sidebar rows show the card ref.
   - Both read one cached `/view/threads` map per environment, refreshed every
-    15 s by a single shared timer, and right after a change made here.
+    15 s by a single shared timer (every 5 s for the open thread's
+    environment, and on focus), and right after a change made here.
 - **Not live.** The view polls (the board every 5 s, an open card every 5 s)
   instead of using the dashboard's SSE stream, which needs a dashboard
   session.

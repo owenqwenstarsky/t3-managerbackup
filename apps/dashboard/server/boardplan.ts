@@ -113,6 +113,23 @@ function promptCard(item: BoardItemDetail) {
 }
 
 export type PlanUser = { id: string; role: "admin" | "user" };
+
+/**
+ * Cards with a Plan / Run / Request changes / Implement call in flight. A second click (or
+ * the dashboard and the desktop app at once) waits its turn instead of launching a second
+ * thread or sending a prompt twice; after the first finishes it sees the new state.
+ */
+const busyCards = new Map<string, Promise<unknown>>();
+async function oneAtATime<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const prev = busyCards.get(id) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(fn);
+  busyCards.set(id, run);
+  try {
+    return await run;
+  } finally {
+    if (busyCards.get(id) === run) busyCards.delete(id);
+  }
+}
 export type StartInput = z.infer<typeof startSchema>;
 
 /** Plan / Run / Request changes / Implement, shared by the dashboard's routes and T3 Code's board view. */
@@ -127,7 +144,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
     return { item, thread };
   };
 
-  return {
+  const acts = {
     /** An environment's T3 projects, the one matching the card's repository first, plus the default prompts. */
     async projects(user: PlanUser, env: string, id: string) {
       assertEnvAccess(user, env);
@@ -144,6 +161,10 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
 
     async start(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
       assertEnvAccess(user, input.env);
+      return oneAtATime(id, () => acts.startNow(kind, user, id, input));
+    },
+
+    async startNow(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
       const item = await store.getItem(id);
       const current = primaryThread(item);
       if (current && !ENDED.has(current.state))
@@ -169,11 +190,11 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       });
       let next = await store.withItem(id, { kind: "user", userId: user.id }, async (q, row) => {
         const now = Date.now();
-        await q.query("UPDATE board_item_links SET is_primary = false WHERE item_id = $1 AND is_primary", [row.id]);
+        await q.query("UPDATE board_item_links SET is_primary = false, watching = false WHERE item_id = $1 AND is_primary", [row.id]);
         await q.query(
-          `INSERT INTO board_item_links (id, item_id, kind, is_primary, env, thread_id, url, title, state, mode, created_at, updated_at)
-           VALUES ($1,$2,'thread',true,$3,$4,$5,$6,'running',$7,$8,$8)
-           ON CONFLICT (env, thread_id) WHERE kind = 'thread' DO UPDATE SET item_id = EXCLUDED.item_id, is_primary = true, state = 'running', mode = EXCLUDED.mode`,
+          `INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, env, thread_id, url, title, state, mode, created_at, updated_at)
+           VALUES ($1,$2,'thread',true,true,$3,$4,$5,$6,'running',$7,$8,$8)
+           ON CONFLICT (env, thread_id) WHERE kind = 'thread' DO UPDATE SET item_id = EXCLUDED.item_id, is_primary = true, watching = true, state = 'running', mode = EXCLUDED.mode`,
           [randomUUID(), row.id, input.env, launched.threadId, launched.url ?? null, `${item.ref}: ${item.title}`, mode, now],
         );
         const change: ItemChange = {
@@ -187,6 +208,10 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
     },
 
     async feedback(user: PlanUser, id: string, text: string) {
+      return oneAtATime(id, () => acts.feedbackNow(user, id, text));
+    },
+
+    async feedbackNow(user: PlanUser, id: string, text: string) {
       const { item, thread } = await withThread(user, id);
       if (!["planning", "ready", "revising"].includes(item.plan.state)) throw new HttpError(409, "This card's plan was already approved; its thread is implementing it.");
       await deps.threads.send(thread.env!, thread.threadId!, { message: feedbackPrompt(item, item.plan.version, text), mode: "queue", interactionMode: "plan" });
@@ -197,6 +222,10 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
     },
 
     async implement(user: PlanUser, id: string) {
+      return oneAtATime(id, () => acts.implementNow(user, id));
+    },
+
+    async implementNow(user: PlanUser, id: string) {
       const { item, thread } = await withThread(user, id);
       if (item.plan.state !== "ready") throw new HttpError(409, item.plan.state === "approved" ? "This plan is already being implemented." : "There's no finished plan to implement yet.");
       await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version), mode: "queue", interactionMode: "default" });
@@ -207,6 +236,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       return store.automate(item.id, { kind: "run", mode: "default" });
     },
   };
+  return acts;
 }
 
 export { startSchema, feedbackSchema };
