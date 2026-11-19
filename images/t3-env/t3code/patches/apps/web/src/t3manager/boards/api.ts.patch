@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..adb296bb39b44110ad04245f1baaba4a7adc667b
+index 0000000000000000000000000000000000000000..be1f7616282b3b3390e355b618302f001d8d950c
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,358 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useState, useSyncExternalStore } from "react";
@@ -14,7 +14,12 @@ index 0000000000000000000000000000000000000000..adb296bb39b44110ad04245f1baaba4a
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { serverEnvironment } from "../../state/server";
 +import { t3ManagerBridge, useT3Manager } from "../store";
-+import { boardsEnvironments, type BoardsEnvironments } from "./environments.logic";
++import {
++  availabilityAfterFailure,
++  boardsEnvironments,
++  boardsFailure,
++  type BoardsEnvironments,
++} from "./environments.logic";
 +
 +// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
 +export type StatusCategory = "todo" | "in_progress" | "review" | "done";
@@ -213,15 +218,6 @@ index 0000000000000000000000000000000000000000..adb296bb39b44110ad04245f1baaba4a
 +  else void fetchThreadCards(environmentId);
 +}
 +
-+function isUnavailable(error: unknown): boolean {
-+  return (
-+    typeof error === "object" &&
-+    error !== null &&
-+    (error as { _tag?: unknown })._tag === "BoardsError" &&
-+    (error as { reason?: unknown }).reason === "unavailable"
-+  );
-+}
-+
 +async function fetchThreadCards(environmentId: EnvironmentId) {
 +  const entry = cardsByEnvironment.get(environmentId) ?? {
 +    cards: null,
@@ -254,13 +250,17 @@ index 0000000000000000000000000000000000000000..adb296bb39b44110ad04245f1baaba4a
 +        entry.json = json;
 +      }
 +      entry.available = true;
-+    } else if (entry.available === null || isUnavailable(squashAtomCommandFailure(result))) {
-+      // Environments without T3 Manager answer "unavailable": show nothing there. A passing
-+      // failure (T3 Manager restarting) keeps the cards already shown.
-+      changed = entry.available !== false;
-+      entry.available = false;
-+      entry.cards = {};
-+      entry.json = "{}";
++    } else {
++      const available = availabilityAfterFailure(
++        entry.available,
++        boardsFailure(squashAtomCommandFailure(result)),
++      );
++      if (available === false) {
++        changed = entry.available !== false;
++        entry.available = false;
++        entry.cards = {};
++        entry.json = "{}";
++      }
 +    }
 +  } finally {
 +    entry.fetchedAt = Date.now();
@@ -338,16 +338,15 @@ index 0000000000000000000000000000000000000000..adb296bb39b44110ad04245f1baaba4a
 +      for (const stop of stops) stop();
 +    };
 +  }, [key]);
-+  const snapshot = useSyncExternalStore(subscribe, () => {
-+    const ids = key === "" ? [] : (key.split("\n") as EnvironmentId[]);
-+    const result = boardsEnvironments(
-+      ids,
-+      (environmentId) => cardsByEnvironment.get(environmentId)?.available ?? null,
-+    );
-+    return `${result.pending ? "1" : "0"}${result.ids.join("\n")}`;
-+  });
-+  const ids = snapshot.length > 1 ? (snapshot.slice(1).split("\n") as EnvironmentId[]) : [];
-+  return { ids, pending: snapshot[0] === "1" };
++  const snapshot = useSyncExternalStore(subscribe, () =>
++    JSON.stringify(
++      boardsEnvironments(
++        key === "" ? [] : (key.split("\n") as EnvironmentId[]),
++        (environmentId) => cardsByEnvironment.get(environmentId)?.available ?? null,
++      ),
++    ),
++  );
++  return JSON.parse(snapshot) as BoardsEnvironments;
 +}
 +
 +export const CATEGORY_DOT: Record<StatusCategory, string> = {

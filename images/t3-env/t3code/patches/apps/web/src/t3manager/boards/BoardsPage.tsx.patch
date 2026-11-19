@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the board view: Kanban, Table, card panel with Plan / Implement / Request changes (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3a0487b4adafa38a3e334edeea21aed0a97e126
+index 0000000000000000000000000000000000000000..6446ba4898e36002536100f85be81424003b99df
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,699 @@
 +import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -56,14 +56,17 @@ index 0000000000000000000000000000000000000000..f3a0487b4adafa38a3e334edeea21aed
 +  search: BoardsSearch;
 +  onSearch: (next: BoardsSearch) => void;
 +}) {
-+  const { environments } = useEnvironments();
++  const { environments, isReady } = useEnvironments();
 +  const primary = usePrimaryEnvironmentId();
-+  const withBoards = useBoardsEnvironments(environments.map((env) => env.environmentId));
++  const known = environments.map((env) => env.environmentId);
++  const withBoards = useBoardsEnvironments(known);
 +  const environmentId = pickBoardsEnvironment({
 +    requested: search.environment as EnvironmentId | undefined,
 +    primary,
-+    withBoards: withBoards.ids,
++    known,
++    boards: withBoards,
 +  });
++  const checking = !isReady || withBoards.unanswered.length > 0;
 +  const environmentOptions = environments.filter(
 +    (env) => env.environmentId === environmentId || withBoards.ids.includes(env.environmentId),
 +  );
@@ -136,7 +139,7 @@ index 0000000000000000000000000000000000000000..f3a0487b4adafa38a3e334edeea21aed
 +        </div>
 +      </header>
 +      <div className="min-h-0 flex-1 overflow-auto p-4">
-+        {!environmentId && !withBoards.pending ? (
++        {!environmentId && !checking ? (
 +          <p className="text-sm text-muted-foreground">
 +            None of your environments are connected to T3 Manager, so there are no boards here.
 +          </p>

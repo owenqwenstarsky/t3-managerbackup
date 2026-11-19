@@ -1,9 +1,9 @@
 diff --git a/apps/web/src/t3manager/boards/environments.logic.ts b/apps/web/src/t3manager/boards/environments.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..63a7a198e0716888aafaab33a6d95ef050069df4
+index 0000000000000000000000000000000000000000..e362b40a3a7e4fa21441caeb2f5490254485d9a5
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/environments.logic.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,73 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +
 +/**
@@ -14,8 +14,8 @@ index 0000000000000000000000000000000000000000..63a7a198e0716888aafaab33a6d95ef0
 +export interface BoardsEnvironments {
 +  /** Environments that answer board requests, in the order they were given. */
 +  readonly ids: readonly EnvironmentId[];
-+  /** Some environment hasn't answered yet. */
-+  readonly pending: boolean;
++  /** Environments that haven't answered yet (still connecting, or never reached). */
++  readonly unanswered: readonly EnvironmentId[];
 +}
 +
 +/** `available` per environment: true answers, false doesn't, null hasn't answered yet. */
@@ -24,25 +24,56 @@ index 0000000000000000000000000000000000000000..63a7a198e0716888aafaab33a6d95ef0
 +  available: (environmentId: EnvironmentId) => boolean | null,
 +): BoardsEnvironments {
 +  const ids: EnvironmentId[] = [];
-+  let pending = false;
++  const unanswered: EnvironmentId[] = [];
 +  for (const environmentId of environmentIds) {
 +    const answer = available(environmentId);
 +    if (answer === true) ids.push(environmentId);
-+    else if (answer === null) pending = true;
++    else if (answer === null) unanswered.push(environmentId);
 +  }
-+  return { ids, pending };
++  return { ids, unanswered };
 +}
 +
 +/**
-+ * The environment the Boards page opens on: the one in the URL, else the primary environment
-+ * when it has boards, else the first environment that does. Null while none is known.
++ * How a failed board request reads: the environment said it has no T3 Manager ("unavailable"),
++ * T3 Manager failed ("failed"), or the request never reached the environment ("unreached",
++ * e.g. it's still connecting).
++ */
++export type BoardsFailure = "unavailable" | "failed" | "unreached";
++
++export function boardsFailure(error: unknown): BoardsFailure {
++  if (typeof error !== "object" || error === null) return "unreached";
++  const { _tag, reason } = error as { _tag?: unknown; reason?: unknown };
++  if (_tag !== "BoardsError") return "unreached";
++  return reason === "unavailable" ? "unavailable" : "failed";
++}
++
++/**
++ * `available` after a failed request. Only the environment's own answer decides it: a passing
++ * T3 Manager failure keeps what was known, and an unreached environment stays unanswered.
++ */
++export function availabilityAfterFailure(
++  previous: boolean | null,
++  failure: BoardsFailure,
++): boolean | null {
++  if (failure === "unavailable") return false;
++  if (failure === "failed") return previous ?? false;
++  return previous;
++}
++
++/**
++ * The environment the Boards page opens on: the one in the URL if it's known, else the primary
++ * environment when it has boards, else the first environment that does. Null (still loading)
++ * while the primary hasn't answered, so the page doesn't open elsewhere and then jump.
 + */
 +export function pickBoardsEnvironment(input: {
 +  readonly requested: EnvironmentId | undefined;
 +  readonly primary: EnvironmentId | null;
-+  readonly withBoards: readonly EnvironmentId[];
++  readonly known: readonly EnvironmentId[];
++  readonly boards: BoardsEnvironments;
 +}): EnvironmentId | null {
-+  if (input.requested !== undefined) return input.requested;
-+  if (input.primary !== null && input.withBoards.includes(input.primary)) return input.primary;
-+  return input.withBoards[0] ?? null;
++  const { requested, primary, known, boards } = input;
++  if (requested !== undefined && known.includes(requested)) return requested;
++  if (primary !== null && boards.unanswered.includes(primary)) return null;
++  if (primary !== null && boards.ids.includes(primary)) return primary;
++  return boards.ids[0] ?? null;
 +}
