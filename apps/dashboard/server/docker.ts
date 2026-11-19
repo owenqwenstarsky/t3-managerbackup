@@ -1,5 +1,6 @@
 import Docker from "dockerode";
-import { Duplex, PassThrough, type Readable, type Writable } from "node:stream";
+import { Duplex, PassThrough, Readable, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
 import { config } from "./config.js";
 import type { ImageInfo, ImageToolchains } from "./shared/types.js";
@@ -269,26 +270,21 @@ export const TOOLCHAINS_FILE = "/usr/local/share/t3m/toolchains.json";
 export async function readTarEntry(archive: NodeJS.ReadableStream | Buffer, name: string): Promise<string | null> {
   const extract = tar.extract();
   let found: string | null = null;
-  const done = new Promise<void>((resolve, reject) => {
-    extract.on("entry", (header, stream, next) => {
-      const path = header.name.replace(/^(\.\/)+/, "");
-      const match = found === null && header.type === "file" && (path === name || path.endsWith(`/${name}`));
-      const chunks: Buffer[] = [];
-      stream.on("data", (c: unknown) => {
-        if (match) chunks.push(c as Buffer);
-      });
-      stream.on("end", () => {
-        if (match) found = Buffer.concat(chunks).toString("utf8");
-        next();
-      });
-      stream.resume();
+  extract.on("entry", (header, stream, next) => {
+    const path = header.name.replace(/^(\.\/)+/, "");
+    const match = found === null && header.type === "file" && (path === name || path.endsWith(`/${name}`));
+    const chunks: Buffer[] = [];
+    stream.on("data", (c: unknown) => {
+      if (match) chunks.push(c as Buffer);
     });
-    extract.on("finish", resolve);
-    extract.on("error", reject);
+    stream.once("error", next);
+    stream.on("end", () => {
+      if (match) found = Buffer.concat(chunks).toString("utf8");
+      next();
+    });
+    stream.resume();
   });
-  if (Buffer.isBuffer(archive)) extract.end(archive);
-  else archive.pipe(extract);
-  await done;
+  await pipeline(Buffer.isBuffer(archive) ? Readable.from([archive]) : archive, extract);
   return found;
 }
 

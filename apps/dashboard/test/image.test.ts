@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import type Docker from "dockerode";
 import { describe, expect, it, vi } from "vitest";
 import { docker, packFiles, parseToolchains, readTarEntry, removeEnvContainer } from "../server/docker.js";
@@ -28,6 +29,18 @@ it("skips missing volumes on a purge retry and surfaces other volume errors", as
 });
 
 describe("readTarEntry", () => {
+  it("rejects if Docker's archive stream fails", async () => {
+    const archive = new Readable({
+      read() { this.destroy(new Error("Docker archive interrupted")); },
+    });
+    await expect(readTarEntry(archive, "toolchains.json")).rejects.toThrow("Docker archive interrupted");
+  });
+
+  it("reports a truncated file entry as an archive error", async () => {
+    const tar = await packFiles([{ name: "toolchains.json", content: "x".repeat(1024) }]);
+    await expect(readTarEntry(tar.subarray(0, 600), "toolchains.json")).rejects.toThrow("Unexpected end of data");
+  });
+
   it("finds a file by name in an archive like docker's getArchive returns", async () => {
     const tar = await packFiles([
       { name: "other.txt", content: "nope", mode: 0o644 },
