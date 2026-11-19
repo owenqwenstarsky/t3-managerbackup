@@ -83,11 +83,12 @@ app.onError((err, c) => {
 });
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
-  let raw: unknown = {};
+  let raw: unknown;
   try {
-    raw = await c.req.json();
+    const text = await c.req.text();
+    raw = text === "" ? {} : JSON.parse(text);
   } catch {
-    // empty body
+    throw new HttpError(400, "Send a valid JSON body");
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => i.message).join("; "));
@@ -133,7 +134,9 @@ function clientIp(c: Context): string {
   return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || peer || "direct";
 }
 const BUSY = "Another sign-in attempt is still running. Try again in a moment.";
-app.post("/api/login", async (c) => {
+const jsonTooLarge = (c: Context) => c.json({ error: "JSON body is too large" }, 413);
+const signInBodyLimit = bodyLimit({ maxSize: 16 * 1024, onError: jsonTooLarge });
+app.post("/api/login", signInBodyLimit, async (c) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
   if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
@@ -187,7 +190,7 @@ setupApi.use("*", async (c, next) => {
   if (!needsSetup()) return c.json({ error: "T3 Manager is already set up" }, 409);
   await next();
 });
-setupApi.post("/verify", async (c) => {
+setupApi.post("/verify", signInBodyLimit, async (c) => {
   const { secret } = await body(c, z.object({ secret: z.string().max(500) }));
   const keys = { user: "(setup)", ip: clientIp(c) };
   const wait = throttle.wait(keys);
@@ -266,7 +269,7 @@ const setupSchema = z.object({
     .max(1000),
   limits: z.object({ enabled: z.boolean(), fiveHourUsd: usdLimit, weeklyUsd: usdLimit }).optional(),
 });
-setupApi.post("/complete", async (c) => {
+setupApi.post("/complete", bodyLimit({ maxSize: 3 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
   const input = await body(c, setupSchema);
   const known = new Set((await existingEnvs()).envs.map((e) => e.name));
   const unknown = input.assignments.filter((a) => !known.has(a.env)).map((a) => a.env);

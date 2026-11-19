@@ -339,6 +339,18 @@ describe("setup", () => {
     expect(plain.status).toBe(415);
   });
 
+  it("rejects oversized sign-in JSON and malformed optional bodies", async () => {
+    const user = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const login = await req("POST", "/api/login", { body: { username: "root", password: "x".repeat(16 * 1024) } });
+    expect(login.status).toBe(413);
+    const cookie = await signIn("root", "password-1");
+    const malformed = await app.request(`/api/users/${user.id}`, {
+      method: "PATCH", headers: { cookie, "content-type": "application/json" }, body: "{",
+    });
+    expect(malformed.status).toBe(400);
+    expect((await req("PATCH", `/api/users/${user.id}`, { cookie })).status).toBe(200);
+  });
+
   it("keeps the session after a same-site or foreign-origin logout request", async () => {
     await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
     const cookie = await signIn("root", "password-1");
