@@ -14,6 +14,7 @@ import { adminRoutes, type AdminDeps } from "./devapi-admin.js";
 import { intQuery, jsonBody as body, need, type DevEnv } from "./devapi-util.js";
 import { HttpError } from "./httperror.js";
 import { validateEnvName } from "./logic.js";
+import { hasScope } from "./shared/scopes.js";
 import { ProxyError } from "./proxy.js";
 import { StreamLimitError, type OutEvent, type StreamRegistry } from "./threadstream.js";
 import type { CreateThreadInput, ListThreadsInput } from "./threads.js";
@@ -24,6 +25,8 @@ export interface DevApiDeps {
   authenticate(key: string): AuthResult | undefined;
   /** False once the key was revoked (or its user disabled): open streams close. */
   keyActive(id: string): boolean;
+  /** The key as it is now, after edits (undefined once revoked): open streams re-check their access with it. */
+  current?(id: string): ApiPrincipal | undefined;
   /** The user id that owns an environment. User keys only reach their user's environments. */
   ownerOf(env: string): string | undefined;
   /** A user's name, for GET /me. */
@@ -259,11 +262,19 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
       async (stream) => {
         let finish!: () => void;
         const closed = new Promise<void>((r) => (finish = r));
-        const key = c.get("apiKey");
-        const keyId = key.id;
+        const keyId = c.get("apiKey").id;
         const revoked = () => {
-          // A user key also loses the stream when its user no longer owns the environment.
-          const error = !deps.keyActive(keyId) ? "The API key was revoked" : !mayUse(key, env) ? "The API key no longer covers this environment" : null;
+          // Re-checked with the key as it is now: an edit that removes this environment or
+          // threads:read, or the user losing the environment, ends the stream too.
+          const now = deps.current ? deps.current(keyId) : c.get("apiKey");
+          const error =
+            !deps.keyActive(keyId) || !now
+              ? "The API key was revoked"
+              : !mayUse(now, env)
+                ? "The API key no longer covers this environment"
+                : !hasScope(now.scopes, "threads:read")
+                  ? "The API key no longer has the threads:read scope"
+                  : null;
           if (!error) return false;
           chain = chain.then(() => stream.writeSSE({ event: "error", data: JSON.stringify({ error }) })).catch(() => undefined);
           finish();

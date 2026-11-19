@@ -51,7 +51,8 @@ password.
 - **Plain HTTP:** the dashboard's published port (8080 by default) is plain
   HTTP. Use the tailnet HTTPS address, or set `DASHBOARD_BIND=127.0.0.1`.
 - **Revoking:** a revoked key fails right away. Its open event streams close
-  within 15 seconds.
+  within 15 seconds, as do streams a key edit no longer allows. Model requests
+  it already started are still charged to its user.
 
 ### Scopes
 

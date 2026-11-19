@@ -263,13 +263,14 @@ export interface ApiClientKey {
 }
 
 /**
- * Every user API key's proxy client key, from the in-memory mirror. Throws
- * until it has loaded, so the meter doesn't read (and skip for good) requests
- * whose key it doesn't know yet.
+ * Every user API key's proxy client key, from the in-memory mirror, recently
+ * revoked ones included (their requests may still be running). Throws until it
+ * has loaded, so the meter doesn't read (and skip for good) requests whose key
+ * it doesn't know yet.
  */
 export function apiClientKeys(): ApiClientKey[] {
   if (!userKeys.loaded()) throw new Error("User API keys aren't loaded yet");
-  return userKeys.all().map((k) => ({ key: k.proxyKey, userId: k.userId, env: `api:${k.name}` }));
+  return userKeys.attribution().map((k) => ({ key: k.proxyKey, userId: k.userId, env: `api:${k.name}` }));
 }
 
 export async function currentBlocks(now = Date.now()): Promise<Block[]> {

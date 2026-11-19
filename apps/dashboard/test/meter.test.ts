@@ -194,6 +194,24 @@ describe("meter", () => {
     expect(t.proxy.state.blocks.map((b) => b.key).sort()).toEqual([t.fp("alice-env"), t.fp("api:laptop")].sort());
   });
 
+  it("knows a key created while it reads the feed", async () => {
+    const t = await setup();
+    await t.meter.tick();
+    // A request with a key the meter hasn't seen yet ($1: 200k input tokens on model-a).
+    t.proxy.add({ ts: T0, key: L.keyFingerprint("t3m-api-alice-late"), model: "model-a", input: 200_000, output: 0 });
+    const deps = (t.meter as unknown as { deps: { feed: (a: string, l?: number) => Promise<unknown> } }).deps;
+    const feed = deps.feed;
+    let calls = 0;
+    deps.feed = async (after, limit) => {
+      const page = await feed(after, limit);
+      // The key shows up in the mirror while its page is being fetched.
+      if (calls++ === 0) t.apiKeys.push({ key: "t3m-api-alice-late", userId: t.alice.id, env: "api:late" });
+      return page;
+    };
+    await t.meter.tick();
+    expect((await usage(t.alice.id, T0 + HOUR)).envs).toEqual([{ env: "api:late", micros: 1_000_000, share: 1 }]);
+  });
+
   it("waits while user API keys aren't known yet, then charges what it read", async () => {
     const t = await setup();
     await t.meter.tick();

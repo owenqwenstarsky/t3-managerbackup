@@ -50,7 +50,12 @@ export interface UserKeyRecord {
   proxyKey: string;
   createdAt: number;
   lastUsedAt?: number;
+  /** Revoked keys don't authenticate, but stay for charging late usage (see REVOKED_KEY_RETENTION_MS). */
+  revokedAt?: number;
 }
+
+/** How long a revoked user key's proxy key is still charged to its user: longer than any request runs. */
+export const REVOKED_KEY_RETENTION_MS = 35 * 24 * 3600_000;
 
 /** Who is calling the developer API. */
 export interface ApiPrincipal {
@@ -231,6 +236,7 @@ interface UserKeyRow {
   proxy_key: string;
   created_at: number;
   last_used_at: number | null;
+  revoked_at: number | null;
 }
 
 function fromRow(r: UserKeyRow): UserKeyRecord {
@@ -246,10 +252,13 @@ function fromRow(r: UserKeyRow): UserKeyRecord {
     proxyKey: r.proxy_key,
     createdAt: Number(r.created_at),
     lastUsedAt: r.last_used_at === null ? undefined : Number(r.last_used_at),
+    ...(r.revoked_at === null || r.revoked_at === undefined ? {} : { revokedAt: Number(r.revoked_at) }),
   };
 }
 
+/** Every user key, revoked ones included (for charging); `active` is what authenticates. */
 let cache: UserKeyRecord[] = [];
+let active: UserKeyRecord[] = [];
 let cacheLoaded = false;
 let loadChain: Promise<void> = Promise.resolve();
 const userKeyListeners: (() => void)[] = [];
@@ -260,6 +269,7 @@ export const userKeys = {
     const run = loadChain.then(async () => {
       const rows = await q.query<UserKeyRow>("SELECT * FROM api_keys ORDER BY created_at DESC");
       cache = rows.map(fromRow);
+      active = cache.filter((k) => k.revokedAt === undefined);
       cacheLoaded = true;
       for (const l of userKeyListeners) l();
     });
@@ -270,7 +280,12 @@ export const userKeys = {
   onChange(fn: () => void): void {
     userKeyListeners.push(fn);
   },
+  /** Keys that work (not revoked). */
   all(): readonly UserKeyRecord[] {
+    return active;
+  },
+  /** Every key whose usage is still charged to its user, revoked ones included. */
+  attribution(): readonly UserKeyRecord[] {
     return cache;
   },
   /** False until the first load: the meter waits, so no request is read before its key is known. */
@@ -278,10 +293,10 @@ export const userKeys = {
     return cacheLoaded;
   },
   of(userId: string): UserKeyRecord[] {
-    return cache.filter((k) => k.userId === userId);
+    return active.filter((k) => k.userId === userId);
   },
   get(id: string): UserKeyRecord | undefined {
-    return cache.find((k) => k.id === id);
+    return active.find((k) => k.id === id);
   },
 
   /**
@@ -312,7 +327,7 @@ export const userKeys = {
       // Locks the user row, so two creates can't both pass the cap.
       const [u] = await q.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
       if (!u) throw new HttpError(404, "No such user");
-      const [{ n }] = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM api_keys WHERE user_id = $1", [userId]);
+      const [{ n }] = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
       if (Number(n) >= MAX_USER_API_KEYS) throw new HttpError(409, `You can have at most ${MAX_USER_API_KEYS} keys. Revoke one first.`);
       await q.query(
         `INSERT INTO api_keys (id, user_id, name, hash, hint, envs, scopes, proxy_key, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -325,35 +340,54 @@ export const userKeys = {
 
   /** Renames a key or changes what it may do. `userId`: only that user's key (null: any, for admins). */
   async update(id: string, userId: string | null, patch: Partial<ApiKeyInput>, ownedEnvs: string[]): Promise<PublicApiKey> {
-    const cur = this.get(id);
-    if (!cur || (userId !== null && cur.userId !== userId)) throw new HttpError(404, "No such key");
-    const merged = { name: patch.name ?? cur.name, envs: patch.envs ?? cur.envs, scopes: patch.scopes ?? cur.scopes };
-    const invalid = validateApiKeyInput(merged, "user");
-    if (invalid) throw new HttpError(400, invalid);
-    const envs = sortEnvs(merged.envs);
-    if (patch.envs && envs !== "*") {
-      const foreign = envs.filter((e) => !ownedEnvs.includes(e));
-      if (foreign.length) throw new HttpError(400, `You don't own ${foreign.join(", ")}.`);
-    }
-    const scopes = normalizeScopes("user", merged.scopes);
-    const rows = await db().query("UPDATE api_keys SET name = $2, envs = $3, scopes = $4 WHERE id = $1 RETURNING id", [id, merged.name.trim(), JSON.stringify(envs), JSON.stringify(scopes)]);
-    if (!rows.length) throw new HttpError(404, "No such key");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such key");
+    // Merged with the row as it is now, under a lock, so concurrent edits can't undo each other.
+    const next = await db().tx(async (q) => {
+      const [row] = await q.query<UserKeyRow>("SELECT * FROM api_keys WHERE id = $1 AND revoked_at IS NULL FOR UPDATE", [id]);
+      if (!row || (userId !== null && row.user_id !== userId)) throw new HttpError(404, "No such key");
+      const cur = fromRow(row);
+      const merged = { name: patch.name ?? cur.name, envs: patch.envs ?? cur.envs, scopes: patch.scopes ?? cur.scopes };
+      const invalid = validateApiKeyInput(merged, "user");
+      if (invalid) throw new HttpError(400, invalid);
+      const envs = sortEnvs(merged.envs);
+      if (patch.envs && envs !== "*") {
+        const foreign = envs.filter((e) => !ownedEnvs.includes(e));
+        if (foreign.length) throw new HttpError(400, `You don't own ${foreign.join(", ")}.`);
+      }
+      const scopes = normalizeScopes("user", merged.scopes);
+      await q.query("UPDATE api_keys SET name = $2, envs = $3, scopes = $4 WHERE id = $1", [id, merged.name.trim(), JSON.stringify(envs), JSON.stringify(scopes)]);
+      return { ...cur, name: merged.name.trim(), envs, scopes };
+    });
     await this.reload();
-    return publicUserKey({ ...cur, name: merged.name.trim(), envs, scopes });
+    return publicUserKey(next);
   },
 
-  /** Deletes a key; returns it (for cleaning up its proxy key). `userId`: only that user's key (null: any). */
-  async revoke(id: string, userId: string | null): Promise<UserKeyRecord> {
+  /**
+   * Revokes a key: it stops authenticating at once, but its row stays for
+   * REVOKED_KEY_RETENTION_MS, so usage the proxy reports later (requests still
+   * running) is still charged. Returns it (for cleaning up its proxy key).
+   * `userId`: only that user's key (null: any).
+   */
+  async revoke(id: string, userId: string | null, now = Date.now()): Promise<UserKeyRecord> {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "No such key");
-    const rows = await db().query<UserKeyRow>("DELETE FROM api_keys WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2::uuid) RETURNING *", [id, userId]);
+    const rows = await db().query<UserKeyRow>(
+      "UPDATE api_keys SET revoked_at = $3 WHERE id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR user_id = $2::uuid) RETURNING *",
+      [id, userId, now],
+    );
     if (!rows.length) throw new HttpError(404, "No such key");
     await this.reload();
     return fromRow(rows[0]);
   },
 
+  /** Forgets keys revoked long ago. */
+  async prune(now = Date.now()): Promise<void> {
+    const rows = await db().query("DELETE FROM api_keys WHERE revoked_at < $1 RETURNING id", [now - REVOKED_KEY_RETENTION_MS]);
+    if (rows.length) await this.reload();
+  },
+
   /** The record for a presented key, recording its use (at most once a minute). */
   authenticate(key: string): UserKeyRecord | undefined {
-    const found = findApiKey(cache, key);
+    const found = findApiKey(active, key);
     if (!found) return undefined;
     const now = Date.now();
     if (!found.lastUsedAt || now - found.lastUsedAt > TOUCH_INTERVAL_MS) {
@@ -369,6 +403,7 @@ export const userKeys = {
 /** For tests: replace the mirror without a database. */
 export function setUserKeysForTest(records: UserKeyRecord[]): void {
   cache = records;
+  active = records.filter((k) => k.revokedAt === undefined);
   cacheLoaded = true;
 }
 
@@ -391,6 +426,15 @@ export function authenticateApiKey(token: string, userState: (id: string) => Use
   const state = userState(u.userId);
   if (state !== "active") return { ok: false, error: state === "disabled" ? "This T3 Manager account is disabled" : "Invalid API key" };
   return { ok: true, principal: { kind: "user", id: u.id, name: u.name, envs: u.envs, scopes: u.scopes, userId: u.userId } };
+}
+
+/** A key's principal as it is now (after edits), or undefined once revoked or its user is disabled or deleted. */
+export function currentPrincipal(id: string, userState: (id: string) => UserState): ApiPrincipal | undefined {
+  const m = settings.raw.apiKeys.find((k) => k.id === id);
+  if (m) return { kind: "management", id: m.id, name: m.name, envs: m.envs, scopes: managementScopes(m), ...(m.createdBy ? { createdBy: m.createdBy } : {}) };
+  const u = userKeys.get(id);
+  if (!u || userState(u.userId) !== "active") return undefined;
+  return { kind: "user", id: u.id, name: u.name, envs: u.envs, scopes: u.scopes, userId: u.userId };
 }
 
 /** False once a key was revoked, or its user disabled or deleted: open streams close. */

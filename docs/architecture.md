@@ -539,6 +539,13 @@ The session cookie doesn't work there, and the keys don't work anywhere else.
   user's environment keys, so limits and blocks work exactly as for agents.
   Management keys' proxy keys aren't in the meter's map, so they're counted by
   the proxy but never charged.
+- **Closing the gaps.** A revoked user key stops authenticating at once, but
+  its row stays for 35 days so usage the proxy reports late is still charged.
+  The meter waits for the key mirror to load and rebuilds its key map for every
+  feed page. A key's first model call pushes the block list before the key is
+  registered with the proxy, so a user who's over a limit can't slip a request
+  through with a new key. In the proxy, `t3ext` keeps `"generate": false`
+  records that used tokens (see `services/proxy/T3_PATCHES.md`).
 - **T3 Code's thread API.** Every environment's T3 serves an orchestrator MCP
   endpoint (`POST /mcp`) with `t3_project_list`, `t3_thread_list`,
   `t3_thread_launch`, `t3_thread_send` and `t3_thread_read`. These are the

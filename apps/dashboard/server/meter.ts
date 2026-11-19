@@ -195,16 +195,21 @@ export class Meter {
       );
       return false;
     }
-    const targets = new Map<string, ChargeTarget>();
-    for (const { env, key } of this.deps.envKeys()) targets.set(keyFingerprint(key), { env, userId: this.deps.ownerOf(env) ?? null });
-    for (const { env, key, userId } of this.deps.apiKeys?.() ?? []) targets.set(keyFingerprint(key), { env, userId });
+    // Rebuilt for every page: a key created during a long catch-up is known by the time its requests show up.
+    const chargeTargets = () => {
+      const targets = new Map<string, ChargeTarget>();
+      for (const { env, key } of this.deps.envKeys()) targets.set(keyFingerprint(key), { env, userId: this.deps.ownerOf(env) ?? null });
+      for (const { env, key, userId } of this.deps.apiKeys?.() ?? []) targets.set(keyFingerprint(key), { env, userId });
+      return targets;
+    };
+    chargeTargets(); // throws now, before reading the feed, while user API keys aren't known yet
     const pricer = new Pricer(this.deps.pricing());
     let cursor = state.cursor;
     let changed = false;
     // A bounded number of pages per tick; the next tick carries on.
     for (let page = 0; page < 20; page++) {
       const res = await this.deps.feed(cursor, 1000);
-      const charges = priceEvents(res.events, targets, pricer);
+      const charges = priceEvents(res.events, chargeTargets(), pricer);
       const next = String(res.next);
       const added = await q.tx(async (t) => {
         const n = await applyCharges(t, charges);

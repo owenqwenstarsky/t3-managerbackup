@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { cancelSignIn, signInStatus, startSignIn, submitCallback } from "./accounts.js";
-import { apiKeyActive, apiKeys, authenticateApiKey, publicUserKey, userKeys, type ApiPrincipal, type UserState } from "./apikeys.js";
+import { apiKeyActive, apiKeys, authenticateApiKey, currentPrincipal, publicUserKey, userKeys, type ApiPrincipal, type UserState } from "./apikeys.js";
 import { assertEnvAccess, canSeeEnv, clearSessionCookie, currentUser, csrfCheck, clientIp, LoginThrottle, requireAuth, sessionToken, setSessionCookie, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
 import { connectDb, db, dbState, onDbReady } from "./db.js";
@@ -284,8 +284,13 @@ const userState = (id: string): UserState => {
   const u = directory.user(id);
   return !u ? "missing" : u.disabled ? "disabled" : "active";
 };
-/** Developer API keys' proxy client keys, registered with the proxy on first model call. */
+/**
+ * Developer API keys' proxy client keys, registered with the proxy on first
+ * model call. The block list is pushed first, so a new key of a user who's
+ * over a limit is blocked before its first request goes through.
+ */
 const proxyKeyRegistry = new ProxyKeyRegistry(async (key, label) => {
+  await meter.pushBlocks({ force: true });
   await proxy.addKey(key, label, "");
 });
 /** Takes a revoked key's proxy client key out of the proxy (best effort: nobody else knows it). */
@@ -423,6 +428,7 @@ app.route(
   createDevApi({
     authenticate: (key) => authenticateApiKey(key, userState),
     keyActive: (id) => apiKeyActive(id, userState),
+    current: (id) => currentPrincipal(id, userState),
     ownerOf: (env) => directory.ownerOf(env)?.id,
     userInfo: (id) => {
       const u = directory.user(id);
@@ -1265,10 +1271,15 @@ function start(): void {
   void connectDb(config.databaseUrl);
   onDbReady(() => {
     if (config.proxyManagementKey) meter.start();
-    // User API keys: load now, then reload every minute (another dashboard may share the database).
+    // User API keys: load now, then reload every minute (another dashboard may share the database),
+    // with users and owners, which API keys are checked against.
     const loadKeys = () => userKeys.reload().catch((e) => console.warn(`Could not load user API keys: ${(e as Error).message}`));
     void loadKeys();
-    setInterval(loadKeys, 60_000).unref();
+    setInterval(() => {
+      void loadKeys();
+      void userKeys.prune().catch(() => undefined);
+      void directory.refresh().catch(() => undefined);
+    }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
     directory
       .refresh()

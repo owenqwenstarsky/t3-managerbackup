@@ -167,7 +167,10 @@ CREATE TABLE api_keys (
   -- The key's own client key in the model proxy, so its usage is charged to the user.
   proxy_key text NOT NULL UNIQUE,
   created_at bigint NOT NULL,
-  last_used_at bigint
+  last_used_at bigint,
+  -- A revoked key stops working at once, but its row stays a while so usage
+  -- the proxy reports late (requests still running) is still charged.
+  revoked_at bigint
 );
 CREATE INDEX api_keys_user_id ON api_keys (user_id);
 `,

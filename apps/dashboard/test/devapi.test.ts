@@ -267,6 +267,18 @@ describe("developer API events (SSE)", () => {
     expect(frames.find((x) => x.includes("event: error"))).toContain("no longer covers this environment");
   });
 
+  it("closes a stream when an edit takes away its environment or threads:read", async () => {
+    for (const edit of [{ envs: ["other"] }, { scopes: ["models"] as Scope[] }]) {
+      let now: ApiPrincipal | undefined = PRINCIPALS[KEY_ALL];
+      const { req } = setup({}, 5, { current: () => now });
+      const res = await req("/envs/dev/threads/t1/events");
+      expect(res.status).toBe(200);
+      now = { ...PRINCIPALS[KEY_ALL], ...edit };
+      const frames = await readSse(res, (f) => f.some((x) => x.includes("event: error")));
+      expect(frames.find((x) => x.includes("event: error"))).toMatch(/no longer covers this environment|no longer has the threads:read scope/);
+    }
+  });
+
   it("checks the thread first, and limits open streams per key", async () => {
     const { req } = setup({}, 1);
     expect((await req("/envs/dev/threads/missing/events")).status).toBe(404);

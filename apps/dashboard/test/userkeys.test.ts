@@ -60,10 +60,30 @@ describe("user API keys", () => {
 
     // Only its own user can revoke it through the user route.
     await expect(K.userKeys.revoke(created.apiKey.id, admin.id)).rejects.toMatchObject({ status: 404 });
-    const gone = await K.userKeys.revoke(created.apiKey.id, a.id);
+    const gone = await K.userKeys.revoke(created.apiKey.id, a.id, 1_000_000);
     expect(gone.proxyKey).toBe(row.proxy_key);
     expect(K.authenticateApiKey(created.key, state)).toBeUndefined();
     expect(K.apiKeyActive(created.apiKey.id, state)).toBe(false);
+    expect(K.currentPrincipal(created.apiKey.id, state)).toBeUndefined();
+    expect(K.userKeys.of(a.id)).toEqual([]);
+    await expect(K.userKeys.revoke(created.apiKey.id, a.id)).rejects.toMatchObject({ status: 404 });
+    // Its usage is still charged while requests may be running, then it's forgotten.
+    expect(K.userKeys.attribution().map((k) => k.proxyKey)).toEqual([row.proxy_key]);
+    await K.userKeys.prune(1_000_000 + K.REVOKED_KEY_RETENTION_MS - 1);
+    expect(K.userKeys.attribution()).toHaveLength(1);
+    await K.userKeys.prune(1_000_000 + K.REVOKED_KEY_RETENTION_MS + 1);
+    expect(K.userKeys.attribution()).toEqual([]);
+  });
+
+  it("merge concurrent edits with the current row, so none is undone", async () => {
+    const { alice: a } = await alice();
+    const created = await K.userKeys.create(a.id, { name: "ci", envs: "*", scopes: ["threads:write", "models"] }, []);
+    await Promise.all([
+      K.userKeys.update(created.apiKey.id, a.id, { scopes: ["models"] }, []),
+      K.userKeys.update(created.apiKey.id, a.id, { name: "renamed" }, []),
+    ]);
+    expect(K.userKeys.get(created.apiKey.id)).toMatchObject({ name: "renamed", scopes: ["models"] });
+    expect(K.currentPrincipal(created.apiKey.id, state)).toMatchObject({ kind: "user", scopes: ["models"] });
   });
 
   it("refuse management scopes, other people's environments and a 21st key", async () => {
@@ -71,8 +91,12 @@ describe("user API keys", () => {
     await expect(K.userKeys.create(a.id, { name: "x", envs: "*", scopes: ["users:read"] }, [])).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/users:read/) });
     await expect(K.userKeys.create(a.id, { name: "x", envs: "*", scopes: [] }, [])).rejects.toMatchObject({ status: 400 });
     await expect(K.userKeys.create(a.id, { name: "x", envs: ["bob-env"], scopes: ["models"] }, ["alice-env"])).rejects.toMatchObject({ message: "You don't own bob-env." });
-    for (let i = 0; i < K.MAX_USER_API_KEYS; i++) await K.userKeys.create(a.id, { name: `k${i}`, envs: ["alice-env"], scopes: ["models"] }, ["alice-env"]);
+    const made = [];
+    for (let i = 0; i < K.MAX_USER_API_KEYS; i++) made.push(await K.userKeys.create(a.id, { name: `k${i}`, envs: ["alice-env"], scopes: ["models"] }, ["alice-env"]));
     await expect(K.userKeys.create(a.id, { name: "one more", envs: "*", scopes: ["models"] }, [])).rejects.toMatchObject({ status: 409 });
+    // Revoked keys don't count towards the cap.
+    await K.userKeys.revoke(made[0].apiKey.id, a.id);
+    await K.userKeys.create(a.id, { name: "one more", envs: "*", scopes: ["models"] }, []);
   });
 
   it("can be edited, and stop working when their user is disabled or deleted", async () => {
