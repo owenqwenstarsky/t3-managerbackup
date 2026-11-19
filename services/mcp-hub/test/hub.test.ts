@@ -265,6 +265,15 @@ describe("ptero tools", () => {
     expect(panel.file(LOBBY, "/plugins/Old-1.0.jar")).toBeUndefined();
   });
 
+  it("stops before deleting files if the world configuration cannot be read", async () => {
+    const path = "/plugins/Guarded.jar";
+    panel.setFile(LOBBY, path, "keep this");
+    panel.failures.set("GET /api/client/servers/1a2b3c4d/files/contents", [403]);
+    const r = await call("ptero_delete", { server: "Lobby", paths: [path], confirm: true });
+    expect(r.isError).toBe(true);
+    expect(panel.file(LOBBY, path)).toBe("keep this");
+  });
+
   it("uploads and downloads through one-time links", async () => {
     const r = await call("ptero_upload_file", { server: "Lobby", local_path: "./build/MyPlugin.jar", directory: "/plugins" });
     const url = /'(http[^']+\/transfer\/[^']+)'/.exec(r.text)?.[1];

@@ -698,17 +698,15 @@ export class PteroManager {
     let props: string | undefined;
     try {
       props = new TextDecoder().decode(await this.client.fileContents(id, "/server.properties"));
-    } catch {
-      props = undefined;
+    } catch (e) {
+      if (!is404(e)) throw e;
     }
     const names = worldNames(props);
     const isWorldDir = async (p: string) => {
-      try {
-        const entries = await this.client.listFiles(id, p);
-        return entries.some((f) => WORLD_MARKERS.includes(f.name));
-      } catch {
-        return false;
-      }
+      const entry = await this.stat(id, p);
+      if (!entry || entry.isFile) return false;
+      const entries = await this.client.listFiles(id, p);
+      return entries.some((f) => WORLD_MARKERS.includes(f.name));
     };
     return (p) => guardPath(p, names, isWorldDir);
   }
