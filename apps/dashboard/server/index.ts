@@ -169,7 +169,10 @@ app.post("/api/logout", async (c) => {
   const csrf = csrfCheck(c);
   if (csrf) return csrf;
   const token = sessionToken(c);
-  if (token && dbState().state === "ready") await sessions.remove(token).catch(() => undefined);
+  if (token) {
+    if (dbState().state !== "ready") throw new HttpError(503, "The database isn't available yet");
+    await sessions.remove(token).catch(() => { throw new HttpError(503, "Could not revoke the session. Try signing out again"); });
+  }
   clearSessionCookie(c);
   return c.json({ ok: true });
 });

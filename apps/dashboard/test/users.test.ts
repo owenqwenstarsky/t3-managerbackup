@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../server/db";
 
 // settings.ts writes settings.json on import: keep it out of the repo.
@@ -352,5 +352,21 @@ describe("setup", () => {
     });
     expect(logout.status).toBe(200);
     expect((await req("GET", "/api/me", { cookie })).status).toBe(401);
+  });
+
+  it("allows retrying sign-out if session revocation fails", async () => {
+    await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const cookie = await signIn("root", "password-1");
+    const remove = vi.spyOn(U.sessions, "remove").mockRejectedValueOnce(new Error("database unavailable"));
+    try {
+      const logout = await req("POST", "/api/logout", { cookie });
+      expect(logout.status).toBe(503);
+      expect(logout.headers.getSetCookie()).toEqual([]);
+      expect((await req("GET", "/api/me", { cookie })).status).toBe(200);
+      expect((await req("POST", "/api/logout", { cookie })).status).toBe(200);
+      expect((await req("GET", "/api/me", { cookie })).status).toBe(401);
+    } finally {
+      remove.mockRestore();
+    }
   });
 });
