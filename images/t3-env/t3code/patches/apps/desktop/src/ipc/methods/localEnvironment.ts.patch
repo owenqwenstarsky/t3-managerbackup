@@ -1,0 +1,30 @@
+# Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
+diff --git a/apps/desktop/src/ipc/methods/localEnvironment.ts b/apps/desktop/src/ipc/methods/localEnvironment.ts
+index 3c5c2c63d77daa959d4e87e7f03e3c3893f7cd5d..1510d6a8f4a19cf4a29a1485a56d53ea8c9fb751 100644
+--- a/apps/desktop/src/ipc/methods/localEnvironment.ts
++++ b/apps/desktop/src/ipc/methods/localEnvironment.ts
+@@ -17,11 +17,24 @@ export const getLocalEnvironmentEnabled = makeSyncIpcMethod({
+   }),
+ });
+ 
++// T3 Manager: the local environment is always off (see PATCHING.md → Local environment).
++export class LocalEnvironmentLockedError extends Schema.TaggedError<LocalEnvironmentLockedError>()(
++  "LocalEnvironmentLockedError",
++  {},
++) {
++  override get message(): string {
++    return "The local environment is turned off in T3 Manager.";
++  }
++}
++
+ export const setLocalEnvironmentEnabled = makeIpcMethod({
+   channel: IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL,
+   payload: Schema.Boolean,
+   result: Schema.Void,
+   handler: Effect.fn("desktop.ipc.localEnvironment.setEnabled")(function* (enabled) {
++    if (enabled) {
++      return yield* new LocalEnvironmentLockedError();
++    }
+     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+     const change = yield* appSettings.setLocalEnvironmentEnabled(enabled);

@@ -1,0 +1,13 @@
+# Local environment (see PATCHING.md → Local environment): it defaults to off, so these upstream tests turn it on to exercise local-mode paths.
+diff --git a/apps/desktop/src/wsl/DesktopWslBackend.test.ts b/apps/desktop/src/wsl/DesktopWslBackend.test.ts
+index d9ae6e76c29c2d5849635a94b6c3f7ec5c581705..62c31e8b704e6592c06a73b031ac812860e3ef5a 100644
+--- a/apps/desktop/src/wsl/DesktopWslBackend.test.ts
++++ b/apps/desktop/src/wsl/DesktopWslBackend.test.ts
+@@ -181,6 +181,7 @@ describe("DesktopWslBackend", () => {
+           Layer.provideMerge(
+             DesktopAppSettings.layerTest({
+               ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
++              localEnvironmentEnabled: true,
+               wslBackendEnabled: true,
+               wslDistro: "Ubuntu",
+               wslOnly: false,
