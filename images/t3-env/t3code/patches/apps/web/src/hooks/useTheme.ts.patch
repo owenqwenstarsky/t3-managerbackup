@@ -1,0 +1,144 @@
+# Setting locks (see PATCHING.md → Setting locks): a T3 Manager theme lock replaces the saved theme while it lasts.
+diff --git a/apps/web/src/hooks/useTheme.ts b/apps/web/src/hooks/useTheme.ts
+index 2467d89091b2441816a02081a50fbe45383f3884..bbfa02b1c74bb4bc18f5a75b3a1b3bc1e05d63bd 100644
+--- a/apps/web/src/hooks/useTheme.ts
++++ b/apps/web/src/hooks/useTheme.ts
+@@ -1,8 +1,9 @@
+ import { pipe } from "effect/Function";
+-import type { DesktopBridge } from "@t3tools/contracts";
++import type { DesktopBridge, T3mThemeLockValue } from "@t3tools/contracts";
+ import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+ import * as Schema from "effect/Schema";
+ import { useSyncExternalStore } from "react";
++import { BUILT_IN_THEME_IDS } from "@t3tools/shared/themePalettes";
+ import {
+   applyThemePalette,
+   CUSTOM_THEMES_STORAGE_KEY,
+@@ -15,6 +16,8 @@ import {
+   resolveDesktopTheme,
+   resolveThemeAppearance,
+   resolveThemeHalf,
++  getThemeDefinition,
++  setThemePreviewBlocked,
+   subscribeToThemePreview,
+   THEME_PREVIEW_ID,
+   THEME_APPEARANCE_MODE_STORAGE_KEY,
+@@ -59,8 +62,54 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
+   return readStoredThemeHalvesRaw();
+ }
+ 
++// A T3 Manager theme lock replaces what this device saved, which stays saved for when it lifts.
++let themeLock: T3mThemeLockValue | null = null;
++
++export function isThemeLocked(): boolean {
++  return themeLock !== null;
++}
++
++/** The theme as the lock button captures it. */
++export function currentThemeLockValue(): T3mThemeLockValue {
++  const theme = getStored();
++  const halves = readStoredThemeHalvesRaw();
++  return {
++    theme,
++    appearanceMode: readAppearanceModePreference(theme),
++    halves: halves.light === undefined && halves.dark === undefined ? null : halves,
++  };
++}
++
++const isPortableThemeId = (theme: string) =>
++  theme === "light" ||
++  theme === "dark" ||
++  theme === "system" ||
++  (BUILT_IN_THEME_IDS as ReadonlyArray<string>).includes(getThemeDefinition(theme)?.id ?? "");
++
++/** Why `value` can't be locked: other devices only have the built-in themes. */
++export function themeLockUnportableReason(value: T3mThemeLockValue): string | undefined {
++  const ids = [value.theme, value.halves?.light, value.halves?.dark].filter(
++    (id): id is string => id !== undefined,
++  );
++  return ids.every(isPortableThemeId)
++    ? undefined
++    : "Only built-in themes can be locked. Other devices don't have themes imported here.";
++}
++
++export function setThemeLock(next: T3mThemeLockValue | null): void {
++  if (JSON.stringify(next) === JSON.stringify(themeLock)) return;
++  themeLock = next;
++  setThemePreviewBlocked(next !== null);
++  if (typeof window === "undefined") return;
++  lastAppliedTheme = null;
++  // An open editor's draft preview yields to the lock.
++  applyTheme(getStored(), { suppressTransitions: true, preservePreview: next === null });
++  emitChange();
++}
++
+ function readStoredThemeHalves(): ThemeHalves | null {
+   if (typeof window === "undefined") return null;
++  if (themeLock !== null) return parseThemeHalves(JSON.stringify(themeLock.halves));
+   try {
+     return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
+   } catch {
+@@ -70,6 +119,7 @@ function readStoredThemeHalves(): ThemeHalves | null {
+ 
+ // Pruning unresolved published palettes would erase their halves when merging.
+ function readStoredThemeHalvesRaw(): { light?: string; dark?: string } {
++  if (themeLock !== null) return { ...themeLock.halves };
+   try {
+     const value: unknown = JSON.parse(
+       window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
+@@ -160,6 +210,7 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
+ }
+ 
+ export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode {
++  if (themeLock !== null) return themeLock.appearanceMode;
+   if (typeof window !== "undefined") {
+     try {
+       const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+@@ -186,6 +237,11 @@ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): voi
+ 
+ export function readThemePreference(): Theme {
+   if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
++  if (themeLock !== null) {
++    return isKnownThemePreference(themeLock.theme)
++      ? canonicalThemePreference(themeLock.theme)
++      : DEFAULT_THEME_SNAPSHOT.theme;
++  }
+   let raw: string | null;
+   try {
+     raw = window.localStorage.getItem(STORAGE_KEY);
+@@ -516,7 +572,7 @@ export function useRenderedAppearance() {
+ }
+ 
+ export function setTheme(next: Theme): boolean {
+-  if (typeof window === "undefined") return false;
++  if (typeof window === "undefined" || themeLock !== null) return false;
+   try {
+     // Save the current mode first; inferring it from the new theme can switch dark to light.
+     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);
+@@ -556,7 +612,7 @@ export function setTheme(next: Theme): boolean {
+ }
+ 
+ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): boolean {
+-  if (typeof window === "undefined") return false;
++  if (typeof window === "undefined" || themeLock !== null) return false;
+   try {
+     writeAppearanceModePreference(nextAppearanceMode);
+   } catch (cause) {
+@@ -581,7 +637,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
+ }
+ 
+ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): boolean {
+-  if (typeof window === "undefined") return false;
++  if (typeof window === "undefined" || themeLock !== null) return false;
+   try {
+     const current = readStoredThemeHalvesRaw();
+     const next: { light?: string; dark?: string } = { ...current };
+@@ -611,7 +667,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
+ }
+ 
+ function clearThemeHalves(): boolean {
+-  if (typeof window === "undefined") return false;
++  if (typeof window === "undefined" || themeLock !== null) return false;
+   try {
+     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+   } catch (cause) {

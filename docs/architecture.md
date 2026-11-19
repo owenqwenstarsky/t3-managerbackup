@@ -536,6 +536,63 @@ owner's T3 Code ──proxy key──► dashboard /api/env/shares ◄──prox
 can ask the agent to run commands in the owner's environment. Share Read & send
 only with people you'd let use that environment.
 
+## Setting locks (`apps/dashboard/server/locks.ts`, T3 Code `apps/server/src/t3m/SettingLocks.ts`)
+
+Admins can hard-set T3 Code settings for every environment. A locked
+setting can't be changed by anyone, admins included, until an admin unlocks
+it. Admins lock from the dashboard (**Settings → Locked T3 Code settings**) or
+from T3 Code, with the lock button beside a setting; **Settings → Server-wide
+locks** in T3 Code lists every lock.
+
+```
+dashboard: one lock list ──long-poll (proxy key)──► each environment's T3 Code server
+   ▲                                                   │ enforces server-setting locks
+   └── PUT/DELETE /api/env/locks (owner is an admin) ──┤ sends every lock to its clients
+                                                       ▼
+                         app (env web UI, desktop): lays device-setting and theme locks
+                         over this device's own settings
+```
+
+- **One list, two kinds.** A lock is `{ scope, key, value }`. `server` locks
+  are T3 Code server settings (top-level keys or dot paths, upstream's
+  managed-policy rules). `client` locks are per-device settings
+  (`ClientSettings` keys such as `chatWidth`, plus `theme` for the theme and
+  light/dark mode; only built-in themes, since imported ones live on one
+  device). Per-device choices, personal state, anything that can carry a
+  credential, and settings desktop's native side reads from disk (quit
+  confirmation, SnapShot) can't be locked (`T3M_UNLOCKABLE_*_KEYS` in T3 Code's
+  `packages/contracts/src/t3mLocks.ts`).
+- **Live, no restart.** Each server long-polls `GET /api/env/locks?since=…`
+  (about 25 s per request) with its proxy key and keeps the last list in
+  `<T3 home>/userdata/t3m-locks.json`, so locks hold while the dashboard is
+  down. A change reaches clients on the existing `settingsUpdated` event, which
+  older clients ignore.
+- **Server locks** reuse upstream's managed-policy overlay
+  (`makeManagedSettings`): the value is laid over every read and writes that
+  change it are refused, including per-project overrides. A lock this build
+  can't enforce is skipped and logged, not fatal, since one dashboard serves
+  every image. A policy file (`/etc/t3code/policy.json`), if present, wins.
+- **Client locks** are applied by the patched app: `useSettings` lays them
+  over this device's saved settings and drops writes to locked keys, and
+  `useTheme` does the same for the theme. Saved values are never touched, so
+  unlocking brings back each person's own choice.
+- **Who can lock from T3 Code.** The dashboard answers `canManage` per
+  environment: true when the environment's owner is an admin and not disabled.
+  Share sessions never see locks or the lock RPCs. Every change is written to
+  the audit log (`lock.set`, `lock.remove`, `lock.organization`, with `via`)
+  before it is applied, so a change that can't be audited never happens.
+- **Catalog.** Each server reports the settings it can lock (key, label, JSON
+  Schema, default) to `POST /api/env/locks/catalog` on start. The dashboard
+  keeps the newest build's list for its "Lock a setting" picker; a report from
+  an admin-owned environment always beats one from any other environment, and
+  admins can clear a list that came from a non-admin environment.
+
+**Not covered.** The hosted app.t3.codes and the mobile app ignore device and
+theme locks (server locks still apply to them). An agent in an admin-owned
+environment can read that environment's proxy key, so it could change locks;
+every change is audited. Someone with sudo in a container can edit their own
+server, which bypasses enforcement for that environment only.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

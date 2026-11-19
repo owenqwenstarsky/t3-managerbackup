@@ -1,0 +1,13 @@
+# Setting locks (see PATCHING.md → Setting locks): lock key on the notifications row.
+diff --git a/apps/web/src/components/settings/NotificationSettings.tsx b/apps/web/src/components/settings/NotificationSettings.tsx
+index 5724a4de961676471c34b90dfbfa177a63adcaef..5f64a416f0a76227924135c5425f3bcc515fa5cd 100644
+--- a/apps/web/src/components/settings/NotificationSettings.tsx
++++ b/apps/web/src/components/settings/NotificationSettings.tsx
+@@ -20,6 +20,7 @@ export function NotificationSettings() {
+ 
+   return (
+     <SettingsRow
++      clientSettingKeys={["notificationMode"]}
+       {...searchableSetting("thread-notifications")}
+       description={
+         permissionMessage ??

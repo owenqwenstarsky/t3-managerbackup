@@ -1,0 +1,68 @@
+# Setting locks (see PATCHING.md → Setting locks): pure lock helpers (new file).
+diff --git a/apps/web/src/state/t3mLocks.logic.ts b/apps/web/src/state/t3mLocks.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69da048318d91be0a336da88d5463344eb0fc11
+--- /dev/null
++++ b/apps/web/src/state/t3mLocks.logic.ts
+@@ -0,0 +1,61 @@
++import {
++  decodeT3mClientLockValue,
++  T3M_THEME_LOCK_KEY,
++  type T3mLocksState,
++  type T3mThemeLockValue,
++} from "@t3tools/contracts";
++import type { ClientSettings } from "@t3tools/contracts/settings";
++
++/** Client locks this build understands, decoded; a value this build rejects is left unlocked. */
++export function clientSettingLocks(state: T3mLocksState | undefined): Partial<ClientSettings> {
++  const locks: Record<string, unknown> = {};
++  for (const lock of state?.locks ?? []) {
++    if (lock.scope !== "client" || lock.key === T3M_THEME_LOCK_KEY) continue;
++    const decoded = decodeT3mClientLockValue(lock.key, lock.value);
++    if (decoded !== undefined) locks[lock.key] = decoded.value;
++  }
++  return locks as Partial<ClientSettings>;
++}
++
++export function themeLock(state: T3mLocksState | undefined): T3mThemeLockValue | null {
++  const lock = state?.locks.find(
++    (entry) => entry.scope === "client" && entry.key === T3M_THEME_LOCK_KEY,
++  );
++  const decoded = lock === undefined ? undefined : decodeT3mClientLockValue(lock.key, lock.value);
++  return decoded === undefined ? null : (decoded.value as T3mThemeLockValue);
++}
++
++/** `patch` without the keys `locks` holds: a locked setting is never written. */
++export function withoutLockedKeys<T extends object>(patch: T, locks: object): T {
++  const keys = Object.keys(locks);
++  if (keys.length === 0) return patch;
++  return Object.fromEntries(Object.entries(patch).filter(([key]) => !keys.includes(key))) as T;
++}
++
++/** `next` with `previous`'s values at every locked key, so the user's own choice stays saved. */
++export function keepLockedKeys<T extends object>(previous: T, next: T, locks: object): T {
++  const keys = Object.keys(locks);
++  if (keys.length === 0) return next;
++  const kept = { ...next } as Record<string, unknown>;
++  for (const key of keys) kept[key] = (previous as Record<string, unknown>)[key];
++  return kept as T;
++}
++
++/**
++ * The list that applies and an environment that may change it. Connected environments win over
++ * cached configs from offline ones, which keep their last list only while nothing live has one.
++ */
++export function pickT3mLocks<Id extends string>(
++  configs: ReadonlyMap<
++    Id,
++    { readonly connected: boolean; readonly t3mLocks?: T3mLocksState | undefined }
++  >,
++): { readonly state: T3mLocksState; readonly manageEnvironmentId: Id | null } | null {
++  const candidates = [...configs].filter(([, config]) => config.t3mLocks !== undefined);
++  const live = candidates.filter(([, config]) => config.connected);
++  const pool = live.length > 0 ? live : candidates;
++  const manage = live.find(([, config]) => config.t3mLocks?.canManage === true);
++  const chosen = manage ?? pool[0];
++  if (chosen?.[1].t3mLocks === undefined) return null;
++  return { state: chosen[1].t3mLocks, manageEnvironmentId: manage?.[0] ?? null };
++}

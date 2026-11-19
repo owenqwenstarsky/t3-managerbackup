@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..5c9623d737a7de465afc02fc1d815ae586ca5788 100644
+index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..03c7560bc4eca316218fd762051372b300eef2fd 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 @@ -585,6 +585,7 @@ function CleanupModelRow() {
@@ -11,3 +11,75 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..5c9623d737a7de465afc02fc1d815ae5
                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                    onModelOptionsChange={(options) =>
                      setModel(createModelSelection(selection.instanceId, selection.model, options))
+@@ -740,6 +741,7 @@ function AdvancedSpeechSettings({
+       ]}
+     >
+       <SettingsRow
++        clientSettingKeys={["speechStreaming"]}
+         {...searchableSetting("speech-streaming")}
+         title="Streaming transcription"
+         description={
+@@ -1344,6 +1346,7 @@ export function VoiceSettingsPanel() {
+           onMicrophoneAccess={() => void refreshMicrophones()}
+         />
+         <SettingsRow
++          clientSettingKeys={["voiceShortcutMode"]}
+           {...searchableSetting("dictation-shortcut-mode")}
+           title="Dictation shortcut"
+           description={`${SHORTCUT_MODES[settings.voiceShortcutMode].hint}.`}
+@@ -1529,6 +1532,7 @@ export function VoiceSettingsPanel() {
+         {(model || destination.cloudProvider) && (
+           <SettingsRow
+             {...searchableSetting("speech-language")}
++            clientSettingKeys={["speechLanguage"]}
+             title="Language"
+             description={
+               destination.cloudProvider
+@@ -1546,6 +1550,7 @@ export function VoiceSettingsPanel() {
+         )}
+         {model?.supportsTranslation ? (
+           <SettingsRow
++            clientSettingKeys={["speechTranslateToEnglish"]}
+             title="Translate to English"
+             description="Speak any language and get English text."
+             control={
+@@ -1560,6 +1565,7 @@ export function VoiceSettingsPanel() {
+           />
+         ) : null}
+         <SettingsRow
++          clientSettingKeys={["speechSilenceFiltering"]}
+           {...searchableSetting("speech-silence-filtering")}
+           title="Silence filtering"
+           description={
+@@ -1579,6 +1585,7 @@ export function VoiceSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["speechRemoveFillerWords"]}
+           {...searchableSetting("remove-filler-words")}
+           title="Remove filler words"
+           description="Drop “um” and “uh” from transcripts."
+@@ -1609,6 +1616,7 @@ export function VoiceSettingsPanel() {
+ 
+       <SettingsSection id="voice-dictionary" title="Dictionary">
+         <SettingsRow
++          clientSettingKeys={["speechCustomWords"]}
+           {...searchableSetting("speech-dictionary")}
+           title="Your dictionary"
+           description="Names and terms to spell your way, saved on this device."
+@@ -1638,6 +1646,7 @@ export function VoiceSettingsPanel() {
+         />
+         {cleanupEnabled ? (
+           <SettingsRow
++            clientSettingKeys={["speechPostProcessingPrompt"]}
+             title="Instructions"
+             description={
+               settings.speechPostProcessingPrompt.mode === "custom"
+@@ -1695,6 +1704,7 @@ export function VoiceSettingsPanel() {
+         {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
+         {cleanupEnabled ? (
+           <SettingsRow
++            clientSettingKeys={["speechCorrectionWord"]}
+             {...searchableSetting("speech-correction-word")}
+             title="Correction cue"
+             description="The phrase you say to fix a mistake, like “scratch that”."

@@ -1,0 +1,168 @@
+# Setting locks (see PATCHING.md → Setting locks): lock types, RPC inputs, unlockable keys and value decoding (new file).
+diff --git a/packages/contracts/src/t3mLocks.ts b/packages/contracts/src/t3mLocks.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebe7aac1d06b787c655a3dd744e0f209469b2694
+--- /dev/null
++++ b/packages/contracts/src/t3mLocks.ts
+@@ -0,0 +1,161 @@
++import * as Schema from "effect/Schema";
++
++import { TrimmedNonEmptyString } from "./baseSchemas.ts";
++import { ClientSettingsSchema } from "./settings.ts";
++
++/**
++ * T3 Manager setting locks: one list on the dashboard that every environment applies. Server locks
++ * are enforced by each environment's server; client locks carry their values to every connected
++ * client, which lays them over its own settings. Nobody can change a locked setting, admins
++ * included, until an admin removes the lock. Locks are never written into anyone's settings.
++ */
++export const T3mLockScope = Schema.Literals(["server", "client"]);
++export type T3mLockScope = typeof T3mLockScope.Type;
++
++/** Client lock key for the theme, which lives outside `ClientSettings`. */
++export const T3M_THEME_LOCK_KEY = "theme";
++
++export const T3mThemeLockValue = Schema.Struct({
++  theme: Schema.String.check(Schema.isMaxLength(200)),
++  appearanceMode: Schema.Literals(["light", "dark", "system"]),
++  halves: Schema.NullOr(
++    Schema.Struct({
++      light: Schema.optionalKey(Schema.String),
++      dark: Schema.optionalKey(Schema.String),
++    }),
++  ),
++});
++export type T3mThemeLockValue = typeof T3mThemeLockValue.Type;
++
++export const T3mLockKey = TrimmedNonEmptyString.check(
++  Schema.isMaxLength(200),
++  Schema.isPattern(/^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9_-]+)*$/),
++);
++
++export const T3mLock = Schema.Struct({
++  scope: T3mLockScope,
++  key: T3mLockKey,
++  value: Schema.Unknown,
++  lockedBy: Schema.optionalKey(Schema.String),
++  lockedAt: Schema.optionalKey(Schema.Number),
++});
++export type T3mLock = typeof T3mLock.Type;
++
++/** What clients learn: the whole list, and whether this environment may change it. */
++export const T3mLocksState = Schema.Struct({
++  organization: TrimmedNonEmptyString,
++  /** The environment's owner is a T3 Manager admin; never true for a share session. */
++  canManage: Schema.Boolean,
++  locks: Schema.Array(T3mLock),
++});
++export type T3mLocksState = typeof T3mLocksState.Type;
++
++export const T3mLockSetInput = Schema.Struct({
++  scope: T3mLockScope,
++  key: T3mLockKey,
++  value: Schema.Unknown,
++});
++export type T3mLockSetInput = typeof T3mLockSetInput.Type;
++
++export const T3mLockRemoveInput = Schema.Struct({
++  scope: T3mLockScope,
++  key: T3mLockKey,
++});
++export type T3mLockRemoveInput = typeof T3mLockRemoveInput.Type;
++
++const LOCK_ERROR_MESSAGES = {
++  unavailable: "Setting locks need a T3 Manager environment.",
++  forbidden: "Only an environment owned by a T3 Manager admin can change locks.",
++  invalid: "That setting can't be locked to this value.",
++  dashboard_failed: "T3 Manager couldn't be reached. Try again.",
++} as const;
++
++export class T3mLockError extends Schema.TaggedError<T3mLockError>()("T3mLockError", {
++  reason: Schema.Literals(["unavailable", "forbidden", "invalid", "dashboard_failed"]),
++  detail: Schema.optional(Schema.String),
++}) {
++  override get message(): string {
++    return this.detail ?? LOCK_ERROR_MESSAGES[this.reason];
++  }
++}
++
++/**
++ * Settings a lock can't hold: per-device choices, personal state and anything that can carry a
++ * credential. Desktop's native side reads `confirmQuit` and SnapShot settings from what the device
++ * saved, so a lock couldn't reach them. The server also refuses server locks that upstream's
++ * managed policy can't enforce.
++ */
++export const T3M_UNLOCKABLE_CLIENT_KEYS: ReadonlySet<string> = new Set([
++  "onboardingCompletedAt",
++  "confirmQuit",
++  "snapShotEnabled",
++  "snapShotIncludeAccessibility",
++  "snapShotShortcut",
++  "snapShotPlaySound",
++  "snapShotSound",
++  "snapShotFlash",
++  "snapShotAnimations",
++  "voiceMicrophone",
++  "voiceMicrophones",
++  "browserProfiles",
++  "browserDefaultProfileId",
++  "loadBalancingWeights",
++  "favorites",
++  "providerModelPreferences",
++  "sidebarProjectGroupingOverrides",
++  "pullRequestMergeMethodOverrides",
++  "threadDetailsItems",
++]);
++
++export const T3M_UNLOCKABLE_SERVER_KEYS: ReadonlySet<string> = new Set([
++  "providerInstances",
++  "observability",
++  "usageLimitSources",
++  "projectSettingsOverrides",
++  "projectAgentBrowserAccessOverrides",
++  "projectAutoPullOverrides",
++  "projectScriptOverrides",
++  "compactIdleThreads",
++]);
++
++export const t3mLockId = (scope: T3mLockScope, key: string) => `${scope}:${key}`;
++
++/** The client locks of `state` as key → value. */
++export function t3mClientLockValues(
++  state: T3mLocksState | undefined,
++): ReadonlyMap<string, unknown> {
++  const values = new Map<string, unknown>();
++  for (const lock of state?.locks ?? []) {
++    if (lock.scope === "client") values.set(lock.key, lock.value);
++  }
++  return values;
++}
++
++export const t3mLockedByMessage = (organization: string) => `Locked by ${organization}.`;
++
++const decodeThemeLockValue = Schema.decodeUnknownExit(T3mThemeLockValue);
++const CLIENT_LOCK_DECODERS: ReadonlyMap<string, (value: unknown) => unknown> = new Map(
++  Object.entries(ClientSettingsSchema.fields).map(([key, field]) => {
++    const decode = Schema.decodeUnknownExit(Schema.toType(field) as Schema.Codec<unknown>);
++    return [key, decode];
++  }),
++);
++
++/**
++ * A client lock's value as this build decodes it, or undefined when the key can't be locked or
++ * the value doesn't fit. The theme is checked against its own shape.
++ */
++export function decodeT3mClientLockValue(
++  key: string,
++  value: unknown,
++): { readonly value: unknown } | undefined {
++  if (key === T3M_THEME_LOCK_KEY) {
++    const decoded = decodeThemeLockValue(value);
++    return decoded._tag === "Success" ? { value: decoded.value } : undefined;
++  }
++  if (T3M_UNLOCKABLE_CLIENT_KEYS.has(key)) return undefined;
++  const decode = CLIENT_LOCK_DECODERS.get(key);
++  if (decode === undefined) return undefined;
++  const decoded = decode(value) as { readonly _tag: string; readonly value?: unknown };
++  return decoded._tag === "Success" ? { value: decoded.value } : undefined;
++}

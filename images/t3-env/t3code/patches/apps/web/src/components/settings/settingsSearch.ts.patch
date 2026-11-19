@@ -3,10 +3,34 @@
 # Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
 # Local environment (see PATCHING.md → Local environment): its entry no longer offers to turn it on, and the t3 command entry is local-environment only.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348cd364c78d 100644
+index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a75093c4aad52 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -503,13 +503,6 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -36,6 +36,7 @@ export type SettingsPath =
+   | "/settings/connections"
+   | "/settings/access"
+   | "/settings/secrets"
++  | "/settings/locks"
+   | "/settings/maintenance"
+   | "/settings/labs"
+   | "/settings/about"
+@@ -111,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+   "/settings/connections": msg("Environments"),
+   "/settings/access": msg("Sharing & access"),
+   "/settings/secrets": msg("Secrets"),
++  "/settings/locks": msg("Server-wide locks"),
+   "/settings/maintenance": msg("Maintenance"),
+   "/settings/labs": msg("Labs"),
+   "/settings/about": msg("About"),
+@@ -157,6 +159,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
+       "/settings/connections",
+       "/settings/access",
+       ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
++      "/settings/locks",
+     ],
+   },
+   {
+@@ -503,13 +506,6 @@ export const SETTINGS_SEARCH_ITEMS = [
        "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
      ],
    },
@@ -20,7 +44,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348c
    {
      id: "linked-environments-beta",
      title: "Linked environments",
-@@ -892,6 +885,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -892,6 +888,7 @@ export const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/about",
      searchTerms: ["cli terminal shell path install command line"],
      desktopOnly: true,
@@ -28,7 +52,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348c
    },
    {
      id: "mobile-app",
-@@ -931,6 +925,18 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -931,6 +928,18 @@ export const SETTINGS_SEARCH_ITEMS = [
      title: "Open source licenses",
      to: "/settings/about",
    },
@@ -47,7 +71,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348c
    {
      id: "keybindings",
      title: "Keybindings",
-@@ -1246,7 +1252,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -1246,7 +1255,7 @@ export const SETTINGS_SEARCH_ITEMS = [
      id: "local-environment",
      title: "Local environment",
      to: "/settings/connections",
@@ -56,7 +80,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348c
      desktopOnly: true,
    },
    {
-@@ -1332,6 +1338,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -1332,6 +1341,13 @@ export const SETTINGS_SEARCH_ITEMS = [
      targetId: "linked-environments",
      searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
    },
@@ -70,7 +94,15 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..4982ebc00998a12bdae7f32ee4cb348c
    {
      id: "remote-environments",
      title: "Environments",
-@@ -1422,6 +1435,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1400,6 +1416,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
+   "/settings/connections": "connections",
+   "/settings/access": "connections",
+   "/settings/secrets": null,
++  "/settings/locks": null,
+   "/settings/scheduled-tasks": null,
+   "/settings/maintenance": null,
+   "/settings/labs": null,
+@@ -1422,6 +1439,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

@@ -1,0 +1,11 @@
+# Setting locks (see PATCHING.md → Setting locks): the Server-wide locks page route (new file).
+diff --git a/apps/web/src/routes/_chat.settings.locks.tsx b/apps/web/src/routes/_chat.settings.locks.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e5a3df1e27de28a2c6375f839dea842353596a9
+--- /dev/null
++++ b/apps/web/src/routes/_chat.settings.locks.tsx
+@@ -0,0 +1,4 @@
++import { createFileRoute } from "@tanstack/react-router";
++import { SettingLocksPanel } from "../t3manager/SettingLocksPanel";
++
++export const Route = createFileRoute("/_chat/settings/locks")({ component: SettingLocksPanel });

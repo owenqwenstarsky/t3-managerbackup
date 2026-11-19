@@ -1,0 +1,37 @@
+# Setting locks (see PATCHING.md → Setting locks): settingsUpdated carries T3 Manager's locks and the policy they shape.
+diff --git a/packages/client-runtime/src/state/serverConfigProjection.ts b/packages/client-runtime/src/state/serverConfigProjection.ts
+index 5c04a704c2a5be4e5e810c4f1827f2ab582b3d58..5d879e8141bf936068f01421989cc71e5d6195f2 100644
+--- a/packages/client-runtime/src/state/serverConfigProjection.ts
++++ b/packages/client-runtime/src/state/serverConfigProjection.ts
+@@ -153,11 +153,27 @@ export function applyServerConfigProjection(
+     case "settingsUpdated":
+       return Option.map(current, (projection) => {
+         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
++        const withSettings =
++          settings === projection.config.settings
++            ? projection.config
++            : { ...projection.config, settings };
++        // Only T3 Manager servers send locks, and with them the policy those locks shape.
++        const t3mLocks = event.payload.t3mLocks;
++        if (t3mLocks === undefined) {
++          return { config: withSettings, latestEvent: event, source: "live" };
++        }
++        const { managedPolicy: previousPolicy, ...rest } = withSettings;
++        const managedPolicy = reuseUnchanged(previousPolicy, event.payload.managedPolicy);
++        const locks = reuseUnchanged(projection.config.t3mLocks, t3mLocks);
++        if (managedPolicy === previousPolicy && locks === projection.config.t3mLocks) {
++          return { config: withSettings, latestEvent: event, source: "live" };
++        }
+         return {
+-          config:
+-            settings === projection.config.settings
+-              ? projection.config
+-              : { ...projection.config, settings },
++          config: {
++            ...rest,
++            ...(managedPolicy === undefined ? {} : { managedPolicy }),
++            t3mLocks: locks,
++          },
+           latestEvent: event,
+           source: "live",
+         };
