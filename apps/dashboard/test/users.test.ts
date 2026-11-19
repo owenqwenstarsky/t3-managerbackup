@@ -333,5 +333,24 @@ describe("setup", () => {
     expect(res.status).toBe(415);
     const cross = await app.request("/api/login", { method: "POST", headers: { "sec-fetch-site": "cross-site", "content-type": "application/json" }, body: "{}" });
     expect(cross.status).toBe(403);
+    const plain = await app.request("/api/login", {
+      method: "POST", headers: { "content-type": "text/plain; charset=application/json" }, body: "{}",
+    });
+    expect(plain.status).toBe(415);
+  });
+
+  it("keeps the session after a same-site or foreign-origin logout request", async () => {
+    await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
+    const cookie = await signIn("root", "password-1");
+    for (const headers of [{ "sec-fetch-site": "same-site" }, { origin: "https://other.example" }]) {
+      const logout = await app.request("/api/logout", { method: "POST", headers: { cookie, ...headers } });
+      expect(logout.status).toBe(403);
+    }
+    expect((await req("GET", "/api/me", { cookie })).status).toBe(200);
+    const logout = await app.request("http://dashboard.example/api/logout", {
+      method: "POST", headers: { cookie, origin: "https://dashboard.example", "x-forwarded-proto": "https" },
+    });
+    expect(logout.status).toBe(200);
+    expect((await req("GET", "/api/me", { cookie })).status).toBe(401);
   });
 });

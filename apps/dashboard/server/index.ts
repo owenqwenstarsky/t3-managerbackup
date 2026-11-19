@@ -166,6 +166,8 @@ async function sessionInfoFor(userId: string): Promise<SessionInfo> {
   return { state: "signed-in", user: selfUser(await users.get(userId), directory.envsOf(userId)) };
 }
 app.post("/api/logout", async (c) => {
+  const csrf = csrfCheck(c);
+  if (csrf) return csrf;
   const token = sessionToken(c);
   if (token && dbState().state === "ready") await sessions.remove(token).catch(() => undefined);
   clearSessionCookie(c);
