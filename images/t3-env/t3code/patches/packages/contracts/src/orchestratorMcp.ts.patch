@@ -1,0 +1,19 @@
+# Boards (see PATCHING.md → Boards): optional interactionMode on t3_thread_send.
+diff --git a/packages/contracts/src/orchestratorMcp.ts b/packages/contracts/src/orchestratorMcp.ts
+index ed6a62bf1eb7f70ad6f3ab23c0d459abb3c78e4a..dbfa264312773a136208e475f3f45d310af61417 100644
+--- a/packages/contracts/src/orchestratorMcp.ts
++++ b/packages/contracts/src/orchestratorMcp.ts
+@@ -559,6 +559,13 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
+     }),
+   ),
+   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
++  // T3 Manager boards: Implement leaves plan mode in the same thread; Request changes stays in it.
++  interactionMode: Schema.optional(
++    ProviderInteractionMode.annotate({
++      description:
++        "Switch the thread to this interaction mode before sending. Cannot exceed yours.",
++    }),
++  ),
+ });
+ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
+ 

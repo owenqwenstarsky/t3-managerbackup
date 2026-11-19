@@ -1,19 +1,21 @@
 # Multi-repo projects: export projectRepository.ts.
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
+# Boards (see PATCHING.md → Boards): exports t3mBoards.
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index 8dd47df33a21f59719d57d18d353881c4e388ba1..a8a8032cc4f8e7a470cd3d26220105a025fcba63 100644
+index 8dd47df33a21f59719d57d18d353881c4e388ba1..c334ce7a7e61af6164e309245a8895cf7712ee1e 100644
 --- a/packages/contracts/src/index.ts
 +++ b/packages/contracts/src/index.ts
-@@ -40,6 +40,8 @@ export * from "./orchestrationDispatch.ts";
+@@ -40,6 +40,9 @@ export * from "./orchestrationDispatch.ts";
  export * from "./orchestrationProject.ts";
  export * from "./orchestrationV2.ts";
  export * from "./guestShare.ts";
 +export * from "./t3mShare.ts";
++export * from "./t3mBoards.ts";
 +export * from "./t3mLocks.ts";
  export * from "./guestStream.ts";
  export * from "./applicationEvent.ts";
  export * from "./orchestratorMcp.ts";
-@@ -52,6 +54,7 @@ export * from "./threadTitle.ts";
+@@ -52,6 +55,7 @@ export * from "./threadTitle.ts";
  export * from "./t3ProjectFile.ts";
  export * from "./editor.ts";
  export * from "./project.ts";

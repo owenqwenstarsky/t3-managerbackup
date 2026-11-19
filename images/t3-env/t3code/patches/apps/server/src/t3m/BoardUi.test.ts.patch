@@ -1,0 +1,27 @@
+# Boards (see PATCHING.md → Boards): board view request mapping tests (new file).
+diff --git a/apps/server/src/t3m/BoardUi.test.ts b/apps/server/src/t3m/BoardUi.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee66bb9160cdf9ed91f045410b29e80461782a48
+--- /dev/null
++++ b/apps/server/src/t3m/BoardUi.test.ts
+@@ -0,0 +1,20 @@
++import { describe, expect, it } from "@effect/vitest";
++import { boardUiRequest } from "./BoardUi.ts";
++
++describe("boardUiRequest", () => {
++  it("only reads T3 Manager's board view, escaping ids", () => {
++    expect(boardUiRequest({ op: "board", args: { key: "T3M" } })).toEqual({
++      method: "GET",
++      path: "/view/boards/T3M",
++    });
++    expect(boardUiRequest({ op: "item", args: { id: "a/b" } })).toEqual({
++      method: "GET",
++      path: "/view/items/a%2Fb",
++    });
++    expect(boardUiRequest({ op: "threadCards" })).toEqual({ method: "GET", path: "/view/threads" });
++  });
++
++  it("refuses a request without the id it needs", () => {
++    expect(() => boardUiRequest({ op: "item" })).toThrow("id is required");
++  });
++});

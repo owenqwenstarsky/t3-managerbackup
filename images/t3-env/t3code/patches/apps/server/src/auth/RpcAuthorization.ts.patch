@@ -1,6 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): SHARE_RPC_POLICY classifies every RPC for share sessions (default deny).
+# Boards (see PATCHING.md → Boards): t3m.boards.call is denied to share sessions.
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..c6b8054354173ecc593bf34f0803666d4623e6b9 100644
+index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..ad3349297a93ccd6a93b18c6d96bcf6a4d748171 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
 @@ -1,5 +1,7 @@
@@ -21,7 +22,7 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..c6b8054354173ecc593bf34f0803666d
  import * as Effect from "effect/Effect";
  import * as Schema from "effect/Schema";
  import * as Layer from "effect/Layer";
-@@ -219,6 +224,249 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -219,6 +224,250 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
  } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
  
@@ -261,6 +262,7 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..c6b8054354173ecc593bf34f0803666d
 +  [WS_METHODS.t3mShareListForThread]: "deny",
 +  [WS_METHODS.t3mShareUsers]: "deny",
 +  [WS_METHODS.t3mShareIncoming]: "deny",
++  [WS_METHODS.t3mBoardsCall]: "deny",
 +  [WS_METHODS.t3mLocksSet]: "deny",
 +  [WS_METHODS.t3mLocksRemove]: "deny",
 +  [WS_METHODS.peerLinksLink]: "deny",
@@ -271,7 +273,7 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..c6b8054354173ecc593bf34f0803666d
  export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
    if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
      throw new Error(`RPC method ${method} has no declared authorization scope.`);
-@@ -282,23 +530,229 @@ const requiredScopesForRpcCall = (
+@@ -282,23 +531,229 @@ const requiredScopesForRpcCall = (
    return [requiredScopeForRpcMethod(method)];
  };
  

@@ -1,0 +1,336 @@
+# Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
+diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4d5f438c0360c9387f8e5e9b308869284a610b2
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/api.ts
+@@ -0,0 +1,329 @@
++import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
++import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
++import { useEffect, useState, useSyncExternalStore } from "react";
++
++import { useStableCallback } from "../../hooks/useStableCallback";
++
++import { appAtomRegistry } from "../../rpc/atomRegistry";
++import { serverEnvironment } from "../../state/server";
++import { t3ManagerBridge, useT3Manager } from "../store";
++
++// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
++export type StatusCategory = "todo" | "in_progress" | "review" | "done";
++export type PlanState = "none" | "planning" | "ready" | "revising" | "approved";
++export interface BoardStatus {
++  id: string;
++  name: string;
++  color: string;
++  category: StatusCategory;
++  position: number;
++}
++export interface BoardLink {
++  id: string;
++  kind: "thread" | "pull_request" | "issue";
++  primary: boolean;
++  env: string | null;
++  threadId: string | null;
++  url: string | null;
++  title: string;
++  state: string;
++  mode: "plan" | "default" | null;
++}
++export interface BoardItem {
++  id: string;
++  ref: string;
++  number: number;
++  title: string;
++  statusId: string;
++  assigneeId: string | null;
++  priority: "none" | "low" | "medium" | "high" | "urgent";
++  labels: string[];
++  repo: string | null;
++  rank: string;
++  version: number;
++  plan: { state: PlanState; version: number; stale: boolean };
++  links: BoardLink[];
++  warnings: string[];
++}
++export interface BoardItemDetail extends BoardItem {
++  /** The T3 Manager environment asking, to tell whether the card's thread is here. */
++  viewerEnv: string;
++  body: string;
++  planMd: string | null;
++  activity: {
++    id: string;
++    kind: string;
++    actor: { kind: string; name: string };
++    data: Record<string, unknown>;
++    at: string;
++  }[];
++}
++
++/** An activity's actor, as a person reads it: an agent is never shown as its environment's owner. */
++export function actorName(actor: BoardItemDetail["activity"][number]["actor"]): string {
++  if (actor.kind === "system") return "Automation";
++  return actor.kind === "agent" ? `${actor.name}'s agent` : actor.name;
++}
++export interface BoardSummary {
++  id: string;
++  key: string;
++  title: string;
++  openCount: number;
++  itemCount: number;
++}
++export interface BoardDetail {
++  id: string;
++  key: string;
++  title: string;
++  statuses: BoardStatus[];
++  items: BoardItem[];
++  users: { id: string; username: string; displayName: string }[];
++}
++export interface ThreadCard {
++  itemId: string;
++  ref: string;
++  title: string;
++  boardKey: string;
++  status: string;
++  category: StatusCategory;
++  color: string;
++  planState: PlanState;
++  primary: boolean;
++}
++
++/** Reads a board through the environment's server (which can only read). */
++export async function callBoards<T>(
++  environmentId: EnvironmentId,
++  op: BoardsCallOp,
++  args?: Record<string, unknown>,
++): Promise<T> {
++  const result = await runAtomCommand(
++    appAtomRegistry,
++    serverEnvironment.callBoards,
++    { environmentId, input: { op, ...(args === undefined ? {} : { args }) } },
++    { reportFailure: false },
++  );
++  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
++  return result.value as T;
++}
++
++/**
++ * Changes a board as the person signed in to the T3 Manager desktop app. Only that sign-in can
++ * change boards: the environment's own key is readable by its agents, so it only reads.
++ */
++export async function changeBoards<T>(
++  environmentId: EnvironmentId,
++  op: T3ManagerBoardsOp,
++  args: Record<string, unknown>,
++): Promise<T> {
++  const bridge = t3ManagerBridge();
++  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
++  const result = await bridge.boards(op, args);
++  if (!result.ok) throw new Error(result.error);
++  if (op !== "projects") refreshThreadCards(environmentId);
++  return result.value as T;
++}
++
++const READ_ONLY_REASON = {
++  browser: "Change cards on T3 Manager's Boards page, or in the T3 Manager desktop app.",
++  signedOut: "Sign in to T3 Manager (Settings → Connections) to change cards here.",
++} as const;
++
++/** Whether this client can change boards, and why not. */
++export function useBoardsWritable(): { writable: boolean; reason: string | null } {
++  const { account, loaded } = useT3Manager();
++  if (!t3ManagerBridge()) return { writable: false, reason: READ_ONLY_REASON.browser };
++  if (loaded && !account) return { writable: false, reason: READ_ONLY_REASON.signedOut };
++  return { writable: !!account, reason: null };
++}
++
++export function boardsErrorMessage(error: unknown): string {
++  return error instanceof Error ? error.message : "T3 Manager couldn't be reached. Try again.";
++}
++
++/**
++ * Loads with `load`, again every `intervalMs` while mounted (boards change from other people).
++ * `key` names the request; a new key loads at once. `null` loads nothing.
++ */
++export function usePolled<T>(key: string | null, load: () => Promise<T>, intervalMs: number) {
++  const [state, setState] = useState<{ key: string | null; data: T | null; error: string | null }>({
++    key: null,
++    data: null,
++    error: null,
++  });
++  const refresh = useStableCallback(async () => {
++    if (key === null) return;
++    try {
++      const data = await load();
++      setState({ key, data, error: null });
++    } catch (error) {
++      setState((s) => ({ ...s, key, error: boardsErrorMessage(error) }));
++    }
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager, an external system
++  useEffect(() => {
++    if (key === null) return;
++    void refresh();
++    const timer = window.setInterval(() => void refresh(), intervalMs);
++    return () => window.clearInterval(timer);
++  }, [key, refresh, intervalMs]);
++  const current = state.key === key;
++  return {
++    data: current ? state.data : null,
++    error: current ? state.error : null,
++    loading: key !== null && (!current || (state.data === null && state.error === null)),
++    refresh,
++  };
++}
++
++interface CardsEntry {
++  cards: Record<string, ThreadCard> | null;
++  /** The environment's name in T3 Manager, for changes that name it (a thread, Plan). */
++  env: string | null;
++  /** The last answer, to skip notifying when nothing changed. */
++  json: string;
++  available: boolean | null;
++  fetchedAt: number;
++  inFlight: boolean;
++  /** A change landed while a fetch was in flight: fetch again when it ends. */
++  again: boolean;
++}
++const cardsByEnvironment = new Map<EnvironmentId, CardsEntry>();
++const listeners = new Set<() => void>();
++const STALE_MS = 15_000;
++
++function notify() {
++  for (const listener of listeners) listener();
++}
++
++/** Fetches the environment's thread cards now, after a change made from this client. */
++function refreshThreadCards(environmentId: EnvironmentId) {
++  const entry = cardsByEnvironment.get(environmentId);
++  if (!entry) return;
++  entry.fetchedAt = 0;
++  if (entry.inFlight) entry.again = true;
++  else void fetchThreadCards(environmentId);
++}
++
++function isUnavailable(error: unknown): boolean {
++  return (
++    typeof error === "object" &&
++    error !== null &&
++    (error as { _tag?: unknown })._tag === "BoardsError" &&
++    (error as { reason?: unknown }).reason === "unavailable"
++  );
++}
++
++async function fetchThreadCards(environmentId: EnvironmentId) {
++  const entry = cardsByEnvironment.get(environmentId) ?? {
++    cards: null,
++    env: null,
++    json: "",
++    available: null,
++    fetchedAt: 0,
++    inFlight: false,
++    again: false,
++  };
++  if (entry.inFlight || Date.now() - entry.fetchedAt < STALE_MS) return;
++  entry.inFlight = true;
++  entry.again = false;
++  cardsByEnvironment.set(environmentId, entry);
++  let changed = false;
++  try {
++    const result = await runAtomCommand(
++      appAtomRegistry,
++      serverEnvironment.callBoards,
++      { environmentId, input: { op: "threadCards" } },
++      { reportFailure: false },
++    );
++    if (result._tag === "Success") {
++      const { cards, env } = result.value as { env: string; cards: Record<string, ThreadCard> };
++      entry.env = env;
++      const json = JSON.stringify(cards);
++      changed = entry.available !== true || json !== entry.json;
++      if (json !== entry.json) {
++        entry.cards = cards;
++        entry.json = json;
++      }
++      entry.available = true;
++    } else if (entry.available === null || isUnavailable(squashAtomCommandFailure(result))) {
++      // Environments without T3 Manager answer "unavailable": show nothing there. A passing
++      // failure (T3 Manager restarting) keeps the cards already shown.
++      changed = entry.available !== false;
++      entry.available = false;
++      entry.cards = {};
++      entry.json = "{}";
++    }
++  } finally {
++    entry.fetchedAt = Date.now();
++    entry.inFlight = false;
++    if (changed) notify();
++    if (entry.again) refreshThreadCards(environmentId);
++  }
++}
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => listeners.delete(listener);
++}
++
++/** One refresh timer per environment, however many rows and headers watch it. */
++const watchers = new Map<EnvironmentId, { count: number; timer: number }>();
++function watchEnvironment(environmentId: EnvironmentId) {
++  const existing = watchers.get(environmentId);
++  if (existing) existing.count++;
++  else {
++    void fetchThreadCards(environmentId);
++    const timer = window.setInterval(() => void fetchThreadCards(environmentId), STALE_MS);
++    watchers.set(environmentId, { count: 1, timer });
++  }
++  return () => {
++    const w = watchers.get(environmentId);
++    if (!w) return;
++    if (--w.count === 0) {
++      window.clearInterval(w.timer);
++      watchers.delete(environmentId);
++    }
++  };
++}
++
++/**
++ * The board card a thread is linked to, refreshed about every 15 s. A row re-renders only
++ * when its own card changes. `null` environment watches nothing.
++ */
++export function useThreadCard(environmentId: EnvironmentId | null, threadId: string | null) {
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches T3 Manager, an external system
++  useEffect(() => (environmentId ? watchEnvironment(environmentId) : undefined), [environmentId]);
++  return useSyncExternalStore(subscribe, () =>
++    environmentId && threadId
++      ? (cardsByEnvironment.get(environmentId)?.cards?.[threadId] ?? null)
++      : null,
++  );
++}
++
++/** This environment's name in T3 Manager, once its thread cards have loaded. */
++export function threadCardsEnv(environmentId: EnvironmentId): string | null {
++  return cardsByEnvironment.get(environmentId)?.env ?? null;
++}
++
++/** Whether this environment answers board requests (it's a T3 Manager environment). */
++export function useBoardsAvailable(environmentId: EnvironmentId | null): boolean | null {
++  return useSyncExternalStore(subscribe, () =>
++    environmentId ? (cardsByEnvironment.get(environmentId)?.available ?? null) : null,
++  );
++}
++
++export const CATEGORY_DOT: Record<StatusCategory, string> = {
++  todo: "border-muted-foreground/60",
++  in_progress: "border-info bg-info/40",
++  review: "border-violet-500 bg-violet-500/40",
++  done: "border-success bg-success",
++};
++
++export const PLAN_LABEL: Record<PlanState, string | null> = {
++  none: null,
++  planning: "Planning…",
++  ready: "Plan ready",
++  revising: "Revising plan…",
++  approved: null,
++};

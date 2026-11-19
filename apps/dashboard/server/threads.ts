@@ -235,12 +235,18 @@ export function makeThreadOps(callTool: ToolCaller) {
       };
     },
 
-    async send(env: string, threadId: string, input: { message: string; mode?: "queue" | "auto" | "steer" | "restart"; clientRequestId?: string }): Promise<{ runId: string | null; delivery: string | null }> {
+    async send(
+      env: string,
+      threadId: string,
+      input: { message: string; mode?: "queue" | "auto" | "steer" | "restart"; clientRequestId?: string; interactionMode?: "default" | "plan" },
+    ): Promise<{ runId: string | null; delivery: string | null }> {
       const r = await callTool<{ runId?: string | null; delivery?: string }>(env, "t3_thread_send", {
         threadId,
         message: input.message,
         mode: input.mode ?? "queue",
         ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+        // Needs T3 Code with the boards patch (older images reject the argument).
+        ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
       });
       return { runId: r.runId ?? null, delivery: r.delivery ?? null };
     },

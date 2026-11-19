@@ -1,6 +1,7 @@
 # Multi-repo projects: isolated delegates start each repository from the parent's HEAD there.
+# Boards (see PATCHING.md → Boards): t3_thread_send can switch the interaction mode first (Implement leaves plan mode in the same thread), never above the caller's.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 5c5c9636406e19db3d5d1e64fb758370ade307c0..af37fec95aa0817fa70ce1464a5f130e08b502d5 100644
+index 5c5c9636406e19db3d5d1e64fb758370ade307c0..b3bea3c94303a4b94621c3b1d49ceae008e21eb8 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -1,4 +1,5 @@
@@ -65,3 +66,36 @@ index 5c5c9636406e19db3d5d1e64fb758370ade307c0..af37fec95aa0817fa70ce1464a5f130e
          const project = yield* requireProject(parent.thread.projectId);
          const base = yield* gitDriver
            .resolveCommit({
+@@ -3413,6 +3447,32 @@ const make = Effect.gen(function* () {
+         requestKey: key,
+         operation: "thread-send",
+       });
++      // T3 Manager boards: switch the interaction mode first, never above the caller's.
++      if (
++        input.interactionMode !== undefined &&
++        input.interactionMode !== target.thread.interactionMode
++      ) {
++        yield* resolveInteractionMode(limits.interactionMode, input.interactionMode);
++        yield* threadManagement
++          .dispatch({
++            type: "thread.interaction-mode.set",
++            commandId: stableCommandId({
++              scope,
++              requestKey: key,
++              operation: "thread-send-interaction-mode",
++            }),
++            threadId: input.threadId,
++            interactionMode: input.interactionMode,
++          })
++          .pipe(
++            Effect.mapError(() =>
++              failure(
++                "orchestration_error",
++                `Unable to set thread ${input.threadId} to ${input.interactionMode} mode.`,
++              ),
++            ),
++          );
++      }
+       const result = yield* threadManagement
+         .sendToThread({
+           projectId: target.thread.projectId,

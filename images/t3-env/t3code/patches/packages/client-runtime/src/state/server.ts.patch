@@ -1,9 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): client commands for the share RPCs.
+# Boards (see PATCHING.md → Boards): the callBoards RPC command.
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index cbc4de0beac723b2e13ccaa5e9dc104016265737..eac5cad2453452ccdbf015e3f9b816a4c2be3e69 100644
+index cbc4de0beac723b2e13ccaa5e9dc104016265737..a7f8e1eda56a26b69b2b851f8d242c06ab9e8b6d 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1800,6 +1800,48 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1800,6 +1800,53 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:guest-share:create",
        tag: WS_METHODS.guestShareCreate,
      }),
@@ -36,6 +37,11 @@ index cbc4de0beac723b2e13ccaa5e9dc104016265737..eac5cad2453452ccdbf015e3f9b816a4
 +      label: "environment-data:server:t3m-share:incoming",
 +      tag: WS_METHODS.t3mShareIncoming,
 +      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
++    }),
++    // T3 Manager boards: every board view request, forwarded to the dashboard.
++    callBoards: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-boards:call",
++      tag: WS_METHODS.t3mBoardsCall,
 +    }),
 +    setSettingLock: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:t3m-locks:set",

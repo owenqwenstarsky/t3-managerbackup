@@ -1,0 +1,118 @@
+/**
+ * Gitea lookups for board links: an issue or PR URL → its title and state,
+ * using the token saved for that server in Settings → Gitea CLI. This is the
+ * dashboard's own server code, so it talks to Gitea's REST API directly.
+ */
+import type { GiteaServer } from "./gitea.js";
+import type { LinkKind, LinkState } from "./shared/boards.js";
+
+export interface ParsedGiteaLink {
+  /** The configured server the URL belongs to (undefined: none matches). */
+  server?: GiteaServer;
+  /** e.g. https://git.example.com */
+  base: string;
+  owner: string;
+  repo: string;
+  kind: Exclude<LinkKind, "thread">;
+  number: number;
+  /** Canonical URL: <base>/<owner>/<repo>/(pulls|issues)/<n>. */
+  url: string;
+}
+
+const LINK_PATH = /^\/([^/]+)\/([^/]+)\/(pulls|pull|issues)\/(\d{1,9})\/?$/;
+
+/** Parses a Gitea (or GitHub-shaped) issue or PR URL. */
+export function parseGiteaLink(raw: string, servers: GiteaServer[]): ParsedGiteaLink | null {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const href = `${u.protocol}//${u.host}${u.pathname}`.replace(/\/$/, "");
+  // The longest matching server URL wins (servers may live under a base path).
+  const server = [...servers].sort((a, b) => b.url.length - a.url.length).find((s) => href.toLowerCase().startsWith(`${s.url.toLowerCase()}/`));
+  const base = server?.url ?? `${u.protocol}//${u.host}`;
+  const rest = href.slice(base.length);
+  const m = LINK_PATH.exec(rest);
+  if (!m) return null;
+  const kind = m[3] === "issues" ? "issue" : "pull_request";
+  const number = Number(m[4]);
+  return { server, base, owner: m[1], repo: m[2], kind, number, url: `${base}/${m[1]}/${m[2]}/${kind === "issue" ? "issues" : "pulls"}/${number}` };
+}
+
+export interface GiteaLinkInfo {
+  title: string;
+  state: LinkState;
+  /** The URL said "issues" but it is a PR (Gitea serves both under /issues). */
+  kind: Exclude<LinkKind, "thread">;
+}
+
+export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+/** Reads an issue or PR's title and state. Throws with a short reason when it can't. */
+export async function fetchGiteaLink(link: ParsedGiteaLink, fetcher: Fetcher = fetch): Promise<GiteaLinkInfo> {
+  if (!link.server) throw new Error("No Gitea server with a token is set up for this address (Settings → Gitea CLI)");
+  const api = `${link.server.url}/api/v1/repos/${encodeURIComponent(link.owner)}/${encodeURIComponent(link.repo)}/issues/${link.number}`;
+  const res = await fetcher(api, {
+    headers: { Authorization: `token ${link.server.token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.status === 404) throw new Error("Gitea says it doesn't exist (or the token can't see it)");
+  if (!res.ok) throw new Error(`Gitea answered ${res.status}`);
+  const body = (await res.json()) as { title?: unknown; state?: unknown; pull_request?: { merged?: unknown } | null };
+  const isPr = !!body.pull_request;
+  const merged = isPr && body.pull_request?.merged === true;
+  const state: LinkState = merged ? "merged" : body.state === "closed" ? "closed" : body.state === "open" ? "open" : "unknown";
+  return { title: typeof body.title === "string" ? body.title.slice(0, 300) : "", state, kind: isPr ? "pull_request" : "issue" };
+}
+
+/**
+ * Normalizes a card's repository to "host/owner/name" (lowercase) for matching
+ * against a project's git remote. Accepts "owner/name" (on the default Gitea
+ * server), a web URL, an https clone URL or an ssh remote.
+ */
+export function repoKey(raw: string, defaultServer?: string): string | null {
+  const s = raw.trim().replace(/\.git$/i, "").replace(/\/$/, "");
+  if (!s) return null;
+  let host: string | undefined;
+  let path: string;
+  const ssh = /^(?:ssh:\/\/)?[^@/\s]+@([^:/\s]+)(?::\d+)?[:/](.+)$/.exec(s);
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      host = u.host;
+      path = u.pathname;
+    } catch {
+      return null;
+    }
+  } else if (ssh) {
+    host = ssh[1];
+    path = ssh[2];
+  } else {
+    if (defaultServer) {
+      try {
+        host = new URL(defaultServer).host;
+      } catch {
+        // leave the host out
+      }
+    }
+    path = s;
+  }
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length < 2) return null;
+  const ownerName = parts.slice(-2).join("/");
+  return `${host ? `${host}/` : ""}${ownerName}`.toLowerCase();
+}
+
+/** True when a card's repo and a git remote name the same repository (host optional on either side). */
+export function sameRepo(cardRepo: string, remote: string, defaultServer?: string): boolean {
+  const a = repoKey(cardRepo, defaultServer);
+  const b = repoKey(remote);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const tail = (k: string) => k.split("/").slice(-2).join("/");
+  const hasHost = (k: string) => k.split("/").length > 2;
+  return (!hasHost(a) || !hasHost(b)) && tail(a) === tail(b);
+}

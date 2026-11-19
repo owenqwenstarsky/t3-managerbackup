@@ -1,0 +1,257 @@
+// Boards: types and pure helpers shared by the dashboard server and web UI.
+
+export type StatusCategory = "todo" | "in_progress" | "review" | "done";
+export const STATUS_CATEGORIES: StatusCategory[] = ["todo", "in_progress", "review", "done"];
+export const CATEGORY_LABELS: Record<StatusCategory, string> = { todo: "To do", in_progress: "In progress", review: "In review", done: "Done" };
+
+export type Priority = "none" | "low" | "medium" | "high" | "urgent";
+export const PRIORITIES: Priority[] = ["none", "low", "medium", "high", "urgent"];
+
+export type FieldKind = "text" | "number" | "select" | "date";
+export type PlanState = "none" | "planning" | "ready" | "revising" | "approved";
+export type LinkKind = "thread" | "pull_request" | "issue";
+export type LinkState = "running" | "idle" | "settled" | "archived" | "deleted" | "open" | "merged" | "closed" | "unknown";
+
+/** Each automation rule, switchable per board. */
+export interface BoardAutomation {
+  /** An implementation run starts in the card's thread → In progress. Planning runs never move a card. */
+  runToInProgress: boolean;
+  /** A PR is linked or opened → In review. */
+  prToReview: boolean;
+  /** The PR is merged → Done. */
+  mergedToDone: boolean;
+  /** The PR is closed without merging → back to In progress. */
+  closedToInProgress: boolean;
+  /** The thread is settled and no PR is open → Done. */
+  settledToDone: boolean;
+}
+export const DEFAULT_AUTOMATION: BoardAutomation = {
+  runToInProgress: true,
+  prToReview: true,
+  mergedToDone: true,
+  closedToInProgress: true,
+  settledToDone: false,
+};
+export const AUTOMATION_LABELS: Record<keyof BoardAutomation, { label: string; hint: string }> = {
+  runToInProgress: { label: "Implementation starts → In progress", hint: "When the card's thread starts working outside plan mode." },
+  prToReview: { label: "PR opened → In review", hint: "When a pull request is linked to the card or its thread." },
+  mergedToDone: { label: "PR merged → Done", hint: "Checked by the thread and by the Gitea sweep about once a minute." },
+  closedToInProgress: { label: "PR closed without merging → In progress", hint: "Moves the card back so the work isn't lost." },
+  settledToDone: { label: "Thread settled without a PR → Done", hint: "For cards that don't produce code." },
+};
+
+export interface BoardStatus {
+  id: string;
+  name: string;
+  color: string;
+  category: StatusCategory;
+  position: number;
+}
+
+export interface SelectOption {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface BoardField {
+  id: string;
+  name: string;
+  kind: FieldKind;
+  options: SelectOption[];
+  position: number;
+}
+
+export interface BoardSummary {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  itemCount: number;
+  openCount: number;
+  createdAt: string;
+}
+
+export interface BoardLink {
+  id: string;
+  kind: LinkKind;
+  /** The card's one thread. */
+  primary: boolean;
+  env: string | null;
+  environmentId: string | null;
+  threadId: string | null;
+  url: string | null;
+  title: string;
+  state: LinkState;
+  /** Thread links: the interaction mode last reported ("plan" while planning). */
+  mode: "plan" | "default" | null;
+  updatedAt: string;
+}
+
+export interface PlanInfo {
+  state: PlanState;
+  version: number;
+  updatedAt: string | null;
+  /** The card's description changed after this plan was made. */
+  stale: boolean;
+}
+
+export type CustomValue = string | number | null;
+
+/** A card as listed on a board (no description, plan text or activity). */
+export interface BoardItem {
+  id: string;
+  boardId: string;
+  /** "T3M-12" */
+  ref: string;
+  number: number;
+  title: string;
+  statusId: string;
+  assigneeId: string | null;
+  priority: Priority;
+  labels: string[];
+  repo: string | null;
+  rank: string;
+  custom: Record<string, CustomValue>;
+  version: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  plan: PlanInfo;
+  links: BoardLink[];
+  /** e.g. "2 PRs linked, expected one". */
+  warnings: string[];
+}
+
+export type ActivityKind = "created" | "comment" | "field_change" | "status_change" | "link" | "plan" | "plan_feedback" | "implement" | "run";
+
+export interface Actor {
+  kind: "user" | "agent" | "system";
+  userId: string | null;
+  /** A person's display name; for an agent, its environment owner's (shown as "<name>'s agent", never as the person). */
+  name: string;
+  env: string | null;
+  threadId: string | null;
+}
+
+export interface Activity {
+  id: string;
+  kind: ActivityKind;
+  actor: Actor;
+  data: Record<string, unknown>;
+  at: string;
+}
+
+/** A card with everything the card panel shows. */
+export interface BoardItemDetail extends BoardItem {
+  body: string;
+  planMd: string | null;
+  activity: Activity[];
+}
+
+export interface BoardUser {
+  id: string;
+  username: string;
+  displayName: string;
+}
+
+export interface BoardDetail {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  automation: BoardAutomation;
+  statuses: BoardStatus[];
+  fields: BoardField[];
+  items: BoardItem[];
+  /** Active users, for assignee pickers. */
+  users: BoardUser[];
+  /** The stream's current sequence: pass it as Last-Event-ID to resume from here. */
+  seq: number;
+}
+
+export type BoardEvent =
+  | { type: "item"; item: BoardItem }
+  | { type: "item.deleted"; id: string }
+  /** Statuses, fields, settings or the board itself changed: refetch it. */
+  | { type: "board" };
+
+// --- inputs ----------------------------------------------------------------
+
+export interface ItemPatch {
+  /** Required for content edits (title, description, fields); moves may omit it. */
+  version?: number;
+  title?: string;
+  body?: string;
+  statusId?: string;
+  assigneeId?: string | null;
+  priority?: Priority;
+  labels?: string[];
+  repo?: string | null;
+  custom?: Record<string, CustomValue>;
+  /** Place the card between two neighbours in its (new) column. */
+  move?: { afterId?: string | null; beforeId?: string | null };
+}
+
+export const BOARD_LIMITS = {
+  title: 300,
+  body: 64_000,
+  comment: 16_000,
+  labels: 20,
+  label: 40,
+  statuses: 20,
+  fields: 30,
+  options: 50,
+  textValue: 2_000,
+};
+
+/** Board keys: 2–10 capitals and digits, starting with a letter ("T3M"). */
+export function isBoardKey(key: string): boolean {
+  return /^[A-Z][A-Z0-9]{1,9}$/.test(key);
+}
+
+export function itemRef(key: string, number: number): string {
+  return `${key}-${number}`;
+}
+
+// --- fractional ranks --------------------------------------------------------
+// Order within a column is a string that sorts between its neighbours, so a move
+// writes one row. Digits are 0-9A-Za-z (ASCII order), and ranks never end in "0".
+
+const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const BASE = DIGITS.length;
+
+function digit(s: string, i: number, fallback: number): number {
+  return i < s.length ? DIGITS.indexOf(s[i]) : fallback;
+}
+
+/** A rank strictly between `a` and `b` (either may be missing: the start or end of the column). */
+export function rankBetween(a: string | null | undefined, b: string | null | undefined): string {
+  const lo = a ?? "";
+  const hi = b ?? "";
+  if (hi && lo >= hi) throw new Error(`rankBetween: ${lo} is not before ${hi}`);
+  let out = "";
+  for (let i = 0; ; i++) {
+    const x = digit(lo, i, 0);
+    const y = hi ? digit(hi, i, BASE) : BASE;
+    if (x === y) {
+      out += DIGITS[x];
+      continue;
+    }
+    if (y - x > 1) return out + DIGITS[Math.floor((x + y) / 2)];
+    // Adjacent digits: keep lo's digit and find room after it.
+    out += DIGITS[x];
+    const rest = lo.slice(i + 1);
+    for (let j = 0; ; j++) {
+      const d = digit(rest, j, 0);
+      if (d < BASE - 1) return out + DIGITS[Math.ceil((d + BASE) / 2)];
+      out += DIGITS[d];
+    }
+  }
+}
+
+/** Sorts cards the way a column shows them. */
+export function byRank<T extends { rank: string; number: number }>(a: T, b: T): number {
+  return a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.number - b.number;
+}
