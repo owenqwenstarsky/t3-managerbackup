@@ -1,0 +1,102 @@
+# Boards (see PATCHING.md → Boards): maps t3m.boards.call operations to the dashboard's /api/env/boards/ui (new file).
+diff --git a/apps/server/src/t3m/BoardUi.ts b/apps/server/src/t3m/BoardUi.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..21ff2cdf06379773ba95bff94fe5605b07e17a59
+--- /dev/null
++++ b/apps/server/src/t3m/BoardUi.ts
+@@ -0,0 +1,95 @@
++import { BoardsError, type BoardsCallInput } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as BoardDashboard from "./BoardDashboard.ts";
++
++export interface BoardUiRequest {
++  readonly method: "GET" | "POST" | "PATCH";
++  readonly path: string;
++  readonly body?: unknown;
++}
++
++const str = (args: Record<string, unknown>, key: string): string => {
++  const v = args[key];
++  if (typeof v !== "string" || v.length === 0 || v.length > 200)
++    throw new BoardsError({ reason: "invalid", detail: `${key} is required` });
++  return encodeURIComponent(v);
++};
++
++/** The dashboard call for each board view operation (T3 Manager's /api/env/boards/ui). */
++export function boardUiRequest(input: BoardsCallInput): BoardUiRequest {
++  const args = input.args ?? {};
++  switch (input.op) {
++    case "boards":
++      return { method: "GET", path: "/ui/boards" };
++    case "board":
++      return { method: "GET", path: `/ui/boards/${str(args, "key")}` };
++    case "item":
++      return { method: "GET", path: `/ui/items/${str(args, "id")}` };
++    case "update":
++      return { method: "PATCH", path: `/ui/items/${str(args, "id")}`, body: args.patch ?? {} };
++    case "comment":
++      return {
++        method: "POST",
++        path: `/ui/items/${str(args, "id")}/comments`,
++        body: { body: args.body },
++      };
++    case "create":
++      return {
++        method: "POST",
++        path: `/ui/boards/${str(args, "key")}/items`,
++        body: {
++          title: args.title,
++          statusId: args.statusId,
++          threadId: args.threadId,
++          threadTitle: args.threadTitle,
++        },
++      };
++    case "linkThread":
++      return {
++        method: "POST",
++        path: `/ui/items/${str(args, "id")}/thread`,
++        body: { threadId: args.threadId, title: args.title },
++      };
++    case "threadCards":
++      return { method: "GET", path: "/ui/threads" };
++    case "projects":
++      return { method: "GET", path: `/ui/items/${str(args, "id")}/projects` };
++    case "plan":
++    case "run":
++      return {
++        method: "POST",
++        path: `/ui/items/${str(args, "id")}/${input.op}`,
++        body: { projectId: args.projectId, prompt: args.prompt, runtimeMode: args.runtimeMode },
++      };
++    case "feedback":
++      return {
++        method: "POST",
++        path: `/ui/items/${str(args, "id")}/plan/feedback`,
++        body: { text: args.text },
++      };
++    case "implement":
++      return { method: "POST", path: `/ui/items/${str(args, "id")}/implement`, body: {} };
++  }
++}
++
++const isBoardsError = Schema.is(BoardsError);
++
++export const callBoards = Effect.fn("BoardUi.call")(function* (input: BoardsCallInput) {
++  const dashboard = yield* BoardDashboard.BoardDashboard;
++  const request = yield* Effect.try({
++    try: () => boardUiRequest(input),
++    catch: (error) => (isBoardsError(error) ? error : new BoardsError({ reason: "invalid" })),
++  });
++  return yield* dashboard.request(request.method, request.path, Schema.Unknown, request.body).pipe(
++    Effect.mapError((error) =>
++      error.reason === "unavailable"
++        ? new BoardsError({ reason: "unavailable" })
++        : new BoardsError({
++            reason: "dashboard_failed",
++            ...(error.detail === undefined ? {} : { detail: error.detail }),
++            ...(error.status === undefined ? {} : { status: error.status }),
++          }),
++    ),
++  );
++});

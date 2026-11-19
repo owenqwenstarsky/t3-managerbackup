@@ -112,25 +112,26 @@ function promptCard(item: BoardItemDetail) {
   return { ref: item.ref, title: item.title, body: item.body, repo: item.repo, links: item.links };
 }
 
-/** The cookie routes for planning and running cards (mounted into /api/boards). */
-export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
-  return (api: Hono<AuthEnv>, store: BoardStore) => {
-    /** Environments the signed-in user may start the card's thread in. */
-    api.get("/items/:id/targets", async (c) => {
-      const user = c.get("user");
-      await store.getItem(c.req.param("id"));
-      const owners = deps.envOwners();
-      const names = user.role === "admin" ? [...new Set([...Object.keys(settings.raw.envs), ...owners.keys()])] : [...owners.entries()].filter(([, u]) => u === user.id).map(([e]) => e);
-      return c.json({
-        envs: names.sort().map((name) => ({ name, mine: owners.get(name) === user.id, owner: owners.get(name) ? (deps.userName(owners.get(name)!) ?? null) : null })),
-      });
-    });
+export type PlanUser = { id: string; role: "admin" | "user" };
+export type StartInput = z.infer<typeof startSchema>;
 
+/** Plan / Run / Request changes / Implement, shared by the dashboard's routes and T3 Code's board view. */
+export function planActions(deps: PlanDeps, store: BoardStore) {
+  /** Loads the card and its primary thread, checking the user may use that thread's environment. */
+  const withThread = async (user: PlanUser, id: string) => {
+    const item = await store.getItem(id);
+    const thread = primaryThread(item);
+    if (!thread?.env || !thread.threadId) throw new HttpError(409, `${item.ref} has no thread yet. Start one with Plan.`);
+    if (thread.state === "deleted") throw new HttpError(409, `${item.ref}'s thread was deleted. Start a new one with Plan.`);
+    assertEnvAccess(user, thread.env);
+    return { item, thread };
+  };
+
+  return {
     /** An environment's T3 projects, the one matching the card's repository first, plus the default prompts. */
-    api.get("/items/:id/projects", async (c) => {
-      const env = c.req.query("env") ?? "";
-      assertEnvAccess(c.get("user"), env);
-      const item = await store.getItem(c.req.param("id"));
+    async projects(user: PlanUser, env: string, id: string) {
+      assertEnvAccess(user, env);
+      const item = await store.getItem(id);
       const projects = await deps.threads.projects(env);
       const info = await deps.repoInfo(env, projects.map((p) => p.workspaceRoot)).catch(() => ({}) as Record<string, RepoInfo>);
       const rows = projects.map((p) => {
@@ -138,14 +139,11 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
         return { ...p, remote: r?.remote ?? null, matches: !!(item.repo && r?.remote && sameRepo(item.repo, r.remote, deps.defaultGiteaServer())) };
       });
       rows.sort((a, b) => Number(b.matches) - Number(a.matches) || a.title.localeCompare(b.title));
-      return c.json({ projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item)) } });
-    });
+      return { projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item)) } };
+    },
 
-    const start = (kind: "plan" | "run") => async (c: Context<AuthEnv>) => {
-      const user = c.get("user");
-      const input = parse(startSchema, await json(c));
+    async start(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
       assertEnvAccess(user, input.env);
-      const id = c.req.param("id")!;
       const item = await store.getItem(id);
       const current = primaryThread(item);
       if (current && !ENDED.has(current.state))
@@ -185,44 +183,55 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
         return change;
       });
       if (kind === "run") next = await store.automate(id, { kind: "run", mode: "default" });
-      return c.json(next);
-    };
-    api.post("/items/:id/plan", start("plan"));
-    api.post("/items/:id/run", start("run"));
+      return next;
+    },
 
-    /** Loads the card and its primary thread, checking the user may use that thread's environment. */
-    const withThread = async (c: Context<AuthEnv>) => {
-      const item = await store.getItem(c.req.param("id")!);
-      const thread = primaryThread(item);
-      if (!thread?.env || !thread.threadId) throw new HttpError(409, `${item.ref} has no thread yet. Start one with Plan.`);
-      if (thread.state === "deleted") throw new HttpError(409, `${item.ref}'s thread was deleted. Start a new one with Plan.`);
-      assertEnvAccess(c.get("user"), thread.env);
-      return { item, thread };
-    };
-
-    api.post("/items/:id/plan/feedback", async (c) => {
-      const { text } = parse(feedbackSchema, await json(c));
-      const { item, thread } = await withThread(c);
+    async feedback(user: PlanUser, id: string, text: string) {
+      const { item, thread } = await withThread(user, id);
       if (!["planning", "ready", "revising"].includes(item.plan.state)) throw new HttpError(409, "This card's plan was already approved; its thread is implementing it.");
       await deps.threads.send(thread.env!, thread.threadId!, { message: feedbackPrompt(item, item.plan.version, text), mode: "queue", interactionMode: "plan" });
-      return c.json(
-        await store.withItem(item.id, { kind: "user", userId: c.get("user").id }, async () => ({
-          set: { plan_state: "revising" },
-          activity: [{ kind: "plan_feedback", data: { body: text, version: item.plan.version } }],
-        })),
-      );
-    });
+      return store.withItem(item.id, { kind: "user", userId: user.id }, async () => ({
+        set: { plan_state: "revising" },
+        activity: [{ kind: "plan_feedback", data: { body: text, version: item.plan.version } }],
+      }));
+    },
 
-    api.post("/items/:id/implement", async (c) => {
-      const { item, thread } = await withThread(c);
+    async implement(user: PlanUser, id: string) {
+      const { item, thread } = await withThread(user, id);
       if (item.plan.state !== "ready") throw new HttpError(409, item.plan.state === "approved" ? "This plan is already being implemented." : "There's no finished plan to implement yet.");
       await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version), mode: "queue", interactionMode: "default" });
-      await store.withItem(item.id, { kind: "user", userId: c.get("user").id }, async (q) => {
+      await store.withItem(item.id, { kind: "user", userId: user.id }, async (q) => {
         await q.query("UPDATE board_item_links SET mode = 'default', state = 'running', updated_at = $2 WHERE id = $1", [thread.id, Date.now()]);
         return { set: { plan_state: "approved" }, activity: [{ kind: "implement", data: { version: item.plan.version } }] };
       });
-      return c.json(await store.automate(item.id, { kind: "run", mode: "default" }));
+      return store.automate(item.id, { kind: "run", mode: "default" });
+    },
+  };
+}
+
+export { startSchema, feedbackSchema };
+
+/** The cookie routes for planning and running cards (mounted into /api/boards). */
+export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
+  return (api: Hono<AuthEnv>, store: BoardStore) => {
+    const actions = planActions(deps, store);
+
+    /** Environments the signed-in user may start the card's thread in. */
+    api.get("/items/:id/targets", async (c) => {
+      const user = c.get("user");
+      await store.getItem(c.req.param("id"));
+      const owners = deps.envOwners();
+      const names = user.role === "admin" ? [...new Set([...Object.keys(settings.raw.envs), ...owners.keys()])] : [...owners.entries()].filter(([, u]) => u === user.id).map(([e]) => e);
+      return c.json({
+        envs: names.sort().map((name) => ({ name, mine: owners.get(name) === user.id, owner: owners.get(name) ? (deps.userName(owners.get(name)!) ?? null) : null })),
+      });
     });
+
+    api.get("/items/:id/projects", async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));
+    api.post("/items/:id/plan", async (c) => c.json(await actions.start("plan", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
+    api.post("/items/:id/run", async (c) => c.json(await actions.start("run", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
+    api.post("/items/:id/plan/feedback", async (c) => c.json(await actions.feedback(c.get("user"), c.req.param("id"), parse(feedbackSchema, await json(c)).text)));
+    api.post("/items/:id/implement", async (c) => c.json(await actions.implement(c.get("user"), c.req.param("id"))));
   };
 }
 

@@ -598,6 +598,31 @@ are attributed to that thread. The tools forward to
 - **Visibility:** the tools are hidden from MCP clients that aren't threads,
   such as the dashboard's own client.
 
+### Boards inside T3 Code (`boards-ui.ts`, T3 Code `t3manager/boards/`)
+
+T3 Code's web and desktop apps show boards at `/boards`, with Kanban, Table and
+a card panel. Board settings stay in the dashboard.
+
+- **How it reaches the dashboard.** The app calls one RPC, `t3m.boards.call`
+  (an operation plus arguments). The server forwards it to
+  `/api/env/boards/ui/*` with the proxy key.
+- **Who it acts as.** Everything is done as the environment's owner, with the
+  dashboard's rules: Plan, Run, Request changes and Implement are the same
+  `planActions` the Boards page uses, with the environment fixed to this one.
+- **Access.** The RPC needs `orchestration:operate`, and share sessions are
+  denied it.
+- **Threads and cards.**
+  - A thread's header shows its card (`T3M-12 · In review`, or the plan state
+    while planning). A thread without one shows **Add to board**, which
+    creates a card with the thread as its one thread, or links it to a card
+    that has no running thread.
+  - Sidebar rows show the card ref.
+  - Both read one cached `/ui/threads` map per environment, refreshed every
+    15 s by a single shared timer.
+- **Not live.** The view polls (the board every 5 s, an open card every 5 s)
+  instead of using the dashboard's SSE stream, which needs a dashboard
+  session.
+
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 
 Each user has two limits, the way Claude and ChatGPT subscriptions do:

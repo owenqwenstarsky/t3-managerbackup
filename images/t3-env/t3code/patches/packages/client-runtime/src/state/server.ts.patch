@@ -1,9 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): client commands for the share RPCs.
+# Boards (see PATCHING.md → Boards): the callBoards RPC command.
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index cbc4de0beac723b2e13ccaa5e9dc104016265737..b09a1df8504cdcb17cec64a1a8cf2f55137809fd 100644
+index cbc4de0beac723b2e13ccaa5e9dc104016265737..b4ebcf4c1d33a34eea3b7a9b5276e38023805e7b 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1800,6 +1800,36 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1800,6 +1800,41 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:guest-share:create",
        tag: WS_METHODS.guestShareCreate,
      }),
@@ -36,6 +37,11 @@ index cbc4de0beac723b2e13ccaa5e9dc104016265737..b09a1df8504cdcb17cec64a1a8cf2f55
 +      label: "environment-data:server:t3m-share:incoming",
 +      tag: WS_METHODS.t3mShareIncoming,
 +      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
++    }),
++    // T3 Manager boards: every board view request, forwarded to the dashboard.
++    callBoards: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-boards:call",
++      tag: WS_METHODS.t3mBoardsCall,
 +    }),
      // Off the config lane: answering a card must not queue behind settings
      // edits. One answer per card at a time.

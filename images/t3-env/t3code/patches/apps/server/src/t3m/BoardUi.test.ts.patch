@@ -1,0 +1,42 @@
+# Boards (see PATCHING.md → Boards): board view request mapping tests (new file).
+diff --git a/apps/server/src/t3m/BoardUi.test.ts b/apps/server/src/t3m/BoardUi.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e84fefa11b0273ae3008b9940b4c9666fb1e829
+--- /dev/null
++++ b/apps/server/src/t3m/BoardUi.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "@effect/vitest";
++import { boardUiRequest } from "./BoardUi.ts";
++
++describe("boardUiRequest", () => {
++  it("maps each board view operation to T3 Manager's UI route", () => {
++    expect(boardUiRequest({ op: "board", args: { key: "T3M" } })).toEqual({
++      method: "GET",
++      path: "/ui/boards/T3M",
++    });
++    expect(
++      boardUiRequest({
++        op: "create",
++        args: { key: "T3M", title: "Card title", threadId: "t:1", threadTitle: "Thread title" },
++      }),
++    ).toEqual({
++      method: "POST",
++      path: "/ui/boards/T3M/items",
++      body: {
++        title: "Card title",
++        statusId: undefined,
++        threadId: "t:1",
++        threadTitle: "Thread title",
++      },
++    });
++    expect(boardUiRequest({ op: "feedback", args: { id: "a/b", text: "Use SSE" } })).toEqual({
++      method: "POST",
++      path: "/ui/items/a%2Fb/plan/feedback",
++      body: { text: "Use SSE" },
++    });
++  });
++
++  it("refuses a request without the id it needs", () => {
++    expect(() => boardUiRequest({ op: "implement" })).toThrow("id is required");
++  });
++});

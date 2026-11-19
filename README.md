@@ -215,7 +215,9 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    one pull request. The card moves to In progress, In review and Done on its
    own as the thread works and its PR is opened and merged (each rule can be
    switched off per board). Environments need an image with this feature
-   (**Update** on the Environments page).
+   (**Update** on the Environments page). In T3 Code, **Boards** in the
+   sidebar shows the same boards, and each thread's header shows its card,
+   or **Add to board** to create or link one.
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as
