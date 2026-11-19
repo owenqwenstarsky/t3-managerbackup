@@ -14,6 +14,13 @@
 #   this environment's token and the modules it may use. The token only
 #   identifies the environment to the hub.
 set -euo pipefail
+umask 077
+
+mkdir -p "$HOME/.config/t3m"
+exec 9>"$HOME/.config/t3m/agent-config.lock"
+flock 9
+tmp=
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
 
 cfg="${T3M_SANDBOX_CONFIG:-/etc/t3m-sandbox/config.json}"
 server="${T3M_SANDBOX_SERVER:-/opt/t3m/sandbox-mcp/server.mjs}"
@@ -71,7 +78,6 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$state" ]; then
         + (if $enabled != "" then {sandbox: {type: "stdio", command: $node, args: [$server], env: {}}} else {} end)
         + ($on | map({key: ., value: {type: "http", url: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \($token)"}}}) | from_entries)
     else . end' "$state" >"$tmp"
-  chmod 600 "$tmp"
   mv "$tmp" "$state"
 fi
 
@@ -89,6 +95,7 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$config" ]; then
   rest="$(awk -v list="$(printf '%s\n' "${markers[@]}")" '
     BEGIN { n = split(list, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { if (i % 2) b[a[i]] = 1; else e[a[i]] = 1 } }
     $0 in b {skip = 1; next} $0 in e {skip = 0; next} !skip' "$config")"
+  tmp="$(mktemp "$config.XXXXXX")"
   {
     [ -n "$rest" ] && printf '%s\n' "$rest"
     if [ -n "$enabled" ]; then
@@ -109,9 +116,8 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$config" ]; then
       echo 'tool_timeout_sec = 360'
       hub_end "$m"
     done
-  } >"$config.tmp"
-  chmod 600 "$config.tmp"
-  mv "$config.tmp" "$config"
+  } >"$tmp"
+  mv "$tmp" "$config"
 fi
 
 if [ -n "$enabled" ]; then echo "sandbox: registered"; else echo "sandbox: not enabled"; fi

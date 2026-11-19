@@ -1,0 +1,35 @@
+#!/bin/bash
+# Exercise the config writers offline with a temporary agent home.
+set -euo pipefail
+
+lib="$(cd "$(dirname "$0")/../lib" && pwd)"
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+export HOME="$fixture/home"
+export PROXY_URL=https://proxy.example PROXY_KEY=test-proxy-key
+export T3M_HUB_CONFIG="$fixture/hub.json" T3M_SANDBOX_CONFIG="$fixture/disabled.json"
+unset T3M_DASHBOARD_URL T3CODE_HOME
+mkdir -p "$HOME/.codex" "$HOME/.config/t3m"
+printf '%s\n' '{"numStartups":4}' >"$HOME/.claude.json"
+printf '%s\n' '{"url":"https://hub.example","token":"test-hub-token","modules":["ptero"]}' >"$T3M_HUB_CONFIG"
+printf '%s\n' '[mcp_servers.user]' 'command = "user-server"' >"$HOME/.codex/config.toml"
+printf '%s\n' 'old' >"$HOME/.config/t3m/env"
+chmod 644 "$HOME/.config/t3m/env"
+
+bash "$lib/configure-agents.sh" &
+agents=$!
+bash "$lib/configure-mcp.sh" &
+mcp=$!
+wait "$agents"
+wait "$mcp"
+
+config="$HOME/.codex/config.toml"
+grep -Fxq '[mcp_servers.user]' "$config"
+grep -Fxq '[mcp_servers.ptero]' "$config"
+grep -Fxq '[model_providers.t3proxy]' "$config"
+jq -e '.numStartups == 4 and .hasCompletedOnboarding == true and (.mcpServers.ptero.url == "https://hub.example/mcp/ptero")' \
+  "$HOME/.claude.json" >/dev/null
+for file in "$config" "$HOME/.claude.json" "$HOME/.config/t3m/env" "$HOME/.claude/settings.json"; do
+  [ "$(stat -c %a "$file")" = 600 ]
+done
+echo "ok: concurrent agent config updates preserve settings and private modes"
