@@ -377,4 +377,18 @@ describe("ptero tools", () => {
     const again = await connect();
     expect((await again.listTools()).tools.length).toBe(TOOL_NAMES.length);
   });
+
+  it("preserves pending transfers on an unchanged sync and revokes them on opt-out", async () => {
+    const download = await call("ptero_download_file", { server: "Lobby", path: "/server.properties" });
+    expect(download.isError).toBe(false);
+    expect(hub.transfers.pending).toBe(1);
+    try {
+      await pushState();
+      expect(hub.transfers.pending).toBe(1);
+      await pushState([]);
+      expect(hub.transfers.pending).toBe(0);
+    } finally {
+      await pushState();
+    }
+  });
 });

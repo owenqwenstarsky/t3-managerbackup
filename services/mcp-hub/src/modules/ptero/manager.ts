@@ -9,7 +9,7 @@ import { createGunzip } from "node:zlib";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ToolError } from "../../errors.js";
 import { formatAge, formatBytes, shq, truncateMiddle } from "../../output.js";
-import type { TransferService } from "../../transfers.js";
+import type { ScopedTransfers } from "../../transfers.js";
 import type { PteroConfig, ServerEntry } from "./config.js";
 import { ConsoleSession, type WsFactory } from "./console.js";
 import { describeDatabase } from "./db.js";
@@ -104,8 +104,7 @@ export class PteroManager {
 
   constructor(
     readonly cfg: PteroConfig,
-    readonly env: string,
-    readonly transfers: TransferService,
+    readonly transfers: ScopedTransfers,
     private readonly deps: ManagerDeps = {},
   ) {
     this.client = deps.clientFor ? deps.clientFor(cfg) : new HttpPanelClient(cfg.panelUrl, cfg.apiKey);
@@ -309,7 +308,6 @@ export class PteroManager {
     if (!st.isFile) throw new ToolError(`${path} is a folder. Compress it first (ptero_compress, full access only) or download its files one by one.`);
     const local = localPath || `./${st.name}`;
     const link = this.transfers.createDownload({
-      env: this.env,
       label: `ptero download ${s.name}:${path}`,
       describe: describeError,
       open: async () => {
@@ -631,7 +629,6 @@ export class PteroManager {
     if (st && !st.isFile) throw new ToolError(`${path} is a folder.`);
     if (st && !overwrite) throw new ToolError(`${path} already exists (${formatBytes(st.size)}). Pass overwrite: true to replace it.`);
     const link = this.transfers.createUpload({
-      env: this.env,
       label: `ptero upload ${s.name}:${path}`,
       maxBytes: UPLOAD_LIMIT,
       describe: describeError,

@@ -5,13 +5,13 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { z } from "zod";
-import type { TransferService } from "../transfers.js";
+import type { ScopedTransfers } from "../transfers.js";
 
 export interface ModuleContext<C> {
   /** The authenticated environment's name. */
   env: string;
   config: C;
-  transfers: TransferService;
+  transfers: ScopedTransfers;
   log: (msg: string) => void;
 }
 

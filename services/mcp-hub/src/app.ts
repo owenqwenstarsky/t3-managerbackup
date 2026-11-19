@@ -7,6 +7,7 @@
  *   management secret, since environments can reach this port too.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
@@ -139,7 +140,13 @@ export function createHub(opts: HubOptions): Hub {
       }
       const body = await readBody(req, MAX_MCP_BODY);
       const server = new McpServer({ name: `t3m-${m.id}`, version: VERSION }, { instructions: m.instructions });
-      m.registerTools(server, { env: env.name, config, transfers, log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`) });
+      const scopedTransfers = transfers.scope(env.name, m.id, () => {
+        const current = store.get();
+        const entry = current.envs.find((e) => e.name === env.name);
+        return entry?.tokenHash === env.tokenHash && entry.modules.includes(m.id) &&
+          isDeepStrictEqual(state.modules[m.id], current.modules[m.id]);
+      });
+      m.registerTools(server, { env: env.name, config, transfers: scopedTransfers, log: (msg) => log(`[${m.id}] [${env.name}] ${msg}`) });
       // Stateless: a fresh server and transport per request, so the
       // environment and config are always the current ones.
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -197,8 +204,16 @@ export function createHub(opts: HubOptions): Hub {
           const check = m.configSchema.safeParse(raw);
           if (!check.success) throw new HttpError(400, `invalid ${m.title} config: ${z.prettifyError(check.error)}`);
         }
+        const previous = store.get();
         store.replace(parsed.data);
         const s = store.get();
+        const changedModules = new Set([...modules.keys()].filter((id) => !isDeepStrictEqual(previous.modules[id], s.modules[id])));
+        const previousEnvs = new Map(previous.envs.map((env) => [env.name, env]));
+        const nextEnvs = new Map(s.envs.map((env) => [env.name, env]));
+        transfers.revoke((name, id) => {
+          const env = nextEnvs.get(name);
+          return changedModules.has(id) || !env?.modules.includes(id) || env.tokenHash !== previousEnvs.get(name)?.tokenHash;
+        });
         log(`state updated: ${s.envs.length} environment(s), modules: ${Object.keys(s.modules).join(", ") || "none"}`);
         return sendJson(res, 200, { ok: true, envs: s.envs.length, updatedAt: s.updatedAt });
       }
