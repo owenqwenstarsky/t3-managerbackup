@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bot, ExternalLink, Link2, MoreHorizontal, Pencil, Trash2, X, Zap } from "lucide-react";
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Bot, ExternalLink, Eye, Link2, MoreHorizontal, Pencil, Trash2, X, Zap } from "lucide-react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BOARD_LIMITS, PRIORITIES, type Activity, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardLink, type CustomValue, type ItemPatch } from "../../../../server/shared/boards";
-import { PRIORITY_LABELS, applyItem, itemKey, patchItem } from "../../lib/boards";
+import { PRIORITY_LABELS, applyItem, conflictItem, itemKey, patchItem } from "../../lib/boards";
+import { activityValue } from "../../lib/boardlogic";
 import { api } from "../../lib/api";
 import { ago, dateTime } from "../../lib/format";
-import { useUnsavedChangesGuard } from "../../lib/hooks";
+import { confirmDiscard, useUnsavedChangesGuard } from "../../lib/hooks";
 import { useMe } from "../../lib/session";
 import { errorMessage, useConfirm, useToast } from "../feedback";
 import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, cx, inputClass } from "../ui";
-import { Avatar, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
+import { Avatar, DateInput, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
 import { PlanSection } from "./PlanSection";
 
 export { Markdown, Section } from "./bits";
@@ -26,31 +27,53 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
   const item = detail.data;
   const panelRef = useRef<HTMLDivElement>(null);
   const [editingBody, setEditingBody] = useState(false);
+  // Whatever had focus when the card opened (its card on the board, a table row): focus returns there.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+
+  /** Closes the panel, asking first if a description, comment or plan change isn't saved. */
+  const close = async () => {
+    if (await confirmDiscard(confirm)) onClose();
+  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || editingBody) return;
       // Leave Escape to open menus, dialogs and inputs inside the panel.
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if ([...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some((d) => d !== panelRef.current)) return;
       const t = e.target as HTMLElement;
       if (t.closest('[role="menu"]') || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
-      onClose();
+      void closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, editingBody]);
+  }, [editingBody]);
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
-  }, [itemId]);
+    return () => {
+      const back = opener && opener !== document.body && document.contains(opener) ? opener : document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(itemId)}"]`);
+      back?.focus({ preventScroll: true });
+    };
+  }, [itemId, opener]);
 
-  const edit = async (patch: ItemPatch, needsVersion = false) => {
-    if (!item) return;
+  /**
+   * Saves a change; true when it was saved. Content edits (title, description, repository,
+   * fields) pass `content`: true for the card's current contentVersion, or the version the
+   * edit started from, so a concurrent edit by someone else answers 409 instead of being overwritten.
+   */
+  const edit = async (patch: ItemPatch, content: boolean | number = false): Promise<boolean> => {
+    if (!item) return false;
     try {
-      await patchItem(qc, board.key, item, needsVersion ? { ...patch, version: item.version } : patch);
+      const contentVersion = typeof content === "number" ? content : item.contentVersion;
+      await patchItem(qc, board.key, item, content !== false ? { ...patch, contentVersion } : patch);
       void qc.invalidateQueries({ queryKey: itemKey(item.id) });
+      return true;
     } catch (e) {
-      toast.error(`Could not update ${item.ref}`, errorMessage(e));
+      toast.error(conflictItem(e) ? `Someone else changed ${item.ref}` : `Could not update ${item.ref}`, errorMessage(e));
+      // The 409 already put the current card on the board; the panel also needs its description and activity.
       void qc.invalidateQueries({ queryKey: itemKey(item.id) });
+      return false;
     }
   };
 
@@ -68,10 +91,12 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/25 sm:bg-black/10" onClick={onClose} aria-hidden />
+      <div className="fixed inset-0 z-40 bg-black/25 sm:bg-black/10" onClick={() => void close()} aria-hidden />
       <aside
         ref={panelRef}
         tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
         aria-label={item ? `${item.ref}: ${item.title}` : "Card"}
         className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-line bg-surface shadow-2xl outline-none sm:w-[min(680px,92vw)]"
       >
@@ -98,7 +123,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
               ]}
             />
           )}
-          <button onClick={onClose} className="rounded-md p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Close card">
+          <button onClick={() => void close()} className="rounded-md p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Close card">
             <X className="size-4" />
           </button>
         </header>
@@ -119,7 +144,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
             )
           ) : (
             <div className="space-y-6 p-5">
-              <TitleField item={item} onSave={(title) => void edit({ title }, true)} />
+              <TitleField item={item} onSave={(title) => edit({ title }, true)} />
               {item.warnings.map((w) => (
                 <Notice key={w} tone="warning" title={w}>
                   One card should end in one pull request. Close or unlink the extra one.
@@ -128,10 +153,16 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
               <Properties board={board} item={item} onEdit={edit} />
               <Section title="Description" action={!editingBody && <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditingBody(true)}>Edit</Button>}>
                 {editingBody ? (
-                  <BodyEditor item={item} onCancel={() => setEditingBody(false)} onSave={async (body) => {
-                    await edit({ body }, true);
-                    setEditingBody(false);
-                  }} />
+                  <BodyEditor
+                    item={item}
+                    fresh={!detail.isFetching}
+                    onCancel={() => setEditingBody(false)}
+                    onSave={async (body, contentVersion) => {
+                      const ok = await edit({ body }, contentVersion);
+                      if (ok) setEditingBody(false);
+                      return ok;
+                    }}
+                  />
                 ) : item.body.trim() ? (
                   <Markdown text={item.body} />
                 ) : (
@@ -151,22 +182,32 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
   );
 }
 
-function TitleField({ item, onSave }: { item: BoardItem; onSave: (t: string) => void }) {
+function TitleField({ item, onSave }: { item: BoardItem; onSave: (t: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(item.title);
+  const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setDraft(item.title), [item.title]);
-  const commit = () => {
+  // Grow with the text (field-sizing isn't in every browser).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [draft]);
+  const commit = async () => {
     const t = draft.trim();
     if (!t) return setDraft(item.title);
-    if (t !== item.title) onSave(t);
+    // A rejected save (409 or error) shows the current title again, so the old text doesn't look saved.
+    if (t !== item.title && !(await onSave(t))) setDraft(item.title);
   };
   return (
     <textarea
+      ref={ref}
       aria-label="Title"
       value={draft}
       rows={1}
       maxLength={BOARD_LIMITS.title}
       onChange={(e) => setDraft(e.target.value.replace(/\n/g, " "))}
-      onBlur={commit}
+      onBlur={() => void commit()}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -185,7 +226,7 @@ function TitleField({ item, onSave }: { item: BoardItem; onSave: (t: string) => 
 const propRow = "grid grid-cols-[110px_1fr] items-center gap-2 min-h-8";
 const propSelect = "h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-[13px] text-ink outline-none hover:border-line focus:border-accent cursor-pointer";
 
-function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardItemDetail; onEdit: (p: ItemPatch, needsVersion?: boolean) => Promise<void> }) {
+function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardItemDetail; onEdit: (p: ItemPatch, content?: boolean) => Promise<boolean> }) {
   const statuses = [...board.statuses].sort((a, b) => a.position - b.position);
   const status = statuses.find((s) => s.id === item.statusId);
   const assignee = board.users.find((u) => u.id === item.assigneeId);
@@ -210,6 +251,7 @@ function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardIt
           <Avatar user={assignee} />
           <select aria-label="Assignee" value={item.assigneeId ?? ""} onChange={(e) => void onEdit({ assigneeId: e.target.value || null })} className={propSelect}>
             <option value="">Unassigned</option>
+            {item.assigneeId && !assignee && <option value={item.assigneeId}>(disabled user)</option>}
             {board.users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.displayName}
@@ -241,19 +283,19 @@ function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardIt
           label="Repository"
           value={item.repo ?? ""}
           placeholder="owner/name, or a Gitea URL"
-          onSave={(v) => void onEdit({ repo: v || null }, true)}
+          onSave={(v) => onEdit({ repo: v || null }, true)}
         />
       </div>
       {board.fields.map((f) => {
         const v = item.custom[f.id] ?? null;
-        const save = (next: CustomValue) => void onEdit({ custom: { [f.id]: next } }, true);
+        const save = (next: CustomValue) => onEdit({ custom: { [f.id]: next } }, true);
         return (
           <div key={f.id} className={propRow}>
             <span className="truncate px-1.5 text-ink-3" title={f.name}>
               {f.name}
             </span>
             {f.kind === "select" ? (
-              <select aria-label={f.name} value={(v as string) ?? ""} onChange={(e) => save(e.target.value || null)} className={propSelect}>
+              <select aria-label={f.name} value={(v as string) ?? ""} onChange={(e) => void save(e.target.value || null)} className={propSelect}>
                 <option value="">—</option>
                 {f.options.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -262,7 +304,7 @@ function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardIt
                 ))}
               </select>
             ) : f.kind === "date" ? (
-              <input type="date" aria-label={f.name} value={(v as string) ?? ""} onChange={(e) => save(e.target.value || null)} className={propSelect} />
+              <DateInput label={f.name} value={(v as string) ?? ""} onSave={(d) => void save(d)} className={propSelect} />
             ) : (
               <PropText label={f.name} value={v === null ? "" : String(v)} numeric={f.kind === "number"} placeholder="—" onSave={(s) => save(s === "" ? null : f.kind === "number" ? Number(s) : s)} />
             )}
@@ -273,7 +315,7 @@ function Properties({ board, item, onEdit }: { board: BoardDetail; item: BoardIt
   );
 }
 
-function PropText({ value, onSave, label, placeholder, numeric }: { value: string; onSave: (v: string) => void; label: string; placeholder?: string; numeric?: boolean }) {
+function PropText({ value, onSave, label, placeholder, numeric }: { value: string; onSave: (v: string) => Promise<boolean>; label: string; placeholder?: string; numeric?: boolean }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
@@ -287,7 +329,7 @@ function PropText({ value, onSave, label, placeholder, numeric }: { value: strin
         const v = draft.trim();
         if (v === value) return;
         if (numeric && v !== "" && !Number.isFinite(Number(v))) return setDraft(value);
-        onSave(v);
+        void onSave(v).then((ok) => !ok && setDraft(value));
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -303,12 +345,16 @@ function PropText({ value, onSave, label, placeholder, numeric }: { value: strin
 
 function LabelsEditor({ labels, known, onChange }: { labels: string[]; known: string[]; onChange: (l: string[]) => void }) {
   const [draft, setDraft] = useState("");
+  const full = labels.length >= BOARD_LIMITS.labels;
   const add = () => {
-    const parts = draft.split(",").map((s) => s.trim()).filter(Boolean);
+    const parts = draft.split(",").map((s) => s.trim().slice(0, BOARD_LIMITS.label)).filter(Boolean);
+    const next = [...new Set([...labels, ...parts])];
+    if (next.length > BOARD_LIMITS.labels) return; // the hint says why; keep the text
     setDraft("");
-    if (parts.length) onChange([...new Set([...labels, ...parts])].slice(0, BOARD_LIMITS.labels));
+    if (next.length > labels.length) onChange(next);
   };
   const listId = "t3m-known-labels";
+  const over = [...new Set([...labels, ...draft.split(",").map((s) => s.trim()).filter(Boolean)])].length > BOARD_LIMITS.labels;
   return (
     <div className="flex flex-wrap items-center gap-1 px-1.5 py-1">
       {labels.map((l) => (
@@ -318,7 +364,8 @@ function LabelsEditor({ labels, known, onChange }: { labels: string[]; known: st
         aria-label="Add a label"
         list={listId}
         value={draft}
-        placeholder={labels.length ? "" : "Add labels…"}
+        maxLength={BOARD_LIMITS.label}
+        placeholder={full ? "" : labels.length ? "" : "Add labels…"}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === ",") {
@@ -329,6 +376,9 @@ function LabelsEditor({ labels, known, onChange }: { labels: string[]; known: st
         onBlur={add}
         className="h-6 min-w-24 flex-1 bg-transparent text-[13px] outline-none placeholder:text-ink-3"
       />
+      {(full || over) && (
+        <span className="w-full text-xs text-ink-3">A card can have up to {BOARD_LIMITS.labels} labels. Remove one to add another.</span>
+      )}
       <datalist id={listId}>
         {known.filter((k) => !labels.includes(k)).map((k) => (
           <option key={k} value={k} />
@@ -338,12 +388,50 @@ function LabelsEditor({ labels, known, onChange }: { labels: string[]; known: st
   );
 }
 
-function BodyEditor({ item, onSave, onCancel }: { item: BoardItemDetail; onSave: (body: string) => Promise<void>; onCancel: () => void }) {
+function BodyEditor({
+  item,
+  fresh,
+  onSave,
+  onCancel,
+}: {
+  item: BoardItemDetail;
+  /** The card detail isn't being re-read right now (its body matches its contentVersion). */
+  fresh: boolean;
+  onSave: (body: string, contentVersion: number) => Promise<boolean>;
+  onCancel: () => void;
+}) {
+  // The description and content version this edit started from: saving sends that version,
+  // so someone else's edit in the meantime answers 409 instead of being overwritten.
+  const [base, setBase] = useState({ body: item.body, version: item.contentVersion });
   const [draft, setDraft] = useState(item.body);
   const [saving, setSaving] = useState(false);
-  useUnsavedChangesGuard(draft !== item.body);
+  const theirs = item.body !== base.body;
+  useEffect(() => {
+    // Another content edit (a title, a field) moved the version but left the description alone: carry on from it.
+    if (fresh && !theirs && item.contentVersion !== base.version) setBase({ body: base.body, version: item.contentVersion });
+  }, [fresh, theirs, item.contentVersion, base]);
+  useUnsavedChangesGuard(draft !== base.body, "Your description changes aren't saved. Discard them?");
   return (
     <div className="space-y-2">
+      {theirs && (
+        <Notice
+          tone="warning"
+          title="Someone else changed the description"
+          action={
+            <Button
+              size="sm"
+              onClick={() => {
+                setBase({ body: item.body, version: item.contentVersion });
+                setDraft(item.body);
+              }}
+            >
+              Load their version
+            </Button>
+          }
+        >
+          Saving now would be refused. Copy what you need, then load their version and edit on top of it.
+        </Notice>
+      )}
       <Suspense fallback={<Skeleton className="h-[320px]" />}>
         <MarkdownEditor label="Description" value={draft} onChange={setDraft} maxLength={BOARD_LIMITS.body} height={320} placeholder="What should happen, and how will you know it's done?" />
       </Suspense>
@@ -359,7 +447,7 @@ function BodyEditor({ item, onSave, onCancel }: { item: BoardItemDetail; onSave:
           onClick={async () => {
             setSaving(true);
             try {
-              await onSave(draft);
+              await onSave(draft, base.version);
             } finally {
               setSaving(false);
             }
@@ -375,6 +463,7 @@ function BodyEditor({ item, onSave, onCancel }: { item: BoardItemDetail; onSave:
 function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const [url, setUrl] = useState("");
   const add = useMutation({
     mutationFn: (u: string) => api<BoardItem>(`/boards/items/${item.id}/links`, { body: { url: u } }),
@@ -406,6 +495,11 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
                   {linkLabel(l)}
                   {l.primary && " · the card's thread"}
                   {l.env && ` · ${l.env}`}
+                  {l.kind === "thread" && l.watching && (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5" title="T3 Code wakes this thread when someone else changes the card">
+                      <Eye className="size-3" /> watching
+                    </span>
+                  )}
                 </div>
               </div>
               {l.url && (
@@ -415,7 +509,20 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
               )}
               <button
                 type="button"
-                onClick={() => remove.mutate(l)}
+                onClick={async () => {
+                  if (
+                    l.primary &&
+                    l.kind === "thread" &&
+                    !(await confirm({
+                      title: "Unlink the card's thread?",
+                      body: "The card forgets its thread and its plan state, so you can plan or run it again in a new thread. The thread itself keeps running.",
+                      confirmLabel: "Unlink",
+                      danger: true,
+                    }))
+                  )
+                    return;
+                  remove.mutate(l);
+                }}
                 disabled={remove.isPending}
                 className="rounded-md p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
                 aria-label={`Unlink ${linkLabel(l)}`}
@@ -461,14 +568,9 @@ function actorLabel(a: Activity["actor"]): ReactNode {
   return <span className="font-medium text-ink">{a.name}</span>;
 }
 
-function fmt(v: unknown): string {
-  if (v === null || v === undefined || v === "") return "nothing";
-  if (Array.isArray(v)) return v.length ? v.join(", ") : "nothing";
-  return String(v);
-}
-
-function describe(a: Activity): ReactNode {
+function describe(a: Activity, board: BoardDetail): ReactNode {
   const d = a.data as Record<string, unknown>;
+  const fmt = (v: unknown) => activityValue(board, a.kind === "field_change" ? String(d.field) : "", v);
   switch (a.kind) {
     case "created":
       return "created this card";
@@ -539,7 +641,7 @@ function ActivityList({ board, item }: { board: BoardDetail; item: BoardItemDeta
               <div className="mt-0.5">{user ? <Avatar user={user} /> : <span className="grid size-5 place-items-center rounded-full bg-surface-2 text-ink-3">{a.actor.kind === "system" ? <Zap className="size-3" /> : <Bot className="size-3" />}</span>}</div>
               <div className="min-w-0 flex-1">
                 <div className="text-ink-2">
-                  {actorLabel(a.actor)} {describe(a)} <span className="text-ink-3" title={dateTime(Date.parse(a.at))}>· {ago(a.at)}</span>
+                  {actorLabel(a.actor)} {describe(a, board)} <span className="text-ink-3" title={dateTime(Date.parse(a.at))}>· {ago(a.at)}</span>
                 </div>
                 {withBody && typeof a.data.body === "string" && (
                   <div className="mt-1.5 rounded-xl border border-line bg-surface-2/50 px-3 py-2">
@@ -555,7 +657,7 @@ function ActivityList({ board, item }: { board: BoardDetail; item: BoardItemDeta
         className="mt-4 space-y-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (text.trim()) send.mutate(text.trim());
+          if (text.trim() && !send.isPending) send.mutate(text.trim());
         }}
       >
         <textarea
@@ -563,7 +665,10 @@ function ActivityList({ board, item }: { board: BoardDetail; item: BoardItemDeta
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) send.mutate(text.trim());
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim() && !send.isPending) {
+              e.preventDefault();
+              send.mutate(text.trim());
+            }
           }}
           maxLength={BOARD_LIMITS.comment}
           rows={3}

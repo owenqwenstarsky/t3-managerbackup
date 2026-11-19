@@ -1,5 +1,5 @@
 import { AlertTriangle, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, Loader2, MessageSquareText, NotebookPen, SignalHigh, SignalLow, SignalMedium, Siren, Minus } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { BoardItem, BoardLink, BoardStatus, BoardUser, Priority } from "../../../../server/shared/boards";
@@ -139,8 +139,44 @@ export function Section({ title, action, children }: { title: ReactNode; action?
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="md-preview">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          // Links leave the dashboard in a new tab, so an open card (and its drafts) stays put.
+          a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+        }}
+      >
+        {text}
+      </ReactMarkdown>
     </div>
   );
 }
 
+
+/**
+ * A date field that saves once the date is complete: on blur or Enter, not on every
+ * keystroke (typing a year one digit at a time would save 0002, 0020… and race itself).
+ */
+export function DateInput({ value, onSave, label, className }: { value: string; onSave: (v: string | null) => void; label: string; className?: string }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (draft === value) return;
+    if (draft !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(draft)) return setDraft(value);
+    onSave(draft || null);
+  };
+  return (
+    <input
+      type="date"
+      aria-label={label}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") setDraft(value);
+      }}
+      className={className}
+    />
+  );
+}
