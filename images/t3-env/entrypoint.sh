@@ -118,10 +118,11 @@ setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" \
 if [ -r /etc/t3m-gitea/sync ]; then
   (
     for attempt in 1 2 3; do
-      out="$(setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" sh /etc/t3m-gitea/sync 2>&1)"
-      printf '%s attempt %s\n%s\n' "$(date -Is)" "$attempt" "$out" >>/var/log/t3m-gitea.log
-      printf '%s\n' "$out" | grep -q '^fail ' || exit 0
-      sleep 20
+      status=0
+      out="$(setpriv --reuid=dev --regid=dev --init-groups env HOME="$DEV_HOME" sh /etc/t3m-gitea/sync 2>&1)" || status=$?
+      printf '%s attempt %s (exit %s)\n%s\n' "$(date -Is)" "$attempt" "$status" "$out" >>/var/log/t3m-gitea.log
+      if [ "$status" -eq 0 ] && ! grep -q '^fail ' <<<"$out"; then exit 0; fi
+      if [ "$attempt" -lt 3 ]; then sleep 20; fi
     done
     log "gt couldn't log in to every Gitea server; see /var/log/t3m-gitea.log"
   ) &
