@@ -381,23 +381,18 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	out := make(chan cliproxyexecutor.StreamChunk)
 	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
-
-	go func() {
-		<-streamCtx.Done()
-		_ = httpResp.Body.Close()
-	}()
-
+	closeBody := sync.OnceFunc(func() {
+		if errClose := httpResp.Body.Close(); errClose != nil {
+			log.Errorf("devin executor: close stream body error: %v", errClose)
+		}
+	})
+	stopClose := context.AfterFunc(ctx, closeBody)
 	go func() {
 		defer close(out)
-		defer cancelStream()
-		defer func() {
-			if errClose := httpResp.Body.Close(); errClose != nil {
-				log.Errorf("devin executor: close stream body error: %v", errClose)
-			}
-		}()
+		defer closeBody()
+		defer stopClose()
 
-		e.streamDevinFramesForAuth(streamCtx, httpResp.Body, req, opts, chatModelUID, responseFormat, reporter, out, auth)
+		e.streamDevinFramesForAuth(ctx, httpResp.Body, req, opts, chatModelUID, responseFormat, reporter, out, auth)
 	}()
 
 	return &cliproxyexecutor.StreamResult{

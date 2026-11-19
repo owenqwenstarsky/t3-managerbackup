@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 	"weak"
@@ -187,6 +188,24 @@ func TestManagerPublishBackfillsContextAuthFields(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for usage record")
+	}
+}
+
+func TestManagerConcurrentStartAndStop(t *testing.T) {
+	for range 20 {
+		manager := NewManager(1)
+		var workers sync.WaitGroup
+		start := make(chan struct{})
+		workers.Go(func() {
+			<-start
+			manager.Start(context.Background())
+		})
+		workers.Go(func() {
+			<-start
+			manager.Stop()
+		})
+		close(start)
+		workers.Wait()
 	}
 }
 

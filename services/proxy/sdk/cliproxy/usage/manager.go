@@ -633,7 +633,6 @@ type queueItem struct {
 type Manager struct {
 	once     sync.Once
 	stopOnce sync.Once
-	cancel   context.CancelFunc
 
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -652,18 +651,14 @@ func NewManager(buffer int) *Manager {
 	return m
 }
 
-// Start launches the background dispatcher. Calling Start multiple times is safe.
-func (m *Manager) Start(ctx context.Context) {
+// Start launches the background dispatcher, which runs until Stop is called.
+// Calling Start multiple times is safe.
+func (m *Manager) Start(_ context.Context) {
 	if m == nil {
 		return
 	}
 	m.once.Do(func() {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		var workerCtx context.Context
-		workerCtx, m.cancel = context.WithCancel(ctx)
-		go m.run(workerCtx)
+		go m.run()
 	})
 }
 
@@ -673,9 +668,6 @@ func (m *Manager) Stop() {
 		return
 	}
 	m.stopOnce.Do(func() {
-		if m.cancel != nil {
-			m.cancel()
-		}
 		m.mu.Lock()
 		m.closed = true
 		m.mu.Unlock()
@@ -772,7 +764,7 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 	m.cond.Signal()
 }
 
-func (m *Manager) run(ctx context.Context) {
+func (m *Manager) run() {
 	for {
 		m.mu.Lock()
 		for !m.closed && len(m.queue) == 0 {

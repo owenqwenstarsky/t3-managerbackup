@@ -442,6 +442,28 @@ func TestApplyModelRouterRestoresQueryFromContext(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsPluginStreamWithoutChunkSource(t *testing.T) {
+	const model = "no-source-model"
+	host := &handlerDirectExecutorRouteHost{}
+	host.hasRouters = true
+	host.route = func(context.Context, pluginapi.ModelRouteRequest) (pluginapi.ModelRouteResponse, bool) {
+		return pluginapi.ModelRouteResponse{Handled: true, TargetKind: pluginapi.ModelRouteTargetExecutor, Target: "no-source-plugin"}, true
+	}
+	host.stream = func(context.Context, string, coreexecutor.Request, coreexecutor.Options) (*coreexecutor.StreamResult, error) {
+		return &coreexecutor.StreamResult{}, nil
+	}
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil)
+	handler.SetModelRouterHost(host)
+
+	data, _, errs := handler.ExecuteStreamWithAuthManager(context.Background(), "openai", model, []byte(`{"model":"no-source-model","stream":true}`), "")
+	if data != nil {
+		t.Fatal("expected bootstrap to fail before exposing a data channel")
+	}
+	if errMsg := <-errs; errMsg == nil || errMsg.StatusCode != http.StatusBadGateway {
+		t.Fatalf("bootstrap error = %+v, want HTTP 502", errMsg)
+	}
+}
+
 func TestHandlerModelRouterRoutesStreamBeforeRequestDetails(t *testing.T) {
 	originalModel := "handler-router-stream-original-model"
 	targetPluginID := "stream-plugin"

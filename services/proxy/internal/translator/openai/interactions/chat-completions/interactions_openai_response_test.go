@@ -62,6 +62,27 @@ func TestConvertOpenAIResponseToInteractionsCompletesOnDoneWithoutUsage(t *testi
 	}
 }
 
+func TestConvertOpenAIResponseToInteractionsPreservesUsageAcrossNullChunks(t *testing.T) {
+	var param any
+	ctx := context.Background()
+	frames := []string{
+		`data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`,
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}`,
+		`data: {"choices":[],"usage":null}`,
+	}
+	for _, frame := range frames {
+		out := ConvertOpenAIResponseToInteractions(ctx, "gpt-test", nil, nil, []byte(frame), &param)
+		if got := countInteractionsEvents(out, "interaction.completed"); got != 0 {
+			t.Fatalf("completed before [DONE] after %s", frame)
+		}
+	}
+	out := ConvertOpenAIResponseToInteractions(ctx, "gpt-test", nil, nil, []byte("data: [DONE]"), &param)
+	payload := findInteractionsEventPayload(out, "interaction.completed")
+	if got := ojson.GetBytesNoCopy(payload, "interaction.usage.total_tokens").Int(); got != 7 {
+		t.Fatalf("total_tokens = %d, want 7. Payload: %s", got, payload)
+	}
+}
+
 func TestConvertOpenAIResponseToInteractionsStreamCreatedUsesChunkIdentity(t *testing.T) {
 	var param any
 	raw := []byte(`data: {"id":"chatcmpl_1","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}`)
@@ -72,6 +93,37 @@ func TestConvertOpenAIResponseToInteractionsStreamCreatedUsesChunkIdentity(t *te
 	}
 	if got := ojson.GetBytesNoCopy(payload, "interaction.model").String(); got != "gpt-test" {
 		t.Fatalf("interaction.model = %q, want gpt-test. Payload: %s", got, string(payload))
+	}
+}
+
+func TestConvertOpenAIResponseToInteractionsKeepsToolArgumentsInOneStep(t *testing.T) {
+	var param any
+	frames := []string{
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup","arguments":"{\"q\":"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"x\"}"}}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+	}
+	for i, frame := range frames {
+		out := ConvertOpenAIResponseToInteractions(context.Background(), "gpt-test", nil, nil, []byte(frame), &param)
+		wantStarts, wantStops := 0, 0
+		if i == 0 {
+			wantStarts = 1
+		}
+		if i == 2 {
+			wantStops = 1
+		}
+		if got := countInteractionsEvents(out, "step.start"); got != wantStarts {
+			t.Fatalf("frame %d emitted %d step.start events, want %d", i, got, wantStarts)
+		}
+		if got := countInteractionsEvents(out, "step.stop"); got != wantStops {
+			t.Fatalf("frame %d emitted %d step.stop events, want %d", i, got, wantStops)
+		}
+		if i < 2 {
+			payload := findInteractionsEventPayload(out, "step.delta")
+			if index := ojson.GetBytesNoCopy(payload, "index"); !index.Exists() || index.Int() != 0 {
+				t.Fatalf("frame %d did not emit arguments on step 0: %s", i, payload)
+			}
+		}
 	}
 }
 

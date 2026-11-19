@@ -553,6 +553,52 @@ func TestKimiExecutorStreamReadErrorDoesNotSynthesizeDoneBeforeScanError(t *test
 	}
 }
 
+func TestKimiExecutorChatStreamRequiresFinishSignal(t *testing.T) {
+	const partial = "data: {\"id\":\"chatcmpl-kimi\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"},\"finish_reason\":null}]}\n\n"
+	tests := []struct {
+		name     string
+		tail     string
+		wantFail bool
+	}{
+		{name: "clean EOF during a message", wantFail: true},
+		{name: "finish reason then EOF", tail: "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"},
+		{name: "explicit done", tail: "data: [DONE]\n\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", kimiRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(partial + test.tail))}, nil
+			}))
+			exec := NewKimiExecutor(&config.Config{})
+			auth := &cliproxyauth.Auth{Metadata: map[string]any{"access_token": "test-kimi-key"}}
+			result, err := exec.ExecuteStream(ctx, auth, cliproxyexecutor.Request{
+				Model:   "kimi-k2.5",
+				Payload: []byte(`{"model":"kimi-k2.5","messages":[{"role":"user","content":"hi"}],"stream":true}`),
+			}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, ResponseFormat: sdktranslator.FormatOpenAIResponse, Stream: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var streamErr error
+			var output strings.Builder
+			for chunk := range result.Chunks {
+				if chunk.Err != nil {
+					streamErr = chunk.Err
+				}
+				output.Write(chunk.Payload)
+			}
+			completions := strings.Count(output.String(), "event: response.completed")
+			if test.wantFail {
+				truncated, ok := streamErr.(cliproxyexecutor.StreamTruncatedError)
+				if !ok || !truncated.IsStreamTruncated() || completions != 0 {
+					t.Fatalf("got error %v and %d completions, want truncation error and no completion", streamErr, completions)
+				}
+			} else if streamErr != nil || completions != 1 {
+				t.Fatalf("got error %v and %d completions, want one successful completion", streamErr, completions)
+			}
+		})
+	}
+}
+
 // GeminiExecutor and GeminiVertexExecutor must still complete FormatClaude streams
 // when an upstream chunk carries finishReason or promptFeedback.blockReason.
 func TestGeminiAndVertexClaudeStreamWithFinishSignalCompletes(t *testing.T) {

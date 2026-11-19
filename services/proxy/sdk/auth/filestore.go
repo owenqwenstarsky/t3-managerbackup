@@ -223,8 +223,11 @@ func (s *FileTokenStore) Delete(ctx context.Context, id string) error {
 }
 
 func (s *FileTokenStore) resolveDeletePath(id string) (string, error) {
-	if strings.ContainsRune(id, os.PathSeparator) || filepath.IsAbs(id) {
+	if filepath.IsAbs(id) {
 		return id, nil
+	}
+	if !filepath.IsLocal(id) || filepath.Clean(id) == "." {
+		return "", fmt.Errorf("auth filestore: invalid relative id %q", id)
 	}
 	dir := s.baseDirSnapshot()
 	if dir == "" {
