@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, MoreHorizontal, Plus } from "lucide-react";
-import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { rankBetween, type BoardDetail, type BoardItem, type BoardStatus } from "../../../../server/shared/boards";
 import { columnItems, patchItem } from "../../lib/boards";
 import { errorMessage, useToast } from "../feedback";
@@ -23,7 +23,24 @@ export function Kanban({ board, items, onOpen, onCreate }: Props) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
   const [announce, setAnnounce] = useState("");
+  const dragActive = useRef(false);
   const statuses = [...board.statuses].sort((a, b) => a.position - b.position);
+
+  // A drag that ends anywhere (dropped outside a column, cancelled with Escape) clears the drag state.
+  useEffect(() => {
+    if (!dragging) return;
+    const end = () => {
+      dragActive.current = false;
+      setDragging(null);
+      setDrop(null);
+    };
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => {
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("drop", end);
+    };
+  }, [dragging]);
 
   /** Moves a card to `index` in a column (index among the column's visible cards, without the card itself). */
   const move = async (item: BoardItem, statusId: string, index: number) => {
@@ -67,6 +84,8 @@ export function Kanban({ board, items, onOpen, onCreate }: Props) {
     else if (e.key === "ArrowRight" && si < statuses.length - 1) void move(item, statuses[si + 1].id, 0);
     else return;
     e.preventDefault();
+    // The card re-renders in its new place (often a new column): keep the keyboard on it.
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(item.id)}"]`)?.focus({ preventScroll: false })));
   };
 
   const dropIndex = (e: DragEvent<HTMLElement>): number => {
@@ -88,7 +107,9 @@ export function Kanban({ board, items, onOpen, onCreate }: Props) {
         <div className="flex min-h-[60vh] gap-3">
           {statuses.map((s) => {
             const col = columnItems(items, s.id);
-            const visible = col.filter((i) => i.id !== dragging);
+            // The dragged card stays rendered (faded) so its dragend still fires; drop positions skip it.
+            let shownIndex = 0;
+            const visibleCount = col.filter((i) => i.id !== dragging).length;
             const target = drop?.statusId === s.id ? drop.index : -1;
             return (
               <section
@@ -112,6 +133,7 @@ export function Kanban({ board, items, onOpen, onCreate }: Props) {
                   const index = dropIndex(e);
                   setDrop(null);
                   setDragging(null);
+                  dragActive.current = false;
                   if (item) void move(item, s.id, index);
                 }}
               >
@@ -121,33 +143,38 @@ export function Kanban({ board, items, onOpen, onCreate }: Props) {
                   <span className="tabular text-xs text-ink-3">{col.length}</span>
                 </header>
                 <div className="flex flex-1 flex-col gap-2 px-2 pb-2">
-                  {visible.map((item, i) => (
-                    <div key={item.id}>
-                      {target === i && <DropLine />}
-                      <KanbanCard
-                        item={item}
-                        board={board}
-                        statuses={statuses}
-                        dragging={dragging === item.id}
-                        onOpen={() => onOpen(item.id)}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/x-t3m-card", item.id);
-                          e.dataTransfer.effectAllowed = "move";
-                          // Let the browser take its drag image before the card leaves the column.
-                          requestAnimationFrame(() => setDragging(item.id));
-                        }}
-                        onDragEnd={() => {
-                          setDragging(null);
-                          setDrop(null);
-                        }}
-                        onKeyDown={(e) => onKeyMove(e, item)}
-                        onMove={(statusId, index) => void move(item, statusId, index)}
-                        position={col.findIndex((c) => c.id === item.id)}
-                        columnSize={col.length}
-                      />
-                    </div>
-                  ))}
-                  {target === visible.length && <DropLine />}
+                  {col.map((item) => {
+                    const i = item.id === dragging ? -1 : shownIndex++;
+                    return (
+                      <div key={item.id}>
+                        {i >= 0 && target === i && <DropLine />}
+                        <KanbanCard
+                          item={item}
+                          board={board}
+                          statuses={statuses}
+                          dragging={dragging === item.id}
+                          onOpen={() => onOpen(item.id)}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/x-t3m-card", item.id);
+                            e.dataTransfer.effectAllowed = "move";
+                            // Let the browser take its drag image before the card fades.
+                            dragActive.current = true;
+                            requestAnimationFrame(() => dragActive.current && setDragging(item.id));
+                          }}
+                          onDragEnd={() => {
+                            dragActive.current = false;
+                            setDragging(null);
+                            setDrop(null);
+                          }}
+                          onKeyDown={(e) => onKeyMove(e, item)}
+                          onMove={(statusId, index) => void move(item, statusId, index)}
+                          position={col.findIndex((c) => c.id === item.id)}
+                          columnSize={col.length}
+                        />
+                      </div>
+                    );
+                  })}
+                  {target === visibleCount && <DropLine />}
                   <QuickAdd status={s} onCreate={onCreate} />
                 </div>
               </section>
@@ -217,7 +244,7 @@ function KanbanCard({
         <div className="flex items-start gap-2 pr-6">
           <span className="font-mono text-[11px] text-ink-3">{item.ref}</span>
           <span
-            className="absolute -top-1.5 -right-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
+            className="absolute -top-1.5 -right-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
@@ -260,6 +287,10 @@ function QuickAdd({ status, onCreate }: { status: BoardStatus; onCreate: (status
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
+  // Back to typing the next card once the last one is in.
+  useEffect(() => {
+    if (open && !busy) ref.current?.focus();
+  }, [open, busy]);
   if (!open)
     return (
       <button
@@ -279,9 +310,8 @@ function QuickAdd({ status, onCreate }: { status: BoardStatus; onCreate: (status
     try {
       await onCreate(status.id, title.trim());
       setTitle("");
-      ref.current?.focus();
     } catch {
-      // onCreate already showed the error; keep the title so it can be tried again
+      // onCreate already showed the error; keep the title so it can be retried.
     } finally {
       setBusy(false);
     }
@@ -290,11 +320,12 @@ function QuickAdd({ status, onCreate }: { status: BoardStatus; onCreate: (status
     <input
       ref={ref}
       value={title}
-      disabled={busy}
+      readOnly={busy}
+      aria-busy={busy}
       onChange={(e) => setTitle(e.target.value)}
-      onBlur={() => !title.trim() && setOpen(false)}
+      onBlur={() => !title.trim() && !busy && setOpen(false)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") void submit();
+        if (e.key === "Enter" && !busy) void submit();
         if (e.key === "Escape") {
           setTitle("");
           setOpen(false);
