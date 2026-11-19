@@ -52,6 +52,8 @@ import { audit, directory } from "./users.js";
 
 export interface BoardDeps {
   db(): Db;
+  /** Called after every committed card change (card watches wake threads from here). */
+  onItemChange?: (item: BoardItem, actor: ActorInput, activity: ItemChange["activity"]) => void;
   directory: Pick<typeof directory, "ensureLoaded" | "users" | "user">;
   streams: BoardStreams;
   giteaServers(): GiteaServer[];
@@ -127,6 +129,7 @@ export interface ItemRow {
   rank: string;
   custom: Record<string, CustomValue>;
   version: number;
+  content_version: number;
   plan_md?: string | null;
   plan_version: number;
   plan_state: PlanState;
@@ -154,6 +157,7 @@ export interface LinkRow {
   title: string;
   state: LinkState;
   mode: "plan" | "default" | null;
+  watching: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -179,9 +183,12 @@ const RANK_ORDER = `i.rank COLLATE "C", i.number`;
 const iso = (n: number) => new Date(Number(n)).toISOString();
 export const bodyHash = (body: string) => createHash("md5").update(body, "utf8").digest("hex");
 
+/** Columns whose change is a content edit (bumps `content_version`, checked against `contentVersion`). */
+const CONTENT_COLUMNS = ["title", "body", "custom", "repo"];
+
 /** Card columns without the large text ones; `body_hash` drives "changed since plan". */
 const ITEM_COLUMNS = `i.id, i.board_id, i.number, i.title, i.status_id, i.assignee_user_id, i.priority, i.labels, i.repo, i.rank,
-  i.custom, i.version, i.plan_version, i.plan_state, i.plan_body_hash, i.plan_updated_at, i.plan_source_id, i.manual_move_at, i.created_by,
+  i.custom, i.version, i.content_version, i.plan_version, i.plan_state, i.plan_body_hash, i.plan_updated_at, i.plan_source_id, i.manual_move_at, i.created_by,
   i.created_at, i.updated_at, i.closed_at, md5(i.body) AS body_hash, b.key AS board_key`;
 
 function toStatus(r: StatusRow): BoardStatus {
@@ -193,7 +200,7 @@ function toField(r: FieldRow): BoardField {
 export function toLink(r: LinkRow): BoardLink {
   return {
     id: r.id, kind: r.kind, primary: r.is_primary, env: r.env, environmentId: r.environment_id, threadId: r.thread_id,
-    url: r.url, title: r.title, state: r.state, mode: r.mode, updatedAt: iso(r.updated_at),
+    url: r.url, title: r.title, state: r.state, mode: r.mode, watching: r.kind === "thread" && r.watching === true, updatedAt: iso(r.updated_at),
   };
 }
 
@@ -218,6 +225,7 @@ export function toItem(r: ItemRow, links: LinkRow[]): BoardItem {
     rank: r.rank,
     custom: r.custom ?? {},
     version: r.version,
+    contentVersion: r.content_version ?? 0,
     createdBy: r.created_by,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
@@ -299,6 +307,7 @@ export const itemCreateSchema = z.object({
   top: z.boolean().optional(),
 });
 export const itemPatchSchema = z.object({
+  contentVersion: z.number().int().nonnegative().optional(),
   version: z.number().int().positive().optional(),
   title: title.optional(),
   body: z.string().max(BOARD_LIMITS.body).optional(),
@@ -321,9 +330,14 @@ function parse<T>(schema: z.ZodType<T>, raw: unknown): T {
 
 // --- the store ---------------------------------------------------------------------
 
+/** Plan states that belong to the card's current thread, which a new or removed thread takes with it. */
+export const THREAD_PLAN_STATES = new Set<PlanState>(["planning", "ready", "revising"]);
+/** Clears a plan that lived in a thread that is no longer the card's. */
+export const RESET_PLAN = { plan_state: "none", plan_md: null, plan_version: 0, plan_source_id: null, plan_body_hash: null } as const;
+
 export class ConflictError extends HttpError {
   constructor(readonly item: BoardItem) {
-    super(409, "Someone else changed this card. It now shows their version; make your change again.");
+    super(409, `Someone else changed ${item.ref}'s title, description, repository or fields since you read it. Read the card again and make your change on top of theirs.`);
   }
 }
 
@@ -447,7 +461,8 @@ export function createBoardStore(deps: BoardDeps) {
    */
   async function commitItem(q: Queryable, row: ItemRow, actor: ActorInput, change: ItemChange): Promise<BoardItem> {
     const now = deps.now();
-    const set: Record<string, unknown> = { ...change.set, version: row.version + 1, updated_at: now };
+    const content = CONTENT_COLUMNS.some((c) => c in change.set);
+    const set: Record<string, unknown> = { ...change.set, version: row.version + 1, ...(content ? { content_version: (row.content_version ?? 0) + 1 } : {}), updated_at: now };
     const cols = Object.keys(set);
     await q.query(
       `UPDATE board_items SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1`,
@@ -460,15 +475,28 @@ export function createBoardStore(deps: BoardDeps) {
     return itemById(q, row.id);
   }
 
+  /** Tells `deps.onItemChange` (card watches) about a committed change. Never throws. */
+  function changed(item: BoardItem, actor: ActorInput, activity: ItemChange["activity"]): void {
+    if (!deps.onItemChange || !activity.length) return;
+    try {
+      deps.onItemChange(item, actor, activity);
+    } catch (e) {
+      console.error("[boards] card watch hook failed:", e);
+    }
+  }
+
   /** Runs `fn` on a locked card inside a transaction, then publishes the result. */
   async function withItem(id: string, actor: ActorInput, fn: (q: Queryable, row: ItemRow) => Promise<ItemChange | null>): Promise<BoardItem> {
+    let activity: ItemChange["activity"] = [];
     const item = await q0().tx(async (q) => {
       const row = await itemRow(q, id, true);
       const change = await fn(q, row);
       if (!change) return itemById(q, id);
+      activity = change.activity;
       return commitItem(q, row, actor, change);
     });
     publishItem(item);
+    changed(item, actor, activity);
     return item;
   }
 
@@ -675,6 +703,7 @@ export function createBoardStore(deps: BoardDeps) {
         return itemById(q, id);
       });
       publishItem(item);
+      changed(item, actor, [{ kind: "created", data: {} }]);
       return item;
     },
 
@@ -694,8 +723,11 @@ export function createBoardStore(deps: BoardDeps) {
     async updateItem(id: string, patch: ItemPatch, actor: ActorInput): Promise<BoardItem> {
       return withItem(id, actor, async (q, row) => {
         const content = patch.title !== undefined || patch.body !== undefined || patch.custom !== undefined || patch.repo !== undefined;
-        if (content && patch.version === undefined) throw new HttpError(400, "Send the card's version with content edits");
-        if (patch.version !== undefined && patch.version !== row.version) throw new ConflictError(toItem(row, (await linksFor(q, [id])).get(id) ?? []));
+        if (content && patch.version === undefined && patch.contentVersion === undefined) throw new HttpError(400, "Send the card's contentVersion with content edits");
+        // contentVersion only moves on content edits, so comments, moves and automation never conflict.
+        const stale =
+          patch.contentVersion !== undefined ? patch.contentVersion !== (row.content_version ?? 0) : patch.version !== undefined && patch.version !== row.version;
+        if (stale) throw new ConflictError(toItem(row, (await linksFor(q, [id])).get(id) ?? []));
         const set: Record<string, unknown> = {};
         const activity: ItemChange["activity"] = [];
         const field = (name: string, from: unknown, to: unknown) => activity.push({ kind: "field_change", data: { field: name, from, to } });
@@ -742,9 +774,9 @@ export function createBoardStore(deps: BoardDeps) {
           const from = statuses.find((s) => s.id === row.status_id);
           set.status_id = to.id;
           set.closed_at = to.category === "done" ? (row.closed_at ?? deps.now()) : null;
-          if (actor.kind === "user") set.manual_move_at = deps.now();
+          if (actor.kind !== "system") set.manual_move_at = deps.now();
           activity.push({ kind: "status_change", data: { from: from?.name ?? null, to: to.name } });
-          if (!patch.move) set.rank = await rankFor(q, row.board_id, to.id, row.id, "bottom");
+          if (!patch.move) set.rank = await rankFor(q, row.board_id, to.id, row.id, "top");
         }
         if (patch.move) set.rank = await rankFor(q, row.board_id, to.id, row.id, patch.move);
         if (!Object.keys(set).length) return null;
@@ -829,7 +861,9 @@ export function createBoardStore(deps: BoardDeps) {
         if (!z.uuid().safeParse(linkId).success) throw new HttpError(404, "No such link");
         const [l] = await q.query<LinkRow>("DELETE FROM board_item_links WHERE id = $1 AND item_id = $2 RETURNING *", [linkId, row.id]);
         if (!l) throw new HttpError(404, "No such link");
-        return { set: {}, activity: [{ kind: "link", data: { action: "removed", kind: l.kind, url: l.url, title: l.title, threadId: l.thread_id } }] };
+        // A plan in progress or waiting for Implement lived in that thread; the next one starts without it.
+        const set = l.kind === "thread" && l.is_primary && THREAD_PLAN_STATES.has(row.plan_state) ? RESET_PLAN : {};
+        return { set, activity: [{ kind: "link", data: { action: "removed", kind: l.kind, url: l.url, title: l.title, threadId: l.thread_id } }] };
       });
     },
   };

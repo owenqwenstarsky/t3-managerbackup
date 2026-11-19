@@ -16,7 +16,7 @@ import { z } from "zod";
 import { assertEnvAccess } from "./auth.js";
 import { defaultPlanDeps, feedbackSchema, planActions, startSchema, type PlanDeps, type PlanUser } from "./boardplan.js";
 import { parseBody, readJson, type EnvBoardRoutes } from "./boards-env.js";
-import { createBoardStore, defaultBoardDeps, itemCreateSchema, itemPatchSchema, commentSchema, type BoardDeps, type BoardStore } from "./boards.js";
+import { RESET_PLAN, THREAD_PLAN_STATES, createBoardStore, defaultBoardDeps, itemCreateSchema, itemPatchSchema, commentSchema, type BoardDeps, type BoardStore } from "./boards.js";
 import type { Queryable } from "./db.js";
 import type { DesktopAuthEnv } from "./desktopauth.js";
 import { HttpError } from "./httperror.js";
@@ -49,9 +49,6 @@ async function linkedCard(q: Queryable, env: string, threadId: string): Promise<
   return other;
 }
 
-/** Plan states that belong to the card's previous thread, which a newly linked thread never saw. */
-const THREAD_PLAN_STATES = new Set(["planning", "ready", "revising"]);
-
 /** Links a thread in `env` to a card as its one thread. */
 export async function linkThread(store: BoardStore, env: string, userId: string, itemId: string, threadId: string, title: string): Promise<void> {
   await store.withItem(itemId, { kind: "user", userId }, async (q, row) => {
@@ -70,7 +67,7 @@ export async function linkThread(store: BoardStore, env: string, userId: string,
       [randomUUID(), row.id, env, threadId, title, now],
     );
     // A plan in progress or waiting for Implement lives in the old thread; this one starts without it.
-    const set = THREAD_PLAN_STATES.has(row.plan_state) ? { plan_state: "none", plan_md: null, plan_version: 0, plan_source_id: null, plan_body_hash: null } : {};
+    const set = THREAD_PLAN_STATES.has(row.plan_state) ? RESET_PLAN : {};
     return { set, activity: [{ kind: "link", data: { action: "added", kind: "thread", title, threadId } }] };
   });
 }

@@ -85,6 +85,8 @@ export interface BoardLink {
   state: LinkState;
   /** Thread links: the interaction mode last reported ("plan" while planning). */
   mode: "plan" | "default" | null;
+  /** Thread links: T3 Code wakes this thread when someone else changes the card. */
+  watching: boolean;
   updatedAt: string;
 }
 
@@ -113,7 +115,13 @@ export interface BoardItem {
   repo: string | null;
   rank: string;
   custom: Record<string, CustomValue>;
+  /** Goes up on every change (moves, comments, links, automation). */
   version: number;
+  /**
+   * Goes up only when the title, description, repository or custom values change.
+   * Content edits send this as `contentVersion`; a stale one gets 409 with the current card.
+   */
+  contentVersion: number;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -180,7 +188,12 @@ export type BoardEvent =
 // --- inputs ----------------------------------------------------------------
 
 export interface ItemPatch {
-  /** Required for content edits (title, description, fields); moves may omit it. */
+  /**
+   * The card's `contentVersion` the edit started from. Content edits (title, description,
+   * repository, fields) need it or the legacy `version`; moves and quick edits may omit both.
+   */
+  contentVersion?: number;
+  /** Legacy: the card's `version` (any change bumps it). Prefer `contentVersion`. */
   version?: number;
   title?: string;
   body?: string;

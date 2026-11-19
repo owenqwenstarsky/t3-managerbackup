@@ -309,4 +309,15 @@ CREATE INDEX board_activity_item ON board_activity (item_id, seq);
 ALTER TABLE board_items ADD COLUMN plan_source_id text;
 `,
   },
+  {
+    id: 9,
+    name: "board card watches and content versions",
+    sql: `
+-- A thread watching its card is woken when someone else changes it (boardwatch.ts).
+ALTER TABLE board_item_links ADD COLUMN watching boolean NOT NULL DEFAULT false;
+-- Only title, description, repository and custom values bump this, so comments, moves and
+-- automation never make someone's open edit conflict.
+ALTER TABLE board_items ADD COLUMN content_version integer NOT NULL DEFAULT 0;
+`,
+  },
 ];
