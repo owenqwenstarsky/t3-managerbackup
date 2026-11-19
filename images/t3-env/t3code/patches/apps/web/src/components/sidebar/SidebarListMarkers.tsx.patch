@@ -1,0 +1,33 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/sidebar/SidebarListMarkers.tsx b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+index da9444a5c1b24227a684f84c58596583d1428764..7f33fa9f520e10563416ef4201110b96f8eedc68 100644
+--- a/apps/web/src/components/sidebar/SidebarListMarkers.tsx
++++ b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+@@ -111,7 +111,7 @@ export function SidebarDragBoundary(props: {
+ }
+ 
+ export function SidebarSectionHeader(props: {
+-  marker: "working-header" | "snoozed-header" | "settled-header";
++  marker: "shared-header" | "working-header" | "snoozed-header" | "settled-header";
+   label: string;
+   /** A muted trailing count. */
+   count: number;
+@@ -121,11 +121,13 @@ export function SidebarSectionHeader(props: {
+   toggle: { expanded: boolean; onToggle: () => void };
+ }) {
+   const shelf =
+-    props.marker === "working-header"
+-      ? "working"
+-      : props.marker === "snoozed-header"
+-        ? "snoozed"
+-        : "settled";
++    props.marker === "shared-header"
++      ? "shared"
++      : props.marker === "working-header"
++        ? "working"
++        : props.marker === "snoozed-header"
++          ? "snoozed"
++          : "settled";
+   return (
+     <SortableSidebarMarker
+       marker={props.marker}

@@ -1,0 +1,58 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/threadShare.logic.ts b/apps/web/src/components/chat/threadShare.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1427813fbe2bbb3cc613cecbcaf8a907e8e23cfa
+--- /dev/null
++++ b/apps/web/src/components/chat/threadShare.logic.ts
+@@ -0,0 +1,51 @@
++import { SHARE_MAX_TTL_MS, SHARE_MIN_TTL_MS } from "@t3tools/contracts";
++
++const HOUR_MS = 60 * 60 * 1000;
++
++export const SHARE_EXPIRY_PRESETS = [
++  { id: "1h", label: "1 hour", durationMs: HOUR_MS },
++  { id: "4h", label: "4 hours", durationMs: 4 * HOUR_MS },
++  { id: "8h", label: "8 hours", durationMs: 8 * HOUR_MS },
++  { id: "24h", label: "24 hours", durationMs: 24 * HOUR_MS },
++] as const;
++
++export type ShareExpiryChoice = (typeof SHARE_EXPIRY_PRESETS)[number]["id"] | "custom";
++
++export const DEFAULT_SHARE_EXPIRY: ShareExpiryChoice = "4h";
++
++/** `customLocal` is a `datetime-local` value, read in the browser's time zone. */
++export function resolveShareExpiry(
++  choice: ShareExpiryChoice,
++  customLocal: string,
++  now: number,
++): { readonly expiresAt: string } | { readonly error: string } {
++  const preset = SHARE_EXPIRY_PRESETS.find((candidate) => candidate.id === choice);
++  if (preset !== undefined) return { expiresAt: new Date(now + preset.durationMs).toISOString() };
++  const at = customLocal === "" ? Number.NaN : new Date(customLocal).getTime();
++  if (Number.isNaN(at)) return { error: "Pick when the share ends." };
++  if (at - now < SHARE_MIN_TTL_MS) return { error: "Pick a time at least a minute from now." };
++  if (at - now > SHARE_MAX_TTL_MS) return { error: "A share can last 24 hours at most." };
++  return { expiresAt: new Date(at).toISOString() };
++}
++
++/** A `datetime-local` value for an instant, in the browser's time zone. */
++export function toDatetimeLocal(ms: number): string {
++  const date = new Date(ms);
++  const pad = (value: number) => String(value).padStart(2, "0");
++  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
++}
++
++/** "3h 20m left", rounded down to the minute; labels refresh once a minute. */
++export function formatShareTimeLeft(expiresAt: string, now: number): string {
++  const minutes = Math.floor((Date.parse(expiresAt) - now) / 60_000);
++  if (minutes < 1) return "<1m left";
++  const hours = Math.floor(minutes / 60);
++  const rest = minutes % 60;
++  if (hours === 0) return `${rest}m left`;
++  return rest === 0 ? `${hours}h left` : `${hours}h ${rest}m left`;
++}
++
++/** `useNowMinute()` gives a UTC minute like "2026-11-19T12:00"; time-left labels count from it. */
++export function minuteToEpochMs(nowMinute: string): number {
++  return Date.parse(`${nowMinute}:00.000Z`);
++}

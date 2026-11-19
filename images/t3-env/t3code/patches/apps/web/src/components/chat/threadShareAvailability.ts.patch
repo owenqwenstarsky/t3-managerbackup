@@ -1,0 +1,24 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/threadShareAvailability.ts b/apps/web/src/components/chat/threadShareAvailability.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e52467db084b8e2485e277a9e6159a453ef4808
+--- /dev/null
++++ b/apps/web/src/components/chat/threadShareAvailability.ts
+@@ -0,0 +1,17 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++
++import { serverEnvironment } from "~/state/server";
++import { shareConnectionMarkersAtom } from "~/t3manager/shareState";
++
++/**
++ * Whether threads in this environment offer "Share…": the session may manage access there.
++ * Connections made for someone else's share never do, and the server refuses them anyway.
++ */
++export const canShareThreadAtom = Atom.family((environmentId: EnvironmentId) =>
++  Atom.make(
++    (get) =>
++      get(serverEnvironment.createThreadShare.permissionAtom(environmentId)) &&
++      !get(shareConnectionMarkersAtom).has(environmentId),
++  ).pipe(Atom.withLabel(`thread-share:available:${environmentId}`)),
++);

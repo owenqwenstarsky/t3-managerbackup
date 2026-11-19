@@ -1,0 +1,126 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-bound asset and upload URLs, checked against live grants.
+diff --git a/apps/server/src/assets/AssetAccess.ts b/apps/server/src/assets/AssetAccess.ts
+index 362d00fca9230de3cf5bc6335538e11d1ebc17e3..be4adcaa887ce6bcb0c79e73a85a8a76e5a6f8d8 100644
+--- a/apps/server/src/assets/AssetAccess.ts
++++ b/apps/server/src/assets/AssetAccess.ts
+@@ -1,3 +1,8 @@
++import {
++  CurrentShareTokenSession,
++  ShareTokenSession,
++  validateShareToken,
++} from "../t3m/ShareTokenAccess.ts";
+ import type { AssetResource } from "@t3tools/contracts";
+ import {
+   AssetAttachmentNotFoundError,
+@@ -51,7 +56,12 @@ import * as Stream from "effect/Stream";
+ import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
+ import * as AssetSigner from "./AssetSigner.ts";
+ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
++import {
++  parseAttachmentFileExtension,
++  parseThreadSegmentFromAttachmentId,
++  PENDING_ATTACHMENT_THREAD_SEGMENT,
++  resolveAttachmentPathById,
++} from "../attachmentStore.ts";
+ import * as ServerConfig from "../config.ts";
+ import { findThemeBackground } from "../environmentTheme.ts";
+ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+@@ -123,6 +133,7 @@ const AssetClaimsSchema = Schema.Union([
+     kind: Schema.Literal("workspace-file"),
+     workspaceRoot: Schema.String,
+     baseRelativePath: Schema.String,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -130,6 +141,7 @@ const AssetClaimsSchema = Schema.Union([
+     kind: Schema.Literal("workspace-file-exact"),
+     workspaceRoot: Schema.String,
+     relativePath: Schema.String,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -139,6 +151,7 @@ const AssetClaimsSchema = Schema.Union([
+     download: Schema.optionalKey(Schema.Boolean),
+     device: Schema.String,
+     inode: Schema.String,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -149,6 +162,7 @@ const AssetClaimsSchema = Schema.Union([
+     fileName: Schema.optionalKey(Schema.String),
+     mimeType: Schema.optionalKey(Schema.String),
+     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -156,24 +170,28 @@ const AssetClaimsSchema = Schema.Union([
+     kind: Schema.Literal("project-favicon"),
+     workspaceRoot: Schema.String,
+     relativePath: Schema.NullOr(Schema.String),
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+     version: Schema.Literal(1),
+     kind: Schema.Literal("project-favicon-external"),
+     filePath: Schema.String,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+     version: Schema.Literal(1),
+     kind: Schema.Literal("native-app-icon"),
+     app: NativeAppIconReference,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+     version: Schema.Literal(1),
+     kind: Schema.Literal("environment-theme-background"),
+     themeId: EnvironmentThemeId,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -182,6 +200,7 @@ const AssetClaimsSchema = Schema.Union([
+     threadId: ThreadId,
+     itemId: TurnItemId,
+     index: Schema.Number,
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+   Schema.Struct({
+@@ -191,6 +210,7 @@ const AssetClaimsSchema = Schema.Union([
+     url: Schema.String,
+     cwd: Schema.String,
+     repository: Schema.optionalKey(Schema.String),
++    shareSession: Schema.optional(ShareTokenSession),
+     expiresAt: Schema.Number,
+   }),
+ ]);
+@@ -894,6 +914,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
+       Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
+     claims = { ...claims, expiresAt };
+   }
++  claims = { ...claims, shareSession: yield* CurrentShareTokenSession };
+   const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+   const signer = yield* AssetSigner.AssetSigner;
+   const signature = yield* signer
+@@ -928,6 +949,12 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
+   const claims = decodeClaims(encodedPayload);
+   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+ 
++  // An unsent upload's URL is good only while the recipient may still send it.
++  const pendingUpload =
++    claims.kind === "attachment" &&
++    parseThreadSegmentFromAttachmentId(claims.attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT;
++  if (!(yield* validateShareToken(claims.shareSession, pendingUpload))) return null;
++
+   if (claims.kind === "attachment") {
+     const config = yield* ServerConfig.ServerConfig;
+     const attachmentPath = resolveAttachmentPathById({

@@ -1,0 +1,68 @@
+# Thread sharing (see PATCHING.md → Thread sharing): SHARE_RPC_POLICY classifies every RPC for share sessions (default deny).
+diff --git a/apps/server/src/auth/RpcAuthorization.test.ts b/apps/server/src/auth/RpcAuthorization.test.ts
+index 2302170f99a97fc70d12ad002d083e7ba22e33a8..feedec7607f804c7b90b8453aae1e0c1587d8d44 100644
+--- a/apps/server/src/auth/RpcAuthorization.test.ts
++++ b/apps/server/src/auth/RpcAuthorization.test.ts
+@@ -1,3 +1,5 @@
++import * as ShareGrants from "../t3m/ShareGrants.ts";
++import { AuthSessionId, ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+ import {
+   AuthEnvironmentMaintainScope,
+   AuthDiagnosticsReadScope,
+@@ -484,3 +486,56 @@ it.effect("denies manual cleanup before the handler without settings permission"
+     expect(handled).toBe(false);
+   }),
+ );
++
++it.effect.each([
++  { method: WS_METHODS.terminalOpen, input: {}, access: "read-send", allowed: false },
++  {
++    method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    input: { threadId: "granted", type: "thread.runtime-mode.set" },
++    access: "read-send",
++    allowed: false,
++  },
++  {
++    method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    input: { threadId: "granted", type: "thread.settle" },
++    access: "read-send",
++    allowed: false,
++  },
++  {
++    method: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
++    input: { threadId: "private" },
++    access: "read-send",
++    allowed: false,
++  },
++  {
++    method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    input: { threadId: "granted", type: "message.dispatch" },
++    access: "read",
++    allowed: false,
++  },
++  {
++    method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    input: { threadId: "granted", type: "message.dispatch" },
++    access: "read-send",
++    allowed: true,
++  },
++] as const)(
++  "share policy: $method with $access allows=$allowed",
++  ({ method, input, access, allowed }) =>
++    Effect.gen(function* () {
++      const shares = yield* ShareGrants.ShareGrants;
++      const result = yield* RpcAuthorization.authorizeShareRpc(
++        { subject: "t3m-share:recipient", sessionId: AuthSessionId.make("share-session") },
++        method,
++        input,
++        shares,
++      ).pipe(Effect.result);
++      expect(result._tag).toBe(allowed ? "Success" : "Failure");
++    }).pipe(
++      Effect.provide(
++        Layer.mock(ShareGrants.ShareGrants)({
++          access: (_session, threadId) => Effect.succeed(threadId === "granted" ? access : null),
++        }),
++      ),
++    ),
++);

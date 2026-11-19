@@ -12,6 +12,9 @@ environments over Tailscale.
   [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). You add Claude and
   ChatGPT subscription accounts once in the dashboard, and nobody signs in inside
   their environment.
+- **Thread sharing.** Share a thread with someone else on the dashboard, as
+  read-only or read & send, for up to 24 hours. It shows up under **Shared** in
+  their sidebar and stops when the thread is settled.
 - **Usage analytics.** Every request is recorded with:
   - environment, account and model
   - tokens: input, cache read, cache write, output, reasoning

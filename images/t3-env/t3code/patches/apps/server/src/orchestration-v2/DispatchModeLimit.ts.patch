@@ -1,0 +1,13 @@
+# Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
+diff --git a/apps/server/src/orchestration-v2/DispatchModeLimit.ts b/apps/server/src/orchestration-v2/DispatchModeLimit.ts
+index 627806347c5ff3d6bba1748a073fdb85b49683ce..9bc32e85c7e11ba2744fcc870460b5437c3d2f26 100644
+--- a/apps/server/src/orchestration-v2/DispatchModeLimit.ts
++++ b/apps/server/src/orchestration-v2/DispatchModeLimit.ts
+@@ -20,6 +20,7 @@ export interface DispatchModeRefusal extends DispatchModes {
+ 
+ /** Recheck target modes under the command lock; the user can raise them after preflight. */
+ export interface DispatchModeLimitValue extends DispatchModes {
++  readonly sharedBy?: import("@t3tools/contracts").SharedMessageAttribution;
+   readonly refused?: Ref.Ref<DispatchModeRefusal | undefined>;
+ }
+ 

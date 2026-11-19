@@ -1,0 +1,24 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
+diff --git a/apps/web/src/components/chat/threadShareDialogState.ts b/apps/web/src/components/chat/threadShareDialogState.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6eae537e3d3da2cb4b4d701c3d6cec5c50844be
+--- /dev/null
++++ b/apps/web/src/components/chat/threadShareDialogState.ts
+@@ -0,0 +1,17 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++
++import { appAtomRegistry } from "~/rpc/atomRegistry";
++
++/**
++ * Which thread has the share dialog open. The thread menu and the command palette both close as
++ * their command runs, so the app renders the dialog once.
++ */
++export const threadShareDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
++  Atom.keepAlive,
++  Atom.withLabel("thread-share:dialog-thread"),
++);
++
++export function openThreadShareDialog(threadRef: ScopedThreadRef): void {
++  appAtomRegistry.set(threadShareDialogThreadAtom, threadRef);
++}

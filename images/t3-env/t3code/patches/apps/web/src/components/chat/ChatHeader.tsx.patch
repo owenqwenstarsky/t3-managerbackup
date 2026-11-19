@@ -1,0 +1,69 @@
+# Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
+diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
+index 22e02b228a24dc667e955ac9f042122f4e7b616f..9b338f14d3f544175e6c0f441bf1a32db2708a28 100644
+--- a/apps/web/src/components/chat/ChatHeader.tsx
++++ b/apps/web/src/components/chat/ChatHeader.tsx
+@@ -27,7 +27,8 @@ import { toastManager } from "../ui/toast";
+ import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
+ import { readLocalApi } from "~/localApi";
+ import { threadEnvironment } from "../../state/threads";
+-import { canShareWithGuestAtom } from "./guestShareAvailability";
++import { canShareThreadAtom } from "./threadShareAvailability";
++import { useThreadShareAccess } from "~/t3manager/shares";
+ import { useAtomValue } from "@effect/atom-react";
+ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+@@ -42,7 +43,7 @@ import { observeResize } from "~/lib/observeResize";
+ import { cn } from "~/lib/utils";
+ import { textDirection } from "~/textDirection";
+ import { useClientSettings } from "../../hooks/useSettings";
+-import { GuestShareIndicator } from "./GuestShareControls";
++import { ThreadShareIndicator } from "./ThreadShareDialog";
+ 
+ interface ChatHeaderProps {
+   activeThreadEnvironmentId: EnvironmentId;
+@@ -89,11 +90,10 @@ export const ChatHeader = memo(function ChatHeader({
+   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
+   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
+   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+-  const canOperateThread = useEnvironmentScope(
+-    activeThreadEnvironmentId,
+-    AuthOrchestrationOperateScope,
+-  );
+-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
++  const sharedWithMe = useThreadShareAccess(activeThreadRef).kind === "shared";
++  const canOperateThread =
++    useEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope) && !sharedWithMe;
++  const canShare = useAtomValue(canShareThreadAtom(activeThreadEnvironmentId)) && !sharedWithMe;
+   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+     reportFailure: false,
+   });
+@@ -202,7 +202,7 @@ export const ChatHeader = memo(function ChatHeader({
+     projectCwd: activeProjectCwd,
+     onStartRename: startRename,
+     onFind: onFindInThread,
+-    canShareWithGuest,
++    canShare,
+   });
+   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
+     if (isTrailingDoubleClick(event.detail)) return;
+@@ -259,7 +259,7 @@ export const ChatHeader = memo(function ChatHeader({
+         ariaLabel="Thread breadcrumb"
+         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+       >
+-        {activeProject ? (
++        {activeProject && !sharedWithMe ? (
+           <>
+             <WorkspaceBreadcrumbItem className="shrink">
+               <Tooltip>
+@@ -398,7 +398,9 @@ export const ChatHeader = memo(function ChatHeader({
+           ) : null}
+         </WorkspaceBreadcrumbItem>
+       </WorkspaceBreadcrumb>
+-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
++      {isServerThread && !sharedWithMe ? (
++        <ThreadShareIndicator threadRef={activeThreadRef} />
++      ) : null}
+     </div>
+   );
+ });

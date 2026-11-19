@@ -1,0 +1,18 @@
+# Thread sharing (see PATCHING.md → Thread sharing): per-thread grant checks and a filtered shell for share sessions.
+diff --git a/apps/server/src/orchestration-v2/http.test.ts b/apps/server/src/orchestration-v2/http.test.ts
+index 07385bf134d08dc58e840516d329f87fa8b86f8b..80951a7b68cea1c9e5e45670c8732f02854f4488 100644
+--- a/apps/server/src/orchestration-v2/http.test.ts
++++ b/apps/server/src/orchestration-v2/http.test.ts
+@@ -1,3 +1,4 @@
++import * as ShareGrants from "../t3m/ShareGrants.ts";
+ import {
+   AuthSessionId,
+   type AuthEnvironmentScope,
+@@ -151,6 +152,7 @@ const serveOrchestrationHttp = (allowed: () => boolean) =>
+     });
+     const routes = HttpApiBuilder.layer(TranscriptTestApi).pipe(
+       Layer.provide(OrchestrationHttp.layer),
++      Layer.provide(Layer.mock(ShareGrants.ShareGrants)({})),
+       Layer.provide(
+         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+           getEnvironmentId: Effect.succeed(environmentId),

@@ -1,0 +1,42 @@
+# Thread sharing (see PATCHING.md → Thread sharing): client commands for the share RPCs.
+diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
+index cbc4de0beac723b2e13ccaa5e9dc104016265737..b09a1df8504cdcb17cec64a1a8cf2f55137809fd 100644
+--- a/packages/client-runtime/src/state/server.ts
++++ b/packages/client-runtime/src/state/server.ts
+@@ -1800,6 +1800,36 @@ export function createServerEnvironmentAtoms<R, E>(
+       label: "environment-data:server:guest-share:create",
+       tag: WS_METHODS.guestShareCreate,
+     }),
++    listShareUsers: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:users",
++      tag: WS_METHODS.t3mShareUsers,
++      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
++    }),
++    createThreadShare: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:create",
++      tag: WS_METHODS.t3mShareCreate,
++    }),
++    stopThreadShare: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:stop",
++      tag: WS_METHODS.t3mShareStop,
++      concurrency: {
++        mode: "singleFlight",
++        key: ({ environmentId, input }) => `${environmentId}:${input.shareId}`,
++      },
++    }),
++    listThreadShares: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:list-for-thread",
++      tag: WS_METHODS.t3mShareListForThread,
++      concurrency: {
++        mode: "singleFlight",
++        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
++      },
++    }),
++    listIncomingShares: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:incoming",
++      tag: WS_METHODS.t3mShareIncoming,
++      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
++    }),
+     // Off the config lane: answering a card must not queue behind settings
+     // edits. One answer per card at a time.
+     answerSecretRequest: createEnvironmentRpcCommand(runtime, {

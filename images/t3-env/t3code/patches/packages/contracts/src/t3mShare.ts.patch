@@ -1,0 +1,142 @@
+# Thread sharing (see PATCHING.md → Thread sharing): contracts for shares, the share RPCs and the sharedBy attribution (new file).
+diff --git a/packages/contracts/src/t3mShare.ts b/packages/contracts/src/t3mShare.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701621df713
+--- /dev/null
++++ b/packages/contracts/src/t3mShare.ts
+@@ -0,0 +1,135 @@
++import * as Schema from "effect/Schema";
++
++import { EnvironmentId, IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
++
++/**
++ * T3 Manager thread sharing: the dashboard lists shares; the owner's server gives each recipient
++ * one bearer session limited to the shared threads. Settling, archiving or deleting a thread ends
++ * its shares for good; unsettling doesn't bring them back.
++ */
++export const SHARE_MAX_TTL_MS = 24 * 60 * 60 * 1000;
++/** The shortest share the dialog offers, so an expiry in the past is refused with a clear reason. */
++export const SHARE_MIN_TTL_MS = 60 * 1000;
++export const SHARE_MAX_RECIPIENTS = 20;
++/** Bearer sessions for shares use this subject followed by the recipient's dashboard user id. */
++export const SHARE_SESSION_SUBJECT_PREFIX = "t3m-share:";
++
++export const isShareSessionSubject = (subject: string | null | undefined): boolean =>
++  typeof subject === "string" && subject.startsWith(SHARE_SESSION_SUBJECT_PREFIX);
++
++export const SharePermission = Schema.Literals(["read", "read-send"]);
++export type SharePermission = typeof SharePermission.Type;
++
++/** A T3 Manager user, as the share dialog lists them. */
++export const ShareUser = Schema.Struct({
++  id: TrimmedNonEmptyString,
++  username: TrimmedNonEmptyString,
++  displayName: TrimmedNonEmptyString,
++  /** Shares reach a person through an environment they own; without one they can't open them. */
++  hasEnvironment: Schema.Boolean,
++});
++export type ShareUser = typeof ShareUser.Type;
++
++export const SharePerson = Schema.Struct({
++  id: TrimmedNonEmptyString,
++  username: TrimmedNonEmptyString,
++  displayName: TrimmedNonEmptyString,
++});
++export type SharePerson = typeof SharePerson.Type;
++
++/** One active share of a thread, as its owner sees it. */
++export const ThreadShare = Schema.Struct({
++  id: TrimmedNonEmptyString,
++  threadId: ThreadId,
++  recipient: SharePerson,
++  permission: SharePermission,
++  createdAt: IsoDateTime,
++  expiresAt: IsoDateTime,
++});
++export type ThreadShare = typeof ThreadShare.Type;
++
++/** One thread someone shared with this server's owner. Carries the credential for the owner's
++    environment, so only clients that may manage access here can read it. */
++export const IncomingShare = Schema.Struct({
++  id: TrimmedNonEmptyString,
++  owner: SharePerson,
++  threadId: ThreadId,
++  threadTitle: Schema.String,
++  permission: SharePermission,
++  createdAt: IsoDateTime,
++  expiresAt: IsoDateTime,
++  environmentId: EnvironmentId,
++  /** The owner environment's HTTPS origin. */
++  baseUrl: TrimmedNonEmptyString,
++  token: TrimmedNonEmptyString,
++});
++export type IncomingShare = typeof IncomingShare.Type;
++
++/** `available` is false when this server isn't run by T3 Manager (or can't reach it). */
++export const ShareUsersResult = Schema.Struct({
++  available: Schema.Boolean,
++  users: Schema.Array(ShareUser),
++});
++export type ShareUsersResult = typeof ShareUsersResult.Type;
++
++export const ShareCreateInput = Schema.Struct({
++  threadId: ThreadId,
++  recipientUserIds: Schema.Array(TrimmedNonEmptyString).check(
++    Schema.isMinLength(1),
++    Schema.isMaxLength(SHARE_MAX_RECIPIENTS),
++  ),
++  permission: SharePermission,
++  expiresAt: IsoDateTime,
++});
++export type ShareCreateInput = typeof ShareCreateInput.Type;
++
++export const ShareListResult = Schema.Struct({ shares: Schema.Array(ThreadShare) });
++export type ShareListResult = typeof ShareListResult.Type;
++
++export const ShareStopInput = Schema.Struct({ shareId: TrimmedNonEmptyString });
++export type ShareStopInput = typeof ShareStopInput.Type;
++
++export const ShareListForThreadInput = Schema.Struct({ threadId: ThreadId });
++export type ShareListForThreadInput = typeof ShareListForThreadInput.Type;
++
++export const ShareIncomingResult = Schema.Struct({
++  available: Schema.Boolean,
++  shares: Schema.Array(IncomingShare),
++});
++export type ShareIncomingResult = typeof ShareIncomingResult.Type;
++
++const SHARE_ERROR_MESSAGES = {
++  unavailable: "Sharing needs a T3 Manager environment.",
++  thread_unavailable:
++    "This thread can't be shared. Settled, archived and deleted threads can't be.",
++  invalid: "The share request isn't valid.",
++  not_found: "That share no longer exists.",
++  dashboard_failed: "T3 Manager couldn't be reached. Try again.",
++} as const;
++
++export class ShareError extends Schema.TaggedError<ShareError>()("ShareError", {
++  reason: Schema.Literals([
++    "unavailable",
++    "thread_unavailable",
++    "invalid",
++    "not_found",
++    "dashboard_failed",
++  ]),
++  /** A specific reason from T3 Manager, shown in place of the generic one. */
++  detail: Schema.optional(Schema.String),
++}) {
++  override get message(): string {
++    return this.detail ?? SHARE_ERROR_MESSAGES[this.reason];
++  }
++}
++
++/**
++ * Marks a user message sent by someone a thread is shared with. Only the owner's server sets it,
++ * from the share session; the agent reads the message text unchanged.
++ */
++export const SharedMessageAttribution = Schema.Struct({
++  userId: TrimmedNonEmptyString,
++  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
++  shareId: TrimmedNonEmptyString,
++});
++export type SharedMessageAttribution = typeof SharedMessageAttribution.Type;

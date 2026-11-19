@@ -1,0 +1,87 @@
+# Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
+diff --git a/apps/web/src/t3manager/shareState.ts b/apps/web/src/t3manager/shareState.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..875475181d875267ab814bd32b486e640ddd0d52
+--- /dev/null
++++ b/apps/web/src/t3manager/shareState.ts
+@@ -0,0 +1,80 @@
++import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
++import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
++import type { IncomingShare } from "@t3tools/contracts";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import { Atom } from "effect/reactivity";
++
++import { environmentCatalog } from "../connection/catalog";
++import type { ShareConnectionMarker } from "./shareConnections.logic";
++
++const MARKERS_KEY = "t3code:t3m:share-connections";
++
++const ShareConnectionMarkers = Schema.Array(
++  Schema.Struct({ environmentId: Schema.String, baseUrl: Schema.String }),
++);
++const decodeMarkers = Schema.decodeUnknownOption(Schema.fromJsonString(ShareConnectionMarkers));
++
++function readMarkers(): ReadonlyMap<string, ShareConnectionMarker> {
++  try {
++    const raw = typeof window === "undefined" ? null : window.localStorage.getItem(MARKERS_KEY);
++    const markers = raw === null ? [] : Option.getOrElse(decodeMarkers(raw), () => []);
++    return new Map(markers.map((marker) => [marker.environmentId, marker]));
++  } catch {
++    return new Map();
++  }
++}
++
++export function writeMarkers(markers: ReadonlyMap<string, ShareConnectionMarker>): void {
++  try {
++    window.localStorage.setItem(MARKERS_KEY, JSON.stringify([...markers.values()]));
++  } catch {
++    // Private storage: the next load registers share connections again.
++  }
++}
++
++/** Saved connections that exist only for incoming shares; read at load so lists hide them at once. */
++export const shareConnectionMarkersAtom = Atom.make<ReadonlyMap<string, ShareConnectionMarker>>(
++  readMarkers(),
++).pipe(Atom.keepAlive, Atom.withLabel("t3m-share:connection-markers"));
++
++/** Active shares other T3 Manager users made to this user, without expired ones. */
++export const incomingSharesAtom = Atom.make<ReadonlyArray<IncomingShare>>([]).pipe(
++  Atom.keepAlive,
++  Atom.withLabel("t3m-share:incoming"),
++);
++
++export const sharedThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
++  const shares = get(incomingSharesAtom);
++  return new Set(
++    shares.map((share) => scopedThreadKey(scopeThreadRef(share.environmentId, share.threadId))),
++  );
++}).pipe(Atom.withLabel("t3m-share:thread-keys"));
++
++/**
++ * The environment catalog without share-only connections. Lists of projects, threads and
++ * environments read this one; point reads of a thread keep the full catalog.
++ */
++export const listedCatalogValueAtom = Atom.make((get): EnvironmentCatalogState => {
++  const catalog = get(environmentCatalog.catalogValueAtom);
++  const markers = get(shareConnectionMarkersAtom);
++  if (markers.size === 0) return catalog;
++  let hidden = false;
++  for (const environmentId of catalog.entries.keys()) {
++    if (markers.has(environmentId)) hidden = true;
++  }
++  if (!hidden) return catalog;
++  const previous = get.self<EnvironmentCatalogState>();
++  const entries = new Map(
++    [...catalog.entries].filter(([environmentId]) => !markers.has(environmentId)),
++  );
++  if (
++    previous._tag === "Some" &&
++    previous.value.isReady === catalog.isReady &&
++    previous.value.entries.size === entries.size &&
++    [...entries].every(([id, entry]) => previous.value.entries.get(id) === entry)
++  ) {
++    return previous.value;
++  }
++  return { isReady: catalog.isReady, entries };
++}).pipe(Atom.withLabel("t3m-share:listed-catalog"));

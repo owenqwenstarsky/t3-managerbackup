@@ -1,0 +1,21 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
+diff --git a/apps/server/src/speech/stream.ts b/apps/server/src/speech/stream.ts
+index 60d5acb2334e2d98005eb976ff262b219d8adc20..827b7fb094a081952bf65b7f915e28d7e70b1a82 100644
+--- a/apps/server/src/speech/stream.ts
++++ b/apps/server/src/speech/stream.ts
+@@ -101,7 +101,14 @@ export const speechStreamRouteLayer = Layer.unwrap(
+         const session = yield* auth
+           .authenticateWebSocketUpgrade(request, "media")
+           .pipe(Effect.result);
+-        if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
++        if (session._tag === "Failure")
++          return HttpServerResponse.empty({
++            status:
++              session.failure._tag === "ServerAuthInvalidCredentialError" &&
++              session.failure.diagnostic === "share_forbidden"
++                ? 403
++                : 401,
++          });
+         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
+           return HttpServerResponse.empty({ status: 403 });
+         const socket = yield* request.upgrade;

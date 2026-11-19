@@ -1,0 +1,88 @@
+# Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index d901418db85a565aa6877c6b54ee86ebe55c0e6e..e6524650ed756d3afc712e5c667ad8721a63ed4b 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -118,6 +118,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
+ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
++import { Badge } from "../ui/badge";
+ import { InlineButton } from "../ui/button";
+ import { Kbd } from "../ui/kbd";
+ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+@@ -606,8 +607,28 @@ type SidebarThreadRowProps = {
+   onUnpin: (threadRef: ScopedThreadRef) => void;
+   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
+   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
++  /** Set on threads someone else shared with this user; they show who and for how long. */
++  shareInfo?: SidebarRowShareInfo | undefined;
+ };
+ 
++export interface SidebarRowShareInfo {
++  readonly ownerName: string;
++  readonly canSend: boolean;
++  readonly timeLeft: string;
++}
++
++function SharedRowMeta({ info }: { readonly info: SidebarRowShareInfo }) {
++  return (
++    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
++      <span className="max-w-24 truncate">{info.ownerName}</span>
++      <Badge size="sm" variant="outline">
++        {info.canSend ? "Can send" : "Read"}
++      </Badge>
++      <span>{info.timeLeft}</span>
++    </span>
++  );
++}
++
+ // Mounted only while renaming, so each rename starts uncommitted.
+ function ThreadRenameInput(props: {
+   title: string;
+@@ -874,6 +895,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+     if (
+       event.key === "F2" &&
+       !isRenaming &&
++      props.shareInfo === undefined &&
+       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+     ) {
+       event.preventDefault();
+@@ -887,6 +909,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+   const handleDoubleClick = (event: ReactMouseEvent) => {
+     if (
+       !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
++      props.shareInfo !== undefined ||
+       isRenaming ||
+       event.metaKey ||
+       event.ctrlKey ||
+@@ -1303,10 +1326,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+                   <span
+                     className={cn(
+                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+-                      !isWoke && "group-any-hover/sidebar-row:opacity-0",
++                      !isWoke &&
++                        props.shareInfo === undefined &&
++                        "group-any-hover/sidebar-row:opacity-0",
+                     )}
+                   >
+-                    {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
++                    {props.shareInfo !== undefined ? (
++                      <SharedRowMeta info={props.shareInfo} />
++                    ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
+                       <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                         {/* The clock tells a wake time from an age at a glance. */}
+                         <AlarmClockIcon aria-hidden className="size-3" />
+@@ -1469,7 +1496,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+               {/* Left of the status slot, the pin would slide when hover swaps the
+                 label for the wider row controls. */}
+               {pinIndicator}
+-              {props.projectDisplayName ? (
++              {props.shareInfo !== undefined ? (
++                <span className="flex min-w-0 flex-1 text-secondary-label">
++                  <SharedRowMeta info={props.shareInfo} />
++                </span>
++              ) : props.projectDisplayName ? (
+                 <span
+                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
+                 >

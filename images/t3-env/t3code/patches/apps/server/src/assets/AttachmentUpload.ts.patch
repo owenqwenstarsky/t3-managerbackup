@@ -1,0 +1,67 @@
+# Thread sharing (see PATCHING.md → Thread sharing): share-bound asset and upload URLs, checked against live grants.
+diff --git a/apps/server/src/assets/AttachmentUpload.ts b/apps/server/src/assets/AttachmentUpload.ts
+index d2ea0aea145baab2cfeb52bd6a098ac85e24db10..98da2ccec800134b9b2e25d06356732aea5b34d6 100644
+--- a/apps/server/src/assets/AttachmentUpload.ts
++++ b/apps/server/src/assets/AttachmentUpload.ts
+@@ -1,3 +1,8 @@
++import {
++  CurrentShareTokenSession,
++  ShareTokenSession,
++  validateShareToken,
++} from "../t3m/ShareTokenAccess.ts";
+ // @effect-diagnostics nodeBuiltinImport:off -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
+ import * as NodeCrypto from "node:crypto";
+ import * as NodeFSP from "node:fs/promises";
+@@ -32,6 +37,7 @@ import * as AssetSigner from "./AssetSigner.ts";
+ import * as ServerConfig from "../config.ts";
+ import { inferImageExtension } from "../imageMime.ts";
+ import * as DocumentText from "../provider/DocumentText.ts";
++import * as ShareGrants from "../t3m/ShareGrants.ts";
+ 
+ export const ATTACHMENT_UPLOAD_ROUTE_PREFIX = "/api/attachments/upload";
+ 
+@@ -48,6 +54,7 @@ const AttachmentUploadClaims = Schema.Struct({
+   name: Schema.String,
+   mimeType: Schema.String,
+   sizeBytes: Schema.Number,
++  shareSession: Schema.optional(ShareTokenSession),
+   expiresAt: Schema.Number,
+ });
+ export type AttachmentUploadClaims = typeof AttachmentUploadClaims.Type;
+@@ -93,6 +100,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
+     attachmentType === "file" ? attachmentFileExtension(name) : undefined,
+   );
+   const expiresAt = nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS;
++  const shareSession = yield* CurrentShareTokenSession;
+   const encodedPayload = base64UrlEncode(
+     encodeAttachmentUploadClaims({
+       version: 1,
+@@ -103,6 +111,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
+       mimeType: input.mimeType,
+       sizeBytes: input.sizeBytes,
+       expiresAt,
++      shareSession,
+     }),
+   );
+ 
+@@ -110,6 +119,12 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
+   const signature = yield* signer
+     .sign(encodedPayload)
+     .pipe(Effect.mapError((cause) => new AttachmentUploadSigningKeyError({ cause })));
++  if (shareSession !== undefined) {
++    const shares = yield* Effect.serviceOption(ShareGrants.ShareGrants);
++    if (Option.isNone(shares))
++      return yield* new AttachmentUploadSigningKeyError({ cause: "Share grants unavailable." });
++    yield* shares.value.registerPendingUpload(shareSession, attachmentId);
++  }
+   return {
+     attachmentId,
+     relativeUrl: `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
+@@ -140,6 +155,7 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
+   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+     return null;
+   }
++  if (!(yield* validateShareToken(claims.shareSession, true))) return null;
+   return claims;
+ });
+ 

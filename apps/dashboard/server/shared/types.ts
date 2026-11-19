@@ -627,3 +627,55 @@ export interface UsageGuide {
   envs: { env: string; last7dMicros: number; last5hMicros: number }[];
   error?: string;
 }
+
+// Thread sharing: environment protocol timestamps are ISO-8601 strings.
+export type SharePermission = "read" | "read-send";
+export type ShareEndReason = "stopped" | "settled" | "archived" | "deleted" | "expired" | "replaced";
+export interface SharePerson { id: string; username: string; displayName: string }
+export interface ShareUser extends SharePerson { hasEnvironment: boolean }
+export interface ShareCreateInput {
+  threadId: string;
+  threadTitle: string;
+  environmentId: string;
+  permission: SharePermission;
+  expiresAt: string;
+  recipients: { userId: string; sessionId: string; sessionToken: string }[];
+}
+export interface ThreadShare {
+  id: string;
+  threadId: string;
+  recipient: SharePerson;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+}
+export interface OutgoingShare { id: string; threadId: string; recipientUserId: string; permission: SharePermission; expiresAt: string }
+export interface IncomingShare {
+  id: string;
+  owner: SharePerson;
+  threadId: string;
+  threadTitle: string;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+  environmentId: string;
+  baseUrl: string;
+  token: string;
+}
+export interface AccountShare {
+  id: string;
+  threadId: string;
+  threadTitle: string;
+  owner: SharePerson;
+  recipient: SharePerson;
+  permission: SharePermission;
+  createdAt: string;
+  expiresAt: string;
+  owner_env: string;
+}
+export interface MyShares { outgoing: AccountShare[]; incoming: AccountShare[] }
+export interface ShareUsersResponse { users: ShareUser[] }
+export interface ShareCreateResponse { shares: ThreadShare[] }
+export interface ShareOutgoingResponse { shares: OutgoingShare[] }
+export interface ShareIncomingResponse { shares: IncomingShare[] }
+export interface ShareEndInput { reason: ShareEndReason }
