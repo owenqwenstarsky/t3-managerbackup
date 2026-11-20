@@ -658,7 +658,10 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
   dashboard's MCP client (`threads.ts`). It uses `interactionMode: "plan"` and a
   worktree on a new branch named after the card (`t3m-12-short-title`), started
   from `origin/HEAD` of the project's checkout, or from its branch when there's
-  no remote. The project list in the dialog puts the project whose `origin`
+  no remote. If that branch already exists in the checkout (an earlier thread
+  on the card made it), the thread gets the first free `-2`, `-3`, … name
+  (`freeBranch`, from `git for-each-ref` in the container); when the branches
+  can't be listed it asks for the plain name. The project list in the dialog puts the project whose `origin`
   matches the card's repository first (`git` runs in the container as `dev`).
   The thread becomes the card's **primary** link, and the card stays in Todo.
 - **Plans come back through T3 Code.** `BoardReactor` (a T3 Code patch) follows

@@ -224,7 +224,8 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    issues and pull requests (their state is read with the token from
    **Settings → Gitea CLI**). Changes show up live for everyone.
    On a card, **Plan** starts a thread in one of your environments in plan
-   mode, on a new branch named after the card. The agent's plan lands on the
+   mode, on a new branch named after the card (with `-2`, `-3`, … added when an
+   earlier thread on the card already made that branch). The agent's plan lands on the
    card. Then **Implement** builds it in that same thread, or **Request
    changes** has the thread revise it. One card is one thread, one branch and
    one pull request. Each board's settings (**Models**) hold the default model,

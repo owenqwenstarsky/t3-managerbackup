@@ -22,7 +22,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { assertEnvAccess, type AuthEnv } from "./auth.js";
 import { sameRepo } from "./boardgitea.js";
-import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } from "./boardprompts.js";
+import { branchFor, feedbackPrompt, freeBranch, implementPrompt, planPrompt, runPrompt } from "./boardprompts.js";
 import { threadModelSchema, threadModelsSchema, type BoardRoutes, type BoardStore, type ItemChange, type LinkRow } from "./boards.js";
 import { exec } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
@@ -63,6 +63,8 @@ export interface PlanDeps {
   /** Environments' providers and models, for pickers and for each model's option ids. */
   catalogs?: { get(env: string): Promise<ModelCatalog> };
   repoInfo(env: string, roots: string[]): Promise<Record<string, RepoInfo>>;
+  /** Local branches in `root` whose names start with `prefix`, so a card's new thread doesn't ask for a branch that already exists. */
+  localBranches?(env: string, root: string, prefix: string): Promise<string[]>;
   /** Environments with an owner, and who owns them. */
   envOwners(): ReadonlyMap<string, string>;
   userName(id: string): string | undefined;
@@ -77,6 +79,9 @@ const REPO_INFO_SCRIPT = `for root in "$@"; do
     "$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" \\
     "$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)"
 done`;
+
+/** Lists `$1`'s local branches starting with `$2`. lstrip=2, not short: short gives "heads/x" when a tag is also named x. */
+export const LOCAL_BRANCHES_SCRIPT = `git -C "$1" for-each-ref --format='%(refname:lstrip=2)' "refs/heads/$2*"`;
 
 export function parseRepoInfo(stdout: string): Record<string, RepoInfo> {
   const out: Record<string, RepoInfo> = {};
@@ -96,6 +101,12 @@ export const defaultPlanDeps: PlanDeps = {
     const { id } = await envs.apiTarget(env);
     const res = await exec(id, ["sh", "-c", REPO_INFO_SCRIPT, "sh", ...roots], { user: "dev", timeoutMs: 20_000 });
     return parseRepoInfo(res.stdout);
+  },
+  async localBranches(env, root, prefix) {
+    const { id } = await envs.apiTarget(env);
+    const res = await exec(id, ["sh", "-c", LOCAL_BRANCHES_SCRIPT, "sh", root, prefix], { user: "dev", timeoutMs: 20_000 });
+    if (res.exitCode !== 0) throw new Error(`git for-each-ref failed in ${root}`);
+    return res.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
   },
   envOwners: () => directory.owners(),
   userName: (id) => directory.user(id)?.displayName,
@@ -226,7 +237,14 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       const project = (await deps.threads.projects(input.env)).find((p) => p.id === input.projectId);
       if (!project) throw new HttpError(404, "That project isn't in this environment");
       const info = (await deps.repoInfo(input.env, [project.workspaceRoot]).catch(() => ({}) as Record<string, RepoInfo>))[project.workspaceRoot];
-      const branch = branchFor(item.ref, item.title);
+      // A card's branch name is always the same, so a later Plan or Run (after unlinking or ending
+      // the first thread) takes the next free "-2", "-3", … instead of failing on an existing branch.
+      // If the branches can't be listed, ask for the plain name as before.
+      const base = branchFor(item.ref, item.title);
+      const branch =
+        (info?.defaultRef || info?.head) && deps.localBranches
+          ? freeBranch(base, await deps.localBranches(input.env, project.workspaceRoot, base).catch(() => []))
+          : base;
       const worktree = info?.defaultRef
         ? { baseRef: info.defaultRef, startFromOrigin: true, branch }
         : info?.head

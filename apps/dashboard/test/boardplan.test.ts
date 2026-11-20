@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { AuthEnv } from "../server/auth";
 import { decide, MANUAL_GRACE_MS } from "../server/boardauto";
 import type { PlanDeps } from "../server/boardplan";
-import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } from "../server/boardprompts";
+import { branchFor, feedbackPrompt, freeBranch, implementPrompt, planPrompt, runPrompt } from "../server/boardprompts";
 import type { BoardDeps } from "../server/boards";
 import { BoardStreams } from "../server/boardstream";
 import type { Db } from "../server/db";
@@ -33,6 +34,7 @@ let created: ReturnType<typeof vi.fn>;
 let sent: ReturnType<typeof vi.fn>;
 let configured: ReturnType<typeof vi.fn>;
 let capabilities: ReturnType<typeof vi.fn>;
+let localBranches: ReturnType<typeof vi.fn>;
 
 beforeAll(async () => {
   const D = await import("../server/db");
@@ -71,6 +73,7 @@ beforeEach(async () => {
   sent = vi.fn(async () => ({ runId: "run-2", delivery: "queued" }));
   configured = vi.fn(async () => undefined);
   capabilities = vi.fn(async () => CAPABILITIES);
+  localBranches = vi.fn(async (): Promise<string[]> => []);
   planDeps = {
     threads: {
       projects: async () => [
@@ -86,6 +89,7 @@ beforeEach(async () => {
       "/home/dev/workspace/t3-manager": { remote: "https://git.example.com/BloxBlast/t3-manager.git", defaultRef: "origin/master", head: "master" },
       "/home/dev/workspace/other": { remote: "git@github.com:someone/else.git", defaultRef: "origin/main", head: "main" },
     }),
+    localBranches: localBranches as unknown as NonNullable<PlanDeps["localBranches"]>,
     envOwners: () => U.directory.owners(),
     userName: (id) => U.directory.user(id)?.displayName,
     defaultGiteaServer: () => "https://git.example.com",
@@ -206,6 +210,23 @@ describe("prompts", () => {
     expect(branchFor("T3M-12", "Show usage-limit warnings in the T3 Code composer!")).toBe("t3m-12-show-usage-limit-warnings-in-the-t3-code");
     expect(branchFor("T3M-3", "!!!")).toBe("t3m-3");
   });
+  it("picks the first free branch name", () => {
+    expect(freeBranch("t3m-1-a", [])).toBe("t3m-1-a");
+    expect(freeBranch("t3m-1-a", ["t3m-1-ab", "t3m-1-a-x"])).toBe("t3m-1-a");
+    expect(freeBranch("t3m-1-a", ["t3m-1-a"])).toBe("t3m-1-a-2");
+    expect(freeBranch("t3m-1-a", ["t3m-1-a", "t3m-1-a-2"])).toBe("t3m-1-a-3");
+    expect(freeBranch("t3m-1-a", ["t3m-1-a", "t3m-1-a-3"])).toBe("t3m-1-a-2");
+  });
+  it("lists a checkout's branches by exact name, even when a tag has the same name", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "t3m-branches-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    for (const b of ["t3m-1-a", "t3m-1-a-2", "t3m-2-other"]) git("branch", b);
+    git("tag", "t3m-1-a");
+    const out = execFileSync("sh", ["-c", P.LOCAL_BRANCHES_SCRIPT, "sh", dir, "t3m-1-a"], { encoding: "utf8" });
+    expect(out.split("\n").filter(Boolean).sort()).toEqual(["t3m-1-a", "t3m-1-a-2"]);
+  });
   it("parses repository info", () => {
     expect(P.parseRepoInfo("/a\thttps://x/o/r.git\torigin/main\tmain\n/b\t\t\tHEAD\n")).toEqual({
       "/a": { remote: "https://x/o/r.git", defaultRef: "origin/main", head: "main" },
@@ -235,6 +256,8 @@ describe("plan → implement", () => {
     }));
     const d = await detail(item.id);
     expect(d.plan.state).toBe("planning");
+    expect(localBranches).toHaveBeenCalledWith("alice-env", "/home/dev/workspace/t3-manager", "t3m-1-usage-banner");
+    expect(d.activity.find((a) => a.kind === "run")?.data).toMatchObject({ branch: "t3m-1-usage-banner" });
     expect(d.links).toEqual([expect.objectContaining({ kind: "thread", primary: true, env: "alice-env", threadId: "thread-1", mode: "plan", state: "running" })]);
     expect(await category(item.id)).toBe("todo");
     // One thread per card.
@@ -242,6 +265,27 @@ describe("plan → implement", () => {
     // Only in environments you may use.
     const other = await newItem("Other");
     expect((await req("POST", `/items/${other.id}/plan`, { env: "bob-env", projectId: "proj-1" })).status).toBe(404);
+  });
+
+  it("starts on the next free branch when the card's branch already exists", async () => {
+    const plan = async (taken: string[]) => {
+      localBranches.mockResolvedValueOnce(taken);
+      const item = await newItem();
+      expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(200);
+      return item;
+    };
+    // A second Plan after the first thread made t3m-N-usage-banner.
+    const second = await plan(["t3m-1-usage-banner", "t3m-1-usage-banner-x"]);
+    expect(created).toHaveBeenLastCalledWith("alice-env", expect.objectContaining({ worktree: { baseRef: "origin/master", startFromOrigin: true, branch: "t3m-1-usage-banner-2" } }));
+    expect((await detail(second.id)).activity.find((a) => a.kind === "run")?.data).toMatchObject({ branch: "t3m-1-usage-banner-2" });
+    // And a third, with -2 taken too.
+    await plan(["t3m-2-usage-banner", "t3m-2-usage-banner-2"]);
+    expect(created).toHaveBeenLastCalledWith("alice-env", expect.objectContaining({ worktree: expect.objectContaining({ branch: "t3m-2-usage-banner-3" }) }));
+    // Branches that can't be listed: the plain name, as before.
+    localBranches.mockRejectedValueOnce(new Error("not a git repository"));
+    const item = await newItem();
+    expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(200);
+    expect(created).toHaveBeenLastCalledWith("alice-env", expect.objectContaining({ worktree: expect.objectContaining({ branch: "t3m-3-usage-banner" }) }));
   });
 
   it("saves the plan, revises it in the same thread, then implements it there", async () => {
