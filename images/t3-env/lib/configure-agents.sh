@@ -83,15 +83,83 @@ mv "$tmp" "$config"
 # models of its own choosing (gemini-3.1-pro-preview-customtools, ...) that
 # they don't. Folder trust would stop headless and T3 Code runs in a new
 # folder. The user's own model, trust and statistics choices are kept.
+#
+# Its model list (T3 Code's model picker over ACP, and /model) is its own
+# built-in one (auto, gemini-2.5-pro, ...), which the pool doesn't serve. With
+# dynamic model configuration it lists modelConfigs.modelDefinitions instead,
+# merged over the built-ins key by key: so the built-ins are hidden and the
+# pool's Gemini models, read from the proxy on every start because Google adds
+# models, are shown. A pool model's definition has no tier, family or features
+# of its own, so Gemini CLI treats it as before. This script owns
+# modelDefinitions and modelIdResolutions; when the proxy can't be reached
+# the last list stays.
+# The built-ins are Gemini CLI's own definitions with isVisible false; the
+# image's smoke test fails when a new Gemini CLI shows one not hidden here.
+gemini_builtin_models='{
+  "auto": {"displayName": "Auto", "tier": "auto", "isPreview": false, "features": {"thinking": true, "multimodalToolUse": false}},
+  "gemini-3.1-pro-preview": {"tier": "pro", "family": "gemini-3", "isPreview": true, "features": {"thinking": true, "multimodalToolUse": true}},
+  "gemini-3-pro-preview": {"tier": "pro", "family": "gemini-3", "isPreview": true, "features": {"thinking": true, "multimodalToolUse": true}},
+  "gemini-3-flash-preview": {"tier": "flash", "family": "gemini-3", "isPreview": true, "features": {"thinking": false, "multimodalToolUse": true}},
+  "gemini-3.8-flash": {"tier": "flash", "family": "gemini-3", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": true}},
+  "gemini-3.5-flash": {"tier": "flash", "family": "gemini-3", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": true}},
+  "gemini-3.5-flash-lite": {"tier": "flash-lite", "family": "gemini-3", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": true}},
+  "gemini-3.1-flash-lite": {"tier": "flash-lite", "family": "gemini-3", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": true}},
+  "gemini-2.5-pro": {"tier": "pro", "family": "gemini-2.5", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": false}},
+  "gemini-2.5-flash": {"tier": "flash", "family": "gemini-2.5", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": false}},
+  "gemini-2.5-flash-lite": {"tier": "flash-lite", "family": "gemini-2.5", "isPreview": false, "features": {"thinking": false, "multimodalToolUse": false}},
+  "gemma-4-31b-it": {"displayName": "gemma-4-31b-it", "tier": "custom", "family": "gemma-4", "isPreview": false, "features": {"thinking": true, "multimodalToolUse": false}},
+  "gemma-4-26b-a4b-it": {"displayName": "gemma-4-26b-a4b-it", "tier": "custom", "family": "gemma-4", "isPreview": false, "features": {"thinking": true, "multimodalToolUse": false}}
+}'
+# Gemini CLI always sends these as another model with Gemini API keys
+# (getBackendModelMappings: gemini-3-flash goes out as gemini-3.8-flash), so
+# picking one would get a different model or one the pool doesn't serve.
+gemini_rewritten_models='["gemini-3-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite"]'
+# The proxy's Gemini API lists every model the pool serves; the Gemini chat
+# models are the gemini-* ones without image generation. The key goes in a
+# header read from a file descriptor, not on the command line.
+if ! gemini_pool_models="$(
+  curl -fsS --connect-timeout 3 --max-time 10 --retry 2 --retry-connrefused \
+    -H @<(printf 'x-goog-api-key: %s\n' "$PROXY_KEY") "$PROXY_URL/v1beta/models" 2>/dev/null |
+    jq -ce --argjson rewritten "$gemini_rewritten_models" '
+      [.models[]? | ((.name // "") | ltrimstr("models/")) as $id
+        | select(($id | startswith("gemini-")) and ($id | test("-image($|-)") | not))
+        | select($rewritten | index($id) | not)
+        | {id: $id, name: (.displayName // "" | if . == "" then $id else . end)}]
+      | reduce .[] as $m ([]; if any(.[]; .id == $m.id) then . else . + [$m] end)
+      | if length == 0 then error("no Gemini models") else . end' 2>/dev/null
+)"; then
+  gemini_pool_models=null
+  echo "t3-env: couldn't read the pool's Gemini models from the proxy; Gemini CLI keeps its last model list" >&2
+fi
 gsettings="$HOME/.gemini/settings.json"
 [ -s "$gsettings" ] || echo '{}' > "$gsettings"
 tmp="$(mktemp "$gsettings.XXXXXX")"
-if jq --arg model "$GEMINI_DEFAULT_MODEL" '
+if jq --arg model "$GEMINI_DEFAULT_MODEL" --argjson builtins "$gemini_builtin_models" \
+  --argjson pool "$gemini_pool_models" '
+  def definitions($models):
+    ($builtins | map_values(. + {isVisible: false}))
+    + ($models | map({key: .id, value: (($builtins[.id] // {}) + {displayName: .name, isPreview: false, isVisible: true})})
+      | from_entries);
+  # A pool model is sent as itself: Gemini CLI would otherwise swap some for
+  # its newest one (gemini-3.1-flash-lite becomes gemini-3.5-flash-lite).
+  # Settings are deep-merged over the built-ins, so the empty contexts list
+  # has to be spelled out to replace theirs.
+  def resolutions($models): $models | map({key: .id, value: {default: .id, contexts: []}}) | from_entries;
+  def models($models):
+    .modelConfigs.modelDefinitions = definitions($models)
+    | .modelConfigs.modelIdResolutions = resolutions($models);
   .security.auth.selectedType = "gemini-api-key"
   | .security.folderTrust.enabled //= false
   | .general.disableAutoUpdate = true
   | .privacy.usageStatisticsEnabled //= false
   | .model.name //= $model
+  | .experimental.dynamicModelConfiguration = true
+  # Without the proxy: the models listed last time (or, on a first start or
+  # with definitions this script did not write, the pinned model), still with
+  # the built-ins hidden.
+  | ([.modelConfigs.modelDefinitions // {} | to_entries[] | select(.value.isVisible == true)
+      | {id: .key, name: (.value.displayName // .key)}]) as $last
+  | models($pool // (if $last == [] then [{id: .model.name, name: .model.name}] else $last end))
 ' "$gsettings" > "$tmp" 2>/dev/null; then
   mv "$tmp" "$gsettings"
 else
