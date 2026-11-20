@@ -36,6 +36,8 @@ import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, desktopShareRoutes, forgetIdentity, myShares, startIdentitySweep, stopShare } from "./shares.js";
 import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createBoardWatcher } from "./boardwatch.js";
+import { ReviewRunner, reviewRoutes } from "./boardreview.js";
+import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
 import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
@@ -516,17 +518,19 @@ app.route(
 );
 
 // --- code maps: the runner and Gitea's push webhook ----------------------------
+/** Runs a script as dev in an environment (the code map and review bot runners use it). */
+async function envShell(env: string, script: string, vars: Record<string, string>, timeoutMs: number) {
+  const { id } = await envs.apiTarget(env);
+  return dockerExec(id, ["sh", "-c", script], {
+    user: "dev",
+    env: ["HOME=/home/dev", "GIT_TERMINAL_PROMPT=0", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`)],
+    timeoutMs,
+  });
+}
 const codemapRunner = new CodemapRunner({
   load: () => settings.raw.codemaps,
   save: (next) => settings.update({ codemaps: next }),
-  async shell(env, script, vars, timeoutMs) {
-    const { id } = await envs.apiTarget(env);
-    return dockerExec(id, ["sh", "-c", script], {
-      user: "dev",
-      env: ["HOME=/home/dev", "GIT_TERMINAL_PROMPT=0", ...Object.entries(vars).map(([k, v]) => `${k}=${v}`)],
-      timeoutMs,
-    });
-  },
+  shell: envShell,
   hub: (route, args) => mcpHub.route("codemap", route, args),
   pushHub: () => envs.pushHubState(),
   threads,
@@ -595,6 +599,8 @@ const USER_ROUTES: [string, RegExp][] = [
   // Planning and running a card: environment access is checked per request.
   ["GET", /^\/api\/boards\/items\/[^/]+\/(targets|projects)$/],
   ["POST", /^\/api\/boards\/items\/[^/]+\/(plan|plan\/feedback|implement|run)$/],
+  // The review bot on a card: Run review / Stop (its settings, /api/review-bot, stay admin-only).
+  ["POST", /^\/api\/boards\/items\/[^/]+\/review(\/stop)?$/],
 ];
 api.use("*", async (c, next) => {
   const user = c.get("user");
@@ -648,11 +654,68 @@ const boardWatcher = createBoardWatcher({
     await threads.send(env, threadId, { message: input.message, mode: "auto", ...(input.notification ? { notification: input.notification } : {}) });
   },
   userName: (id) => (id ? (directory.user(id)?.displayName ?? "Someone") : "Someone"),
+  reviewBotName: () => settings.raw.reviewBot.name,
 });
-defaultBoardDeps.onItemChange = (item, actor, activity) => void boardWatcher.changed(item, actor, activity);
+defaultBoardDeps.onItemChange = (item, actor, activity) => {
+  void boardWatcher.changed(item, actor, activity);
+  // A card moved to review or got a PR: the review bot looks at once rather than on its next tick.
+  reviewRunner.kick();
+};
 defaultBoardDeps.onThreadLinked = (env, threadId, info) => void boardWatcher.linked(env, threadId, info);
-const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes()]);
+const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes(() => reviewRunner)]);
 api.route("/boards", boards.api);
+
+// The review bot: audits the PRs of cards in review from the admin-chosen environment (boardreview.ts).
+const reviewRunner = new ReviewRunner({
+  db: () => defaultBoardDeps.db(),
+  store: boards.store,
+  load: () => settings.raw.reviewBot,
+  giteaServers: () => settings.raw.giteaServers,
+  shell: envShell,
+  threads,
+});
+api.get("/review-bot", (c) => c.json({ reviewBot: settings.raw.reviewBot }));
+api.put("/review-bot", async (c) => {
+  const L = REVIEW_BOT_LIMITS;
+  const range = ([lo, hi]: readonly [number, number]) => z.number().int().min(lo).max(hi);
+  const input = await body(
+    c,
+    z.object({
+      enabled: z.boolean().optional(),
+      env: z.string().trim().max(63).optional(),
+      name: z.string().trim().min(1, "Give the bot a name").max(L.name).optional(),
+      model: z
+        .object({
+          provider: z.string().trim().min(1, "Pick a provider").max(100),
+          model: z.string().trim().min(1, "Name the model").max(200),
+          effort: z.enum(REVIEW_EFFORTS),
+          fastMode: z.boolean(),
+        })
+        .optional(),
+      instructions: z.string().max(L.instructions).optional(),
+      boards: z.array(z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,9}$/, "Board keys look like T3M")).max(L.boards).optional(),
+      maxRounds: range(L.maxRounds).optional(),
+      debounceSeconds: range(L.debounceSeconds).optional(),
+      turnTimeoutMinutes: range(L.turnTimeoutMinutes).optional(),
+    }),
+  );
+  const cur = settings.raw.reviewBot;
+  const env = input.env ?? cur.env;
+  if (env && env !== cur.env && !(await envs.list()).some((e) => e.name === env)) throw new HttpError(400, `No environment named ${env}`);
+  const enabled = input.enabled ?? cur.enabled;
+  if (enabled && !env) throw new HttpError(400, "Pick the environment review threads run in first");
+  settings.update({
+    reviewBot: {
+      ...cur,
+      ...input,
+      enabled,
+      env,
+      boards: input.boards ? [...new Set(input.boards)] : cur.boards,
+    },
+  });
+  if (enabled) reviewRunner.kick();
+  return c.json({ reviewBot: settings.raw.reviewBot });
+});
 api.post("/me/shares/:id/stop", async (c) => {
   await stopShare(c.req.param("id"), c.get("user"));
   return c.json({ ok: true });
@@ -1531,6 +1594,7 @@ function start(): void {
     startDesktopSessionSweeper(desktopDeps);
     startIdentitySweep();
     startGiteaSweep();
+    reviewRunner.start();
     directory
       .refresh()
       .then(() => {

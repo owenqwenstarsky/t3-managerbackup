@@ -259,6 +259,11 @@ export function makeThreadOps(callTool: ToolCaller) {
       return { runId: r.runId ?? null, delivery: r.delivery ?? null };
     },
 
+    /** Interrupts the thread's running turn (nothing happens when it's idle). */
+    async interrupt(env: string, threadId: string, reason?: string): Promise<void> {
+      await callTool(env, "t3_thread_interrupt", { threadId, ...(reason ? { reason: reason.slice(0, 2000) } : {}) });
+    },
+
     /** Settles a thread (moves it out of the active list). Applies right away, even mid-turn. */
     async settle(env: string, threadId: string): Promise<void> {
       await callTool(env, "t3_thread_organize", { threadId, action: "settle" });

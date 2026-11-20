@@ -20,6 +20,7 @@
  */
 import type { ActorInput, ItemChange } from "./boards.js";
 import type { Queryable } from "./db.js";
+import { reviewBotLines } from "./boardprompts.js";
 import type { BoardItem } from "./shared/boards.js";
 
 export const WATCH_QUIET_MS = 15_000;
@@ -43,6 +44,8 @@ export interface BoardWatchDeps {
   send(env: string, threadId: string, input: { message: string; notification?: WatchNotification }): Promise<void>;
   /** Display names for people. */
   userName(id: string | null): string;
+  /** The review bot's name, for changes its threads make (default "Review bot"). */
+  reviewBotName?(): string;
   quietMs?: number;
   maxWaitMs?: number;
 }
@@ -56,6 +59,8 @@ interface Pending {
   lines: string[];
   summaries: string[];
   agentsOnly: boolean;
+  /** The review bot's name, when it made some of these changes. */
+  reviewBot: string | null;
   first: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -76,9 +81,10 @@ const show = (v: unknown): string => {
   return String(v);
 };
 
-/** Who made a change, as the agent should read it. */
-export function actorLabel(actor: ActorInput, userName: (id: string | null) => string): string {
+/** Who made a change, as the agent should read it. `reviewBot`: the bot's name when its thread made it. */
+export function actorLabel(actor: ActorInput, userName: (id: string | null) => string, reviewBot?: string | null): string {
   if (actor.kind === "user") return userName(actor.userId);
+  if (actor.kind === "agent" && reviewBot) return `${reviewBot} (review bot)`;
   if (actor.kind === "agent") return `${userName(actor.userId)}'s agent${actor.threadId ? " (another thread)" : ""}`;
   return "Automation";
 }
@@ -119,11 +125,17 @@ export const WATCH_CLOSING =
   "Look into each item and act on it as your task requires; board_item_current reads the whole card. This card stays linked and watched, so don't link or watch it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call board_item_unwatch first.";
 
 /** The wake message for one thread. */
-export function watchMessage(p: Pick<Pending, "ref" | "title" | "lines">, stopped: boolean): string {
+export function watchMessage(p: Pick<Pending, "ref" | "title" | "lines"> & { reviewBot?: string | null }, stopped: boolean): string {
   return [
     `Update on board card ${p.ref} "${p.title}", which T3 Code is watching for you:`,
     ...p.lines.map((l) => `- ${l}`),
     "",
+    ...(p.reviewBot
+      ? [
+          `${p.reviewBot} audits this card's pull request and may have pushed fixes to your PR branch: run \`git pull --rebase\` before your next push, reply on the card (board_comment) if you disagree with a fix, and fix here what it reported but couldn't fix. If nothing needs doing, end your turn.`,
+          "",
+        ]
+      : []),
     stopped
       ? `T3 Code stopped watching ${p.ref} after ${WATCH_AGENT_WAKE_LIMIT} updates in a row that only came from agents. Call board_item_watch to watch it again.`
       : WATCH_CLOSING,
@@ -131,7 +143,7 @@ export function watchMessage(p: Pick<Pending, "ref" | "title" | "lines">, stoppe
 }
 
 /** A message that tells the thread a card was just linked to it. */
-export function linkedMessage(input: { who: string; ref: string; title: string; board: string; status: string; created: boolean }): string {
+export function linkedMessage(input: { who: string; ref: string; title: string; board: string; status: string; created: boolean; review?: { name: string } | null }): string {
   return [
     `${input.who} ${input.created ? "created" : "linked"} board card ${input.ref} "${input.title}" (${input.board} · ${input.status}) for this thread. T3 Code links and watches it, and wakes you when someone else changes it.`,
     "",
@@ -140,6 +152,7 @@ export function linkedMessage(input: { who: string; ref: string; title: string; 
     "- Move it with board_item_update (status), and keep its description accurate (board_item_update description) when the scope becomes clear.",
     "- Post progress, questions and findings with board_comment.",
     "- One card is one change: one thread (this one), one branch and one pull request.",
+    ...reviewBotLines(input.review),
     "",
     "If you were in the middle of something, carry on; just keep the card in step with it. When you hand the work back to the user, call board_item_unwatch first.",
   ].join("\n");
@@ -192,6 +205,14 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
         "SELECT env, thread_id FROM board_item_links WHERE item_id = $1 AND kind = 'thread' AND is_primary AND watching AND state NOT IN ('settled', 'archived', 'deleted')",
         [itemId],
       );
+  }
+
+  /** Whether a thread is a card's review-bot thread. */
+  async function isReviewer(env: string, threadId: string): Promise<boolean> {
+    const rows = await deps
+      .db()
+      .query("SELECT 1 FROM board_item_links WHERE kind = 'thread' AND env = $1 AND thread_id = $2 AND role = 'reviewer'", [env, threadId]);
+    return rows.length > 0;
   }
 
   async function stopWatching(env: string, threadId: string): Promise<void> {
@@ -256,7 +277,8 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
       if (!relevant.length) return chain;
       return enqueue(async () => {
         const links = await watchers(item.id);
-        const who = actorLabel(actor, deps.userName);
+        const bot = actor.kind === "agent" && actor.threadId && (await isReviewer(actor.env, actor.threadId)) ? deps.reviewBotName?.().trim() || "Review bot" : null;
+        const who = actorLabel(actor, deps.userName, bot);
         const lines = relevant.flatMap((a) => changeLine(who, a) ?? []);
         if (!lines.length) return;
         const now = Date.now();
@@ -273,6 +295,7 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
             lines: [],
             summaries: [],
             agentsOnly: true,
+            reviewBot: null,
             first: now,
             timer: null,
           };
@@ -280,6 +303,7 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
           p.lines.push(...lines.map((l) => l.line));
           p.summaries.push(...lines.map((l) => l.summary));
           if (actor.kind === "user") p.agentsOnly = false;
+          if (bot) p.reviewBot = bot;
           pending.set(k, p);
           schedule(k, p, now);
         }

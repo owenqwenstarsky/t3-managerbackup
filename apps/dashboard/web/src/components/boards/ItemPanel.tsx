@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bot, ExternalLink, Eye, Link2, MoreHorizontal, Pencil, Trash2, X, Zap } from "lucide-react";
+import { AlertTriangle, Bot, ExternalLink, Eye, Link2, MoreHorizontal, Pencil, Play, Square, Trash2, X, Zap } from "lucide-react";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BOARD_LIMITS, PRIORITIES, type Activity, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardLink, type CustomValue, type ItemPatch } from "../../../../server/shared/boards";
+import { ACTIVE_REVIEW_STATES, BOARD_LIMITS, PRIORITIES, type Activity, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardLink, type CustomValue, type ItemPatch, type ReviewInfo } from "../../../../server/shared/boards";
 import { PRIORITY_LABELS, applyItem, conflictItem, itemKey, patchItem } from "../../lib/boards";
 import { activityValue } from "../../lib/boardlogic";
 import { api } from "../../lib/api";
@@ -9,7 +9,7 @@ import { ago, dateTime } from "../../lib/format";
 import { confirmDiscard, useUnsavedChangesGuard } from "../../lib/hooks";
 import { useMe } from "../../lib/session";
 import { errorMessage, useConfirm, useToast } from "../feedback";
-import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, cx, inputClass } from "../ui";
+import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, StatusBadge, cx, inputClass, type Tone } from "../ui";
 import { Avatar, DateInput, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
 import { PlanSection } from "./PlanSection";
 
@@ -172,6 +172,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
                 )}
               </Section>
               <PlanSection board={board} item={item} />
+              <ReviewSection board={board} item={item} />
               <Links board={board} item={item} />
               <ActivityList board={board} item={item} />
             </div>
@@ -494,6 +495,7 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
                 <div className="truncate text-xs text-ink-3">
                   {linkLabel(l)}
                   {l.primary && " · the card's thread"}
+                  {l.role === "reviewer" && " · audits the PR"}
                   {l.env && ` · ${l.env}`}
                   {l.kind === "thread" && l.watching && (
                     <span className="ml-1.5 inline-flex items-center gap-0.5" title="T3 Code wakes this thread when someone else changes the card">
@@ -516,6 +518,16 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
                     !(await confirm({
                       title: "Unlink the card's thread?",
                       body: "The card forgets its thread and its plan state, so you can plan or run it again in a new thread. The thread itself keeps running.",
+                      confirmLabel: "Unlink",
+                      danger: true,
+                    }))
+                  )
+                    return;
+                  if (
+                    l.role === "reviewer" &&
+                    !(await confirm({
+                      title: "Unlink the review bot's thread?",
+                      body: "The bot stops reviewing this PR and its thread is settled. Run review starts a new review.",
                       confirmLabel: "Unlink",
                       danger: true,
                     }))
@@ -552,11 +564,106 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
   );
 }
 
+const REVIEW_STATE: Record<ReviewInfo["state"], { tone: Tone; label: string }> = {
+  auditing: { tone: "info", label: "Auditing" },
+  idle: { tone: "good", label: "Waiting for new commits" },
+  ending: { tone: "info", label: "Finishing" },
+  settled: { tone: "good", label: "Done: PR merged" },
+  closed: { tone: "neutral", label: "PR closed" },
+  stopped: { tone: "neutral", label: "Stopped" },
+  failed: { tone: "critical", label: "Failed" },
+};
+
+/** The review bot on this card: what it's doing, and Run review / Stop. */
+function ReviewSection({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const r = item.review;
+  const hasOpenPr = item.links.some((l) => l.kind === "pull_request" && l.state === "open");
+  const active = !!r && ACTIVE_REVIEW_STATES.includes(r.state);
+  const act = useMutation({
+    mutationFn: (what: "run" | "stop") => api<BoardItemDetail>(`/boards/items/${item.id}/review${what === "stop" ? "/stop" : ""}`, { method: "POST" }),
+    onSuccess: (next, what) => {
+      qc.setQueryData(itemKey(item.id), next);
+      applyItem(qc, board.key, next);
+      toast.success(what === "stop" ? "Review bot stopped" : active ? "Asked for a full re-audit" : "Review started");
+    },
+    onError: (e) => toast.error("Couldn't do that", errorMessage(e)),
+  });
+  // Nothing to show: no review yet, and the bot can't start one here.
+  if (!r && !(board.reviewBot && hasOpenPr)) return null;
+  const name = r?.bot ?? board.reviewBot?.name ?? "Review bot";
+  const state = r ? REVIEW_STATE[r.state] : null;
+  const prNum = r?.prUrl.match(/\/(\d+)$/)?.[1];
+  return (
+    <Section
+      title={name}
+      action={
+        <div className="flex gap-1.5">
+          {(hasOpenPr || active) && board.reviewBot && r?.state !== "ending" && (
+            <Button size="sm" variant="ghost" icon={<Play className="size-3.5" />} loading={act.isPending && act.variables === "run"} onClick={() => act.mutate("run")}>
+              {active ? "Re-audit" : "Run review"}
+            </Button>
+          )}
+          {active && r?.state !== "ending" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Square className="size-3.5" />}
+              loading={act.isPending && act.variables === "stop"}
+              onClick={async () => {
+                if (await confirm({ title: `Stop ${name}?`, body: "Its running turn is interrupted and its thread settled. It won't review this PR again until someone presses Run review.", confirmLabel: "Stop" }))
+                  act.mutate("stop");
+              }}
+            >
+              Stop
+            </Button>
+          )}
+        </div>
+      }
+    >
+      {r && state ? (
+        <div className="space-y-2 rounded-xl border border-line px-3 py-2.5 text-[13px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={state.tone} label={state.label} />
+            <span className="text-xs text-ink-3">
+              {r.rounds} {r.rounds === 1 ? "audit" : "audits"}
+              {r.auditedSha && <> · last at <code className="font-mono">{r.auditedSha.slice(0, 7)}</code></>}
+              {` · ${r.env}`} · {ago(r.updatedAt)}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+            <a href={r.prUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+              PR{prNum ? ` #${prNum}` : ""}
+            </a>
+            {r.threadUrl && (
+              <a href={r.threadUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                Open the review thread
+              </a>
+            )}
+            {!r.canPush && <span className="text-ink-3">Fork PR: suggests fixes in comments</span>}
+          </div>
+          {r.lastError && <p className="text-xs text-critical-ink">{r.lastError}</p>}
+        </div>
+      ) : (
+        <p className="text-[13px] text-ink-3">{name} reviews this card's PR once the card is in review. Run review starts it now.</p>
+      )}
+    </Section>
+  );
+}
+
 function actorLabel(a: Activity["actor"]): ReactNode {
   if (a.kind === "system")
     return (
       <span className="inline-flex items-center gap-1 font-medium text-ink">
         <Zap className="size-3" /> Automation
+      </span>
+    );
+  if (a.kind === "agent" && a.role === "reviewer")
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-ink" title={a.env ? `Review bot in ${a.env}` : "Review bot"}>
+        <Bot className="size-3" /> {a.name} <span className="font-normal text-ink-3">(review bot)</span>
       </span>
     );
   if (a.kind === "agent")

@@ -239,8 +239,9 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
   /** Threads in this environment that are linked to cards (the reactor follows these). */
   api.get("/links", async (c) => {
     const rows = await deps.board.db().query<{ thread_id: string }>(
-      // A card's thread, plus earlier threads still running (they may still open its PR).
-      "SELECT thread_id FROM board_item_links WHERE kind = 'thread' AND env = $1 AND state <> 'deleted' AND (is_primary OR state = 'running')",
+      // A card's thread, plus earlier threads still running (they may still open its PR), plus
+      // review-bot threads until they're settled (the card shows whether the bot is working).
+      "SELECT thread_id FROM board_item_links WHERE kind = 'thread' AND env = $1 AND state <> 'deleted' AND (is_primary OR state = 'running' OR (role = 'reviewer' AND state NOT IN ('settled', 'archived')))",
       [c.get("env")],
     );
     return c.json({ threadIds: rows.map((r) => r.thread_id) });

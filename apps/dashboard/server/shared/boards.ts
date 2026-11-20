@@ -89,6 +89,8 @@ export interface BoardLink {
   mode: "plan" | "default" | null;
   /** Thread links: T3 Code wakes this thread when someone else changes the card. */
   watching: boolean;
+  /** "reviewer": the review bot's thread on this card. */
+  role?: "reviewer";
   updatedAt: string;
 }
 
@@ -143,6 +145,8 @@ export interface Actor {
   name: string;
   env: string | null;
   threadId: string | null;
+  /** "reviewer": the review bot's thread (then `name` is the bot's name). */
+  role?: "reviewer";
 }
 
 export interface Activity {
@@ -158,6 +162,67 @@ export interface BoardItemDetail extends BoardItem {
   body: string;
   planMd: string | null;
   activity: Activity[];
+  /** The review bot's latest review of this card's pull request, if it has one. */
+  review: ReviewInfo | null;
+}
+
+// --- review bot --------------------------------------------------------------
+
+/**
+ * auditing: a turn is running; idle: waiting for new commits; ending: settles once its turn ends;
+ * settled: the PR merged; closed: the PR closed; stopped: by a person or the round limit; failed.
+ */
+export type ReviewState = "auditing" | "idle" | "ending" | "settled" | "closed" | "stopped" | "failed";
+export const ACTIVE_REVIEW_STATES: ReviewState[] = ["auditing", "idle", "ending"];
+
+export interface ReviewInfo {
+  id: string;
+  /** The bot's name (settings). */
+  bot: string;
+  state: ReviewState;
+  prUrl: string;
+  env: string;
+  threadUrl: string | null;
+  /** The last head commit the bot audited. */
+  auditedSha: string | null;
+  rounds: number;
+  /** Fork PRs: the bot can't push, so it suggests fixes in comments. */
+  canPush: boolean;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+/** settings.json → reviewBot (admin-only; nothing secret). */
+export interface ReviewBotSettings {
+  enabled: boolean;
+  /** The environment review threads run in. */
+  env: string;
+  /** Shown in comments and prompts. */
+  name: string;
+  /** effort "" is the provider's default. */
+  model: { provider: string; model: string; effort: string; fastMode: boolean };
+  /** Extra audit focus from the admin (markdown). */
+  instructions: string;
+  /** Board keys it reviews; empty: every board. */
+  boards: string[];
+  /** Audits per PR (the first one included) before it stops. */
+  maxRounds: number;
+  /** New commits wait this long for more pushes before a follow-up audit. */
+  debounceSeconds: number;
+  /** One audit turn may run this long. */
+  turnTimeoutMinutes: number;
+}
+
+/** The bot, when it reviews cards on `boardKey`. */
+export function reviewBotFor(s: ReviewBotSettings | undefined, boardKey: string): { name: string } | null {
+  if (!s?.enabled || !s.env) return null;
+  if (s.boards.length && !s.boards.includes(boardKey.toUpperCase())) return null;
+  return { name: s.name.trim() || "Review bot" };
+}
+
+/** "T3M" from "T3M-12". */
+export function boardKeyOfRef(ref: string): string {
+  return ref.slice(0, Math.max(0, ref.lastIndexOf("-")));
 }
 
 export interface BoardUser {
@@ -179,6 +244,8 @@ export interface BoardDetail {
   items: BoardItem[];
   /** Active users, for assignee pickers. */
   users: BoardUser[];
+  /** The review bot, when it audits this board's PRs. */
+  reviewBot?: { name: string } | null;
   /** The stream's current sequence: pass it as Last-Event-ID to resume from here. */
   seq: number;
 }

@@ -33,7 +33,9 @@ export interface AgentCard {
   /** The description was cut to keep the answer small; board_item_read with the ref returns it whole. */
   descriptionTruncated?: true;
   plan: { state: string; version: number; stale: boolean; markdown?: string; markdownTruncated?: true };
-  links: { kind: string; url: string | null; state: string; title: string; primary?: true; thisThread?: true }[];
+  links: { kind: string; url: string | null; state: string; title: string; primary?: true; thisThread?: true; reviewer?: true }[];
+  /** The review bot's review of the card's PR: it audits the PR from its own thread and pushes fixes to its branch. */
+  review?: { state: string; bot: string; auditedSha: string | null; rounds: number };
   /** Whether T3 Code wakes the calling thread when someone else changes this card. */
   watching: boolean;
   version: number;
@@ -96,6 +98,12 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
     return l?.item_id ?? null;
   }
 
+  /** Whether a thread is a card's review-bot thread (it may read and comment, not edit). */
+  async function isReviewer(env: string, threadId: string): Promise<boolean> {
+    const rows = await db().query("SELECT 1 FROM board_item_links WHERE kind = 'thread' AND env = $1 AND thread_id = $2 AND role = 'reviewer'", [env, threadId]);
+    return rows.length > 0;
+  }
+
   /** "T3M-12", or "current" for the calling thread's card. */
   async function resolve(c: Context, ref: string, threadId?: string): Promise<string> {
     if (ref === "current") {
@@ -153,13 +161,15 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
         title: l.title,
         ...(l.kind === "thread" && l.primary ? { primary: true as const } : {}),
         ...(l === mine ? { thisThread: true as const } : {}),
+        ...(l.role === "reviewer" ? { reviewer: true as const } : {}),
       })),
+      ...(d.review ? { review: { state: d.review.state, bot: d.review.bot, auditedSha: d.review.auditedSha, rounds: d.review.rounds } } : {}),
       watching: !!mine?.watching,
       version: d.version,
       contentVersion: d.contentVersion,
       updatedAt: d.updatedAt,
       warnings: d.warnings,
-      ...(opts.full ? { comments: comments.map((a) => ({ by: a.actor.kind === "agent" ? `${a.actor.name}'s agent` : a.actor.name, at: a.at, body: String(a.data.body ?? "") })) } : {}),
+      ...(opts.full ? { comments: comments.map((a) => ({ by: a.actor.role === "reviewer" ? `${a.actor.name} (review bot)` : a.actor.kind === "agent" ? `${a.actor.name}'s agent` : a.actor.name, at: a.at, body: String(a.data.body ?? "") })) } : {}),
     };
   }
 
@@ -310,6 +320,8 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
   api.post("/agent/items/:ref/update", async (c) => {
     const input = parseBody(updateSchema, await readJson(c, 160 * 1024));
     const id = await resolve(c, c.req.param("ref"), input.threadId);
+    if (input.threadId && (await isReviewer(c.get("env") as string, input.threadId)))
+      throw new HttpError(403, "The review bot doesn't change cards. Post what you found with board_comment instead.");
     const row = await store.itemRow(db(), id);
     const patch = await editsToPatch(row.board_id, input);
     if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to change: pass at least one of title, description, status, assignee, priority, labels, repo or fields.");

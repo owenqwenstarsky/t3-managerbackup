@@ -346,4 +346,39 @@ UPDATE thread_shares SET ended_at = (extract(epoch from now()) * 1000)::bigint, 
 DELETE FROM share_connections;
 `,
   },
+  {
+    id: 12,
+    name: "board review bot",
+    sql: `
+-- 'reviewer': the review bot's thread on a card (never primary, never watching).
+ALTER TABLE board_item_links ADD COLUMN role text;
+-- One review per card and pull request (boardreview.ts).
+CREATE TABLE board_reviews (
+  id uuid PRIMARY KEY,
+  item_id uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  pr_url text NOT NULL,
+  env text NOT NULL,
+  thread_id text,
+  thread_url text,
+  link_id uuid REFERENCES board_item_links (id) ON DELETE SET NULL,
+  head_ref text NOT NULL DEFAULT '',
+  base_ref text NOT NULL DEFAULT '',
+  can_push boolean NOT NULL DEFAULT true,
+  -- auditing: a turn was sent; idle: waiting for commits; ending: settles once the thread is idle.
+  state text NOT NULL CHECK (state IN ('auditing', 'idle', 'ending', 'settled', 'closed', 'stopped', 'failed')),
+  end_reason text,
+  audited_sha text,
+  seen_sha text,
+  seen_at bigint,
+  rounds integer NOT NULL DEFAULT 0,
+  turn_started_at bigint,
+  ending_since bigint,
+  last_error text,
+  created_at bigint NOT NULL,
+  updated_at bigint NOT NULL,
+  UNIQUE (item_id, pr_url)
+);
+CREATE INDEX board_reviews_active ON board_reviews (state) WHERE state IN ('auditing', 'idle', 'ending');
+`,
+  },
 ];

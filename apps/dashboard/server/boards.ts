@@ -28,6 +28,7 @@ import {
   isBoardKey,
   itemRef,
   rankBetween,
+  reviewBotFor,
   type Activity,
   type ActivityKind,
   type BoardAutomation,
@@ -45,6 +46,9 @@ import {
   type LinkState,
   type PlanState,
   type Priority,
+  type ReviewBotSettings,
+  type ReviewInfo,
+  type ReviewState,
   type SelectOption,
   type StatusCategory,
 } from "./shared/boards.js";
@@ -61,6 +65,8 @@ export interface BoardDeps {
   giteaServers(): GiteaServer[];
   fetcher?: Fetcher;
   now(): number;
+  /** The review bot's settings (none: no bot). */
+  reviewBot?(): ReviewBotSettings;
 }
 
 export const defaultBoardDeps: BoardDeps = {
@@ -69,6 +75,7 @@ export const defaultBoardDeps: BoardDeps = {
   streams: boardStreams,
   giteaServers: () => settings.raw.giteaServers,
   now: Date.now,
+  reviewBot: () => settings.raw.reviewBot,
 };
 
 /** What a thread is told when a person links a card to it. */
@@ -79,6 +86,8 @@ export interface ThreadLinkedInfo {
   board: string;
   status: string;
   created: boolean;
+  /** The review bot audits this board's PRs. */
+  review?: { name: string } | null;
 }
 
 /** Who made a change. Agents act for their environment's owner. */
@@ -171,8 +180,49 @@ export interface LinkRow {
   state: LinkState;
   mode: "plan" | "default" | null;
   watching: boolean;
+  role?: string | null;
   created_at: number;
   updated_at: number;
+}
+
+export interface ReviewRow {
+  id: string;
+  item_id: string;
+  pr_url: string;
+  env: string;
+  thread_id: string | null;
+  thread_url: string | null;
+  link_id: string | null;
+  head_ref: string;
+  base_ref: string;
+  can_push: boolean;
+  state: ReviewState;
+  end_reason: string | null;
+  audited_sha: string | null;
+  seen_sha: string | null;
+  seen_at: number | null;
+  rounds: number;
+  turn_started_at: number | null;
+  ending_since: number | null;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export function toReview(r: ReviewRow, bot: string): ReviewInfo {
+  return {
+    id: r.id,
+    bot,
+    state: r.state,
+    prUrl: r.pr_url,
+    env: r.env,
+    threadUrl: r.thread_url,
+    auditedSha: r.audited_sha,
+    rounds: r.rounds,
+    canPush: r.can_push,
+    lastError: r.last_error,
+    updatedAt: iso(r.updated_at),
+  };
 }
 
 interface ActivityRow {
@@ -213,7 +263,8 @@ function toField(r: FieldRow): BoardField {
 export function toLink(r: LinkRow): BoardLink {
   return {
     id: r.id, kind: r.kind, primary: r.is_primary, env: r.env, environmentId: r.environment_id, threadId: r.thread_id,
-    url: r.url, title: r.title, state: r.state, mode: r.mode, watching: r.kind === "thread" && r.watching === true, updatedAt: iso(r.updated_at),
+    url: r.url, title: r.title, state: r.state, mode: r.mode, watching: r.kind === "thread" && r.watching === true,
+    ...(r.kind === "thread" && r.role === "reviewer" ? { role: "reviewer" as const } : {}), updatedAt: iso(r.updated_at),
   };
 }
 
@@ -532,16 +583,23 @@ export function createBoardStore(deps: BoardDeps) {
     return deps.directory.user(id)?.displayName ?? "Removed user";
   }
 
-  function toActivity(r: ActivityRow): Activity {
+  function botName(): string {
+    return deps.reviewBot?.().name.trim() || "Review bot";
+  }
+
+  /** `reviewers`: "<env>\n<threadId>" of the card's review-bot threads. */
+  function toActivity(r: ActivityRow, reviewers: Set<string> = new Set()): Activity {
+    const reviewer = r.actor_kind === "agent" && reviewers.has(`${r.actor_env}\n${r.actor_thread_id}`);
     return {
       id: r.id,
       kind: r.kind,
       actor: {
         kind: r.actor_kind,
         userId: r.actor_user_id,
-        name: r.actor_kind === "system" ? "Automation" : userName(r.actor_user_id),
+        name: r.actor_kind === "system" ? "Automation" : reviewer ? botName() : userName(r.actor_user_id),
         env: r.actor_env,
         threadId: r.actor_thread_id,
+        ...(reviewer ? { role: "reviewer" as const } : {}),
       },
       data: r.data ?? {},
       at: iso(r.at),
@@ -594,6 +652,7 @@ export function createBoardStore(deps: BoardDeps) {
           .filter((u) => !u.disabled)
           .sort((a, b) => a.displayName.localeCompare(b.displayName))
           .map((u) => ({ id: u.id, username: u.username, displayName: u.displayName })),
+        reviewBot: reviewBotFor(deps.reviewBot?.(), b.key),
         seq,
       };
     },
@@ -786,8 +845,16 @@ export function createBoardStore(deps: BoardDeps) {
         "SELECT * FROM (SELECT * FROM board_activity WHERE item_id = $1 ORDER BY seq DESC LIMIT 500) a ORDER BY seq",
         [id],
       );
+      const [rev] = await q.query<ReviewRow>("SELECT * FROM board_reviews WHERE item_id = $1 ORDER BY updated_at DESC LIMIT 1", [id]);
       await deps.directory.ensureLoaded();
-      return { ...toItem(r, links), body: r.body ?? "", planMd: r.plan_md ?? null, activity: activity.map(toActivity) };
+      const reviewers = new Set(links.filter((l) => l.kind === "thread" && l.role === "reviewer").map((l) => `${l.env}\n${l.thread_id}`));
+      return {
+        ...toItem(r, links),
+        body: r.body ?? "",
+        planMd: r.plan_md ?? null,
+        activity: activity.map((a) => toActivity(a, reviewers)),
+        review: rev ? toReview(rev, botName()) : null,
+      };
     },
 
     /** Edits a card. Content edits need the card's current `version`; moves don't. */
@@ -1003,7 +1070,15 @@ export function createBoardStore(deps: BoardDeps) {
         const [b] = await q.query<{ title: string }>("SELECT title FROM boards WHERE id = $1", [r.board_id]);
         const status = (await statusesOf(q, r.board_id)).find((s) => s.id === r.status_id);
         await deps.directory.ensureLoaded();
-        deps.onThreadLinked(env, threadId, { who: userName(userId), ref: itemRef(r.board_key, r.number), title: r.title, board: b?.title ?? r.board_key, status: status?.name ?? "", created });
+        deps.onThreadLinked(env, threadId, {
+          who: userName(userId),
+          ref: itemRef(r.board_key, r.number),
+          title: r.title,
+          board: b?.title ?? r.board_key,
+          status: status?.name ?? "",
+          created,
+          review: reviewBotFor(deps.reviewBot?.(), r.board_key),
+        });
       } catch (e) {
         console.error("[boards] couldn't tell a thread about its card:", e);
       }
