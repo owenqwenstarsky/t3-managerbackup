@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -215,6 +216,16 @@ describe("prompts", () => {
     expect(freeBranch("t3m-1-a", ["t3m-1-a"])).toBe("t3m-1-a-2");
     expect(freeBranch("t3m-1-a", ["t3m-1-a", "t3m-1-a-2"])).toBe("t3m-1-a-3");
     expect(freeBranch("t3m-1-a", ["t3m-1-a", "t3m-1-a-3"])).toBe("t3m-1-a-2");
+  });
+  it("lists a checkout's branches by exact name, even when a tag has the same name", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "t3m-branches-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    for (const b of ["t3m-1-a", "t3m-1-a-2", "t3m-2-other"]) git("branch", b);
+    git("tag", "t3m-1-a");
+    const out = execFileSync("sh", ["-c", P.LOCAL_BRANCHES_SCRIPT, "sh", dir, "t3m-1-a"], { encoding: "utf8" });
+    expect(out.split("\n").filter(Boolean).sort()).toEqual(["t3m-1-a", "t3m-1-a-2"]);
   });
   it("parses repository info", () => {
     expect(P.parseRepoInfo("/a\thttps://x/o/r.git\torigin/main\tmain\n/b\t\t\tHEAD\n")).toEqual({

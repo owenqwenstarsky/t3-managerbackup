@@ -80,7 +80,8 @@ const REPO_INFO_SCRIPT = `for root in "$@"; do
     "$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)"
 done`;
 
-const LOCAL_BRANCHES_SCRIPT = `git -C "$1" for-each-ref --format='%(refname:short)' "refs/heads/$2*"`;
+/** Lists `$1`'s local branches starting with `$2`. lstrip=2, not short: short gives "heads/x" when a tag is also named x. */
+export const LOCAL_BRANCHES_SCRIPT = `git -C "$1" for-each-ref --format='%(refname:lstrip=2)' "refs/heads/$2*"`;
 
 export function parseRepoInfo(stdout: string): Record<string, RepoInfo> {
   const out: Record<string, RepoInfo> = {};
