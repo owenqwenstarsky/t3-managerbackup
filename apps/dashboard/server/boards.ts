@@ -29,6 +29,7 @@ import {
   itemRef,
   rankBetween,
   reviewBotFor,
+  threadModelsOf,
   type Activity,
   type ActivityKind,
   type BoardAutomation,
@@ -51,6 +52,7 @@ import {
   type ReviewState,
   type SelectOption,
   type StatusCategory,
+  type ThreadModels,
 } from "./shared/boards.js";
 import { audit, directory } from "./users.js";
 
@@ -116,6 +118,7 @@ interface BoardRow {
   item_seq: number;
   automation: Partial<BoardAutomation>;
   default_repo: string | null;
+  thread_models: Partial<ThreadModels> | null;
   created_at: number;
 }
 
@@ -181,6 +184,7 @@ export interface LinkRow {
   mode: "plan" | "default" | null;
   watching: boolean;
   role?: string | null;
+  models?: Partial<ThreadModels> | null;
   created_at: number;
   updated_at: number;
 }
@@ -264,7 +268,8 @@ export function toLink(r: LinkRow): BoardLink {
   return {
     id: r.id, kind: r.kind, primary: r.is_primary, env: r.env, environmentId: r.environment_id, threadId: r.thread_id,
     url: r.url, title: r.title, state: r.state, mode: r.mode, watching: r.kind === "thread" && r.watching === true,
-    ...(r.kind === "thread" && r.role === "reviewer" ? { role: "reviewer" as const } : {}), updatedAt: iso(r.updated_at),
+    ...(r.kind === "thread" && r.role === "reviewer" ? { role: "reviewer" as const } : {}),
+    ...(r.kind === "thread" && r.models ? { models: threadModelsOf(r.models) } : {}), updatedAt: iso(r.updated_at),
   };
 }
 
@@ -331,6 +336,18 @@ export const boardCreateSchema = z.object({
   title: title,
   description: z.string().max(2000).optional(),
 });
+/** A thread's model (ThreadModel). Provider and model ids reach T3 Code, so they stay plain. */
+export const threadModelSchema = z.object({
+  provider: z.string().trim().min(1, "Pick a provider").max(200).regex(/^[A-Za-z0-9._:/@-]+$/, "The provider id has characters it can't have"),
+  model: z.string().trim().min(1, "Pick a model").max(200).regex(/^[A-Za-z0-9._:/@\[\]+-]+$/, "The model id has characters it can't have"),
+  effort: z.string().trim().max(40).regex(/^[a-z0-9_-]*$/, "Unknown effort level").default(""),
+  fastMode: z.boolean().default(false),
+});
+export const threadModelsSchema = z.object({
+  plan: threadModelSchema.nullable().optional(),
+  implement: threadModelSchema.nullable().optional(),
+});
+
 export const boardPatchSchema = z.object({
   title: title.optional(),
   description: z.string().max(2000).optional(),
@@ -339,6 +356,8 @@ export const boardPatchSchema = z.object({
   defaultRepo: repo.optional(),
   /** Also set the (new) default repository on the board's cards that have none. */
   fillEmptyRepos: z.boolean().optional(),
+  /** Default models for the board's threads; a side left out keeps its value, null clears it. */
+  threadModels: threadModelsSchema.optional(),
 });
 export const statusesSchema = z.object({
   statuses: z
@@ -623,7 +642,7 @@ export function createBoardStore(deps: BoardDeps) {
          FROM boards b LEFT JOIN board_items i ON i.board_id = b.id LEFT JOIN board_statuses s ON s.id = i.status_id
          GROUP BY b.id ORDER BY b.title`,
       );
-      return rows.map((b) => ({ id: b.id, key: b.key, title: b.title, description: b.description, itemCount: Number(b.item_count), openCount: Number(b.open_count), defaultRepo: b.default_repo ?? null, createdAt: iso(b.created_at) }));
+      return rows.map((b) => ({ id: b.id, key: b.key, title: b.title, description: b.description, itemCount: Number(b.item_count), openCount: Number(b.open_count), defaultRepo: b.default_repo ?? null, threadModels: threadModelsOf(b.thread_models), createdAt: iso(b.created_at) }));
     },
 
     async get(key: string): Promise<BoardDetail> {
@@ -643,6 +662,7 @@ export function createBoardStore(deps: BoardDeps) {
         title: b.title,
         description: b.description,
         defaultRepo: b.default_repo ?? null,
+        threadModels: threadModelsOf(b.thread_models),
         automation: automationOf(b),
         statuses: statuses.map(toStatus),
         fields: fields.map(toField),
@@ -661,6 +681,11 @@ export function createBoardStore(deps: BoardDeps) {
       return (await boardByKey(q0(), key)).id;
     },
 
+    /** The board's default models for its cards' threads. */
+    async boardThreadModels(key: string): Promise<ThreadModels> {
+      return threadModelsOf((await boardByKey(q0(), key)).thread_models);
+    },
+
     async create(input: z.infer<typeof boardCreateSchema>, actor: string): Promise<BoardSummary> {
       const now = deps.now();
       const id = randomUUID();
@@ -675,7 +700,7 @@ export function createBoardStore(deps: BoardDeps) {
         await seedStatuses(q, id);
         await audit(q, actor, "board.create", id, { key: input.key });
       });
-      return { id, key: input.key, title: input.title, description: input.description ?? "", itemCount: 0, openCount: 0, defaultRepo: null, createdAt: iso(now) };
+      return { id, key: input.key, title: input.title, description: input.description ?? "", itemCount: 0, openCount: 0, defaultRepo: null, threadModels: threadModelsOf(null), createdAt: iso(now) };
     },
 
     /**
@@ -688,8 +713,11 @@ export function createBoardStore(deps: BoardDeps) {
         const b = await boardByKey(q, key, true);
         const automation = input.automation ? { ...automationOf(b), ...input.automation } : automationOf(b);
         const defaultRepo = input.defaultRepo === undefined ? b.default_repo : input.defaultRepo;
-        await q.query("UPDATE boards SET title = $2, description = $3, automation = $4, default_repo = $5, updated_at = $6 WHERE id = $1", [
-          b.id, input.title ?? b.title, input.description ?? b.description, JSON.stringify(automation), defaultRepo, deps.now(),
+        const models = threadModelsOf(b.thread_models);
+        if (input.threadModels?.plan !== undefined) models.plan = input.threadModels.plan;
+        if (input.threadModels?.implement !== undefined) models.implement = input.threadModels.implement;
+        await q.query("UPDATE boards SET title = $2, description = $3, automation = $4, default_repo = $5, thread_models = $6, updated_at = $7 WHERE id = $1", [
+          b.id, input.title ?? b.title, input.description ?? b.description, JSON.stringify(automation), defaultRepo, JSON.stringify(models), deps.now(),
         ]);
         await audit(q, actor, "board.update", b.id, input);
         return { id: b.id, defaultRepo };

@@ -6,8 +6,13 @@
  *   the repository's default branch). Its finished plan reaches the card through
  *   T3 Code's BoardReactor (boards-env.ts).
  * - Request changes sends feedback to that same thread, still in plan mode.
- * - Implement sends to that same thread with plan mode turned off.
- * - Run without plan starts the thread in normal mode.
+ * - Implement sends to that same thread with plan mode turned off, first switching it to the
+ *   implement model when that differs from the planning one.
+ * - Run without plan starts the thread in normal mode, on the implement model.
+ *
+ * Models: the board's defaults (boards.thread_models), changed per card in the start dialog,
+ * remembered on the thread's link (board_item_links.models). null is the environment's default
+ * (for Implement: keep whatever the thread runs).
  *
  * Only someone who may use the environment can start or steer its thread
  * (admins: any environment; users: their own).
@@ -18,15 +23,25 @@ import { z } from "zod";
 import { assertEnvAccess, type AuthEnv } from "./auth.js";
 import { sameRepo } from "./boardgitea.js";
 import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } from "./boardprompts.js";
-import type { BoardRoutes, BoardStore, ItemChange, LinkRow } from "./boards.js";
+import { threadModelSchema, threadModelsSchema, type BoardRoutes, type BoardStore, type ItemChange, type LinkRow } from "./boards.js";
 import { exec } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { settings } from "./settings.js";
+import { makeModelCatalogs, resolveSelection, type CapabilitiesResult, type Selection } from "./threadmodels.js";
 import type { CreateThreadInput } from "./threads.js";
 import { threads as threadOps } from "./threads.js";
 import { directory } from "./users.js";
 import type { ApiProject } from "./shared/types.js";
-import { boardKeyOfRef, reviewBotFor, type BoardItemDetail } from "./shared/boards.js";
+import {
+  boardKeyOfRef,
+  reviewBotFor,
+  sameThreadModel,
+  threadModelLabel,
+  type BoardItemDetail,
+  type ModelCatalog,
+  type ThreadModel,
+  type ThreadModels,
+} from "./shared/boards.js";
 
 export interface RepoInfo {
   /** origin's URL. */
@@ -42,7 +57,11 @@ export interface PlanDeps {
     projects(env: string): Promise<ApiProject[]>;
     create(env: string, input: CreateThreadInput): Promise<{ threadId: string; projectId: string; runId: string | null; url?: string }>;
     send(env: string, threadId: string, input: { message: string; mode?: "queue" | "auto"; interactionMode?: "default" | "plan" }): Promise<unknown>;
+    /** Switches a thread's model (Implement on a different model than planning). */
+    configure?(env: string, threadId: string, model: Selection): Promise<void>;
   };
+  /** Environments' providers and models, for pickers and for each model's option ids. */
+  catalogs?: { get(env: string): Promise<ModelCatalog> };
   repoInfo(env: string, roots: string[]): Promise<Record<string, RepoInfo>>;
   /** Environments with an owner, and who owns them. */
   envOwners(): ReadonlyMap<string, string>;
@@ -71,6 +90,7 @@ export function parseRepoInfo(stdout: string): Record<string, RepoInfo> {
 
 export const defaultPlanDeps: PlanDeps = {
   threads: threadOps,
+  catalogs: makeModelCatalogs({ capabilities: (env): Promise<CapabilitiesResult> => threadOps.capabilities(env) }),
   async repoInfo(env, roots) {
     if (!roots.length) return {};
     const { id } = await envs.apiTarget(env);
@@ -90,6 +110,12 @@ const startSchema = z.object({
   projectId: z.string().min(1).max(200),
   prompt: z.string().trim().min(1).max(60_000).optional(),
   runtimeMode: runtimeMode.optional(),
+  /** Models for this card's thread; a side left out uses the board's default. */
+  models: threadModelsSchema.optional(),
+});
+const implementSchema = z.object({
+  /** The model to implement with instead of the one chosen at start (null: keep the thread's). */
+  implement: threadModelSchema.nullable().optional(),
 });
 const feedbackSchema = z.object({ text: z.string().trim().min(1, "Say what should change").max(16_000) });
 
@@ -117,6 +143,14 @@ function promptCard(item: BoardItemDetail) {
 
 export type PlanUser = { id: string; role: "admin" | "user" };
 
+/** The start dialog's choice over the board's defaults: a side left out keeps the default. */
+export function chosenModels(defaults: ThreadModels, input: StartInput["models"]): ThreadModels {
+  return {
+    plan: input?.plan !== undefined ? input.plan : defaults.plan,
+    implement: input?.implement !== undefined ? input.implement : defaults.implement,
+  };
+}
+
 /**
  * Cards with a Plan / Run / Request changes / Implement call in flight. A second click (or
  * the dashboard and the desktop app at once) waits its turn instead of launching a second
@@ -134,6 +168,7 @@ async function oneAtATime<T>(id: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 export type StartInput = z.infer<typeof startSchema>;
+export type ImplementInput = z.infer<typeof implementSchema>;
 
 /** Plan / Run / Request changes / Implement, shared by the dashboard's routes and T3 Code's board view. */
 export function planActions(deps: PlanDeps, store: BoardStore) {
@@ -148,7 +183,18 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
     return { item, thread };
   };
 
+  const boardModels = (item: Pick<BoardItemDetail, "ref">) => store.boardThreadModels(boardKeyOfRef(item.ref));
+  /** The selection T3 Code takes for `model` in `env`, with that environment's option ids when it answers. */
+  const selectionFor = async (env: string, model: ThreadModel | null): Promise<Selection | null> =>
+    model ? resolveSelection(model, deps.catalogs ? await deps.catalogs.get(env) : null) : null;
+
   const acts = {
+    /** The providers and models an environment offers, for the model pickers. */
+    async models(user: PlanUser, env: string): Promise<ModelCatalog> {
+      assertEnvAccess(user, env);
+      return deps.catalogs ? deps.catalogs.get(env) : { providers: [] };
+    },
+
     /** An environment's T3 projects, the one matching the card's repository first, plus the default prompts. */
     async projects(user: PlanUser, env: string, id: string) {
       assertEnvAccess(user, env);
@@ -160,7 +206,11 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
         return { ...p, remote: r?.remote ?? null, matches: !!(item.repo && r?.remote && sameRepo(item.repo, r.remote, deps.defaultGiteaServer())) };
       });
       rows.sort((a, b) => Number(b.matches) - Number(a.matches) || a.title.localeCompare(b.title));
-      return { projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item), review(item)) } };
+      return {
+        projects: rows,
+        prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item), review(item)) },
+        threadModels: await boardModels(item),
+      };
     },
 
     async start(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
@@ -183,12 +233,18 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
           ? { baseRef: info.head, startFromOrigin: false, branch }
           : undefined;
       const mode = kind === "plan" ? "plan" : "default";
+      const chosen = chosenModels(await boardModels(item), input.models);
+      // Run without plan never plans: it runs on the implement model from the start.
+      const models: ThreadModels = kind === "plan" ? chosen : { plan: null, implement: chosen.implement };
+      const launchModel = kind === "plan" ? models.plan : models.implement;
+      const selection = await selectionFor(input.env, launchModel);
       const launched = await deps.threads.create(input.env, {
         projectId: project.id,
         title: `${item.ref}: ${item.title}`.slice(0, 200),
         message: input.prompt ?? (kind === "plan" ? planPrompt(promptCard(item)) : runPrompt(promptCard(item), review(item))),
         interactionMode: mode,
         ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
+        ...(selection ? { model: selection } : {}),
         ...(worktree ? { worktree } : {}),
         clientRequestId: `board-${randomUUID()}`,
       });
@@ -196,14 +252,14 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
         const now = Date.now();
         await q.query("UPDATE board_item_links SET is_primary = false, watching = false WHERE item_id = $1 AND is_primary", [row.id]);
         await q.query(
-          `INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, env, thread_id, url, title, state, mode, created_at, updated_at)
-           VALUES ($1,$2,'thread',true,true,$3,$4,$5,$6,'running',$7,$8,$8)
-           ON CONFLICT (env, thread_id) WHERE kind = 'thread' DO UPDATE SET item_id = EXCLUDED.item_id, is_primary = true, watching = true, state = 'running', mode = EXCLUDED.mode`,
-          [randomUUID(), row.id, input.env, launched.threadId, launched.url ?? null, `${item.ref}: ${item.title}`, mode, now],
+          `INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, env, thread_id, url, title, state, mode, models, created_at, updated_at)
+           VALUES ($1,$2,'thread',true,true,$3,$4,$5,$6,'running',$7,$8,$9,$9)
+           ON CONFLICT (env, thread_id) WHERE kind = 'thread' DO UPDATE SET item_id = EXCLUDED.item_id, is_primary = true, watching = true, state = 'running', mode = EXCLUDED.mode, models = EXCLUDED.models`,
+          [randomUUID(), row.id, input.env, launched.threadId, launched.url ?? null, `${item.ref}: ${item.title}`, mode, JSON.stringify(models), now],
         );
         const change: ItemChange = {
           set: kind === "plan" ? { plan_state: "planning", plan_md: null, plan_version: 0, plan_source_id: null, plan_body_hash: null } : {},
-          activity: [{ kind: "run", data: { mode, env: input.env, project: project.title, threadId: launched.threadId, url: launched.url ?? null, branch: worktree ? branch : null } }],
+          activity: [{ kind: "run", data: { mode, env: input.env, project: project.title, threadId: launched.threadId, url: launched.url ?? null, branch: worktree ? branch : null, ...(launchModel ? { model: threadModelLabel(launchModel) } : {}) } }],
         };
         return change;
       });
@@ -225,17 +281,33 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       }));
     },
 
-    async implement(user: PlanUser, id: string) {
-      return oneAtATime(id, () => acts.implementNow(user, id));
+    async implement(user: PlanUser, id: string, input: ImplementInput = {}) {
+      return oneAtATime(id, () => acts.implementNow(user, id, input));
     },
 
-    async implementNow(user: PlanUser, id: string) {
+    async implementNow(user: PlanUser, id: string, input: ImplementInput = {}) {
       const { item, thread } = await withThread(user, id);
       if (item.plan.state !== "ready") throw new HttpError(409, item.plan.state === "approved" ? "This plan is already being implemented." : "There's no finished plan to implement yet.");
+      // A thread started before models were remembered (or linked by hand) takes the board's default.
+      const running = thread.models?.plan ?? null;
+      const target = input.implement !== undefined ? input.implement : thread.models ? thread.models.implement : (await boardModels(item)).implement;
+      const switchTo = target && !sameThreadModel(target, running) ? target : null;
+      if (switchTo) {
+        if (!deps.threads.configure) throw new HttpError(501, "This dashboard can't switch a thread's model");
+        const selection = (await selectionFor(thread.env!, switchTo))!;
+        try {
+          await deps.threads.configure(thread.env!, thread.threadId!, selection);
+        } catch (e) {
+          // Never implement on a model nobody chose: stop here, the plan stays ready.
+          const why = e instanceof Error ? e.message : String(e);
+          throw new HttpError(e instanceof HttpError && e.status === 502 ? 502 : 422, `Couldn't switch ${item.ref}'s thread to ${threadModelLabel(switchTo)}: ${why}`);
+        }
+      }
       await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version, review(item)), mode: "queue", interactionMode: "default" });
+      const models: ThreadModels = { plan: running, implement: target ?? null };
       await store.withItem(item.id, { kind: "user", userId: user.id }, async (q) => {
-        await q.query("UPDATE board_item_links SET mode = 'default', state = 'running', updated_at = $2 WHERE id = $1", [thread.id, Date.now()]);
-        return { set: { plan_state: "approved" }, activity: [{ kind: "implement", data: { version: item.plan.version } }] };
+        await q.query("UPDATE board_item_links SET mode = 'default', state = 'running', models = $3, updated_at = $2 WHERE id = $1", [thread.id, Date.now(), JSON.stringify(models)]);
+        return { set: { plan_state: "approved" }, activity: [{ kind: "implement", data: { version: item.plan.version, ...(switchTo ? { model: threadModelLabel(switchTo) } : {}) } }] };
       });
       return store.automate(item.id, { kind: "run", mode: "default" });
     },
@@ -243,7 +315,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
   return acts;
 }
 
-export { startSchema, feedbackSchema };
+export { startSchema, feedbackSchema, implementSchema };
 
 /** Environments `user` may start a card's thread in: an admin any, everyone else their own. */
 export function startTargets(deps: PlanDeps, user: PlanUser): { envs: { name: string; mine: boolean; owner: string | null }[] } {
@@ -265,11 +337,15 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
       return c.json(startTargets(deps, c.get("user")));
     });
 
+    api.get("/:key/models", async (c) => {
+      await store.boardIdOf(c.req.param("key"));
+      return c.json(await actions.models(c.get("user"), c.req.query("env") ?? ""));
+    });
     api.get("/items/:id/projects", async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));
     api.post("/items/:id/plan", async (c) => c.json(await actions.start("plan", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
     api.post("/items/:id/run", async (c) => c.json(await actions.start("run", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
     api.post("/items/:id/plan/feedback", async (c) => c.json(await actions.feedback(c.get("user"), c.req.param("id"), parse(feedbackSchema, await json(c)).text)));
-    api.post("/items/:id/implement", async (c) => c.json(await actions.implement(c.get("user"), c.req.param("id"))));
+    api.post("/items/:id/implement", async (c) => c.json(await actions.implement(c.get("user"), c.req.param("id"), parse(implementSchema, await json(c)))));
   };
 }
 

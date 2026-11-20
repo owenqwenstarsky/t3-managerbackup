@@ -10,6 +10,7 @@ import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } fro
 import type { BoardDeps } from "../server/boards";
 import { BoardStreams } from "../server/boardstream";
 import type { Db } from "../server/db";
+import { makeModelCatalogs } from "../server/threadmodels";
 import { DEFAULT_AUTOMATION, type BoardDetail, type BoardItem, type BoardItemDetail } from "../server/shared/boards";
 
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-boardplan-"));
@@ -30,6 +31,8 @@ let now: number;
 let fetcher: ReturnType<typeof vi.fn>;
 let created: ReturnType<typeof vi.fn>;
 let sent: ReturnType<typeof vi.fn>;
+let configured: ReturnType<typeof vi.fn>;
+let capabilities: ReturnType<typeof vi.fn>;
 
 beforeAll(async () => {
   const D = await import("../server/db");
@@ -66,6 +69,8 @@ beforeEach(async () => {
   };
   created = vi.fn(async () => ({ threadId: "thread-1", projectId: "proj-1", runId: "run-1", url: "https://alice-env.ts.net/thread-1" }));
   sent = vi.fn(async () => ({ runId: "run-2", delivery: "queued" }));
+  configured = vi.fn(async () => undefined);
+  capabilities = vi.fn(async () => CAPABILITIES);
   planDeps = {
     threads: {
       projects: async () => [
@@ -74,7 +79,9 @@ beforeEach(async () => {
       ],
       create: created as unknown as PlanDeps["threads"]["create"],
       send: sent as unknown as PlanDeps["threads"]["send"],
+      configure: configured as unknown as NonNullable<PlanDeps["threads"]["configure"]>,
     },
+    catalogs: makeModelCatalogs({ capabilities: capabilities as unknown as (env: string) => Promise<never> }),
     repoInfo: async () => ({
       "/home/dev/workspace/t3-manager": { remote: "https://git.example.com/BloxBlast/t3-manager.git", defaultRef: "origin/master", head: "master" },
       "/home/dev/workspace/other": { remote: "git@github.com:someone/else.git", defaultRef: "origin/main", head: "main" },
@@ -100,6 +107,25 @@ beforeEach(async () => {
   }) as unknown as Hono;
   await req("POST", "/", { key: "T3M", title: "T3 Manager" }, admin.id);
 });
+
+/** What orchestrator_capabilities answers (trimmed): Claude with effort and fast mode, Codex with reasoningEffort. */
+const CAPABILITIES = {
+  providers: [
+    {
+      providerInstanceId: "claudeAgent",
+      driverKind: "claudeAgent",
+      displayName: "Claude",
+      models: [
+        { id: "claude-opus-5-5", options: [{ id: "effort", values: ["low", "medium", "high", "xhigh", "max"], default: "high" }, { id: "fastMode", values: [false, true] }] },
+        { id: "claude-haiku-5-5", options: [] },
+      ],
+      constraints: [],
+    },
+    { providerInstanceId: "codex", driverKind: "codex", displayName: "Codex", models: [{ id: "gpt-6.1", options: [{ id: "reasoningEffort", values: ["low", "medium", "high"] }] }], constraints: [] },
+  ],
+};
+const OPUS_MAX = { provider: "claudeAgent", model: "claude-opus-5-5", effort: "max", fastMode: false };
+const CODEX_MED = { provider: "codex", model: "gpt-6.1", effort: "medium", fastMode: false };
 
 async function req<T = unknown>(method: string, url: string, body?: unknown, user = alice.id): Promise<{ status: number; body: T }> {
   const r = await app.request(url, { method, headers: { "x-user": user, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -332,6 +358,119 @@ describe("plan → implement", () => {
     now += MANUAL_GRACE_MS;
     await sync(snap({ mode: "default", pullRequests: [{ url: "https://git.example.com/a/b/pulls/1", state: "merged" }] }));
     expect(await category(item.id)).toBe("done");
+  });
+});
+
+describe("models", () => {
+  it("starts with the board's defaults, which only admins set", async () => {
+    expect((await req("PATCH", "/T3M", { threadModels: { plan: OPUS_MAX } })).status).toBe(403);
+    const saved = await req<BoardDetail>("PATCH", "/T3M", { threadModels: { plan: OPUS_MAX, implement: CODEX_MED } }, admin.id);
+    expect(saved.status).toBe(200);
+    expect(saved.body.threadModels).toEqual({ plan: OPUS_MAX, implement: CODEX_MED });
+    // A side left out keeps its value; null clears it.
+    await req("PATCH", "/T3M", { threadModels: { implement: null } }, admin.id);
+    expect((await req<BoardDetail>("GET", "/T3M")).body.threadModels).toEqual({ plan: OPUS_MAX, implement: null });
+    await req("PATCH", "/T3M", { threadModels: { implement: CODEX_MED } }, admin.id);
+
+    const item = await newItem();
+    const projects = await req<{ threadModels: unknown }>("GET", `/items/${item.id}/projects?env=alice-env`);
+    expect(projects.body.threadModels).toEqual({ plan: OPUS_MAX, implement: CODEX_MED });
+    expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1" })).status).toBe(200);
+    expect(created).toHaveBeenLastCalledWith(
+      "alice-env",
+      expect.objectContaining({ model: { provider: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "max" }] } }),
+    );
+    const link = (await detail(item.id)).links.find((l) => l.kind === "thread")!;
+    expect(link.models).toEqual({ plan: OPUS_MAX, implement: CODEX_MED });
+    const run = (await detail(item.id)).activity.find((a) => a.kind === "run")!;
+    expect(run.data.model).toBe("claude-opus-5-5 · max");
+  });
+
+  it("refuses bad model ids", async () => {
+    const bad = await req("PATCH", "/T3M", { threadModels: { plan: { ...OPUS_MAX, model: "opus; rm -rf /" } } }, admin.id);
+    expect(bad.status).toBe(400);
+    const item = await newItem();
+    expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1", models: { plan: { ...OPUS_MAX, provider: "" } } })).status).toBe(400);
+    expect((await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1", models: { plan: { ...OPUS_MAX, effort: "MAX!" } } })).status).toBe(400);
+  });
+
+  it("takes the start dialog's choice over the board's, and leaves an environment default alone", async () => {
+    await req("PATCH", "/T3M", { threadModels: { plan: OPUS_MAX, implement: CODEX_MED } }, admin.id);
+    const item = await newItem();
+    await req("POST", `/items/${item.id}/plan`, { env: "alice-env", projectId: "proj-1", models: { plan: null } });
+    expect(created.mock.lastCall![1]).not.toHaveProperty("model");
+    expect((await detail(item.id)).links[0].models).toEqual({ plan: null, implement: CODEX_MED });
+
+    // Run without plan runs on the implement model and remembers no planning one.
+    const other = await newItem("Second");
+    await req("POST", `/items/${other.id}/run`, { env: "alice-env", projectId: "proj-1", models: { plan: OPUS_MAX, implement: { ...CODEX_MED, effort: "xhigh" } } });
+    // gpt-6.1 offers no "xhigh": the effort is dropped rather than failing the launch.
+    expect(created).toHaveBeenLastCalledWith("alice-env", expect.objectContaining({ model: { provider: "codex", model: "gpt-6.1" } }));
+    expect((await detail(other.id)).links[0].models).toEqual({ plan: null, implement: { ...CODEX_MED, effort: "xhigh" } });
+  });
+
+  it("switches to the implement model before implementing, only when it differs", async () => {
+    await req("PATCH", "/T3M", { threadModels: { plan: OPUS_MAX, implement: CODEX_MED } }, admin.id);
+    const item = await planned();
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    const impl = await req<BoardItem>("POST", `/items/${item.id}/implement`, {});
+    expect(impl.status).toBe(200);
+    expect(configured).toHaveBeenCalledWith("alice-env", "thread-1", { provider: "codex", model: "gpt-6.1", options: [{ id: "reasoningEffort", value: "medium" }] });
+    expect(configured.mock.invocationCallOrder[0]).toBeLessThan(sent.mock.invocationCallOrder.at(-1)!);
+    expect((await detail(item.id)).activity.find((a) => a.kind === "implement")!.data.model).toBe("gpt-6.1 · medium");
+
+  });
+
+  it("doesn't switch when planning and implementing use the same model", async () => {
+    await req("PATCH", "/T3M", { threadModels: { plan: OPUS_MAX, implement: OPUS_MAX } }, admin.id);
+    const item = await planned();
+    expect((await detail(item.id)).links[0].models).toEqual({ plan: OPUS_MAX, implement: OPUS_MAX });
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    expect((await req("POST", `/items/${item.id}/implement`)).status).toBe(200);
+    expect(configured).not.toHaveBeenCalled();
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("implements with a model picked at Implement, and stops without sending when the switch fails", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    configured.mockRejectedValueOnce(new Error("Model gpt-6.1 is not advertised"));
+    const failed = await req<{ error: string }>("POST", `/items/${item.id}/implement`, { implement: CODEX_MED });
+    expect(failed.status).toBe(422);
+    expect(JSON.stringify(failed.body)).toContain("Couldn't switch T3M-1's thread to gpt-6.1 · medium");
+    expect(sent).not.toHaveBeenCalled();
+    expect((await detail(item.id)).plan.state).toBe("ready");
+
+    const ok = await req<BoardItem>("POST", `/items/${item.id}/implement`, { implement: CODEX_MED });
+    expect(ok.status).toBe(200);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect((await detail(item.id)).links[0].models).toEqual({ plan: null, implement: CODEX_MED });
+  });
+
+  it("keeps the thread's model when nothing is chosen for implementing", async () => {
+    const item = await planned();
+    await sync(snap({ plan: { id: "plan-a", markdown: "# Plan A" } }));
+    expect((await req("POST", `/items/${item.id}/implement`)).status).toBe(200);
+    expect(configured).not.toHaveBeenCalled();
+  });
+
+  it("lists an environment's models for those who may use it", async () => {
+    const r = await req<{ providers: { id: string; models: { id: string; efforts: string[]; fastMode: boolean }[] }[] }>("GET", "/T3M/models?env=alice-env");
+    expect(r.status).toBe(200);
+    expect(r.body.providers.map((p) => p.id)).toEqual(["claudeAgent", "codex"]);
+    expect(r.body.providers[0].models[0]).toMatchObject({ id: "claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"], effortDefault: "high", fastMode: true });
+    expect((await req("GET", "/T3M/models?env=bob-env")).status).toBe(404);
+    expect((await req("GET", "/NOPE/models?env=alice-env")).status).toBe(404);
+    // Cached for a minute per environment.
+    await req("GET", "/T3M/models?env=alice-env");
+    expect(capabilities).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an unreachable environment with an error the pickers fall back on", async () => {
+    capabilities.mockRejectedValueOnce(new Error("T3 Code isn't answering"));
+    const r = await req<{ providers: unknown[]; error: string }>("GET", "/T3M/models?env=alice-env");
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ providers: [], error: "T3 Code isn't answering" });
   });
 });
 

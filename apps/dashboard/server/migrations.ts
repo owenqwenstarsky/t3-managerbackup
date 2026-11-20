@@ -381,4 +381,14 @@ CREATE TABLE board_reviews (
 CREATE INDEX board_reviews_active ON board_reviews (state) WHERE state IN ('auditing', 'idle', 'ending');
 `,
   },
+  {
+    id: 13,
+    name: "board thread models",
+    sql: `
+-- Default models for threads started from a board's cards: { plan, implement } (null: environment default).
+ALTER TABLE boards ADD COLUMN thread_models jsonb;
+-- What a card's thread was started with, so Implement knows which model to switch to.
+ALTER TABLE board_item_links ADD COLUMN models jsonb;
+`,
+  },
 ];

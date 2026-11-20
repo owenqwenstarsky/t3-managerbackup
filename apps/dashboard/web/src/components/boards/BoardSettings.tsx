@@ -1,15 +1,29 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { AUTOMATION_LABELS, CATEGORY_LABELS, STATUS_CATEGORIES, type BoardAutomation, type BoardDetail, type FieldKind, type StatusCategory } from "../../../../server/shared/boards";
+import {
+  AUTOMATION_LABELS,
+  CATEGORY_LABELS,
+  STATUS_CATEGORIES,
+  sameThreadModel,
+  type BoardAutomation,
+  type BoardDetail,
+  type FieldKind,
+  type StatusCategory,
+  type ThreadModel,
+  type ThreadModels,
+} from "../../../../server/shared/boards";
+import type { EnvSummary } from "../../../../server/shared/types";
 import { removedWithCards } from "../../lib/boardlogic";
-import { COLOR_NAMES, boardKey, colorVar } from "../../lib/boards";
+import { COLOR_NAMES, boardKey, colorVar, useModelCatalog } from "../../lib/boards";
+import { modelProblem } from "../../lib/modelpicker";
 import { api } from "../../lib/api";
 import { confirmDiscard, useUnsavedChangesGuard } from "../../lib/hooks";
 import { errorMessage, useConfirm, useToast } from "../feedback";
 import { Button, Field, IconButton, Modal, Segmented, Select, Toggle, cx, inputClass } from "../ui";
+import { ModelPicker } from "./ModelPicker";
 
-type Tab = "general" | "statuses" | "fields" | "automation";
+type Tab = "general" | "models" | "statuses" | "fields" | "automation";
 
 type Draft<T> = [T | null, (v: T | null) => void];
 
@@ -21,7 +35,9 @@ export function BoardSettings({ board, onClose, onDeleted }: { board: BoardDetai
   const general = useState<GeneralDraft | null>(null);
   const statuses = useState<StatusesDraft | null>(null);
   const fields = useState<FieldDraft[] | null>(null);
+  const models = useState<ThreadModels | null>(null);
   const dirty =
+    (models[0] !== null && modelsDirty(models[0], board)) ||
     (general[0] !== null && generalDirty(general[0], board)) ||
     (statuses[0] !== null && JSON.stringify(statuses[0].list) !== JSON.stringify(statusRows(board))) ||
     (fields[0] !== null && JSON.stringify(fields[0]) !== JSON.stringify(fieldRows(board)));
@@ -38,6 +54,7 @@ export function BoardSettings({ board, onClose, onDeleted }: { board: BoardDetai
           onChange={setTab}
           options={[
             { value: "general", label: "General" },
+            { value: "models", label: "Models" },
             { value: "statuses", label: "Statuses" },
             { value: "fields", label: "Fields" },
             { value: "automation", label: "Automation" },
@@ -45,6 +62,7 @@ export function BoardSettings({ board, onClose, onDeleted }: { board: BoardDetai
         />
       </div>
       {tab === "general" && <General board={board} onDeleted={onDeleted} draft={general} />}
+      {tab === "models" && <Models board={board} draft={models} />}
       {tab === "statuses" && <Statuses board={board} draft={statuses} />}
       {tab === "fields" && <Fields board={board} draft={fields} />}
       {tab === "automation" && <Automation board={board} />}
@@ -157,6 +175,60 @@ function General({ board, onDeleted, draft: [draft, setDraft] }: { board: BoardD
             );
             if (saved) setDraft(null);
           }}>
+          Save
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const modelsDirty = (d: ThreadModels, board: BoardDetail) =>
+  !sameThreadModel(d.plan, board.threadModels.plan) || !sameThreadModel(d.implement, board.threadModels.implement);
+
+/** Default models for threads started from the board's cards. */
+function Models({ board, draft: [draft, setDraft] }: { board: BoardDetail; draft: Draft<ThreadModels> }) {
+  const { save, saving } = useSave(board);
+  const envsQ = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs") });
+  const [env, setEnv] = useState("");
+  const envs = envsQ.data ?? [];
+  const chosenEnv = env || envs.find((e) => e.dockerState === "running")?.name || envs[0]?.name || "";
+  const catalog = useModelCatalog(board.key, chosenEnv);
+  const current = draft ?? board.threadModels;
+  const set = (side: keyof ThreadModels, v: ThreadModel | null) => setDraft({ ...current, [side]: v });
+  const problem = modelProblem(current.plan) ?? modelProblem(current.implement);
+  return (
+    <div className="space-y-4">
+      <p className="text-[13px] leading-relaxed text-ink-2">
+        Plan and Run start the card's thread with these. Whoever starts a thread can still pick others for that card. Implement switches the planning thread to the
+        implementing model; Run without plan uses the implementing model from the start.
+      </p>
+      <Field label="Read models from" hint="Environments can offer different providers and models; the list comes from this one's T3 Code.">
+        <Select
+          label="Read models from"
+          className="w-full"
+          value={chosenEnv}
+          onChange={setEnv}
+          options={envs.length ? envs.map((e) => ({ value: e.name, label: `${e.name}${e.dockerState === "running" ? "" : ` (${e.dockerState})`}` })) : [{ value: "", label: "No environments" }]}
+        />
+      </Field>
+      <ModelPicker label="Planning" value={current.plan} onChange={(v) => set("plan", v)} catalog={catalog.data} loading={catalog.isLoading} />
+      <ModelPicker
+        label="Implementing"
+        value={current.implement}
+        onChange={(v) => set("implement", v)}
+        catalog={catalog.data}
+        loading={catalog.isLoading}
+        nullLabel="Same as planning (Run: environment default)"
+      />
+      <div className="flex justify-end border-t border-line pt-4">
+        <Button
+          variant="primary"
+          loading={saving}
+          disabled={!modelsDirty(current, board) || !!problem}
+          onClick={async () => {
+            if (await save("", "PATCH", { threadModels: current }, "Default models saved")) setDraft(null);
+          }}
+        >
           Save
         </Button>
       </div>
