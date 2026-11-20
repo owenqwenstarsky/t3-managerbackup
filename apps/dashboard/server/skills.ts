@@ -1,6 +1,6 @@
 /**
  * Global skills: folders with a SKILL.md, edited in the dashboard (Skills) and
- * installed for Claude Code and Codex in every environment.
+ * installed for Claude Code, Codex and Gemini CLI in every environment.
  *
  * This module is pure (no fs) so the web app can share the rules: names,
  * paths, limits and SKILL.md frontmatter. The files live in skillstore.ts.
@@ -10,7 +10,7 @@
  * (the generation's id, a content hash). A new generation per change means
  * deleted skills and files disappear even in stopped containers, where nothing
  * can be removed. The image's agent-guidance.sh copies the current generation
- * into ~/.claude/skills and ~/.codex/skills (with a .t3m-managed marker), and
+ * into ~/.claude/skills, ~/.codex/skills and ~/.gemini/skills (with a .t3m-managed marker), and
  * removes global skills that are no longer listed. Old generations are pruned
  * by the dashboard (running containers) and by the entrypoint (at start).
  */

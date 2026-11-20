@@ -1,6 +1,7 @@
 #!/bin/bash
-# Writes managed blocks into ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md (user
-# memory, read by Claude Code and Codex in every repo):
+# Writes managed blocks into ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and
+# ~/.gemini/GEMINI.md (user memory, read by Claude Code, Codex and Gemini CLI
+# in every repo):
 #   1. the list of installed tools (from the image), and
 #   2. the global agent instructions set in the dashboard (Settings → Agent
 #      instructions), which the dashboard writes to /etc/t3m-agent/instructions.md,
@@ -12,7 +13,7 @@
 #   5. how to use the shared code maps, when it may use the hub's "codemap"
 #      module (the dashboard's Code maps page).
 # With ptero it also installs the "ptero-servers" skill (share/skills/) for
-# both agents, and removes it again when ptero is turned off.
+# every agent, and removes it again when ptero is turned off.
 # It also installs the global skills edited in the dashboard (Skills), which
 # the dashboard writes to /etc/t3m-agent/skills/<generation>/, and removes the
 # ones that were deleted there.
@@ -69,7 +70,7 @@ cat_block() {
   [ -z "$(tail -c 1 "$1")" ] || echo
 }
 
-for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
+for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md" "$HOME/.gemini/GEMINI.md"; do
   mkdir -p "$(dirname "$file")"
   touch "$file"
   user_part=$(awk -v b1="$tools_begin" -v e1="$tools_end" -v b2="$instr_begin" -v e2="$instr_end" \
@@ -122,15 +123,16 @@ for file in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
   mv "$file.tmp" "$file"
 done
 
-# Skills (~/.claude/skills and ~/.codex/skills, the user skill folders of
-# Claude Code and Codex): "ptero-servers", the deploy runbook for the ptero
+# Skills (~/.claude/skills, ~/.codex/skills and ~/.gemini/skills, the user
+# skill folders of Claude Code, Codex and Gemini CLI): "ptero-servers", the deploy runbook for the ptero
 # tools, while this environment may use them. Folders this script installs
 # carry a .t3m-managed marker; a folder of the same name without it is the
 # user's own and is left alone.
 skills_src="${T3M_SKILLS_DIR:-/usr/local/share/t3m/skills}"
+skill_roots=("$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/skills")
 sync_skill() { # name enabled
   local name="$1" on="$2" root dest
-  for root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+  for root in "${skill_roots[@]}"; do
     dest="$root/$name"
     if [ -e "$dest" ] && [ ! -e "$dest/.t3m-managed" ]; then
       echo "t3-env: $dest exists and isn't managed by T3 Manager; leaving it as it is"
@@ -167,7 +169,7 @@ is_global() { # dir: installed here as a global skill?
   [ "${first#global:}" != "$first" ]
 }
 global_marker="global: Installed by T3 Manager (Skills in the dashboard); rewritten on every start and when skills change there."
-for root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+for root in "${skill_roots[@]}"; do
   if [ -d "$root" ]; then
     for dest in "$root"/*/; do
       dest="${dest%/}"

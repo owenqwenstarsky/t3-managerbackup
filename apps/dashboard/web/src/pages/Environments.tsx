@@ -285,7 +285,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
           Updating restarts the environment on the new image (new tools and versions). Files in the home folder, paired devices and the tailnet address stay.
         </Notice>
       )}
-      {st && st.proxyConfigured && !st.proxy && <Notice tone="critical" title="The model proxy is not answering">Claude Code and Codex in your environments can't reach their models.</Notice>}
+      {st && st.proxyConfigured && !st.proxy && <Notice tone="critical" title="The model proxy is not answering">Claude Code, Codex and Gemini CLI in your environments can't reach their models.</Notice>}
 
       {list.length > 3 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -576,7 +576,7 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
       open
       onClose={onClose}
       title="New environment"
-      subtitle="Starts a T3 Code server with Claude Code and Codex, connected to your tailnet and the model proxy."
+      subtitle="Starts a T3 Code server with Claude Code, Codex and Gemini CLI, connected to your tailnet and the model proxy."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

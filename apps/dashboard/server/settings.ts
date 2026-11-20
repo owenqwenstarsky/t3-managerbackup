@@ -5,7 +5,7 @@ import { config } from "./config.js";
 import { DEFAULT_SANDBOX, type SandboxSettings, publicSandbox } from "./sandbox.js";
 import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "./git.js";
 import type { GiteaServer } from "./gitea.js";
-import { DEFAULT_PRICING } from "./pricing.js";
+import { mergePricingDefaults } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import type { ApiKeyRecord } from "./apikeys.js";
 import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
@@ -36,6 +36,8 @@ interface StoredSettings {
   hostnamePrefix: string;
   image: string;
   pricing: PriceRule[];
+  /** Default price batches already merged into a saved `pricing` table (PRICING_MERGES). */
+  pricingMerges: string[];
   sessionSecret: string;
   envs: Record<string, EnvRecord>;
   /** Tokens never leave the server: public() only exposes hosts. */
@@ -82,11 +84,14 @@ function load(): StoredSettings {
   // key doesn't work there, so it isn't carried over; the next save drops it,
   // and the next sync removes it from the environments.
   if (stored.daytona) console.warn("Dropped the old Daytona settings: set up Settings → Cloud sandboxes with a boat.dev API key.");
+  // Saved first at startup (below), so each batch is merged exactly once.
+  const prices = mergePricingDefaults(stored.pricing, stored.pricingMerges);
   return {
     tsAuthKey: stored.tsAuthKey ?? config.seedTsAuthKey,
     hostnamePrefix: stored.hostnamePrefix ?? config.hostnamePrefix,
     image: stored.image ?? config.defaultImage,
-    pricing: stored.pricing ?? DEFAULT_PRICING,
+    pricing: prices.pricing,
+    pricingMerges: prices.applied,
     sessionSecret: stored.sessionSecret ?? randomBytes(32).toString("hex"),
     envs: stored.envs ?? {},
     gitCredentials: stored.gitCredentials ?? [],

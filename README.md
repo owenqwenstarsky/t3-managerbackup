@@ -7,11 +7,11 @@ environments over Tailscale.
   It joins your tailnet on its own (`t3-alice.your-tailnet.ts.net`) and is
   published over Tailscale HTTPS. A **Get pair link** button gives you a QR code
   and links for the T3 mobile app, app.t3.codes and the desktop app.
-- **One model proxy for everyone.** Claude Code and Codex in every environment
-  are preconfigured to use a bundled fork of
-  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). You add Claude and
-  ChatGPT subscription accounts once in the dashboard, and nobody signs in inside
-  their environment.
+- **One model proxy for everyone.** Claude Code, Codex and Gemini CLI in every
+  environment are preconfigured to use a bundled fork of
+  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). You add Claude,
+  ChatGPT and Google Antigravity subscription accounts once in the dashboard,
+  and nobody signs in inside their environment.
 - **Shared code maps.** Track a repository and every agent can fetch one map of
   its codebase (layout, components, interfaces, build and test commands, where
   to start) with one MCP call, instead of sending out research agents first.
@@ -39,11 +39,11 @@ environments over Tailscale.
 Proxmox CT (Docker)
 ├── dashboard   tailnet node "t3-manager" ─ HTTPS ─ you
 │   └─ drives Docker, the proxy's management API, and each environment
-├── proxy       internal only (t3-net), pools Claude / ChatGPT accounts, records usage
+├── proxy       internal only (t3-net), pools Claude / ChatGPT / Antigravity accounts, records usage
 └── t3-env-<name> × N
     ├─ tailscaled (userspace) → node "t3-<name>", Tailscale Serve :443 → T3 Code
     ├─ t3 serve (user dev, loopback)
-    └─ Claude Code + Codex → http://proxy:8317 with a per-environment key
+    └─ Claude Code + Codex + Gemini CLI → http://proxy:8317 with a per-environment key
 ```
 
 ## 1. One-time tailnet setup
@@ -147,10 +147,14 @@ in `.env` for one version of each language instead. Once the stack is up, the da
 
 ## 4. Use it
 
-1. **Accounts → Add Claude account / Add ChatGPT account.**
+1. **Accounts → Add Claude account / Add ChatGPT account / Add Google Antigravity account.**
    - ChatGPT uses a device code: open the link, type the code, done.
    - Claude opens its sign-in page. Afterwards, paste the `localhost` address
      your browser lands on into the box. It submits on paste.
+   - Google Antigravity (Google AI Pro / Ultra) works the same way: sign in with
+     Google, then paste the `localhost:51121` address the browser can't open.
+     These accounts serve Gemini CLI's Gemini models; Claude Code keeps using
+     only the Claude accounts.
 2. **Users → New user** for each person, then **Environments → New
    environment.** Enter a name and pick who it's for. The card moves through
    *Starting → Joining tailnet → Ready*. Users see only their own
@@ -188,7 +192,7 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    again inside the running environments and shows any server gt couldn't log
    in to. Logins people add themselves with `gt auth login` are kept.
    **Settings → Cloud sandboxes** (optional): paste a [boat.dev](https://boat.dev)
-   API key (the `ci` preset), turn it on and save. Claude Code and Codex in
+   API key (the `ci` preset), turn it on and save. Claude Code, Codex and Gemini CLI in
    every environment then get a `sandbox` MCP server whose `sandbox_*` tools
    create a cloud sandbox, upload the committed branch, run builds and tests
    there (Docker included) and delete it. Sandboxes erase themselves when idle
@@ -237,7 +241,10 @@ Pricing**). Subscription accounts aren't billed per token, so read it as
 API-equivalent value. OpenAI prices use the short-context (≤272K input) tier,
 so very long prompts are underestimated. Models with no published price (e.g.
 gpt-oss) stay unpriced rather than getting an invented number; add a rule to
-include them.
+include them. Gemini models are priced at Google's list prices (short-context tier,
+introductory rates while they last). New default rules, such as the Gemini
+ones, are added once to a price table you saved earlier, unless one of your
+rules already covers those models.
 
 ### Sign in from the desktop app
 
@@ -276,10 +283,10 @@ appear after a start.
 | Task | How |
 | --- | --- |
 | Update everything | `git pull && docker compose up -d --build`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one) |
-| Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
-| Give every agent the same skills | **Skills**: a file manager for skill folders (`SKILL.md` plus reference files and scripts). Create, upload (zip or folder), edit, rename and delete them; they're installed in `~/.claude/skills` and `~/.codex/skills` in every environment, applied right away to running ones |
+| Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
+| Give every agent the same skills | **Skills**: a file manager for skill folders (`SKILL.md` plus reference files and scripts). Create, upload (zip or folder), edit, rename and delete them; they're installed in `~/.claude/skills`, `~/.codex/skills` and `~/.gemini/skills` in every environment, applied right away to running ones |
 | Change the preinstalled tools | Edit the lists in `images/t3-env/toolchains/` and rebuild. See [`docs/toolchains.md`](docs/toolchains.md) |
-| Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
+| Pin versions | `CLAUDE_CODE_VERSION`, `CODEX_VERSION`, `GEMINI_CLI_VERSION` in `.env`. T3 Code is built from the commit in `images/t3-env/t3code/upstream.json` |
 | Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |
 | Build the desktop app with our patches | `cd images/t3-env/t3code && npm run build:desktop` (Linux AppImage + .deb), `-- --platform win` (Windows installer, cross-built on Linux), or on a Mac for a dmg. Installers land in `dist-desktop/`. The app is "T3 Manager", installs next to official T3 Code and never auto-updates; see [Desktop builds](images/t3-env/t3code/PATCHING.md#desktop-builds) |
 | Update the proxy from upstream | see [`services/proxy/T3_PATCHES.md`](services/proxy/T3_PATCHES.md) |
@@ -312,10 +319,11 @@ Chromium. There is **no Docker** inside environments.
 - Any other version installs on first use, e.g. `mise use node@18`. So do
   other tools, e.g. `mise use -g kubectl`. These installs are kept in the home
   volume, so they survive updates.
-- Claude Code and Codex get the same list (in `~/.claude/CLAUDE.md` and
-  `~/.codex/AGENTS.md`, between `t3-manager tools` markers), so they use what's
-  there instead of installing toolchains. T3, Claude Code and Codex run on
-  their own Node, so changing the project's Node version can't break them.
+- Claude Code, Codex and Gemini CLI get the same list (in `~/.claude/CLAUDE.md`,
+  `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`, between `t3-manager tools`
+  markers), so they use what's there instead of installing toolchains. T3,
+  Claude Code, Codex and Gemini CLI run on their own Node, so changing the
+  project's Node version can't break them.
 - People work as `dev` and have passwordless `sudo`, for `apt install` and the like.
 - Projects go in `/home/dev/workspace` (persistent).
 - T3's in-app browser needs `sudo t3 browser setup` once in the T3 terminal.
@@ -323,8 +331,16 @@ Chromium. There is **no Docker** inside environments.
   People can still override them in `~/.gitconfig` or per repository. Tokens
   are only given out for the exact server they were saved for, and only over
   HTTPS unless plain HTTP is allowed for that server.
-- Claude Code reads `~/.claude/settings.json` and Codex reads `~/.codex/config.toml`.
-  The entrypoint rewrites only the proxy keys in those files at each start.
+- Claude Code reads `~/.claude/settings.json`, Codex reads `~/.codex/config.toml`
+  and Gemini CLI reads `~/.gemini/settings.json` plus `GEMINI_API_KEY` and
+  `GOOGLE_GEMINI_BASE_URL` (set in T3 terminals and for T3 Code). The entrypoint
+  rewrites only the proxy keys in those files at each start. Gemini CLI starts on
+  `gemini-3.8-flash-high`, a model the Antigravity accounts serve; `/model`
+  switches, and a model someone picks is kept.
+- T3 Code lists Gemini CLI as the **Gemini** provider (a local ACP agent). It's
+  added once, so people can change or turn it off in Settings → Providers. T3
+  Code's built-in **Antigravity** provider is separate and signs in with the
+  person's own Google account.
 
 ## Security notes
 
@@ -373,9 +389,9 @@ Chromium. There is **no Docker** inside environments.
 | --- | --- |
 | Card says **HTTPS not available** | Enable HTTPS Certificates for the tailnet (step 1), then **Restart** the environment |
 | Card says **Needs tailnet login** | Click **Log in to Tailscale**, or save an auth key in Settings for next time |
-| Claude Code / Codex say they can't reach the model | **Accounts** needs at least one active account for that provider. Check **Usage → Recent requests → Failed** |
+| Claude Code / Codex / Gemini CLI say they can't reach the model | **Accounts** needs at least one active account for that provider (Google Antigravity for Gemini CLI). Gemini CLI also needs a model those accounts serve: check `/model`. Check **Usage → Recent requests → Failed** |
 | Clone fails with `could not read Username … terminal prompts disabled` | Look for a `t3-manager:` line just above it in the error. It names the cause: no token saved for that server, token is HTTPS-only (turn on **Allow plain HTTP** for an `http://` server), or the token file isn't readable. **Settings → Git → Apply and check** rewrites the files in every environment and checks, as the `dev` user, that git gets each token. |
-| Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` in the environment. |
+| Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` / `gemini mcp list` in the environment. |
 | Agents don't have the `ptero_*` tools | Settings → Pterodactyl must be on, and the environment turned on (its card shows a **Pterodactyl** badge). **Test connection** shows whether the hub reaches the panel and each Wings node. Agent sessions started before the change need a restart; an outdated image needs a rebuild and **Update**. |
 | **Image t3-env:latest is not built** | `docker compose up -d --build` in `deploy/` |
 
@@ -384,7 +400,7 @@ Chromium. There is **no Docker** inside environments.
 | Path | What |
 | --- | --- |
 | `apps/dashboard` | Dashboard: Hono + dockerode server, React + Recharts UI |
-| `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, key labels, Codex device login) |
+| `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, subscription limits, key labels, Codex device login) |
 | `services/mcp-hub` | Internal MCP hub: serves credentialed MCP tools (Pterodactyl) to environments ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
 | `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |

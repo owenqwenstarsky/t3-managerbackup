@@ -1,5 +1,6 @@
 #!/bin/bash
-# Registers (or removes) the T3 Manager MCP servers with Claude Code and Codex.
+# Registers (or removes) the T3 Manager MCP servers with Claude Code, Codex and
+# Gemini CLI.
 # Runs as dev on every start and right after the dashboard saves. Only the
 # entries named here are touched; other MCP servers are kept.
 #
@@ -41,6 +42,7 @@ hub_begin() { echo "# >>> t3m-mcp $1 (managed: ${hub_where[$1]} in the T3 Manage
 hub_end() { echo "# <<< t3m-mcp $1"; }
 
 claude_failed=
+gemini_failed=
 enabled=
 if [ -r "$cfg" ] && [ -f "$server" ] &&
   jq -e '.enabled == true and ((.apiKey // "") | length > 0)' "$cfg" >/dev/null 2>&1; then
@@ -134,6 +136,33 @@ if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$config" ]; then
   mv "$tmp" "$config"
 fi
 
+# Gemini CLI: user servers live in ~/.gemini/settings.json (configure-agents.sh
+# owns other keys there). HTTP servers take httpUrl; timeouts are in ms, with
+# the same limits as Codex above.
+gsettings="$HOME/.gemini/settings.json"
+if [ -n "$enabled" ] || [ "${#hub_on[@]}" -gt 0 ] || [ -s "$gsettings" ]; then
+  mkdir -p "$(dirname "$gsettings")"
+  [ -s "$gsettings" ] || echo '{}' >"$gsettings"
+  tmp="$(mktemp "$gsettings.XXXXXX")"
+  managed="$(printf '%s\n' sandbox daytona "${hub_modules[@]}" | jq -R . | jq -sc .)"
+  on="$(printf '%s\n' "${hub_on[@]}" | jq -R 'select(length > 0)' | jq -sc .)"
+  if T3M_HUB_TOKEN="$hub_token" jq --argjson managed "$managed" --argjson on "$on" --arg enabled "$enabled" \
+    --arg node "$node" --arg server "$server" --arg url "$hub_url" '
+    def without: with_entries(select(.key as $k | $managed | index($k) | not));
+    if .mcpServers or $enabled != "" or ($on | length) > 0 then
+      .mcpServers = ((.mcpServers // {}) | without)
+        + (if $enabled != "" then {sandbox: {command: $node, args: [$server], timeout: 3660000}} else {} end)
+        + ($on | map({key: ., value: {httpUrl: "\($url)/mcp/\(.)", headers: {Authorization: "Bearer \(env.T3M_HUB_TOKEN)"}, timeout: 360000}}) | from_entries)
+    else . end' "$gsettings" >"$tmp" 2>/dev/null; then
+    mv "$tmp" "$gsettings"
+  else
+    rm -f "$tmp"
+    gemini_failed=1
+    echo "t3-env: $gsettings is not valid JSON; the MCP servers aren't registered with Gemini CLI" >&2
+  fi
+  chmod 600 "$gsettings"
+fi
+
 if [ -n "$enabled" ]; then echo "sandbox: registered"; else echo "sandbox: not enabled"; fi
 if [ -r "$hub_cfg" ]; then
   for m in "${hub_modules[@]}"; do
@@ -141,4 +170,4 @@ if [ -r "$hub_cfg" ]; then
   done
 fi
 # The dashboard reports a failed apply from the exit status.
-[ -z "$claude_failed" ]
+[ -z "$claude_failed" ] && [ -z "$gemini_failed" ]

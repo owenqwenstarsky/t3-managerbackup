@@ -356,8 +356,9 @@ export function SkillsPage() {
       title="Skills"
       description={
         <>
-          Global skills for Claude Code and Codex in every environment, installed in <code className="font-mono text-xs">~/.claude/skills</code> and{" "}
-          <code className="font-mono text-xs">~/.codex/skills</code>. Skills people add there themselves are kept.
+          Global skills for Claude Code, Codex and Gemini CLI in every environment, installed in <code className="font-mono text-xs">~/.claude/skills</code>,{" "}
+          <code className="font-mono text-xs">~/.codex/skills</code> and <code className="font-mono text-xs">~/.gemini/skills</code>. Skills people add there
+          themselves are kept.
         </>
       }
       actions={

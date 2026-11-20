@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ANTIGRAVITY_SUMMARY_URL,
   CLAUDE_USAGE_URL,
   CODEX_CONSUME_URL,
   CODEX_CREDITS_URL,
@@ -44,6 +45,20 @@ const codex: AccountLimits = {
   reset_credits: { available: 2, credits: [{ id: "cr-1", expires_at: "2026-12-01T00:00:00Z" }] },
 };
 const gemini: AccountLimits = { auth_id: "g.json", provider: "gemini", source: "none", limit_reached: false, windows: [] };
+const antigravity: AccountLimits = {
+  auth_id: "antigravity-c.json",
+  auth_index: "idx-ag",
+  provider: "antigravity",
+  source: "live",
+  limit_reached: false,
+  windows: [
+    { id: "5h", label: "Gemini · 5-hour", used_percent: 25, resets_at: "2026-11-16T14:00:00Z", window_seconds: 18000 },
+    { id: "7d", label: "Gemini · Weekly", used_percent: 0, window_seconds: 604800 },
+    { id: "argon_5h", label: "Argon · 5-hour", used_percent: 100, resets_at: "2026-11-16T13:00:00Z", window_seconds: 18000 },
+    { id: "3p_7d", label: "Claude & GPT (shared) · Weekly", used_percent: 60, window_seconds: 604800 },
+    { id: "images_daily", label: "Images · Daily images", used_percent: 50 },
+  ],
+};
 const empty: AccountLimits = { auth_id: "c-new.json", provider: "claude", source: "none", limit_reached: false, windows: [], error: "token expired" };
 
 const account = (id: string, over: Partial<Account> = {}): Account => ({
@@ -80,6 +95,46 @@ function setup(over: Partial<EnvLimitsDeps> = {}) {
   };
   return { calls, req, apiCall, tick: (ms: number) => (clock += ms) };
 }
+
+describe("Antigravity pool accounts", () => {
+  const withAntigravity = () => setup({ limits: async () => ({ accounts: [claude, antigravity, gemini], ttl_seconds: 300 }) });
+
+  it("lists them with the project id T3 Code's reader requires; other Google providers stay out", async () => {
+    const { files } = (await (await withAntigravity().req("auth-files")).json()) as { files: { id: string; provider: string; project_id?: string }[] };
+    expect(files.map((f) => f.provider)).toEqual(["claude", "antigravity"]);
+    expect(files[1]).toEqual({ id: "antigravity-c.json", auth_index: "idx-ag", provider: "antigravity", disabled: false, project_id: "t3m-pool" });
+    expect(files[0].project_id).toBeUndefined();
+  });
+
+  it("answers the quota summary with one bucket per window", async () => {
+    const t = withAntigravity();
+    expect(await t.apiCall("idx-ag", ANTIGRAVITY_SUMMARY_URL, "POST", { project: "t3m-pool" })).toEqual({
+      status: 200,
+      body: {
+        groups: [
+          { displayName: "Gemini", buckets: [{ bucketId: "gemini-5h", window: "5h", remainingFraction: 0.75, resetTime: "2026-11-16T14:00:00Z" }] },
+          { displayName: "Gemini", buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 1 }] },
+          { displayName: "Argon", buckets: [{ bucketId: "gemini-argon-5h", window: "5h", remainingFraction: 0, resetTime: "2026-11-16T13:00:00Z" }] },
+          { displayName: "Claude & GPT (shared)", buckets: [{ bucketId: "3p-weekly", window: "weekly", remainingFraction: 0.4 }] },
+          { displayName: "Images", buckets: [{ bucketId: "images_daily", displayName: "Daily images", remainingFraction: 0.5 }] },
+        ],
+      },
+    });
+  });
+
+  it("refuses GET, other accounts and the user-info lookup", async () => {
+    const t = withAntigravity();
+    expect((await t.apiCall("idx-ag", ANTIGRAVITY_SUMMARY_URL)).status).toBe(405);
+    expect((await t.apiCall("idx-claude", ANTIGRAVITY_SUMMARY_URL, "POST", {})).status).toBe(400);
+    expect((await t.apiCall("idx-ag", CLAUDE_USAGE_URL)).status).toBe(400);
+    expect((await t.apiCall("idx-ag", "https://www.googleapis.com/oauth2/v2/userinfo")).status).toBe(404);
+  });
+
+  it("reports an account with no readings as a failed probe", async () => {
+    const t = setup({ limits: async () => ({ accounts: [{ ...antigravity, windows: [], error: "refresh failed" }], ttl_seconds: 300 }) });
+    expect(await t.apiCall("idx-ag", ANTIGRAVITY_SUMMARY_URL, "POST", {})).toEqual({ status: 502, body: { error: "refresh failed" } });
+  });
+});
 
 describe("env limits API auth", () => {
   it("only accepts an environment's proxy key", async () => {

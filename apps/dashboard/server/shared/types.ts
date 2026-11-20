@@ -241,8 +241,11 @@ export interface LimitsResponse {
   ttl_seconds: number;
 }
 
+/** Providers an admin can sign in to the pool from the Accounts page. */
+export type SignInProvider = "claude" | "codex" | "antigravity";
+
 export interface OAuthStart {
-  provider: "claude" | "codex";
+  provider: SignInProvider;
   mode: "redirect" | "device";
   url: string;
   state: string;

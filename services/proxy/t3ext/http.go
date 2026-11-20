@@ -499,8 +499,8 @@ func (h *handler) cancelDevice(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// listLimits returns subscription limits for every Claude and ChatGPT OAuth
-// credential. Live lookups are cached for five minutes per credential;
+// listLimits returns subscription limits for every Claude, ChatGPT and Google
+// Antigravity OAuth credential. Live lookups are cached for five minutes per credential;
 // ?refresh=1 asks for a new lookup (at most every 30 seconds), and ?id= narrows
 // the result to one credential.
 func (h *handler) listLimits(c *gin.Context) {

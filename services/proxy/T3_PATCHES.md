@@ -44,16 +44,17 @@ guard wherever a realtime client secret is accepted.
   - hourly rollups for common dimension combinations (default 800 days, `T3EXT_HOURLY_RETENTION_DAYS`), each with a latency histogram for p50/p95
 - **Queries** mix rollups for whole hours with raw events for partial hours,
   so totals are exact at any window boundary.
-- **Subscription limits** (`limits.go`). For each Claude and Codex OAuth
+- **Subscription limits** (`limits.go`, `limits_antigravity.go`). For each Claude, Codex and Google Antigravity OAuth
   credential, `t3ext` reads how much of the rolling windows (5-hour, weekly,
   and any extra windows the provider reports) is used:
   - **Live:** the provider's own usage endpoint, as its CLI calls it.
     - Claude: `GET https://api.anthropic.com/api/oauth/usage`, sent through upstream's Anthropic uTLS client.
     - Codex: `GET https://chatgpt.com/backend-api/wham/usage`, with the account's proxy settings.
+    - Antigravity: `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` with `{"project": <project_id>}`, then the same path on `cloudcode-pa.googleapis.com` when the daily host has no buckets (consumer tiers are metered on daily, GCP-terms tiers on prod). This is a **private** Cloud Code endpoint, the one the Antigravity agent and T3 Code's Antigravity usage reader call. Buckets become windows: the plain Gemini family's 5-hour and weekly buckets are `5h`/`7d`, other families are prefixed (`argon_5h`, `carbon_7d`, `3p_7d` for the shared Claude & GPT quota), and buckets with other windows keep their bucket id. Buckets of one family and window are merged, keeping the most used. Antigravity sends no rate-limit headers, so only live checks feed it.
   - **Caching:** results are cached per credential for 5 minutes (1 minute after a failure), and concurrent requests share one fetch.
   - **Banked resets (Codex):** the usage response's `rate_limit_reset_credits` becomes `reset_credits: {"available": <int>, "credits": [{"id", "granted_at", "expires_at"}]}` (credits and timestamps optional; timestamps are parsed from RFC 3339 or unix numbers). Redeeming one calls the **private, undocumented** ChatGPT endpoint `POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume` with `{"redeem_request_id": "<uuid v4>"}` and the usage call's headers. If OpenAI changes or removes it, the reset route answers 502.
   - **Headers:** between live checks, the rate-limit headers upstream already captures on every proxied response (`QuotaState.Signals`) are laid over the cached result when they are newer.
-  - It relies on upstream's `Auth.Metadata["access_token"]`/`["account_id"]`, `Auth.Quota.Signals` and `claudeauth.NewAnthropicHttpClient`; check those still exist after an upstream pull.
+  - It relies on upstream's `Auth.Metadata["access_token"]`/`["account_id"]`/`["project_id"]`, `Auth.Quota.Signals` and `claudeauth.NewAnthropicHttpClient`; check those still exist after an upstream pull.
 - **Usage-limit blocks** (`access.go`). T3 Manager limits each user's spend
   per 5-hour and weekly window, and blocks a user's client keys while they're
   over.

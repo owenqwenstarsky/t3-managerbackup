@@ -8,7 +8,7 @@ import {
   parseTailscaleStatus,
   validateEnvName,
 } from "../server/logic.js";
-import { DEFAULT_PRICING, Pricer, addMetrics, emptyMetrics } from "../server/pricing.js";
+import { DEFAULT_PRICING, GEMINI_PRICING, Pricer, addMetrics, emptyMetrics, mergePricingDefaults } from "../server/pricing.js";
 
 describe("validateEnvName", () => {
   it.each(["alice", "a", "bob-2", "x1"])("accepts %s", (n) => expect(validateEnvName(n)).toBeNull());
@@ -138,6 +138,41 @@ describe("pricing", () => {
     expect(pricer.ruleFor("gpt-5")?.input).toBe(1.25);
     expect(pricer.ruleFor("gpt-oss-120b-medium")).toBeNull();
     expect(pricer.ruleFor("codex-auto-review")).toBeNull();
+  });
+  it("prices the Gemini models Antigravity accounts serve", () => {
+    expect(pricer.ruleFor("gemini-4-argon-high")?.output).toBe(10);
+    expect(pricer.ruleFor("gemini-3.8-flash-high")?.input).toBe(0.75);
+    expect(pricer.ruleFor("gemini-3-flash")?.cacheRead).toBe(0.05);
+    expect(pricer.ruleFor("gemini-3.1-flash-lite")?.input).toBe(0.25);
+    expect(pricer.ruleFor("gemini-3.5-flash-lite")?.output).toBe(2.5);
+    expect(pricer.ruleFor("gemini-2.5-flash-lite")?.input).toBe(0.1);
+    expect(pricer.ruleFor("gemini-2.5-flash")?.input).toBe(0.3);
+    expect(pricer.ruleFor("models/gemini-2.5-pro")?.input).toBe(1.25);
+    // Antigravity's own Claude names fall under the Anthropic rules.
+    expect(pricer.ruleFor("claude-opus-5-5-high")?.input).toBe(4);
+    expect(pricer.ruleFor("claude-sonnet-4-6")?.input).toBe(3);
+  });
+  it("merges new default rules into a saved table once, keeping an admin's own", () => {
+    const own = [
+      { match: "claude-*", input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+      { match: "gemini-2.5-*", input: 9, output: 9, cacheRead: 0, cacheWrite: 0 },
+    ];
+    const first = mergePricingDefaults(own, undefined);
+    expect(first.applied).toEqual(["gemini-2026-11"]);
+    expect(first.pricing.slice(0, 2)).toEqual(own);
+    // gemini-2.5-pro/-flash/-flash-lite are already priced by the admin's rule.
+    expect(first.pricing.map((r) => r.match)).not.toContain("gemini-2.5-flash*");
+    expect(first.pricing).toHaveLength(2 + GEMINI_PRICING.length - 3);
+    expect(new Pricer(first.pricing).ruleFor("gemini-2.5-flash")?.input).toBe(9);
+    expect(new Pricer(first.pricing).ruleFor("gemini-3-flash")?.input).toBe(0.5);
+    // Applied once: removing a merged rule later sticks.
+    const edited = first.pricing.filter((r) => r.match !== "gemini-3-flash*");
+    expect(mergePricingDefaults(edited, first.applied).pricing).toEqual(edited);
+    // A catch-all already prices everything.
+    const all = [{ match: "*", input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }];
+    expect(mergePricingDefaults(all, []).pricing).toEqual(all);
+    // No saved table: the defaults include every batch.
+    expect(mergePricingDefaults(undefined, undefined)).toEqual({ pricing: DEFAULT_PRICING, applied: ["gemini-2026-11"] });
   });
   it("computes cost from normalized tokens", () => {
     // 1M uncached input + 1M output + 10M cache reads + 0.1M cache writes on Opus 5.5

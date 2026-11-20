@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.10
-# One T3 Code environment: T3 server + Claude Code + Codex, joined to the
+# One T3 Code environment: T3 server + Claude Code + Codex + Gemini CLI, joined to the
 # tailnet with userspace Tailscale and published over Tailscale Serve HTTPS,
 # with full toolchains for Node, Python, Java, Go, Rust, Ruby, PHP and C/C++.
 #
@@ -7,7 +7,7 @@
 # Build args:
 #   TOOLCHAINS=full|minimal  minimal = only the default version of each language
 #                            (CI uses it; the full image is ~10-13 GB)
-#   MISE_VERSION, AGENT_NODE, CLAUDE_CODE_VERSION, CODEX_VERSION
+#   MISE_VERSION, AGENT_NODE, CLAUDE_CODE_VERSION, CODEX_VERSION, GEMINI_CLI_VERSION
 #   T3CODE_NODE  Node for building T3 Code; must equal upstream's engines.node
 #                (the build says so when a pin bump changes it)
 # T3 Code itself is built from source: the commit pinned in t3code/upstream.json
@@ -128,6 +128,7 @@ RUN cat $B/bashrc.sh >> /etc/bash.bashrc
 # T3 and the agents change most often, so they come last.
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
+ARG GEMINI_CLI_VERSION=latest
 COPY install/agents.sh $B/
 RUN $B/agents.sh
 
@@ -151,7 +152,7 @@ COPY share/SANDBOX.md /usr/local/share/t3m/SANDBOX.md
 COPY share/PTERO.md /usr/local/share/t3m/PTERO.md
 # Usage notes for the MCP hub's shared code maps.
 COPY share/CODEMAP.md /usr/local/share/t3m/CODEMAP.md
-# Skills for Claude Code and Codex, installed by lib/agent-guidance.sh when their integration is on.
+# Skills for Claude Code, Codex and Gemini CLI, installed by lib/agent-guidance.sh when their integration is on.
 COPY share/skills/ /usr/local/share/t3m/skills/
 # Runs on the agents' own Node, like claude and codex (see lib/configure-mcp.sh).
 COPY --from=sandbox-mcp /src/dist/server.mjs /opt/t3m/sandbox-mcp/server.mjs

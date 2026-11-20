@@ -49,8 +49,8 @@ Sizes bill per second while the sandbox runs, at boat.dev's rates.
 | `sandbox_download` | Copies one file (up to 1 GB) into the environment, e.g. a test report |
 | `sandbox_delete` | Deletes a sandbox |
 
-The agents also get a usage guide in `~/.claude/CLAUDE.md` and
-`~/.codex/AGENTS.md` (from `images/t3-env/share/SANDBOX.md`): treat the
+The agents also get a usage guide in `~/.claude/CLAUDE.md`,
+`~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` (from `images/t3-env/share/SANDBOX.md`): treat the
 sandbox as a build machine and install toolchains natively rather than
 wrapping builds in `docker run`, the setup → build → download → delete
 workflow, and pitfalls (each `sandbox_exec` is a fresh non-interactive shell,

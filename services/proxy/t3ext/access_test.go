@@ -46,6 +46,32 @@ func TestLimitProviderBlocksUntilExpiry(t *testing.T) {
 	}
 }
 
+// Gemini clients (Gemini CLI, the Google GenAI SDK) send the key as
+// x-goog-api-key or ?key= on /v1beta; blocks must cover those too.
+func TestLimitProviderBlocksGeminiStyleKeys(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	list := NewBlockList(func() time.Time { return now })
+	p := limitProvider{blocks: list}
+	until := now.Add(time.Hour).UnixMilli()
+	list.Set([]Block{{Key: Fingerprint("t3m-alice-1"), Message: "limit reached (5-hour)", Until: &until}})
+
+	path := "/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse"
+	r := httptest.NewRequest(http.MethodPost, path, nil)
+	r.Header.Set("X-Goog-Api-Key", "t3m-alice-1")
+	if _, err := p.Authenticate(context.Background(), r); err == nil || err.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("blocked x-goog-api-key: got %+v", err)
+	}
+	r = httptest.NewRequest(http.MethodPost, path+"&key=t3m-alice-1", nil)
+	if _, err := p.Authenticate(context.Background(), r); err == nil || err.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("blocked ?key=: got %+v", err)
+	}
+	r = httptest.NewRequest(http.MethodPost, path, nil)
+	r.Header.Set("X-Goog-Api-Key", "t3m-bob-1")
+	if _, err := p.Authenticate(context.Background(), r); !sdkaccess.IsAuthErrorCode(err, sdkaccess.AuthErrorCodeNotHandled) {
+		t.Fatalf("other key should fall through: got %+v", err)
+	}
+}
+
 func TestLimitProviderAloneKeepsUpstreamOpenAccess(t *testing.T) {
 	list := NewBlockList(time.Now)
 	until := time.Now().Add(time.Hour).UnixMilli()
