@@ -195,3 +195,10 @@ export function branchFor(ref: string, title: string): string {
     .replace(/-+$/, "");
   return `${ref.toLowerCase()}${slug ? `-${slug}` : ""}`;
 }
+
+/** `base` when no branch in `taken` has that name, otherwise the first free `base-2`, `base-3`, …: a card's later Plan or Run can't reuse a branch an earlier thread made. */
+export function freeBranch(base: string, taken: Iterable<string>): string {
+  const names = new Set(taken);
+  if (!names.has(base)) return base;
+  for (let n = 2; ; n++) if (!names.has(`${base}-${n}`)) return `${base}-${n}`;
+}
