@@ -828,7 +828,7 @@ api.put("/routing", async (c) => {
 api.post("/signin", async (c) => {
   const { provider, mode } = await body(
     c,
-    z.object({ provider: z.enum(["claude", "codex"]), mode: z.enum(["redirect", "device"]).optional() }),
+    z.object({ provider: z.enum(["claude", "codex", "antigravity"]), mode: z.enum(["redirect", "device"]).optional() }),
   );
   return c.json(await startSignIn(provider, mode));
 });

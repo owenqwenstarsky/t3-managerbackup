@@ -33,16 +33,36 @@ in userspace mode) provides one. There's no sshd; the tailnet policy's `ssh`
 rules decide who may log in.
 
 **One shared model proxy.** CLIProxyAPI turns subscription OAuth accounts into
-Anthropic- and OpenAI-compatible endpoints and spreads load across accounts.
-T3 Code treats a non-Anthropic `ANTHROPIC_BASE_URL` as an authenticated custom
-endpoint, and a Codex `model_provider` with `requires_openai_auth = false` as
-ready. So environments need no per-user login.
+Anthropic-, OpenAI- and Gemini-compatible endpoints and spreads load across
+accounts. T3 Code treats a non-Anthropic `ANTHROPIC_BASE_URL` as an
+authenticated custom endpoint, and a Codex `model_provider` with
+`requires_openai_auth = false` as ready. Gemini CLI uses the Gemini API with
+the proxy key as its API key (`GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`), and
+the pool's Google Antigravity accounts serve it. So environments need no
+per-user login.
+
+**Gemini CLI, not T3 Code's Antigravity provider.** Antigravity accounts are
+pooled in the proxy, but the agent that spends them is Gemini CLI: it takes a
+custom base URL and key, so it fits the same pattern as the other two. T3 Code's
+built-in Antigravity provider runs Google's closed `agy` agent, which T3 Code
+downloads itself and which has no base URL setting, so it stays as upstream
+ships it (each person's own Google sign-in). In T3 Code, `configure-agents.sh`
+adds Gemini CLI once as a provider instance named `gemini` (driver
+`acpRegistry`, source `local`, `/usr/local/bin/gemini --acp`, auth method
+`gemini-api-key`); the entrypoint passes the two Gemini variables to `t3 serve`.
+Gemini CLI's model is pinned to one the Antigravity accounts serve
+(`gemini-3.8-flash-high`, unless the person picked one), because unpinned it
+routes between models of its own (`gemini-3.1-pro-preview-customtools`, …)
+that those accounts don't have. Antigravity accounts are not aliased to
+Claude Code's model names, so Claude traffic only goes to Claude accounts.
 
 ## Data flow for one request
 
-1. The agent (Claude Code or Codex) in `t3-env-alice` calls
-   `http://proxy:8317/v1/messages` or `http://proxy:8317/v1/responses` with
-   alice's key.
+1. The agent (Claude Code, Codex or Gemini CLI) in `t3-env-alice` calls
+   `http://proxy:8317/v1/messages`, `http://proxy:8317/v1/responses` or
+   `http://proxy:8317/v1beta/models/<model>:streamGenerateContent` with alice's
+   key (Gemini CLI sends it as `x-goog-api-key`; blocks cover every place a key
+   can be sent).
 2. The proxy authenticates the key, picks an account (round-robin or
    fill-first) and forwards the request upstream.
 3. Upstream's usage hook emits a record. `t3ext` normalizes the tokens and
@@ -76,13 +96,18 @@ Token counts say what an account *served*. The 5-hour and weekly limits are
 the provider's own numbers, so `t3ext` reads them from the provider:
 
 - **Live check.** It calls the same usage endpoint each provider's CLI uses
-  (Anthropic `/api/oauth/usage`, ChatGPT `/backend-api/wham/usage`) with the
-  account's own token.
+  (Anthropic `/api/oauth/usage`, ChatGPT `/backend-api/wham/usage`, Cloud
+  Code's private `v1internal:retrieveUserQuotaSummary` for Google Antigravity)
+  with the account's own token. Antigravity reports quota buckets per model
+  family (Gemini, Argon, Carbon, and a shared Claude & GPT bucket), each with a
+  5-hour and a weekly window; the plain Gemini family, which Gemini CLI spends,
+  leads as `5h`/`7d`, the others are prefixed (`argon_5h`, `3p_7d`).
 - **Caching.** Each account is checked at most every 5 minutes, and requests in
   flight are shared. That keeps the dashboard from creating provider traffic or
   tripping their rate limits.
-- **Passive updates.** Every proxied response carries rate-limit headers, which
-  upstream already records. When those are newer than the cached check, they
+- **Passive updates.** Every proxied Claude and ChatGPT response carries
+  rate-limit headers, which upstream already records (Antigravity sends none,
+  so it relies on the live check). When those are newer than the cached check, they
   replace the 5-hour and weekly numbers, so values stay current between checks
   at no cost. If a live check fails, the headers alone are shown, with the
   error.
@@ -105,7 +130,9 @@ environment's T3 Code reads the pool from the dashboard instead, and
 - **Auth.** The bearer token is the environment's own proxy key. The session
   cookie and the management key aren't accepted.
 - **No pass-through.** `api-call` only answers the provider usage, banked-reset
-  list and redeem URLs, using the limits above (one shared snapshot, about
+  list and redeem URLs (and Antigravity's quota summary, rebuilt into the
+  bucket shape T3 Code's Antigravity reader decodes, with a placeholder project
+  id it requires), using the limits above (one shared snapshot, about
   15 s). It never forwards a request, so environments can't use the pool's
   tokens.
 - **Banked resets.** Environments may redeem a Codex account's banked reset
@@ -163,13 +190,13 @@ the managed list, so the script leaves them alone.
 ## Agent instructions (`apps/dashboard/server/agents.ts`)
 
 **Settings → Agent instructions** holds one markdown text (up to 64 KB) for
-Claude Code and Codex. On save, on environment creation and on dashboard
+Claude Code, Codex and Gemini CLI. On save, on environment creation and on dashboard
 start, the dashboard writes it to `/etc/t3m-agent/instructions.md` (root,
 0644; `/etc/t3m` holds secrets and is root-only) through the archive API.
 
 `images/t3-env/lib/agent-guidance.sh` runs as `dev` on every start and copies
-the file into a managed block in `~/.claude/CLAUDE.md` and
-`~/.codex/AGENTS.md`, after the tools block, between
+the file into a managed block in `~/.claude/CLAUDE.md`,
+`~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`, after the tools block, between
 `<!-- >>> t3-manager instructions … -->` and `<!-- <<< t3-manager instructions -->`.
 An empty text removes the block. Everything outside the markers is the
 person's and is kept. After a save, the dashboard also runs the script in each
@@ -179,7 +206,7 @@ an image older than this feature are reported as needing a rebuild.
 ## Global skills (`apps/dashboard/server/skills.ts`, `skillstore.ts`)
 
 The **Skills** page is a file manager for skills that every environment gets
-for Claude Code and Codex: folders with a `SKILL.md` (name and description in
+for Claude Code, Codex and Gemini CLI: folders with a `SKILL.md` (name and description in
 its frontmatter) plus any reference files and scripts. They live on the host in
 `<DATA_DIR>/skills/<name>/…`, not in `settings.json`. The page edits
 `SKILL.md` as name/description fields plus a markdown body (or raw), other
@@ -197,7 +224,7 @@ archive API, as a new generation: `/etc/t3m-agent/skills/<hash>/<skill>/…`
 plus `/etc/t3m-agent/skills/current` holding the hash. Tar can't delete files,
 so a new folder per change is what makes deleted skills and files disappear
 from stopped containers too. `agent-guidance.sh` copies the current generation
-into `~/.claude/skills` and `~/.codex/skills` with a `.t3m-managed` marker
+into `~/.claude/skills`, `~/.codex/skills` and `~/.gemini/skills` with a `.t3m-managed` marker
 whose first line starts with `global:`, removes global skills that are no
 longer listed, and leaves skills it didn't install alone (even with the same
 name). Old generations are removed by the dashboard after a change (running
@@ -215,7 +242,7 @@ Environments have no Docker and share the host's CPU. Agents can run
 container builds and heavy test suites in a cloud sandbox from
 [boat.dev](https://boat.dev) through a **stdio MCP server** that ships in the
 image (`/opt/t3m/sandbox-mcp/server.mjs`, bundled by esbuild into one file and
-run on the agents' own Node). Claude Code and Codex start one server process
+run on the agents' own Node). Claude Code, Codex and Gemini CLI start one server process
 per agent session. The server, its tools and the agents' notes are named
 `sandbox` and never name the provider; only `src/provider.ts` (the one file
 that imports `@boatdev/sdk`) and the admin side know it.
@@ -231,10 +258,11 @@ that imports `@boatdev/sdk`) and the admin side know it.
 - `lib/configure-mcp.sh` runs as `dev` on every start and right after a save.
   It merges `mcpServers.sandbox` into `~/.claude.json` and writes a
   `# >>> t3m-mcp sandbox` block with `[mcp_servers.sandbox]` at the end of
-  `~/.codex/config.toml`, or removes both when sandboxes are off. The marker
+  `~/.codex/config.toml`, and merges `mcpServers.sandbox` into
+  `~/.gemini/settings.json`, or removes them when sandboxes are off. The marker
   deliberately doesn't start with `# >>> t3-manager`, so `configure-agents.sh`
   keeps it. `agent-guidance.sh` adds a `t3-manager sandbox` block from
-  `/usr/local/share/t3m/SANDBOX.md` to CLAUDE.md / AGENTS.md while it's on.
+  `/usr/local/share/t3m/SANDBOX.md` to CLAUDE.md / AGENTS.md / GEMINI.md while it's on.
 - **Replacing Daytona.** This replaced a Daytona integration. Both scripts
   always remove its `daytona` MCP entries and note blocks, the dashboard
   deletes `/etc/t3m-daytona` on sync and drops the stored Daytona settings
@@ -294,9 +322,11 @@ Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
 - **Environments get a token, not keys.** `/etc/t3m-mcp/hub.json` (root:dev
   0640) holds the hub's URL, the environment's token and its modules.
   `configure-mcp.sh` registers each module as an HTTP MCP server in
-  `~/.claude.json` and `~/.codex/config.toml`, in its own marked block.
+  `~/.claude.json`, `~/.codex/config.toml` (in its own marked block) and
+  `~/.gemini/settings.json` (`httpUrl` and `headers`).
   `agent-guidance.sh` adds `share/PTERO.md` and installs the `ptero-servers`
-  skill (the plugin deploy runbook) in `~/.claude/skills` and `~/.codex/skills`.
+  skill (the plugin deploy runbook) in `~/.claude/skills`, `~/.codex/skills`
+  and `~/.gemini/skills`.
 - **Opt-in is per environment** (`EnvRecord.features`), on top of the global
   switch. Opting out or deleting the environment drops its token from the hub.
 - **The Pterodactyl module uses the Client API only.** The hub enforces the

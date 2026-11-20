@@ -10,7 +10,9 @@ export PROXY_URL=https://proxy.example PROXY_KEY=test-proxy-key
 export T3M_HUB_CONFIG="$fixture/hub.json" T3M_SANDBOX_CONFIG="$fixture/sandbox.json"
 export T3M_SANDBOX_SERVER="$fixture/paths with \"quotes\"/server.mjs"
 unset T3M_DASHBOARD_URL T3CODE_HOME
-mkdir -p "$HOME/.codex" "$HOME/.config/t3m"
+mkdir -p "$HOME/.codex" "$HOME/.gemini" "$HOME/.config/t3m"
+printf '%s\n' '{"ui":{"theme":"Dracula"},"privacy":{"usageStatisticsEnabled":true},"mcpServers":{"mine":{"command":"my-server"},"ptero":{"command":"stale"}}}' \
+  >"$HOME/.gemini/settings.json"
 mkdir -p "$(dirname "$T3M_SANDBOX_SERVER")"
 touch "$T3M_SANDBOX_SERVER"
 printf '%s\n' '{"enabled":true,"apiKey":"test-sandbox-key"}' >"$T3M_SANDBOX_CONFIG"
@@ -41,7 +43,19 @@ jq -e '.numStartups == 4 and .hasCompletedOnboarding == true and (.mcpServers.pt
   "$HOME/.claude.json" >/dev/null
 jq -e '.mcpServers.ptero.headers.Authorization == "Bearer test-hub-token"' "$HOME/.claude.json" >/dev/null
 jq -e '.env.ANTHROPIC_AUTH_TOKEN == "test-proxy-key"' "$HOME/.claude/settings.json" >/dev/null
-for file in "$config" "$HOME/.claude.json" "$HOME/.config/t3m/env" "$HOME/.claude/settings.json"; do
+# Gemini CLI: the proxy's Gemini API, a pool model, the user's own keys kept,
+# and the managed MCP servers replaced.
+gsettings="$HOME/.gemini/settings.json"
+jq -e '.security.auth.selectedType == "gemini-api-key" and .security.folderTrust.enabled == false
+  and .general.disableAutoUpdate == true and .model.name == "gemini-3.8-flash-high"
+  and .ui.theme == "Dracula" and .privacy.usageStatisticsEnabled == true' "$gsettings" >/dev/null
+jq -e '.mcpServers.mine.command == "my-server" and .mcpServers.ptero.httpUrl == "https://hub.example/mcp/ptero"
+  and .mcpServers.ptero.headers.Authorization == "Bearer test-hub-token" and (.mcpServers.ptero | has("command") | not)
+  and (.mcpServers.sandbox.args[0] | endswith("quotes\"/server.mjs")) and .mcpServers.sandbox.timeout == 3660000' "$gsettings" >/dev/null
+# shellcheck disable=SC1091 # written above
+(. "$HOME/.config/t3m/env" && [ "$GEMINI_API_KEY" = test-proxy-key ] && [ "$GOOGLE_GEMINI_BASE_URL" = https://proxy.example ] &&
+  [ "$T3PROXY_API_KEY" = test-proxy-key ])
+for file in "$config" "$HOME/.claude.json" "$HOME/.config/t3m/env" "$HOME/.claude/settings.json" "$gsettings"; do
   [ "$(stat -c %a "$file")" = 600 ]
 done
 echo "ok: concurrent agent config updates preserve settings and private modes"
@@ -54,6 +68,31 @@ grep -Fxq '{"broken":' "$HOME/.claude.json"
 grep -Fxq '[mcp_servers.sandbox]' "$config"
 grep -Fxq 'model = "user-model"' "$config"
 echo "ok: an invalid ~/.claude.json doesn't stop the Codex registration"
+
+# A broken Gemini settings.json is kept and reported, the others are configured.
+printf '%s\n' '{}' >"$HOME/.claude.json"
+printf '%s\n' '{"gemini":' >"$gsettings"
+if bash "$lib/configure-mcp.sh" >/dev/null 2>&1; then exit 1; fi
+bash "$lib/configure-agents.sh" >/dev/null 2>&1
+grep -Fxq '{"gemini":' "$gsettings"
+jq -e '.mcpServers.sandbox' "$HOME/.claude.json" >/dev/null
+printf '%s\n' '{"model":{"name":"my-model"}}' >"$gsettings"
+bash "$lib/configure-agents.sh" >/dev/null
+jq -e '.model.name == "my-model"' "$gsettings" >/dev/null
+echo "ok: Gemini CLI keeps a broken settings file and the user's own model"
+
+# T3 Code gets the Gemini provider once; changes people make to it stay.
+export T3M_DASHBOARD_URL=https://dash.example T3CODE_HOME="$fixture/t3"
+t3settings="$T3CODE_HOME/userdata/settings.json"
+bash "$lib/configure-agents.sh" >/dev/null
+jq -e '.providerInstances.gemini == {driver: "acpRegistry", displayName: "Gemini", enabled: true,
+  config: {source: "local", commandPath: "/usr/local/bin/gemini", commandArgs: ["--acp"], authMethodId: "gemini-api-key"}}
+  and .usageLimitSources.t3manager.managementKey == "test-proxy-key"' "$t3settings" >/dev/null
+jq '.providerInstances.gemini.enabled = false' "$t3settings" >"$t3settings.new" && mv "$t3settings.new" "$t3settings"
+bash "$lib/configure-agents.sh" >/dev/null
+jq -e '.providerInstances.gemini.enabled == false and .providerInstances.gemini.driver == "acpRegistry"' "$t3settings" >/dev/null
+unset T3M_DASHBOARD_URL T3CODE_HOME
+echo "ok: T3 Code's Gemini provider is added once"
 
 # agent-guidance.sh: concurrent runs and guides without a trailing newline keep
 # exactly one managed block and the user's own text.
@@ -74,7 +113,7 @@ for _ in 1 2 3 4; do
 done
 for p in "${pids[@]}"; do wait "$p"; done
 bash "$lib/agent-guidance.sh" >/dev/null
-for f in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"; do
+for f in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md" "$HOME/.gemini/GEMINI.md"; do
   [ "$(grep -c '^<!-- >>> t3-manager tools' "$f")" = 1 ]
   [ "$(grep -c '^<!-- <<< t3-manager tools -->$' "$f")" = 1 ]
   [ "$(grep -c '^<!-- <<< t3-manager sandbox -->$' "$f")" = 1 ]

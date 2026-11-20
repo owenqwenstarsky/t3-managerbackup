@@ -1041,7 +1041,7 @@ type AgentReply = { settings: Settings; sync: AgentSyncResult };
 
 const STARTER_INSTRUCTIONS = `# Team guidelines
 
-These apply in every repository on this machine. Each repository's own CLAUDE.md or AGENTS.md comes first when they disagree.
+These apply in every repository on this machine. Each repository's own CLAUDE.md, AGENTS.md or GEMINI.md comes first when they disagree.
 
 ## Working style
 - Read the surrounding code before changing it, and follow its conventions.
@@ -1088,9 +1088,9 @@ function AgentInstructionsCard({ s }: { s: SettingsResponse }) {
         title="Agent instructions"
         subtitle={
           <>
-            Global instructions for Claude Code and Codex in every environment, existing and new. They're kept in a managed section of{" "}
-            <code className="font-mono text-xs">~/.claude/CLAUDE.md</code> and <code className="font-mono text-xs">~/.codex/AGENTS.md</code>. Notes people
-            add to those files themselves are kept.
+            Global instructions for Claude Code, Codex and Gemini CLI in every environment, existing and new. They're kept in a managed section of{" "}
+            <code className="font-mono text-xs">~/.claude/CLAUDE.md</code>, <code className="font-mono text-xs">~/.codex/AGENTS.md</code> and{" "}
+            <code className="font-mono text-xs">~/.gemini/GEMINI.md</code>. Notes people add to those files themselves are kept.
           </>
         }
         action={
@@ -1276,7 +1276,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
         title="Cloud sandboxes"
         subtitle={
           <>
-            Gives Claude Code and Codex in every environment tools to create a cloud sandbox on{" "}
+            Gives Claude Code, Codex and Gemini CLI in every environment tools to create a cloud sandbox on{" "}
             <a className="underline" href="https://boat.dev" target="_blank" rel="noreferrer">
               boat.dev
             </a>

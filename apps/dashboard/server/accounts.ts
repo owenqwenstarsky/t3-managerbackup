@@ -1,13 +1,15 @@
 import { parsePastedCallback } from "./logic.js";
 import { proxy } from "./proxy.js";
-import type { OAuthStart, OAuthStatus } from "./shared/types.js";
+import type { OAuthStart, OAuthStatus, SignInProvider } from "./shared/types.js";
 import { HttpError } from "./envs.js";
 
 /**
  * Starts a sign-in. ChatGPT (Codex) uses a device code by default so nothing
- * has to be pasted back; Claude uses the redirect flow with a smart paste box.
+ * has to be pasted back; Claude and Google Antigravity use the redirect flow
+ * with a smart paste box (Antigravity's redirect lands on localhost:51121,
+ * which never loads: the person pastes that address back).
  */
-export async function startSignIn(provider: "claude" | "codex", mode?: "redirect" | "device"): Promise<OAuthStart> {
+export async function startSignIn(provider: SignInProvider, mode?: "redirect" | "device"): Promise<OAuthStart> {
   if (provider === "codex" && mode !== "redirect") {
     const d = await proxy.deviceStart();
     return { provider, mode: "device", url: d.verification_url, state: d.id, userCode: d.user_code, expiresAt: d.expires_at };

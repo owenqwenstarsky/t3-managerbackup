@@ -10,7 +10,7 @@
  * limits apply without restarting agents. The image's configure-mcp.sh, run
  * as dev on every start and right after a save, registers or removes the
  * server in ~/.claude.json and ~/.codex/config.toml; agent-guidance.sh adds or
- * removes the usage notes in CLAUDE.md / AGENTS.md.
+ * removes the usage notes in CLAUDE.md / AGENTS.md / GEMINI.md.
  *
  * Agent-facing text never names the provider; only this admin side does.
  */

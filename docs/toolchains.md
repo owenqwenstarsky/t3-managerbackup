@@ -37,7 +37,7 @@ GITHUB_TOKEN=ghp_... docker build --secret id=github_token,env=GITHUB_TOKEN -t t
 | `/etc/mise/config.toml`, `/etc/mise/conf.d/` | System defaults (one file per language, written at build time) | root |
 | `/opt/rust/rustup`, `/opt/rust/cargo/bin` | rustup toolchains and the cargo/rustc proxies plus prebuilt cargo tools | dev |
 | `/opt/t3m/bin` | Go and Python CLIs (`go install`, `uv tool install`) | root |
-| `/opt/t3m/node` | The Node that T3, Claude Code and Codex run on (wrappers in `/usr/local/bin`); dev owns it so T3's in-app provider update works | dev |
+| `/opt/t3m/node` | The Node that T3, Claude Code, Codex and Gemini CLI run on (wrappers in `/usr/local/bin`); dev owns it so T3's in-app provider update works | dev |
 | `/opt/ms-playwright` | Chromium for Playwright; `/usr/local/bin/chromium` points at it | dev |
 | `/usr/local/share/t3m/TOOLS.md`, `toolchains.json` | What's installed, generated at the end of the build | root |
 
@@ -64,9 +64,9 @@ Interactive shells also run `mise activate` and `direnv hook`, so `JAVA_HOME`, `
 
 ## Agents
 
-At every start, `lib/agent-guidance.sh` copies `TOOLS.md` into a managed block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. Content outside the markers is left alone. That way Claude Code and Codex know what's installed, how to switch versions, and that Docker isn't available, instead of trying to install toolchains or start containers.
+At every start, `lib/agent-guidance.sh` copies `TOOLS.md` into a managed block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`. Content outside the markers is left alone. That way Claude Code, Codex and Gemini CLI know what's installed, how to switch versions, and that Docker isn't available, instead of trying to install toolchains or start containers.
 
-T3, Claude Code and Codex run on `/opt/t3m/node`, a Node pinned by the `AGENT_NODE` build arg. A repo that wants Node 18 can't break them.
+T3, Claude Code, Codex and Gemini CLI run on `/opt/t3m/node`, a Node pinned by the `AGENT_NODE` build arg. A repo that wants Node 18 can't break them.
 
 ## Updating environments
 

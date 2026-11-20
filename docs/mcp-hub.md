@@ -108,12 +108,14 @@ affects itself. A Pterodactyl key can change production game servers, so:
   - Claude Code: `mcpServers.ptero = {type: "http", url, headers}`.
   - Codex: a marked block with `[mcp_servers.ptero]`, `url` and
     `http_headers`, and `tool_timeout_sec = 360`.
+  - Gemini CLI: `mcpServers.ptero = {httpUrl, headers, timeout: 360000}` in
+    `~/.gemini/settings.json`.
   - It removes them when the module is off. The sandbox stdio server is
     handled as before.
-- `lib/agent-guidance.sh` adds `share/PTERO.md` to CLAUDE.md and AGENTS.md
+- `lib/agent-guidance.sh` adds `share/PTERO.md` to CLAUDE.md, AGENTS.md and GEMINI.md
   while ptero is on. It also copies the `ptero-servers` skill
-  (`share/skills/ptero-servers/`) into `~/.claude/skills/` and
-  `~/.codex/skills/`. The skill holds the step-by-step plugin deploy runbook
+  (`share/skills/ptero-servers/`) into `~/.claude/skills/`,
+  `~/.codex/skills/` and `~/.gemini/skills/`. The skill holds the step-by-step plugin deploy runbook
   (build → stop → back up and upload → start → verify → report), a tool
   reference and troubleshooting notes. Each copy carries a `.t3m-managed`
   marker; the script removes only marked copies when ptero is turned off,

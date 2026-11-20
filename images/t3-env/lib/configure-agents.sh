@@ -1,5 +1,5 @@
 #!/bin/bash
-# Points Claude Code and Codex at the T3 Manager model proxy.
+# Points Claude Code, Codex and Gemini CLI at the T3 Manager model proxy.
 # Runs as the dev user. Inputs: PROXY_URL, PROXY_KEY; optional T3M_DASHBOARD_URL
 # and T3CODE_HOME (T3 Code then reads the pool's limits from the dashboard).
 # Only the keys this script owns are touched; other user settings are kept.
@@ -8,8 +8,11 @@ umask 077
 
 : "${PROXY_URL:?}" "${PROXY_KEY:?}"
 PROXY_URL="${PROXY_URL%/}"
+# A Gemini model the pool's Google Antigravity accounts serve (the proxy's
+# antigravity catalog); people can pick another with /model.
+GEMINI_DEFAULT_MODEL="${GEMINI_DEFAULT_MODEL:-gemini-3.8-flash-high}"
 
-mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.config/t3m"
+mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/.config/t3m"
 exec 9>"$HOME/.config/t3m/agent-config.lock"
 flock 9
 tmp=
@@ -73,10 +76,38 @@ base_url="$(jq -nc --arg url "${PROXY_URL}/v1" '$url')"
 } > "$tmp"
 mv "$tmp" "$config"
 
-# Interactive shells (T3 terminals) get the key for Codex too.
+# Gemini CLI: the Gemini API with the proxy's key (GEMINI_API_KEY and
+# GOOGLE_GEMINI_BASE_URL, from the env file below and from T3 Code's
+# environment), so the pool's Google Antigravity accounts serve it. The model
+# is pinned to one those accounts serve: unpinned, Gemini CLI routes between
+# models of its own choosing (gemini-3.1-pro-preview-customtools, ...) that
+# they don't. Folder trust would stop headless and T3 Code runs in a new
+# folder. The user's own model, trust and statistics choices are kept.
+gsettings="$HOME/.gemini/settings.json"
+[ -s "$gsettings" ] || echo '{}' > "$gsettings"
+tmp="$(mktemp "$gsettings.XXXXXX")"
+if jq --arg model "$GEMINI_DEFAULT_MODEL" '
+  .security.auth.selectedType = "gemini-api-key"
+  | .security.folderTrust.enabled //= false
+  | .general.disableAutoUpdate = true
+  | .privacy.usageStatisticsEnabled //= false
+  | .model.name //= $model
+' "$gsettings" > "$tmp" 2>/dev/null; then
+  mv "$tmp" "$gsettings"
+else
+  rm -f "$tmp"
+  echo "t3-env: $gsettings is not valid JSON; Gemini CLI keeps its own settings" >&2
+fi
+chmod 600 "$gsettings"
+
+# Interactive shells (T3 terminals) get the key for Codex and Gemini CLI too.
 envfile="$HOME/.config/t3m/env"
 tmp="$(mktemp "$envfile.XXXXXX")"
-printf 'export T3PROXY_API_KEY=%q\n' "$PROXY_KEY" > "$tmp"
+{
+  printf 'export T3PROXY_API_KEY=%q\n' "$PROXY_KEY"
+  printf 'export GEMINI_API_KEY=%q\n' "$PROXY_KEY"
+  printf 'export GOOGLE_GEMINI_BASE_URL=%q\n' "$PROXY_URL"
+} > "$tmp"
 mv "$tmp" "$envfile"
 chmod 600 "$settings"
 if ! grep -q '.config/t3m/env' "$HOME/.bashrc" 2>/dev/null; then
@@ -87,6 +118,10 @@ fi
 # which answers as a CLIProxyAPI hub (apps/dashboard/server/envlimits.ts).
 # T3 Code moves the key into its secret store when it loads settings.json, so
 # it is written again on every start; a policy lock can't carry a credential.
+# It also gets a "Gemini" provider: the installed Gemini CLI as a local ACP
+# agent (no ACP registry download), which reads the key and URL from T3
+# Code's environment (entrypoint.sh). It is added once, so people can change
+# or turn it off.
 if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
   t3settings="$T3CODE_HOME/userdata/settings.json"
   mkdir -p "$(dirname "$t3settings")"
@@ -96,6 +131,12 @@ if [ -n "${T3M_DASHBOARD_URL:-}" ] && [ -n "${T3CODE_HOME:-}" ]; then
     .usageLimitSources = ((.usageLimitSources // {}) + {
       t3manager: { kind: "cliproxy", label: "T3 Manager pool", url: $url, managementKey: env.PROXY_KEY, enabled: true }
     })
+    | .providerInstances.gemini //= {
+      driver: "acpRegistry",
+      displayName: "Gemini",
+      enabled: true,
+      config: { source: "local", commandPath: "/usr/local/bin/gemini", commandArgs: ["--acp"], authMethodId: "gemini-api-key" }
+    }
   ' "$t3settings" > "$tmp" 2>/dev/null; then
     mv "$tmp" "$t3settings"
   else

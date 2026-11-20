@@ -26,9 +26,9 @@ cd "$work" || exit 1
 json=/usr/local/share/t3m/toolchains.json
 
 echo "== T3 and agents"
-for c in t3 claude codex; do check "$c" "$c" --version; done
+for c in t3 claude codex gemini; do check "$c" "$c" --version; done
 n=/opt/t3m/node
-check "dev can update claude/codex in place" test -w $n/bin -a -w $n/lib/node_modules/@anthropic-ai -a -w $n/lib/node_modules/@openai
+check "dev can update claude/codex/gemini in place" test -w $n/bin -a -w $n/lib/node_modules/@anthropic-ai -a -w $n/lib/node_modules/@openai -a -w $n/lib/node_modules/@google
 expect "t3 is the patched build from t3code/" '"upstreamCommit"' cat /opt/t3m/t3code/t3m-build.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 check "t3 doesn't download a runtime" bash -c '! test -e "${T3CODE_HOME:-$HOME/.t3}/runtime"'
@@ -52,6 +52,8 @@ if [[ ${mcp_out,,} != *boat* && ${mcp_out,,} != *daytona* ]]; then pass "mcp too
 mkdir mcphome && echo '{"enabled":true,"apiKey":"k","envName":"smoke"}' >mcp.json
 # An environment that had the Daytona integration: its entry must go.
 echo '{"mcpServers":{"daytona":{"type":"stdio","command":"x","args":[],"env":{}}}}' >mcphome/.claude.json
+# configure-agents.sh turns Gemini CLI's folder trust off; untrusted, it lists servers as disabled.
+mkdir -p mcphome/.gemini && echo '{"security":{"folderTrust":{"enabled":false}}}' >mcphome/.gemini/settings.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "configure-mcp registers with Claude Code" '"sandbox"' bash -c \
   'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c .mcpServers mcphome/.claude.json'
@@ -61,6 +63,9 @@ expect "configure-mcp registers with Codex" '[mcp_servers.sandbox]' cat mcphome/
 expect "codex mcp list has it enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^sandbox "'
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "claude mcp list connects to it" 'sandbox: ' bash -c 'cd mcphome && HOME=$PWD timeout 60 claude mcp list 2>&1 | grep Connected'
+expect "configure-mcp registers with Gemini CLI" '"sandbox"' jq -c '.mcpServers | keys' mcphome/.gemini/settings.json
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "gemini mcp list connects to it" 'sandbox: ' bash -c 'cd mcphome && HOME=$PWD timeout 60 gemini mcp list 2>&1 | grep Connected'
 
 echo "== MCP hub modules (ptero)"
 echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
@@ -69,6 +74,7 @@ expect "configure-mcp registers ptero with Claude Code" 'http://mcp-hub:8318/mcp
   'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -r .mcpServers.ptero.url mcphome/.claude.json'
 expect "sandbox stays registered next to ptero" '"sandbox"' jq -c '.mcpServers | keys' mcphome/.claude.json
 expect "configure-mcp registers ptero with Codex" '[mcp_servers.ptero]' cat mcphome/.codex/config.toml
+expect "configure-mcp registers ptero with Gemini CLI" 'http://mcp-hub:8318/mcp/ptero' jq -r .mcpServers.ptero.httpUrl mcphome/.gemini/settings.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "codex mcp list has ptero enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^ptero "'
 echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
@@ -85,6 +91,8 @@ echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >
 guidance
 check "ptero skill installed for Claude Code" test -s "$skillhome/.claude/skills/ptero-servers/SKILL.md"
 check "ptero skill installed for Codex" test -s "$skillhome/.codex/skills/ptero-servers/SKILL.md"
+check "ptero skill installed for Gemini CLI" test -s "$skillhome/.gemini/skills/ptero-servers/SKILL.md"
+check "GEMINI.md gets the managed blocks" grep -q '^<!-- >>> t3-manager tools' "$skillhome/.gemini/GEMINI.md"
 check "ptero skill has its references" test -s "$skillhome/.codex/skills/ptero-servers/reference/tools.md"
 echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
 guidance
@@ -137,6 +145,7 @@ mkdir pyver && echo "$py_alt" | cut -d. -f1-2 >pyver/.python-version
 expect ".python-version -> python $py_alt" "Python $py_alt" bash -c 'cd pyver && python --version'
 check "switched node keeps t3 working" bash -c 'cd nvmrc && t3 --version'
 check "switched node keeps claude working" bash -c 'cd nvmrc && claude --version'
+check "switched node keeps gemini working" bash -c 'cd nvmrc && gemini --version'
 
 echo "== Hello world builds"
 cat >hello.c <<'C'

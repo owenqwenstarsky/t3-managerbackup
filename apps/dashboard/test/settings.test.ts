@@ -32,3 +32,17 @@ it("keeps the current and persisted values when saving fails", async () => {
   expect(settings.raw.image).toBe("old-image");
   expect(JSON.parse(readFileSync(settingsFile, "utf8")).image).toBe("old-image");
 });
+
+it("merges new default prices into a saved table once, at startup", async () => {
+  writeFileSync(settingsFile, JSON.stringify({ pricing: [{ match: "claude-*", input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }] }));
+  const { settings } = await import("../server/settings.js");
+  const onDisk = JSON.parse(readFileSync(settingsFile, "utf8"));
+  expect(onDisk.pricingMerges).toEqual(["gemini-2026-11"]);
+  expect(onDisk.pricing[0].match).toBe("claude-*");
+  expect(onDisk.pricing.some((r: { match: string }) => r.match === "gemini-3-flash*")).toBe(true);
+  // An admin removes the Gemini rules; the next start leaves them out.
+  settings.update({ pricing: [onDisk.pricing[0]] });
+  vi.resetModules();
+  await import("../server/settings.js");
+  expect(JSON.parse(readFileSync(settingsFile, "utf8")).pricing).toHaveLength(1);
+});

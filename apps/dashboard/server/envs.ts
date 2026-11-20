@@ -519,7 +519,7 @@ export const envs = {
 
   /**
    * Pushes the global agent instructions into every environment, and in running
-   * ones rewrites ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md right away.
+   * ones rewrites ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md right away.
    */
   async syncAgents(): Promise<AgentSyncResult> {
     return withSkills(async (skills) => {
@@ -545,7 +545,7 @@ export const envs = {
 
   /**
    * Pushes the global skills into every environment, and in running ones
-   * installs them in ~/.claude/skills and ~/.codex/skills right away.
+   * installs them in ~/.claude/skills, ~/.codex/skills and ~/.gemini/skills right away.
    */
   async syncSkills(): Promise<AgentSyncResult> {
     return withSkills(async (skills) => {

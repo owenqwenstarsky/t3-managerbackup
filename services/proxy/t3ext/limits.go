@@ -25,8 +25,9 @@ import (
 )
 
 // Subscription limits: how much of each account's rolling windows (Claude's
-// 5-hour and weekly limits, ChatGPT's primary and secondary Codex windows) is
-// used. Two sources feed it:
+// 5-hour and weekly limits, ChatGPT's primary and secondary Codex windows,
+// Google Antigravity's quota buckets, see limits_antigravity.go) is used. Two
+// sources feed it:
 //
 //   - live: the provider's own usage endpoint, the one its CLI calls for
 //     /usage. It is cached per account for limitsTTL so viewing the dashboard
@@ -110,7 +111,7 @@ type AccountLimits struct {
 // limitsProvider reports whether limits can be read for a provider.
 func limitsProvider(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "claude", "codex":
+	case "claude", "codex", "antigravity":
 		return true
 	}
 	return false
@@ -593,6 +594,8 @@ func fetchLiveLimits(ctx context.Context, cfg *config.Config, a *coreauth.Auth) 
 			return nil, err
 		}
 		return parseCodexUsage(body, now)
+	case "antigravity":
+		return fetchAntigravityLimits(ctx, cfg, a, token)
 	}
 	return nil, fmt.Errorf("provider %q has no subscription limits", a.Provider)
 }

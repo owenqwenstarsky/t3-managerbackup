@@ -45,13 +45,33 @@ import { api } from "../lib/api";
 import { ago, num } from "../lib/format";
 import { useDocumentTitle, useNow } from "../lib/hooks";
 
-type Provider = "claude" | "codex";
-const PROVIDERS: { id: Provider; name: string; blurb: string; match: (p: string) => boolean }[] = [
-  { id: "claude", name: "Claude", blurb: "Claude Pro / Max subscriptions, used by Claude Code", match: (p) => p === "claude" || p === "anthropic" },
-  { id: "codex", name: "ChatGPT", blurb: "ChatGPT Plus / Pro / Team subscriptions, used by Codex", match: (p) => p === "codex" || p.startsWith("codex") },
+type Provider = OAuthStart["provider"];
+const PROVIDERS: { id: Provider; name: string; blurb: string; needs: string; match: (p: string) => boolean }[] = [
+  {
+    id: "claude",
+    name: "Claude",
+    blurb: "Claude Pro / Max subscriptions, used by Claude Code",
+    needs: "Claude Code in your environments needs at least one.",
+    match: (p) => p === "claude" || p === "anthropic",
+  },
+  {
+    id: "codex",
+    name: "ChatGPT",
+    blurb: "ChatGPT Plus / Pro / Team subscriptions, used by Codex",
+    needs: "Codex in your environments needs at least one.",
+    match: (p) => p === "codex" || p.startsWith("codex"),
+  },
+  {
+    id: "antigravity",
+    name: "Google Antigravity",
+    blurb: "Google AI Pro / Ultra subscriptions, used by Gemini CLI",
+    needs: "Gemini CLI in your environments needs at least one.",
+    match: (p) => p === "antigravity",
+  },
 ];
+const providerInfo = (id: Provider) => PROVIDERS.find((p) => p.id === id)!;
 
-const isCodex = (a: Account) => PROVIDERS[1].match(a.provider);
+const isCodex = (a: Account) => providerInfo("codex").match(a.provider);
 
 function accountState(a: Account, l: AccountLimits | undefined, now: number): { tone: Tone; label: string } {
   if (a.disabled) return { tone: "neutral", label: "Disabled" };
@@ -299,7 +319,7 @@ export function AccountsPage() {
               </div>
             ) : items.length === 0 ? (
               <EmptyState icon={<KeyRound className="size-6" />} title={`No ${prov.name} accounts`}>
-                {prov.id === "claude" ? "Claude Code in your environments needs at least one." : "Codex in your environments needs at least one."}
+                {prov.needs}
               </EmptyState>
             ) : (
               <div className="card divide-y divide-line">
@@ -442,7 +462,7 @@ export function AccountsPage() {
       <p className="text-xs text-ink-3">
         Limits come from each provider's own usage check, made at most every {Math.round((limits.data?.ttl_seconds ?? 300) / 60)} minutes per account, and are
         updated from every request the proxy sends in between. Token counts are what each account served through the proxy. Banked resets are ChatGPT's
-        one-time usage-limit resets; Claude has no equivalent.
+        one-time usage-limit resets; Claude and Google Antigravity have no equivalent.
       </p>
 
       {adding && <SignInModal provider={adding} onClose={() => setAdding(null)} onDone={invalidate} />}
@@ -700,7 +720,7 @@ function SignInModal({ provider, onClose, onDone }: { provider: Provider; onClos
     }
   };
 
-  const name = provider === "claude" ? "Claude" : "ChatGPT";
+  const name = providerInfo(provider).name;
   const done = status.status === "ok";
   const failed = status.status === "error";
   return (
@@ -808,7 +828,8 @@ function SignInModal({ provider, onClose, onDone }: { provider: Provider; onClos
           </Step>
           <Step n={2} title="Copy the address you land on">
             <p className="text-[13px] text-ink-2 leading-relaxed">
-              After you approve, the browser goes to a <span className="font-mono text-xs">localhost</span> page that won't load. That's expected. Copy the whole
+              After you approve, the browser goes to a <span className="font-mono text-xs">localhost</span>
+              {provider === "antigravity" && <span className="font-mono text-xs">:51121</span>} page that won't load. That's expected. Copy the whole
               address from the address bar
               {provider === "claude" && " (or the code shown on the page)"} and paste it below.
             </p>

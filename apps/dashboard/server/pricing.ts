@@ -1,5 +1,24 @@
 import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
 
+/** Google Gemini list prices; see DEFAULT_PRICING. */
+export const GEMINI_PRICING: PriceRule[] = [
+  { match: "gemini-4-carbon*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  { match: "gemini-4-argon*", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  { match: "gemini-4-neon*", input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+  { match: "gemini-4-hydrogen*", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+  { match: "gemini-3.8-flash*", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+  { match: "gemini-3.6-flash*", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+  { match: "gemini-3.5-flash-lite*", input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
+  { match: "gemini-3.1-flash-lite*", input: 0.25, output: 1.5, cacheRead: 0.025, cacheWrite: 0.25 },
+  { match: "gemini-3.1-flash-image*", input: 0.5, output: 3, cacheRead: 0.5, cacheWrite: 0.5 },
+  { match: "gemini-3.1-pro*", input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2 },
+  { match: "gemini-3-pro-image*", input: 2, output: 12, cacheRead: 2, cacheWrite: 2 },
+  { match: "gemini-3-flash*", input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0.5 },
+  { match: "gemini-2.5-pro*", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
+  { match: "gemini-2.5-flash-lite*", input: 0.1, output: 0.4, cacheRead: 0.01, cacheWrite: 0.1 },
+  { match: "gemini-2.5-flash*", input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
+];
+
 /**
  * Default price table (USD per million tokens) at API list prices. Subscription
  * accounts are not billed per token: these numbers estimate API-equivalent
@@ -17,6 +36,16 @@ import type { CostedMetrics, Metrics, PriceRule } from "./shared/types.js";
  * gpt-5.6-sol is on promotional pricing until 2026-11-30. Models with no
  * published price (gpt-oss, codex-auto-review, gpt-6-chat-thinking) stay
  * unpriced.
+ *
+ * Google: paid-tier Standard list prices from aistudio.google.com/docs/pricing,
+ * cached 2026-11-20 (served through Google Antigravity accounts). Rates are the
+ * short-context tier (<=200K input tokens) where a model has two. Gemini has
+ * no cache write charge (storage is billed per hour), so writes bill as input.
+ * Introductory rates are used while they last: gemini-4-carbon and -argon
+ * double from 2026-12-01, gemini-3.8-flash and -3.6-flash double from
+ * 2027-01-01. Image models are priced at their text output rate, so generated
+ * images are underestimated. Antigravity's own Claude names (claude-opus-5-5-high
+ * and so on) match the Anthropic rules above.
  */
 export const DEFAULT_PRICING: PriceRule[] = [
   { match: "claude-fable-5-2*", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
@@ -61,7 +90,42 @@ export const DEFAULT_PRICING: PriceRule[] = [
   { match: "gpt-5-nano*", input: 0.05, output: 0.4, cacheRead: 0.005, cacheWrite: 0.05 },
   { match: "gpt-5", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
   { match: "gpt-5-20*", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
+
+  // Also merged once into installs that saved their own table (PRICING_MERGES).
+  ...GEMINI_PRICING,
 ];
+
+/**
+ * Default rules added after release. An install that saved its own price table
+ * never sees new defaults, so each batch is merged into it once (by id).
+ */
+export const PRICING_MERGES: { id: string; rules: PriceRule[] }[] = [{ id: "gemini-2026-11", rules: GEMINI_PRICING }];
+
+/**
+ * Adds the batches not applied yet to a saved table. A rule is skipped when the
+ * table already prices what it covers (an admin's own "gemini-*" rule, or a
+ * catch-all), so their choices win. With no saved table the defaults already
+ * include every batch.
+ */
+export function mergePricingDefaults(
+  stored: PriceRule[] | undefined,
+  applied: readonly string[] | undefined,
+): { pricing: PriceRule[]; applied: string[] } {
+  const all = PRICING_MERGES.map((m) => m.id);
+  if (!stored) return { pricing: DEFAULT_PRICING, applied: all };
+  const done = new Set(applied ?? []);
+  const pricing = [...stored];
+  for (const merge of PRICING_MERGES) {
+    if (done.has(merge.id)) continue;
+    const pricer = new Pricer(pricing);
+    for (const rule of merge.rules) {
+      const probe = rule.match.trim().toLowerCase().replace(/[*?]/g, "");
+      if (!pricer.ruleFor(probe)) pricing.push({ ...rule });
+    }
+    done.add(merge.id);
+  }
+  return { pricing, applied: [...done] };
+}
 
 function globToRegExp(glob: string): RegExp {
   const escaped = glob

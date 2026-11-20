@@ -113,6 +113,7 @@ services:
         TOOLCHAINS: ${TOOLCHAINS:-full}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-latest}
         CODEX_VERSION: ${CODEX_VERSION:-latest}
+        GEMINI_CLI_VERSION: ${GEMINI_CLI_VERSION:-latest}
     image: t3-env:latest
     entrypoint: ["/bin/true"]
     restart: "no"

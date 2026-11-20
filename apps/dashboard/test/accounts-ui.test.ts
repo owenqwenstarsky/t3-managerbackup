@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startSignIn, submitCallback } from "../server/accounts.js";
 import { proxy } from "../server/proxy.js";
 import { isCoolingDown, resetCredits } from "../server/shared/limits.js";
 import type { AccountLimits } from "../server/shared/types.js";
@@ -53,6 +54,34 @@ describe("proxy cooldown reset", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
     expect(String(url)).toContain("/t3/v1/limits/codex%20a%40x.json/reset-credit");
     expect(init.method).toBe("POST");
+  });
+});
+
+describe("Google Antigravity sign-in", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the redirect flow and replays the pasted localhost:51121 address", async () => {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string, init?: RequestInit) => {
+        calls.push({ url: String(input), method: init?.method ?? "GET", body: init?.body as string | undefined });
+        if (String(input).includes("/oauth/auth-url")) return jsonResponse({ status: "ok", url: "https://accounts.google.com/o/oauth2/v2/auth?x=1", state: "ag-state" });
+        return jsonResponse({ status: "ok" });
+      }),
+    );
+    // A device request still uses the redirect flow: only ChatGPT has device codes.
+    const start = await startSignIn("antigravity", "device");
+    expect(start).toEqual({ provider: "antigravity", mode: "redirect", url: "https://accounts.google.com/o/oauth2/v2/auth?x=1", state: "ag-state" });
+    const authUrl = new URL(calls[0].url);
+    expect(authUrl.pathname).toBe("/v8/management/oauth/auth-url");
+    expect(authUrl.searchParams.get("provider")).toBe("antigravity");
+
+    const pasted = "http://localhost:51121/oauth-callback?state=ag-state&code=4%2F0abc&scope=email";
+    await submitCallback("ag-state", pasted);
+    const cb = calls.find((c) => c.url.endsWith("/v8/management/oauth/callback"))!;
+    expect(cb.method).toBe("POST");
+    expect(JSON.parse(cb.body!)).toEqual({ state: "ag-state", redirect_url: pasted });
   });
 });
 

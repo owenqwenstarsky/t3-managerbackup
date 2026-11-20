@@ -99,7 +99,7 @@ if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
     setpriv --reuid=dev --regid=dev --init-groups \
     /usr/local/lib/t3m/configure-agents.sh || log "couldn't point the agents at the proxy"
 else
-  log "no proxy configured; Claude Code and Codex need their own login"
+  log "no proxy configured; Claude Code, Codex and Gemini CLI need their own login"
 fi
 # Global skills: the dashboard writes a new generation per change (it can't
 # delete files in a stopped container); keep only the current one.
@@ -139,10 +139,16 @@ fi
 log "starting T3 Code on 127.0.0.1:${T3_PORT}"
 cd "$DEV_HOME/workspace"
 # PATH comes from the image: dev's own installs, then mise shims (Node,
-# Python, Java, Go, Ruby, ...), rustup, then the system. T3, claude and codex
-# are wrappers in /usr/local/bin that run on their own pinned Node.
+# Python, Java, Go, Ruby, ...), rustup, then the system. T3, claude, codex and
+# gemini are wrappers in /usr/local/bin that run on their own pinned Node.
+# Gemini CLI (T3 Code's "Gemini" provider) uses the proxy through the Gemini
+# API variables; without a proxy it keeps whatever login the user set up.
+gemini_env=()
+if [ -n "${PROXY_URL:-}" ] && [ -n "$PROXY_KEY" ]; then
+  gemini_env=(GEMINI_API_KEY="$PROXY_KEY" GOOGLE_GEMINI_BASE_URL="${PROXY_URL%/}")
+fi
 T3PROXY_API_KEY="$PROXY_KEY" exec setpriv --reuid=dev --regid=dev --init-groups env \
   HOME="$DEV_HOME" USER=dev LOGNAME=dev SHELL=/bin/bash \
-  PATH="$PATH" \
+  PATH="$PATH" "${gemini_env[@]}" \
   T3CODE_HOME="$T3CODE_HOME" T3CODE_NO_BROWSER=1 \
   t3 serve --host 127.0.0.1 --port "$T3_PORT" --no-browser

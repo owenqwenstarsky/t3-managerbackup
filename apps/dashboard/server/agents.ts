@@ -4,14 +4,14 @@
  * The dashboard writes the text to /etc/t3m-agent/instructions.md (world-readable,
  * so dev can read it; /etc/t3m holds secrets and is root-only). The image's
  * agent-guidance.sh, run as dev on every start and right after a save, copies it
- * into a managed block in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md. The rest of
+ * into a managed block in ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/.gemini/GEMINI.md. The rest of
  * those files is left to the people using the environment.
  */
 
 export const AGENT_DIR = "/etc/t3m-agent";
 export const AGENT_INSTRUCTIONS_FILE = `${AGENT_DIR}/instructions.md`;
 export const AGENT_GUIDANCE_SCRIPT = "/usr/local/lib/t3m/agent-guidance.sh";
-/** Characters. Both agents load this into every conversation, so keep it modest. */
+/** Characters. Every agent loads this into every conversation, so keep it modest. */
 export const MAX_AGENT_INSTRUCTIONS = 64 * 1024;
 
 /** Line endings to \n, no trailing whitespace at the end, one final newline (empty stays empty). */

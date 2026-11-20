@@ -14,6 +14,9 @@
  *   never forwards anything upstream, so the pool's tokens stay in the proxy.
  * - Environments may redeem a pool account's banked Codex reset and clear its
  *   cooldown, as the dashboard's Accounts page can.
+ * - Google Antigravity accounts are answered in the quota-summary shape T3
+ *   Code's Antigravity reader decodes; T3 Code shows them as Antigravity pool
+ *   accounts (Gemini CLI spends them).
  * - When the environment's owner has T3 Manager usage limits, a first entry,
  *   "T3 Manager plan", shows their own 5-hour and weekly use, in the same
  *   shape as a Claude account's usage.
@@ -43,9 +46,20 @@ export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 export const CODEX_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 export const CODEX_CONSUME_URL = `${CODEX_CREDITS_URL}/consume`;
+export const ANTIGRAVITY_SUMMARY_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+/** T3 Code's Antigravity reader requires a project id; the pool's stay in the proxy. */
+export const ANTIGRAVITY_PROJECT = "t3m-pool";
 
 /** Providers T3 Code's hub reader understands, keyed the way the proxy names them. */
-const PROVIDERS = new Set(["claude", "codex"]);
+const PROVIDERS = new Set(["claude", "codex", "antigravity"]);
+/** The provider each allowed usage URL belongs to. */
+const URL_PROVIDER = new Map([
+  [CLAUDE_USAGE_URL, "claude"],
+  [CODEX_USAGE_URL, "codex"],
+  [CODEX_CREDITS_URL, "codex"],
+  [CODEX_CONSUME_URL, "codex"],
+  [ANTIGRAVITY_SUMMARY_URL, "antigravity"],
+]);
 /** Banked resets reported only as a count get a placeholder expiry this far out. */
 const SYNTHETIC_CREDIT_MS = 30 * 24 * 3600_000;
 
@@ -146,6 +160,35 @@ export function codexUsageBody(l: AccountLimits): unknown {
   };
 }
 
+/**
+ * The proxy turns Antigravity's quota buckets into windows: the plain Gemini
+ * family's 5-hour and weekly buckets are `5h`/`7d`, other families are
+ * prefixed (`argon_5h`, `3p_7d`), other windows keep their bucket id. This
+ * rebuilds buckets T3 Code labels the same way (family from the bucket id or
+ * group name, window from `window`).
+ */
+export function antigravityQuotaBody(l: AccountLimits): unknown {
+  const prefixes: Record<string, string> = { argon: "gemini-argon-", carbon: "gemini-carbon-", "3p": "3p-" };
+  const groups = l.windows.map((w) => {
+    const [family, ...rest] = w.label.split(" · ");
+    const name = rest.join(" · ").trim();
+    const m = /^(?:(.+)_)?(5h|7d)$/.exec(w.id);
+    const bucket: Record<string, unknown> = {
+      remainingFraction: Math.max(0, Math.min(1, 1 - w.used_percent / 100)),
+      ...(w.resets_at ? { resetTime: w.resets_at } : {}),
+    };
+    if (m) {
+      const window = m[2] === "5h" ? "5h" : "weekly";
+      const prefix = m[1] === undefined ? "gemini-" : (prefixes[m[1]] ?? `${m[1]}-`);
+      Object.assign(bucket, { bucketId: `${prefix}${window}`, window });
+    } else {
+      Object.assign(bucket, { bucketId: w.id, ...(name ? { displayName: name } : {}) });
+    }
+    return { ...(family?.trim() ? { displayName: family.trim() } : {}), buckets: [bucket] };
+  });
+  return { groups };
+}
+
 export function codexCreditsBody(l: AccountLimits, now: number): unknown {
   const rc = l.reset_credits;
   if (!rc) return { credits: [] };
@@ -219,6 +262,7 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
         ...(a?.email ? { email: a.email } : {}),
         disabled: !!a?.disabled,
         ...(l.plan ? { id_token: { chatgpt_plan_type: l.plan } } : {}),
+        ...(l.provider.toLowerCase() === "antigravity" ? { project_id: ANTIGRAVITY_PROJECT } : {}),
         })),
       ],
     });
@@ -231,8 +275,8 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
     if (!req || typeof req.url !== "string") return c.json({ error: "Send a JSON body with auth_index, method and url" }, 400);
     const method = typeof req.method === "string" ? req.method.toUpperCase() : "GET";
     const url = req.url.split("?")[0];
-    const known = [CLAUDE_USAGE_URL, CODEX_USAGE_URL, CODEX_CREDITS_URL, CODEX_CONSUME_URL];
-    if (!known.includes(url)) return reply(c, 404, { error: "not available through T3 Manager" });
+    const wants = URL_PROVIDER.get(url);
+    if (!wants) return reply(c, 404, { error: "not available through T3 Manager" });
 
     if (req.auth_index === PLAN_INDEX) {
       const mine = await plan(c);
@@ -244,7 +288,6 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
     if (!acct) return reply(c, 404, { error: "unknown account" });
     const l = acct.limits;
     const provider = l.provider.toLowerCase();
-    const wants = url === CLAUDE_USAGE_URL ? "claude" : "codex";
     if (provider !== wants) return reply(c, 400, { error: `not a ${wants} account` });
 
     if (url === CODEX_CONSUME_URL) {
@@ -260,6 +303,11 @@ export function createEnvLimitsApi(deps: EnvLimitsDeps): Hono<Env> {
       return reply(c, 200, { code: "reset" });
     }
 
+    if (url === ANTIGRAVITY_SUMMARY_URL) {
+      if (method !== "POST") return reply(c, 405, { error: "POST only" });
+      if (l.windows.length === 0) return reply(c, l.error ? 502 : 503, { error: l.error ?? "no limits observed yet" });
+      return reply(c, 200, antigravityQuotaBody(l));
+    }
     if (method !== "GET") return reply(c, 405, { error: "GET only" });
     if (url === CODEX_CREDITS_URL) return reply(c, 200, codexCreditsBody(l, now()));
     // No readings at all: let T3 Code mark this account "couldn't check".
