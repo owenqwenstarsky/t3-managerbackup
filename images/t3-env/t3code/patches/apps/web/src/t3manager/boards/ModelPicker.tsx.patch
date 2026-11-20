@@ -1,0 +1,125 @@
+# Boards (see PATCHING.md → Boards): the model and effort picker for a card's thread (start dialog, Implement, board settings) (new file).
+diff --git a/apps/web/src/t3manager/boards/ModelPicker.tsx b/apps/web/src/t3manager/boards/ModelPicker.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..78dafa3d077cbd9de60b229d1a77ecda205826be
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/ModelPicker.tsx
+@@ -0,0 +1,118 @@
++import { Input } from "../../components/ui/input";
++import { Label } from "../../components/ui/label";
++import { Skeleton } from "../../components/ui/skeleton";
++import { Switch } from "../../components/ui/switch";
++import type { ModelCatalog, ThreadModel } from "./api";
++import { Pick } from "./bits";
++import {
++  effortChoices,
++  hasCatalog,
++  modelChoices,
++  offersFastMode,
++  providerChoices,
++  typedModel,
++  withModel,
++  withProvider,
++} from "./boards.logic";
++
++/**
++ * Provider, model, effort and fast mode for a board thread. The lists come from the chosen
++ * environment's T3 Code (through T3 Manager); when it can't be read, provider and model are typed.
++ */
++export function ModelPicker({
++  label,
++  value,
++  onChange,
++  catalog,
++  loading,
++  nullLabel = "Environment default",
++}: {
++  label: string;
++  value: ThreadModel | null;
++  onChange: (value: ThreadModel | null) => void;
++  catalog: ModelCatalog | null;
++  loading: boolean;
++  nullLabel?: string;
++}) {
++  if (loading) return <Skeleton className="h-8" />;
++  const listed = catalog !== null && hasCatalog(catalog);
++  const efforts = value ? effortChoices(catalog, value) : null;
++  const fast = value ? offersFastMode(catalog, value) : false;
++  const provider = catalog?.providers.find((p) => p.id === value?.provider);
++  return (
++    <div className="grid gap-1.5">
++      <Label>{label}</Label>
++      <div className="grid gap-2 sm:grid-cols-2">
++        {listed ? (
++          <Pick
++            label={`${label}: provider`}
++            size="default"
++            value={value?.provider ?? ""}
++            onChange={(v) => onChange(withProvider(catalog, v))}
++            options={providerChoices(catalog, value, nullLabel)}
++          />
++        ) : (
++          <Input
++            aria-label={`${label}: provider`}
++            value={value?.provider ?? ""}
++            placeholder={`Provider (empty: ${nullLabel.toLowerCase()})`}
++            spellCheck={false}
++            onChange={(e) => onChange(typedModel(value, { provider: e.target.value }))}
++          />
++        )}
++        {listed ? (
++          value && (
++            <Pick
++              label={`${label}: model`}
++              size="default"
++              value={value.model}
++              onChange={(v) => onChange(withModel(catalog, value, v))}
++              options={modelChoices(catalog, value)}
++            />
++          )
++        ) : (
++          <Input
++            aria-label={`${label}: model`}
++            value={value?.model ?? ""}
++            placeholder="Model, e.g. claude-opus-5-5"
++            spellCheck={false}
++            onChange={(e) => onChange(typedModel(value, { model: e.target.value }))}
++          />
++        )}
++      </div>
++      {value && (efforts || fast) && (
++        <div className="grid items-center gap-2 sm:grid-cols-2">
++          {efforts ? (
++            <Pick
++              label={`${label}: effort`}
++              size="default"
++              value={value.effort}
++              onChange={(v) => onChange({ ...value, effort: v })}
++              options={efforts}
++            />
++          ) : (
++            <span />
++          )}
++          {fast && (
++            <label className="flex items-center justify-between gap-3 text-sm text-foreground">
++              Fast mode
++              <Switch
++                checked={value.fastMode}
++                onCheckedChange={(v) => onChange({ ...value, fastMode: v })}
++              />
++            </label>
++          )}
++        </div>
++      )}
++      {provider?.unavailable && (
++        <p className="text-xs text-warning-foreground">{provider.unavailable}</p>
++      )}
++      {!listed && catalog?.error && (
++        <p className="text-xs text-muted-foreground">
++          Couldn't read this environment's models ({catalog.error}). Type the provider instance and
++          model ids.
++        </p>
++      )}
++    </div>
++  );
++}

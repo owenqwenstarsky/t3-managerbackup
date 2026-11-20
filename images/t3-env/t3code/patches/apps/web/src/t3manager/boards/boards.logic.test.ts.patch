@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): tests for the board view's pure helpers (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.test.ts b/apps/web/src/t3manager/boards/boards.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..4dd45d2c71af95a9199ee06a57b238a26aa98b46
+index 0000000000000000000000000000000000000000..38cf63e09ae7e975c3b430a30cb95000e8cf53fc
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.test.ts
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,274 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -14,18 +14,28 @@ index 0000000000000000000000000000000000000000..4dd45d2c71af95a9199ee06a57b238a2
 +  columnItems,
 +  compareSortValues,
 +  editVersion,
++  effortChoices,
++  implementModel,
 +  isBoardKey,
 +  isConflictMessage,
 +  labelColorName,
 +  latestPr,
 +  matches,
++  modelChoices,
++  modelProblem,
++  offersFastMode,
 +  parseLabels,
 +  placeInColumn,
 +  planView,
 +  prNumber,
 +  rankBetween,
++  providerChoices,
 +  removedWithCards,
 +  suggestKey,
++  threadModelLabel,
++  typedModel,
++  withModel,
++  withProvider,
 +} from "./boards.logic";
 +
 +describe("boards logic", () => {
@@ -63,6 +73,9 @@ index 0000000000000000000000000000000000000000..4dd45d2c71af95a9199ee06a57b238a2
 +    expect(
 +      activityText("link", { action: "added", kind: "pull_request", url: "https://x/pulls/1" }),
 +    ).toBe("linked PR https://x/pulls/1");
++    expect(activityText("run", { mode: "plan", model: "claude-opus-5-5 · max" })).toBe(
++      "started planning in a thread (claude-opus-5-5 · max)",
++    );
 +    expect(activityText("implement", { version: 2, via: "T3 Code" })).toBe(
 +      "approved plan v2 in T3 Code",
 +    );
@@ -197,5 +210,72 @@ index 0000000000000000000000000000000000000000..4dd45d2c71af95a9199ee06a57b238a2
 +    // Another field moved the version; this field is as the edit found it.
 +    expect(editVersion(start, { value: "Old title", version: 4 })).toBe(4);
 +    expect(editVersion(null, { value: "x", version: 5 })).toBe(5);
++  });
++
++  it("picks models from an environment's catalog, keeping only what each model offers", () => {
++    const catalog = {
++      providers: [
++        {
++          id: "claudeAgent",
++          driverKind: "claudeAgent",
++          label: "Claude",
++          models: [
++            {
++              id: "opus",
++              label: "Opus",
++              efforts: ["low", "max"],
++              effortDefault: "max",
++              fastMode: true,
++            },
++            { id: "haiku", label: "Haiku", efforts: [], fastMode: false },
++          ],
++        },
++        {
++          id: "codex",
++          driverKind: "codex",
++          label: "Codex",
++          unavailable: "Not signed in.",
++          models: [],
++        },
++      ],
++    };
++    const opus = { provider: "claudeAgent", model: "opus", effort: "low", fastMode: true };
++    expect(withProvider(catalog, "")).toBeNull();
++    expect(withProvider(catalog, "claudeAgent")).toEqual({ ...opus, effort: "", fastMode: false });
++    expect(withModel(catalog, opus, "haiku")).toEqual({
++      ...opus,
++      model: "haiku",
++      effort: "",
++      fastMode: false,
++    });
++    expect(
++      providerChoices(catalog, { ...opus, provider: "gone" }, "Default").map((o) => o.label),
++    ).toEqual(["Default", "Claude", "Codex (unavailable)", "gone (not listed)"]);
++    expect(modelChoices(catalog, { ...opus, model: "old" }).at(-1)?.label).toBe("old (not listed)");
++    expect(effortChoices(catalog, opus)?.map((o) => o.label)).toEqual([
++      "Default (Max)",
++      "Low",
++      "Max",
++    ]);
++    expect(effortChoices(catalog, { ...opus, model: "haiku", effort: "" })).toBeNull();
++    expect(offersFastMode(catalog, { ...opus, model: "haiku" })).toBe(false);
++    // Without a catalog the fields are typed: both empty is the default.
++    expect(typedModel(null, { provider: "codex" })).toEqual({
++      provider: "codex",
++      model: "",
++      effort: "",
++      fastMode: false,
++    });
++    expect(modelProblem(typedModel(null, { provider: "codex" }))).toBe("Pick a model");
++    expect(
++      typedModel({ provider: "codex", model: "", effort: "", fastMode: false }, { provider: "" }),
++    ).toBeNull();
++    expect(threadModelLabel({ ...opus, effort: "max" })).toBe("opus · max · fast");
++    expect(threadModelLabel(null)).toBe("Environment default");
++    // Implement uses what the thread was started with; older threads take the board's default.
++    expect(
++      implementModel({ plan: opus, implement: null }, { plan: null, implement: opus }),
++    ).toBeNull();
++    expect(implementModel(undefined, { plan: null, implement: opus })).toEqual(opus);
 +  });
 +});

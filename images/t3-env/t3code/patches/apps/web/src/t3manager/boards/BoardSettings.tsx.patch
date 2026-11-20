@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board settings for admins: name, statuses, fields, automation, delete (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardSettings.tsx b/apps/web/src/t3manager/boards/BoardSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f304bc3ee
+index 0000000000000000000000000000000000000000..23491b8029e5f685beb7624443ab3590ac8987b2
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardSettings.tsx
-@@ -0,0 +1,805 @@
+@@ -0,0 +1,884 @@
 +import type { T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 +import { useState, type Dispatch, type SetStateAction } from "react";
@@ -26,7 +26,16 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +import { Textarea } from "../../components/ui/textarea";
 +import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 +import { cn } from "../../lib/utils";
-+import type { BoardAutomation, BoardDetail, FieldKind, StatusCategory } from "./api";
++import {
++  threadCardsEnv,
++  useModelCatalog,
++  type BoardAutomation,
++  type BoardDetail,
++  type FieldKind,
++  type StatusCategory,
++  type ThreadModel,
++  type ThreadModels,
++} from "./api";
 +import { Pick, StatusDot, useConfirm } from "./bits";
 +import {
 +  AUTOMATION_LABELS,
@@ -34,13 +43,16 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +  CATEGORY_LABELS,
 +  COLOR_NAMES,
 +  STATUS_CATEGORIES,
++  modelProblem,
++  sameThreadModel,
 +  colorValue,
 +  removedWithCards,
 +  sortedStatuses,
 +} from "./boards.logic";
++import { ModelPicker } from "./ModelPicker";
 +import { toastSuccess, write, type BoardScope } from "./shared";
 +
-+type Tab = "general" | "statuses" | "fields" | "automation";
++type Tab = "general" | "models" | "statuses" | "fields" | "automation";
 +type Draft<T> = [T | null, Dispatch<SetStateAction<T | null>>];
 +
 +interface GeneralDraft {
@@ -92,6 +104,11 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +      kind: f.kind,
 +      options: f.options.map((o) => ({ ...o })),
 +    }));
++const NO_MODELS: ThreadModels = { plan: null, implement: null };
++const modelsDirty = (d: ThreadModels, board: BoardDetail) => {
++  const saved = board.threadModels ?? NO_MODELS;
++  return !sameThreadModel(d.plan, saved.plan) || !sameThreadModel(d.implement, saved.implement);
++};
 +const generalDirty = (d: GeneralDraft, board: BoardDetail) =>
 +  d.title.trim() !== board.title ||
 +  d.description !== (board.description ?? "") ||
@@ -123,8 +140,10 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +  const general = useState<GeneralDraft | null>(null);
 +  const statuses = useState<StatusesDraft | null>(null);
 +  const fields = useState<FieldDraft[] | null>(null);
++  const models = useState<ThreadModels | null>(null);
 +  const confirm = useConfirm();
 +  const dirty =
++    (models[0] !== null && modelsDirty(models[0], board)) ||
 +    (general[0] !== null && generalDirty(general[0], board)) ||
 +    (statuses[0] !== null &&
 +      JSON.stringify(statuses[0].list) !== JSON.stringify(statusRows(board))) ||
@@ -191,6 +210,7 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +            }}
 +          >
 +            <Toggle value="general">General</Toggle>
++            {board.threadModels && <Toggle value="models">Models</Toggle>}
 +            <Toggle value="statuses">Statuses</Toggle>
 +            <Toggle value="fields">Fields</Toggle>
 +            <Toggle value="automation">Automation</Toggle>
@@ -198,6 +218,7 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +          {tab === "general" && (
 +            <General scope={scope} draft={general} save={save} onDeleted={onDeleted} />
 +          )}
++          {tab === "models" && <Models scope={scope} draft={models} save={save} />}
 +          {tab === "statuses" && (
 +            <Statuses scope={scope} draft={statuses} save={save} confirm={confirm.ask} />
 +          )}
@@ -754,6 +775,64 @@ index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f
 +              "Fields saved",
 +            );
 +            if (ok) setDraft(null);
++          }}
++        />
++      </div>
++    </div>
++  );
++}
++
++/** Default models for threads started from the board's cards. */
++function Models({
++  scope,
++  draft: [draft, setDraft],
++  save,
++}: {
++  scope: BoardScope;
++  draft: Draft<ThreadModels>;
++  save: Save;
++}) {
++  const { board } = scope;
++  const env = threadCardsEnv(scope.environmentId);
++  const catalog = useModelCatalog(scope.environmentId, board.key, env);
++  const current = draft ?? board.threadModels ?? NO_MODELS;
++  const set = (side: keyof ThreadModels, v: ThreadModel | null) =>
++    setDraft({ ...current, [side]: v });
++  const problem = modelProblem(current.plan) ?? modelProblem(current.implement);
++  return (
++    <div className="space-y-4">
++      <p className="text-sm text-muted-foreground">
++        Plan and Run start the card's thread with these. Whoever starts a thread can still pick
++        others for that card. Implement switches the planning thread to the implementing model; Run
++        without plan uses the implementing model from the start.
++        {env ? ` Models listed are the ones ${env} offers.` : ""}
++      </p>
++      <ModelPicker
++        label="Planning"
++        value={current.plan}
++        onChange={(v) => set("plan", v)}
++        catalog={catalog.data}
++        loading={catalog.loading}
++      />
++      <ModelPicker
++        label="Implementing"
++        value={current.implement}
++        onChange={(v) => set("implement", v)}
++        catalog={catalog.data}
++        loading={catalog.loading}
++        nullLabel="Same as planning (Run: environment default)"
++      />
++      <div className="flex justify-end">
++        <SaveButton
++          label="Save"
++          disabled={!modelsDirty(current, board) || !!problem}
++          onSave={async () => {
++            const saved = await save(
++              "updateBoard",
++              { threadModels: current },
++              "Default models saved",
++            );
++            if (saved) setDraft(null);
 +          }}
 +        />
 +      </div>
