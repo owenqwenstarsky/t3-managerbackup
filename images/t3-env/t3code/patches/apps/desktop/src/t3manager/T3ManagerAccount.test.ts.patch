@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0e6362b3ca8804c3d571939b6b644e80610a02f1
+index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f6298ae5407
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,246 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -221,6 +221,13 @@ index 0000000000000000000000000000000000000000..0e6362b3ca8804c3d571939b6b644e80
 +      method: "PATCH",
 +      path: "/boards/OPS",
 +      body: { title: "Operations" },
++    });
++    expect(
++      boardsRequest("updateBoard", { key: "OPS", defaultRepo: "o/ops", fillEmptyRepos: true }),
++    ).toEqual({
++      method: "PATCH",
++      path: "/boards/OPS",
++      body: { defaultRepo: "o/ops", fillEmptyRepos: true },
 +    });
 +    expect(boardsRequest("setStatuses", { key: "OPS", statuses: [] })).toEqual({
 +      method: "PUT",

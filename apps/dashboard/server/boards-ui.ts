@@ -185,8 +185,8 @@ export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, plan
     });
     api.patch("/boards/:key", async (c) => {
       const user = admin(c);
-      await store.update(c.req.param("key"), parseBody(boardPatchSchema, await readJson(c)), user.id);
-      return c.json(await store.get(c.req.param("key")));
+      const { filled } = await store.update(c.req.param("key"), parseBody(boardPatchSchema, await readJson(c)), user.id);
+      return c.json({ ...(await store.get(c.req.param("key"))), filled });
     });
     api.delete("/boards/:key", async (c) => {
       const user = admin(c);

@@ -106,6 +106,7 @@ interface BoardRow {
   description: string;
   item_seq: number;
   automation: Partial<BoardAutomation>;
+  default_repo: string | null;
   created_at: number;
 }
 
@@ -283,6 +284,10 @@ export const boardPatchSchema = z.object({
   title: title.optional(),
   description: z.string().max(2000).optional(),
   automation: z.object(Object.fromEntries(Object.keys(DEFAULT_AUTOMATION).map((k) => [k, z.boolean().optional()]))).optional(),
+  /** New cards start with this repository; empty clears it. */
+  defaultRepo: repo.optional(),
+  /** Also set the (new) default repository on the board's cards that have none. */
+  fillEmptyRepos: z.boolean().optional(),
 });
 export const statusesSchema = z.object({
   statuses: z
@@ -560,7 +565,7 @@ export function createBoardStore(deps: BoardDeps) {
          FROM boards b LEFT JOIN board_items i ON i.board_id = b.id LEFT JOIN board_statuses s ON s.id = i.status_id
          GROUP BY b.id ORDER BY b.title`,
       );
-      return rows.map((b) => ({ id: b.id, key: b.key, title: b.title, description: b.description, itemCount: Number(b.item_count), openCount: Number(b.open_count), createdAt: iso(b.created_at) }));
+      return rows.map((b) => ({ id: b.id, key: b.key, title: b.title, description: b.description, itemCount: Number(b.item_count), openCount: Number(b.open_count), defaultRepo: b.default_repo ?? null, createdAt: iso(b.created_at) }));
     },
 
     async get(key: string): Promise<BoardDetail> {
@@ -579,6 +584,7 @@ export function createBoardStore(deps: BoardDeps) {
         key: b.key,
         title: b.title,
         description: b.description,
+        defaultRepo: b.default_repo ?? null,
         automation: automationOf(b),
         statuses: statuses.map(toStatus),
         fields: fields.map(toField),
@@ -610,20 +616,43 @@ export function createBoardStore(deps: BoardDeps) {
         await seedStatuses(q, id);
         await audit(q, actor, "board.create", id, { key: input.key });
       });
-      return { id, key: input.key, title: input.title, description: input.description ?? "", itemCount: 0, openCount: 0, createdAt: iso(now) };
+      return { id, key: input.key, title: input.title, description: input.description ?? "", itemCount: 0, openCount: 0, defaultRepo: null, createdAt: iso(now) };
     },
 
-    async update(key: string, input: z.infer<typeof boardPatchSchema>, actor: string): Promise<void> {
-      const id = await q0().tx(async (q) => {
+    /**
+     * Changes a board's settings. With `fillEmptyRepos`, also sets its default repository on
+     * every card that has none, one card at a time like a person's edit (activity, watches).
+     * Returns how many cards were filled.
+     */
+    async update(key: string, input: z.infer<typeof boardPatchSchema>, actor: string): Promise<{ filled: number }> {
+      const { id, defaultRepo } = await q0().tx(async (q) => {
         const b = await boardByKey(q, key, true);
         const automation = input.automation ? { ...automationOf(b), ...input.automation } : automationOf(b);
-        await q.query("UPDATE boards SET title = $2, description = $3, automation = $4, updated_at = $5 WHERE id = $1", [
-          b.id, input.title ?? b.title, input.description ?? b.description, JSON.stringify(automation), deps.now(),
+        const defaultRepo = input.defaultRepo === undefined ? b.default_repo : input.defaultRepo;
+        await q.query("UPDATE boards SET title = $2, description = $3, automation = $4, default_repo = $5, updated_at = $6 WHERE id = $1", [
+          b.id, input.title ?? b.title, input.description ?? b.description, JSON.stringify(automation), defaultRepo, deps.now(),
         ]);
         await audit(q, actor, "board.update", b.id, input);
-        return b.id;
+        return { id: b.id, defaultRepo };
       });
       deps.streams.publish(id, { type: "board" });
+      let filled = 0;
+      if (input.fillEmptyRepos && defaultRepo) {
+        const empty = await q0().query<{ id: string; content_version: number }>(
+          "SELECT id, content_version FROM board_items WHERE board_id = $1 AND repo IS NULL ORDER BY number",
+          [id],
+        );
+        for (const r of empty) {
+          try {
+            await store.updateItem(r.id, { contentVersion: r.content_version ?? 0, repo: defaultRepo }, { kind: "user", userId: actor });
+            filled++;
+          } catch (e) {
+            // Someone edited or deleted the card meanwhile: leave it to them.
+            if (!(e instanceof ConflictError) && !(e instanceof HttpError && e.status === 404)) throw e;
+          }
+        }
+      }
+      return { filled };
     },
 
     async remove(key: string, actor: string): Promise<void> {
@@ -738,7 +767,7 @@ export function createBoardStore(deps: BoardDeps) {
         await q.query(
           `INSERT INTO board_items (id, board_id, number, title, body, status_id, assignee_user_id, priority, labels, repo, rank, custom, created_by, created_at, updated_at, closed_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,$15)`,
-          [id, b.id, number, input.title, input.body ?? "", status.id, input.assigneeId ?? null, input.priority ?? "none", input.labels ?? [], input.repo ?? null,
+          [id, b.id, number, input.title, input.body ?? "", status.id, input.assigneeId ?? null, input.priority ?? "none", input.labels ?? [], input.repo === undefined ? (b.default_repo ?? null) : input.repo,
             rank, JSON.stringify(custom), actor.kind === "system" ? null : actor.userId, now, status.category === "done" ? now : null],
         );
         await addActivity(q, id, actor, "created", {}, now);
@@ -1051,8 +1080,8 @@ export function createBoardsApi(deps: BoardDeps = defaultBoardDeps, opts: Boards
   api.get("/:key", async (c) => c.json(await store.get(c.req.param("key"))));
   api.patch("/:key", async (c) => {
     requireAdmin(c);
-    await store.update(c.req.param("key"), parse(boardPatchSchema, await json(c)), c.get("user").id);
-    return c.json(await store.get(c.req.param("key")));
+    const { filled } = await store.update(c.req.param("key"), parse(boardPatchSchema, await json(c)), c.get("user").id);
+    return c.json({ ...(await store.get(c.req.param("key"))), filled });
   });
   api.delete("/:key", async (c) => {
     requireAdmin(c);

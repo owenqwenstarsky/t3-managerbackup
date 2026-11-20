@@ -320,4 +320,12 @@ ALTER TABLE board_item_links ADD COLUMN watching boolean NOT NULL DEFAULT false;
 ALTER TABLE board_items ADD COLUMN content_version integer NOT NULL DEFAULT 0;
 `,
   },
+  {
+    id: 10,
+    name: "board default repository",
+    sql: `
+-- New cards on the board start with this repository (owner/name) unless they name another.
+ALTER TABLE boards ADD COLUMN default_repo text;
+`,
+  },
 ];

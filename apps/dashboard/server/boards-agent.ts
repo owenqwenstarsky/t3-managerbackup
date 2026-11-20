@@ -164,7 +164,9 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
   }
 
   api.get("/agent/boards", async (c) => {
-    const boards = await db().query<{ id: string; key: string; title: string; description: string }>("SELECT id, key, title, description FROM boards ORDER BY title");
+    const boards = await db().query<{ id: string; key: string; title: string; description: string; default_repo: string | null }>(
+      "SELECT id, key, title, description, default_repo FROM boards ORDER BY title",
+    );
     const out = [];
     for (const b of boards) {
       const statuses = await store.statusesOf(db(), b.id);
@@ -173,6 +175,8 @@ export const agentRoutes: EnvBoardRoutes = (api, { store, deps, limit }) => {
         key: b.key,
         title: b.title,
         description: b.description,
+        /** New cards on this board get this repository unless they name another. */
+        repo: b.default_repo,
         statuses: statuses.map((s) => ({ name: s.name, category: s.category })),
         fields: fields.map((f) => ({ name: f.name, kind: f.kind, ...(f.kind === "select" ? { options: f.options.map((o) => o.name) } : {}) })),
       });

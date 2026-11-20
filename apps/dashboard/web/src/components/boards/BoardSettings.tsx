@@ -57,13 +57,19 @@ function useSave(board: BoardDetail) {
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   /** Saves and returns the board as the server now has it (null on failure). */
-  const save = async (path: string, method: "PATCH" | "PUT", body: unknown, done = "Saved"): Promise<BoardDetail | null> => {
+  const save = async (
+    path: string,
+    method: "PATCH" | "PUT",
+    body: unknown,
+    done: string | ((filled: number) => string) = "Saved",
+  ): Promise<BoardDetail | null> => {
     setSaving(true);
     try {
-      const next = await api<BoardDetail>(`/boards/${board.key}${path}`, { method, body });
+      // A board PATCH also says how many cards it gave the default repository.
+      const { filled = 0, ...next } = await api<BoardDetail & { filled?: number }>(`/boards/${board.key}${path}`, { method, body });
       qc.setQueryData(boardKey(board.key), next);
       void qc.invalidateQueries({ queryKey: ["boards"] });
-      toast.success(done);
+      toast.success(typeof done === "function" ? done(filled) : done);
       return next;
     } catch (e) {
       toast.error("Could not save", errorMessage(e));
@@ -78,32 +84,46 @@ function useSave(board: BoardDetail) {
 interface GeneralDraft {
   title: string;
   description: string;
+  repo: string;
+  /** Also give the repository to the cards that have none. */
+  fill: boolean;
 }
-const generalDirty = (d: GeneralDraft, board: BoardDetail) => d.title.trim() !== board.title || d.description !== board.description;
+const generalDirty = (d: GeneralDraft, board: BoardDetail) =>
+  d.title.trim() !== board.title || d.description !== board.description || d.repo.trim() !== (board.defaultRepo ?? "") || (d.fill && !!d.repo.trim());
 
 function General({ board, onDeleted, draft: [draft, setDraft] }: { board: BoardDetail; onDeleted: () => void; draft: Draft<GeneralDraft> }) {
   const { save, saving } = useSave(board);
   const confirm = useConfirm();
   const toast = useToast();
   const qc = useQueryClient();
-  const { title, description } = draft ?? { title: board.title, description: board.description };
-  const setTitle = (t: string) => setDraft({ title: t, description });
-  const setDescription = (d: string) => setDraft({ title, description: d });
-  const dirty = generalDirty({ title, description }, board);
+  const current = draft ?? { title: board.title, description: board.description, repo: board.defaultRepo ?? "", fill: false };
+  const { title, description, repo, fill } = current;
+  const edit = (change: Partial<GeneralDraft>) => setDraft({ ...current, ...change });
+  const dirty = generalDirty(current, board);
+  const blank = board.items.filter((i) => !i.repo).length;
   return (
     <div className="space-y-4">
       <Field label="Name">
-        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} className={inputClass} />
+        <input value={title} onChange={(e) => edit({ title: e.target.value })} maxLength={300} className={inputClass} />
       </Field>
       <Field label="Description" hint="Markdown. Shown on the boards list and under the board's name.">
         <textarea
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => edit({ description: e.target.value })}
           maxLength={2000}
           rows={3}
           className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
         />
       </Field>
+      <Field label="Repository" hint="New cards start with this, and it picks the T3 project an agent works in. A card can still name another.">
+        <input value={repo} onChange={(e) => edit({ repo: e.target.value })} maxLength={300} placeholder="owner/name" className={inputClass} />
+      </Field>
+      {repo.trim() !== "" && blank > 0 && (
+        <label className="flex items-center gap-2 text-[13px] text-ink">
+          <input type="checkbox" checked={fill} onChange={(e) => edit({ fill: e.target.checked })} className="size-4 accent-[var(--accent)]" />
+          Also set it on the {blank} {blank === 1 ? "card that has" : "cards that have"} no repository
+        </label>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
         <Button
           variant="ghost"
@@ -132,7 +152,10 @@ function General({ board, onDeleted, draft: [draft, setDraft] }: { board: BoardD
           Delete board
         </Button>
         <Button variant="primary" loading={saving} disabled={!dirty || !title.trim()} onClick={async () => {
-            if (await save("", "PATCH", { title: title.trim(), description })) setDraft(null);
+            const saved = await save("", "PATCH", { title: title.trim(), description, defaultRepo: repo.trim(), fillEmptyRepos: fill && !!repo.trim() }, (n) =>
+              n ? `Saved, and set the repository on ${n} ${n === 1 ? "card" : "cards"}` : "Saved",
+            );
+            if (saved) setDraft(null);
           }}>
           Save
         </Button>

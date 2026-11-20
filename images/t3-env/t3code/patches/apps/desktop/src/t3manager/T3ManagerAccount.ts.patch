@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..baf54ae784896a3f36ceb9e6915e9130772eae5d
+index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f33302797f94
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,599 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -222,7 +222,13 @@ index 0000000000000000000000000000000000000000..baf54ae784896a3f36ceb9e6915e9130
 +      return {
 +        method: "PATCH",
 +        path: `/boards/${seg("key")}`,
-+        body: { title: args.title, description: args.description, automation: args.automation },
++        body: {
++          title: args.title,
++          description: args.description,
++          automation: args.automation,
++          defaultRepo: args.defaultRepo,
++          fillEmptyRepos: args.fillEmptyRepos,
++        },
 +      };
 +    case "deleteBoard":
 +      return { method: "DELETE", path: `/boards/${seg("key")}` };

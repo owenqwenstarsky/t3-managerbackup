@@ -330,12 +330,8 @@ function NewCard({ board, onClose, onCreated }: { board: BoardDetail; onClose: (
   const statuses = [...board.statuses].sort((a, b) => a.position - b.position);
   const [title, setTitle] = useState("");
   const [statusId, setStatusId] = useState(statuses[0]?.id ?? "");
-  const [repo, setRepo] = useState(() => {
-    // Most cards on a board share a repository: start from the most common one.
-    const counts = new Map<string, number>();
-    for (const i of board.items) if (i.repo) counts.set(i.repo, (counts.get(i.repo) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
-  });
+  // The board's repository; a card can name another or none.
+  const [repo, setRepo] = useState(board.defaultRepo ?? "");
   const [body, setBody] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [priority, setPriority] = useState<Priority>("none");

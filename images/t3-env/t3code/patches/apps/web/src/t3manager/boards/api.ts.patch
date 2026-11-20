@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..798253967d24297d25655755979923b6737d3c5d
+index 0000000000000000000000000000000000000000..8eb5a8f9c7b534af8130f0b24903a1f23ad58c27
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,483 @@
+@@ -0,0 +1,485 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -132,6 +132,8 @@ index 0000000000000000000000000000000000000000..798253967d24297d25655755979923b6
 +  key: string;
 +  title: string;
 +  description?: string;
++  /** New cards start with this repository. Missing from older dashboards. */
++  defaultRepo?: string | null;
 +  automation?: BoardAutomation;
 +  statuses: BoardStatus[];
 +  fields?: BoardField[];
