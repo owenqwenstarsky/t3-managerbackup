@@ -227,7 +227,10 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    mode, on a new branch named after the card. The agent's plan lands on the
    card. Then **Implement** builds it in that same thread, or **Request
    changes** has the thread revise it. One card is one thread, one branch and
-   one pull request. The card moves to In progress, In review and Done on its
+   one pull request. Each board's settings (**Models**) hold the default model,
+   reasoning effort and fast mode for planning and for implementing; the Plan
+   dialog's **Change** picks others for one card, and **Implement** switches the
+   thread to the implementing model first (**Change** next to it picks another). The card moves to In progress, In review and Done on its
    own as the thread works and its PR is opened and merged (each rule can be
    switched off per board). Environments need an image with this feature
    (**Update** on the Environments page). In T3 Code, **Boards** in the
