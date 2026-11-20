@@ -49,6 +49,11 @@ gsettings="$HOME/.gemini/settings.json"
 jq -e '.security.auth.selectedType == "gemini-api-key" and .security.folderTrust.enabled == false
   and .general.disableAutoUpdate == true and .model.name == "gemini-3.8-flash-high"
   and .ui.theme == "Dracula" and .privacy.usageStatisticsEnabled == true' "$gsettings" >/dev/null
+# The proxy can't be reached here: Gemini CLI lists the pinned model, none of
+# its own.
+visible='[.modelConfigs.modelDefinitions | to_entries[] | select(.value.isVisible) | {id: .key, name: .value.displayName}] | sort_by(.id)'
+jq -e ".experimental.dynamicModelConfiguration == true and ($visible) == [{id: \"gemini-3.8-flash-high\", name: \"gemini-3.8-flash-high\"}]
+  and .modelConfigs.modelDefinitions[\"gemini-2.5-pro\"].isVisible == false" "$gsettings" >/dev/null
 jq -e '.mcpServers.mine.command == "my-server" and .mcpServers.ptero.httpUrl == "https://hub.example/mcp/ptero"
   and .mcpServers.ptero.headers.Authorization == "Bearer test-hub-token" and (.mcpServers.ptero | has("command") | not)
   and (.mcpServers.sandbox.args[0] | endswith("quotes\"/server.mjs")) and .mcpServers.sandbox.timeout == 3660000' "$gsettings" >/dev/null
@@ -80,6 +85,43 @@ printf '%s\n' '{"model":{"name":"my-model"}}' >"$gsettings"
 bash "$lib/configure-agents.sh" >/dev/null
 jq -e '.model.name == "my-model"' "$gsettings" >/dev/null
 echo "ok: Gemini CLI keeps a broken settings file and the user's own model"
+
+# Gemini CLI lists the Gemini chat models the proxy says the pool serves, each
+# sent as itself, with its own built-ins hidden. Without the proxy the last
+# list stays. curl reads the proxy's model list from a file here.
+mkdir -p "$fixture/proxy/v1beta"
+printf '%s\n' '{"models":[
+  {"name":"models/gemini-4-argon-high","displayName":"Gemini 4 Argon"},
+  {"name":"models/gemini-3.8-flash-high","displayName":"Gemini 3.8 Flash"},
+  {"name":"models/gemini-3.5-flash-lite"},
+  {"name":"models/gemini-3-flash","displayName":"Gemini 3 Flash"},
+  {"name":"models/gemini-3.1-flash-image","displayName":"Gemini 3.1 Flash Image"},
+  {"name":"models/claude-opus-5-5-high","displayName":"Claude Opus 5.5 (High)"},
+  {"name":"models/gemini-4-argon-high","displayName":"Duplicate"}]}' >"$fixture/proxy/v1beta/models"
+printf '%s\n' '{"ui":{"theme":"Dracula"}}' >"$gsettings"
+PROXY_URL="file://$fixture/proxy" bash "$lib/configure-agents.sh" >/dev/null
+jq -e "($visible) == [
+    {id: \"gemini-3.5-flash-lite\", name: \"gemini-3.5-flash-lite\"},
+    {id: \"gemini-3.8-flash-high\", name: \"Gemini 3.8 Flash\"},
+    {id: \"gemini-4-argon-high\", name: \"Gemini 4 Argon\"}]
+  and .modelConfigs.modelIdResolutions == {
+    \"gemini-4-argon-high\": {default: \"gemini-4-argon-high\", contexts: []},
+    \"gemini-3.8-flash-high\": {default: \"gemini-3.8-flash-high\", contexts: []},
+    \"gemini-3.5-flash-lite\": {default: \"gemini-3.5-flash-lite\", contexts: []}}
+  and .modelConfigs.modelDefinitions.auto == {displayName: \"Auto\", tier: \"auto\", isPreview: false,
+    features: {thinking: true, multimodalToolUse: false}, isVisible: false}
+  and .modelConfigs.modelDefinitions[\"gemini-3.5-flash-lite\"].tier == \"flash-lite\"
+  and .experimental.dynamicModelConfiguration == true and .ui.theme == \"Dracula\"" "$gsettings" >/dev/null
+cp "$gsettings" "$fixture/gemini-before.json"
+bash "$lib/configure-agents.sh" >/dev/null 2>&1
+jq -e --slurpfile before "$fixture/gemini-before.json" '.modelConfigs == $before[0].modelConfigs' "$gsettings" >/dev/null
+# Definitions this script didn't write are no saved list: without the proxy
+# the built-ins are still hidden and the pinned model is listed.
+printf '%s\n' '{"modelConfigs":{"modelDefinitions":{}}}' >"$gsettings"
+bash "$lib/configure-agents.sh" >/dev/null 2>&1
+jq -e "($visible) == [{id: \"gemini-3.8-flash-high\", name: \"gemini-3.8-flash-high\"}]
+  and .modelConfigs.modelDefinitions.auto.isVisible == false" "$gsettings" >/dev/null
+echo "ok: Gemini CLI lists the pool's Gemini models and keeps them without the proxy"
 
 # T3 Code gets the Gemini provider once; changes people make to it stay.
 export T3M_DASHBOARD_URL=https://dash.example T3CODE_HOME="$fixture/t3"

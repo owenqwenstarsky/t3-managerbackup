@@ -53,7 +53,15 @@ adds Gemini CLI once as a provider instance named `gemini` (driver
 Gemini CLI's model is pinned to one the Antigravity accounts serve
 (`gemini-3.8-flash-high`, unless the person picked one), because unpinned it
 routes between models of its own (`gemini-3.1-pro-preview-customtools`, …)
-that those accounts don't have. Antigravity accounts are not aliased to
+that those accounts don't have. For the same reason its model list (what
+T3 Code's picker shows over ACP) is replaced: at each start
+`configure-agents.sh` reads the pool's models from the proxy's
+`/v1beta/models`, keeps the `gemini-*` chat models and writes them as
+`modelConfigs.modelDefinitions` with `experimental.dynamicModelConfiguration`,
+hiding Gemini CLI's built-ins (`auto`, `gemini-2.5-pro`, …). Models Gemini CLI
+always sends as another one (`gemini-3-flash` goes out as
+`gemini-3.8-flash`) are left out. If the proxy can't be reached the last list
+stays. Antigravity accounts are not aliased to
 Claude Code's model names, so Claude traffic only goes to Claude accounts.
 
 ## Data flow for one request

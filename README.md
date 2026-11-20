@@ -349,7 +349,9 @@ Chromium. There is **no Docker** inside environments.
   `GOOGLE_GEMINI_BASE_URL` (set in T3 terminals and for T3 Code). The entrypoint
   rewrites only the proxy keys in those files at each start. Gemini CLI starts on
   `gemini-3.8-flash-high`, a model the Antigravity accounts serve; `/model`
-  switches, and a model someone picks is kept.
+  switches, and a model someone picks is kept. Its model list (also T3 Code's
+  model picker for Gemini) is the pool's Gemini models, read from the proxy at
+  each start, so restart an environment to see models added since.
 - T3 Code lists Gemini CLI as the **Gemini** provider (a local ACP agent). It's
   added once, so people can change or turn it off in Settings → Providers. T3
   Code's built-in **Antigravity** provider is separate and signs in with the

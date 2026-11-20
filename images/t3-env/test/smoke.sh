@@ -67,6 +67,19 @@ expect "configure-mcp registers with Gemini CLI" '"sandbox"' jq -c '.mcpServers 
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "gemini mcp list connects to it" 'sandbox: ' bash -c 'cd mcphome && HOME=$PWD timeout 60 gemini mcp list 2>&1 | grep Connected'
 
+echo "== Gemini CLI models"
+# configure-agents.sh hides Gemini CLI's own models (the pool serves none of
+# them) and lists the pool's. With no proxy only the pinned model is left; any
+# other is one a newer Gemini CLI added: hide it in configure-agents.sh too.
+mkdir -p gemhome/proj
+# shellcheck disable=SC2016 # expanded by the inner shell
+expect "Gemini CLI lists no models of its own" '["gemini-3.8-flash-high"]' bash -c '
+  export HOME=$PWD/gemhome GEMINI_API_KEY=smoke GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9
+  env -u T3M_DASHBOARD_URL -u T3CODE_HOME PROXY_URL=$GOOGLE_GEMINI_BASE_URL PROXY_KEY=smoke \
+    /usr/local/lib/t3m/configure-agents.sh >/dev/null 2>&1
+  cd gemhome/proj && timeout 60 gemini --list-models --output-format json |
+    jq -c "[.. | objects | select(has(\"modelId\")) | .modelId]"'
+
 echo "== MCP hub modules (ptero)"
 echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
 # shellcheck disable=SC2016 # expanded by the inner shell
