@@ -1,0 +1,517 @@
+# Boards (see PATCHING.md → Boards): the sortable table view (new file).
+diff --git a/apps/web/src/t3manager/boards/BoardTable.tsx b/apps/web/src/t3manager/boards/BoardTable.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a93eaef1ed
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/BoardTable.tsx
+@@ -0,0 +1,510 @@
++import { ArrowDownIcon, ArrowUpIcon, Columns3Icon } from "lucide-react";
++import { useState, type MouseEvent } from "react";
++
++import { Button } from "../../components/ui/button";
++import {
++  Menu,
++  MenuCheckboxItem,
++  MenuGroup,
++  MenuGroupLabel,
++  MenuPopup,
++  MenuTrigger,
++} from "../../components/ui/menu";
++import { cn } from "../../lib/utils";
++import type { BoardField, BoardItem, CustomValue } from "./api";
++import { Ago, Avatar, CardBadges, LabelChip, Pick, PriorityIcon, StatusDot } from "./bits";
++import {
++  PRIORITIES,
++  PRIORITY_LABELS,
++  byRank,
++  compareSortValues,
++  type SortValue,
++} from "./boards.logic";
++import { useLocalSetting, write, type BoardScope } from "./shared";
++
++type ColId =
++  | "status"
++  | "assignee"
++  | "priority"
++  | "labels"
++  | "repo"
++  | "links"
++  | "updated"
++  | `f:${string}`;
++type SortKey = "rank" | "ref" | "title" | ColId;
++interface Column {
++  id: ColId;
++  label: string;
++  field?: BoardField;
++}
++
++const cellInput =
++  "h-7 w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground hover:border-input focus:border-ring focus:bg-background";
++
++/** Spreadsheet view: sortable columns, inline edits, and columns to show (remembered per board). */
++export function BoardTable({
++  scope,
++  items,
++  onOpen,
++}: {
++  scope: BoardScope;
++  items: BoardItem[];
++  onOpen: (id: string) => void;
++}) {
++  const { board, statuses, environmentId, access } = scope;
++  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "rank", dir: 1 });
++  const [hidden, setHidden] = useLocalSetting<string[]>(`t3m-board-cols:${board.key}`, ["repo"]);
++  const fields = [...(board.fields ?? [])].sort((a, b) => a.position - b.position);
++  const columns: Column[] = [
++    { id: "status", label: "Status" },
++    { id: "assignee", label: "Assignee" },
++    { id: "priority", label: "Priority" },
++    { id: "labels", label: "Labels" },
++    { id: "repo", label: "Repository" },
++    ...fields.map((f) => ({ id: `f:${f.id}` as ColId, label: f.name, field: f })),
++    { id: "links", label: "Links" },
++    { id: "updated", label: "Updated" },
++  ];
++  const shown = columns.filter((c) => !hidden.includes(c.id));
++
++  const edit = async (item: BoardItem, patch: Record<string, unknown>): Promise<boolean> => {
++    const saved = await write(
++      environmentId,
++      "update",
++      { id: item.id, patch },
++      `Couldn't update ${item.ref}`,
++      item.ref,
++    );
++    void scope.refresh();
++    return saved !== null;
++  };
++
++  // Empty cells are null and always sort last.
++  const value = (i: BoardItem, k: SortKey): SortValue => {
++    if (k === "ref") return i.number;
++    if (k === "title") return i.title.toLowerCase();
++    if (k === "status") return statuses.findIndex((s) => s.id === i.statusId);
++    if (k === "assignee")
++      return (
++        board.users.find((u) => u.id === i.assigneeId)?.displayName.toLowerCase() ??
++        (i.assigneeId ? "￿" : null)
++      );
++    if (k === "priority") return -PRIORITIES.indexOf(i.priority);
++    if (k === "labels") return i.labels.join(",") || null;
++    if (k === "repo") return i.repo || null;
++    if (k === "updated") return i.updatedAt ? -Date.parse(i.updatedAt) : null;
++    if (k === "links") return -i.links.length;
++    if (k.startsWith("f:")) {
++      const v = i.custom?.[k.slice(2)];
++      return v === null || v === undefined || v === ""
++        ? null
++        : typeof v === "number"
++          ? v
++          : v.toLowerCase();
++    }
++    return 0;
++  };
++  const rank = (id: string) => statuses.findIndex((s) => s.id === id);
++  const rows = [...items].sort((a, b) =>
++    sort.key === "rank"
++      ? rank(a.statusId) - rank(b.statusId) || byRank(a, b)
++      : compareSortValues(value(a, sort.key), value(b, sort.key), sort.dir) ||
++        byRank(a, b) * sort.dir,
++  );
++
++  const header = (key: SortKey, label: string, className?: string) => {
++    const active = sort.key === key;
++    return (
++      <th
++        key={key}
++        scope="col"
++        aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
++        className={cn("px-2 py-2 text-left font-medium whitespace-nowrap", className)}
++      >
++        <button
++          type="button"
++          onClick={() =>
++            setSort(
++              active
++                ? sort.dir === 1
++                  ? { key, dir: -1 }
++                  : { key: "rank", dir: 1 }
++                : { key, dir: 1 },
++            )
++          }
++          className="inline-flex items-center gap-1 rounded hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
++        >
++          {label}
++          {active &&
++            (sort.dir === 1 ? (
++              <ArrowUpIcon className="size-3" />
++            ) : (
++              <ArrowDownIcon className="size-3" />
++            ))}
++        </button>
++      </th>
++    );
++  };
++
++  const openRow = (e: MouseEvent<HTMLTableRowElement>, id: string) => {
++    const target = e.target as HTMLElement;
++    // Clicks in a cell's control (or its portaled popup) edit the cell instead.
++    if (!e.currentTarget.contains(target)) return;
++    if (target.closest("button, input, select, a, [role=combobox]")) return;
++    onOpen(id);
++  };
++
++  return (
++    <div className="mr-(--workspace-gutter-end) mb-4 ml-(--workspace-gutter-start) flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
++      <div className="flex shrink-0 items-center justify-end gap-2 border-b px-3 py-1.5">
++        <span className="text-xs text-muted-foreground tabular-nums">
++          {rows.length} {rows.length === 1 ? "card" : "cards"}
++        </span>
++        <Menu>
++          <MenuTrigger render={<Button variant="ghost" size="xs" />}>
++            <Columns3Icon /> Columns
++          </MenuTrigger>
++          <MenuPopup align="end">
++            <MenuGroup>
++              <MenuGroupLabel>Visible columns</MenuGroupLabel>
++              {columns.map((c) => (
++                <MenuCheckboxItem
++                  key={c.id}
++                  checked={!hidden.includes(c.id)}
++                  closeOnClick={false}
++                  onCheckedChange={(checked) =>
++                    setHidden(checked ? hidden.filter((h) => h !== c.id) : [...hidden, c.id])
++                  }
++                >
++                  {c.label}
++                </MenuCheckboxItem>
++              ))}
++            </MenuGroup>
++          </MenuPopup>
++        </Menu>
++      </div>
++      <div className="min-h-0 flex-1 overflow-auto">
++        <table className="w-full min-w-[720px] border-separate border-spacing-0 text-sm">
++          <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
++            <tr className="[&>th]:border-b">
++              {header("ref", "#", "w-20 pl-3")}
++              {header("title", "Title", "min-w-[240px]")}
++              {shown.map((c) => header(c.id, c.label))}
++            </tr>
++          </thead>
++          <tbody>
++            {rows.map((item) => (
++              <tr
++                key={item.id}
++                onClick={(e) => openRow(e, item.id)}
++                className="cursor-pointer hover:bg-accent/40 [&>td]:border-b [&:last-child>td]:border-b-0"
++              >
++                <td className="py-1 pr-2 pl-3 font-mono text-2xs whitespace-nowrap text-muted-foreground">
++                  {item.ref}
++                </td>
++                <td className="px-2 py-1">
++                  <button
++                    type="button"
++                    onClick={() => onOpen(item.id)}
++                    className="text-left font-medium text-foreground [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-ring"
++                  >
++                    {item.title}
++                  </button>
++                </td>
++                {shown.map((c) => (
++                  <td key={c.id} className="px-1 py-1 align-middle">
++                    <Cell
++                      scope={scope}
++                      item={item}
++                      col={c}
++                      writable={access.writable}
++                      onEdit={(p) => edit(item, p)}
++                    />
++                  </td>
++                ))}
++              </tr>
++            ))}
++            {rows.length === 0 && (
++              <tr>
++                <td
++                  colSpan={shown.length + 2}
++                  className="px-3 py-12 text-center text-muted-foreground"
++                >
++                  {board.items.length
++                    ? "No cards match the filters."
++                    : "No cards yet. Add one with New card."}
++                </td>
++              </tr>
++            )}
++          </tbody>
++        </table>
++      </div>
++    </div>
++  );
++}
++
++function Cell({
++  scope,
++  item,
++  col,
++  writable,
++  onEdit,
++}: {
++  scope: BoardScope;
++  item: BoardItem;
++  col: Column;
++  writable: boolean;
++  onEdit: (patch: Record<string, unknown>) => Promise<boolean>;
++}) {
++  const { board, statuses } = scope;
++  switch (col.id) {
++    case "status": {
++      const status = statuses.find((s) => s.id === item.statusId);
++      if (!writable)
++        return (
++          <span className="flex items-center gap-1.5 px-1.5 whitespace-nowrap">
++            <StatusDot status={status} />
++            {status?.name}
++          </span>
++        );
++      return (
++        <Pick
++          label={`Status of ${item.ref}`}
++          variant="ghost"
++          size="xs"
++          className="w-full min-w-28"
++          value={item.statusId}
++          icon={<StatusDot status={status} />}
++          onChange={(statusId) => void onEdit({ statusId })}
++          options={statuses.map((s) => ({
++            value: s.id,
++            label: s.name,
++            icon: <StatusDot status={s} />,
++          }))}
++        />
++      );
++    }
++    case "assignee": {
++      const assignee = board.users.find((u) => u.id === item.assigneeId);
++      if (!writable)
++        return (
++          <span className="flex items-center gap-1.5 px-1.5 whitespace-nowrap">
++            <Avatar user={assignee} />
++            {assignee?.displayName ?? (item.assigneeId ? "(disabled user)" : "Unassigned")}
++          </span>
++        );
++      return (
++        <Pick
++          label={`Assignee of ${item.ref}`}
++          variant="ghost"
++          size="xs"
++          className="w-full min-w-32"
++          value={item.assigneeId ?? ""}
++          onChange={(v) => void onEdit({ assigneeId: v || null })}
++          options={[
++            { value: "", label: "Unassigned" },
++            ...(item.assigneeId && !assignee
++              ? [{ value: item.assigneeId, label: "(disabled user)" }]
++              : []),
++            ...board.users.map((u) => ({
++              value: u.id,
++              label: u.displayName,
++              icon: <Avatar user={u} />,
++            })),
++          ]}
++        />
++      );
++    }
++    case "priority":
++      if (!writable)
++        return (
++          <span className="flex items-center gap-1.5 px-1.5 whitespace-nowrap">
++            <PriorityIcon priority={item.priority} />
++            {PRIORITY_LABELS[item.priority]}
++          </span>
++        );
++      return (
++        <Pick
++          label={`Priority of ${item.ref}`}
++          variant="ghost"
++          size="xs"
++          className="w-full min-w-28"
++          value={item.priority}
++          onChange={(priority) => void onEdit({ priority })}
++          options={PRIORITIES.map((p) => ({
++            value: p,
++            label: PRIORITY_LABELS[p],
++            icon: <PriorityIcon priority={p} />,
++          }))}
++        />
++      );
++    case "labels":
++      return (
++        <div className="flex flex-wrap gap-1 px-1.5">
++          {item.labels.map((l) => (
++            <LabelChip key={l} label={l} />
++          ))}
++        </div>
++      );
++    case "repo":
++      return (
++        <TextCell
++          label={`Repository of ${item.ref}`}
++          value={item.repo ?? ""}
++          disabled={!writable}
++          onSave={(v) => onEdit({ contentVersion: item.contentVersion, repo: v || null })}
++        />
++      );
++    case "links":
++      return (
++        <div className="px-1.5">
++          <CardBadges item={item} plan={false} />
++        </div>
++      );
++    case "updated":
++      return item.updatedAt ? (
++        <Ago
++          at={item.updatedAt}
++          className="px-1.5 text-xs whitespace-nowrap text-muted-foreground"
++        />
++      ) : null;
++    default: {
++      const f = col.field!;
++      const v = item.custom?.[f.id] ?? null;
++      const save = (next: CustomValue) =>
++        onEdit({ contentVersion: item.contentVersion, custom: { [f.id]: next } });
++      if (f.kind === "select") {
++        const option = f.options.find((o) => o.id === v);
++        if (!writable)
++          return <span className="px-1.5 whitespace-nowrap">{option?.name ?? ""}</span>;
++        return (
++          <Pick
++            label={`${f.name} of ${item.ref}`}
++            variant="ghost"
++            size="xs"
++            className="w-full min-w-28"
++            value={typeof v === "string" ? v : ""}
++            onChange={(next) => void save(next || null)}
++            options={[
++              { value: "", label: "None" },
++              ...f.options.map((o) => ({ value: o.id, label: o.name })),
++            ]}
++          />
++        );
++      }
++      if (f.kind === "date")
++        return (
++          <DateCell
++            label={`${f.name} of ${item.ref}`}
++            value={typeof v === "string" ? v : ""}
++            disabled={!writable}
++            onSave={(d) => void save(d)}
++          />
++        );
++      return (
++        <TextCell
++          label={`${f.name} of ${item.ref}`}
++          value={v === null ? "" : String(v)}
++          numeric={f.kind === "number"}
++          disabled={!writable}
++          onSave={(s) => save(s === "" ? null : f.kind === "number" ? Number(s) : s)}
++        />
++      );
++    }
++  }
++}
++
++/** Saves on blur or Enter; Escape (or a refused save) goes back to the card's value. */
++export function TextCell({
++  value,
++  onSave,
++  label,
++  numeric,
++  disabled,
++  placeholder,
++  className = cellInput,
++}: {
++  value: string;
++  onSave: (v: string) => Promise<boolean>;
++  label: string;
++  numeric?: boolean;
++  disabled?: boolean;
++  placeholder?: string;
++  className?: string;
++}) {
++  const [draft, setDraft] = useState<string | null>(null);
++  const commit = () => {
++    if (draft === null) return;
++    const v = draft.trim();
++    if (v === value || (numeric && v !== "" && !Number.isFinite(Number(v)))) {
++      setDraft(null);
++      return;
++    }
++    void onSave(v).then(() => setDraft(null));
++  };
++  return (
++    <input
++      aria-label={label}
++      value={draft ?? value}
++      disabled={disabled}
++      placeholder={placeholder}
++      inputMode={numeric ? "decimal" : undefined}
++      onChange={(e) => setDraft(e.target.value)}
++      onBlur={commit}
++      onKeyDown={(e) => {
++        if (e.key === "Enter") e.currentTarget.blur();
++        if (e.key === "Escape") {
++          e.stopPropagation();
++          setDraft(null);
++          requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
++        }
++      }}
++      className={cn(
++        className,
++        numeric && "text-right tabular-nums",
++        disabled && "pointer-events-none",
++      )}
++    />
++  );
++}
++
++/** A date that saves once complete (on blur or Enter), not on every keystroke. */
++export function DateCell({
++  value,
++  onSave,
++  label,
++  disabled,
++  className = cellInput,
++}: {
++  value: string;
++  onSave: (v: string | null) => void;
++  label: string;
++  disabled?: boolean;
++  className?: string;
++}) {
++  const [draft, setDraft] = useState<string | null>(null);
++  const commit = () => {
++    if (draft === null) return;
++    setDraft(null);
++    if (draft === value || (draft !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(draft))) return;
++    onSave(draft || null);
++  };
++  return (
++    <input
++      type="date"
++      aria-label={label}
++      value={draft ?? value}
++      disabled={disabled}
++      onChange={(e) => setDraft(e.target.value)}
++      onBlur={commit}
++      onKeyDown={(e) => {
++        if (e.key === "Enter") e.currentTarget.blur();
++        if (e.key === "Escape") {
++          e.stopPropagation();
++          setDraft(null);
++        }
++      }}
++      className={cn(className, disabled && "pointer-events-none")}
++    />
++  );
++}

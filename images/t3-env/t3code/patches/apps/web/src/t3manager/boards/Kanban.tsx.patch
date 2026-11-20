@@ -1,0 +1,439 @@
+# Boards (see PATCHING.md → Boards): the Kanban view: drag, move menu, keyboard moves, quick add (new file).
+diff --git a/apps/web/src/t3manager/boards/Kanban.tsx b/apps/web/src/t3manager/boards/Kanban.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..91c9ac022194dd5af8019b1f490de16ea2f5d252
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/Kanban.tsx
+@@ -0,0 +1,432 @@
++import {
++  ArrowDownIcon,
++  ArrowLeftIcon,
++  ArrowRightIcon,
++  ArrowUpIcon,
++  MoreHorizontalIcon,
++  PlusIcon,
++} from "lucide-react";
++import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
++
++import { Button } from "../../components/ui/button";
++import { Input } from "../../components/ui/input";
++import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
++import { cn } from "../../lib/utils";
++import type { BoardItem, BoardStatus } from "./api";
++import { Avatar, CardBadges, LabelChip, PriorityIcon, StatusDot } from "./bits";
++import { columnItems, placeInColumn } from "./boards.logic";
++import { write, type BoardScope } from "./shared";
++
++type Drop = { statusId: string; index: number };
++type Placed = { statusId: string; rank: string };
++
++/** Columns by status. Cards move by drag, by each card's menu, or with Alt+arrows. */
++export function Kanban({
++  scope,
++  items,
++  onOpen,
++}: {
++  scope: BoardScope;
++  items: BoardItem[];
++  onOpen: (id: string) => void;
++}) {
++  const { environmentId, statuses, board, access } = scope;
++  const writable = access.writable;
++  const [dragging, setDragging] = useState<string | null>(null);
++  const [drop, setDrop] = useState<Drop | null>(null);
++  const [announce, setAnnounce] = useState("");
++  // Moves shown before the board answers; dropped once the next read has them.
++  const [placed, setPlaced] = useState<Record<string, Placed>>({});
++  const dragActive = useRef(false);
++  const shown = items.map((i) => (placed[i.id] ? { ...i, ...placed[i.id] } : i));
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a drag ending outside any column (or cancelled) only reports to the window
++  useEffect(() => {
++    if (!dragging) return;
++    const end = () => {
++      dragActive.current = false;
++      setDragging(null);
++      setDrop(null);
++    };
++    window.addEventListener("dragend", end);
++    window.addEventListener("drop", end);
++    return () => {
++      window.removeEventListener("dragend", end);
++      window.removeEventListener("drop", end);
++    };
++  }, [dragging]);
++
++  const move = async (item: BoardItem, statusId: string, index: number) => {
++    const original = items.find((i) => i.id === item.id) ?? item;
++    const {
++      move: where,
++      rank,
++      unchanged,
++    } = placeInColumn(columnItems(shown, statusId), item, index);
++    if (unchanged) return;
++    const status = statuses.find((s) => s.id === statusId);
++    setPlaced((p) => ({ ...p, [item.id]: { statusId, rank } }));
++    setAnnounce(`${item.ref} moved to ${status?.name ?? "column"}, position ${index + 1}`);
++    const saved = await write(
++      environmentId,
++      "update",
++      {
++        id: item.id,
++        patch: { ...(statusId !== original.statusId ? { statusId } : {}), move: where },
++      },
++      `Couldn't move ${item.ref}`,
++      item.ref,
++    );
++    if (saved) await scope.refresh();
++    setPlaced((p) => Object.fromEntries(Object.entries(p).filter(([id]) => id !== item.id)));
++  };
++
++  const onKeyMove = (e: KeyboardEvent, item: BoardItem) => {
++    if (!e.altKey || !writable) return;
++    const si = statuses.findIndex((s) => s.id === item.statusId);
++    const col = columnItems(shown, item.statusId);
++    const at = col.findIndex((i) => i.id === item.id);
++    const prev = statuses[si - 1];
++    const next = statuses[si + 1];
++    if (e.key === "ArrowUp" && at > 0) void move(item, item.statusId, at - 1);
++    else if (e.key === "ArrowDown" && at < col.length - 1) void move(item, item.statusId, at + 1);
++    else if (e.key === "ArrowLeft" && prev) void move(item, prev.id, 0);
++    else if (e.key === "ArrowRight" && next) void move(item, next.id, 0);
++    else return;
++    e.preventDefault();
++    // The card re-renders in its new place (often another column): keep the keyboard on it.
++    requestAnimationFrame(() =>
++      requestAnimationFrame(() =>
++        document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(item.id)}"]`)?.focus(),
++      ),
++    );
++  };
++
++  const dropIndex = (e: DragEvent<HTMLElement>): number => {
++    const cards = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-card-id]")].filter(
++      (el) => el.dataset.cardId !== dragging,
++    );
++    const i = cards.findIndex((el) => {
++      const r = el.getBoundingClientRect();
++      return e.clientY < r.top + r.height / 2;
++    });
++    return i < 0 ? cards.length : i;
++  };
++
++  const create = async (statusId: string, title: string) => {
++    const card = await write<BoardItem>(
++      environmentId,
++      "create",
++      { key: board.key, title, statusId, top: true },
++      "Couldn't add the card",
++    );
++    if (card) void scope.refresh();
++    return card !== null;
++  };
++
++  return (
++    <>
++      <div className="sr-only" aria-live="polite">
++        {announce}
++      </div>
++      <div className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
++        <div className="flex h-full w-max gap-3 pr-(--workspace-gutter-end) pb-4 pl-(--workspace-gutter-start)">
++          {statuses.map((s) => {
++            const col = columnItems(shown, s.id);
++            // The dragged card stays rendered (faded) so its dragend fires; drop positions skip it.
++            const visible = col.filter((i) => i.id !== dragging);
++            const visibleCount = visible.length;
++            const target = drop?.statusId === s.id ? drop.index : -1;
++            return (
++              <section
++                key={s.id}
++                aria-label={`${s.name}, ${col.length} cards`}
++                className={cn(
++                  "flex h-full w-[280px] shrink-0 flex-col rounded-xl border bg-muted/40 dark:bg-muted/24",
++                  target >= 0 && "border-ring/60",
++                )}
++                onDragOver={(e) => {
++                  if (!dragging) return;
++                  e.preventDefault();
++                  e.dataTransfer.dropEffect = "move";
++                  const index = dropIndex(e);
++                  if (drop?.statusId !== s.id || drop.index !== index)
++                    setDrop({ statusId: s.id, index });
++                }}
++                onDragLeave={(e) => {
++                  if (!e.currentTarget.contains(e.relatedTarget as Node | null))
++                    setDrop((d) => (d?.statusId === s.id ? null : d));
++                }}
++                onDrop={(e) => {
++                  e.preventDefault();
++                  const id = e.dataTransfer.getData("text/x-t3m-card") || dragging;
++                  const item = shown.find((i) => i.id === id);
++                  const index = dropIndex(e);
++                  setDrop(null);
++                  setDragging(null);
++                  dragActive.current = false;
++                  if (item) void move(item, s.id, index);
++                }}
++              >
++                <header className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
++                  <StatusDot status={s} />
++                  <h3 className="truncate text-sm font-semibold text-foreground">{s.name}</h3>
++                  <span className="text-xs text-muted-foreground tabular-nums">{col.length}</span>
++                </header>
++                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
++                  {col.map((item) => {
++                    const i = item.id === dragging ? -1 : visible.indexOf(item);
++                    return (
++                      <div key={item.id} className="flex flex-col gap-2">
++                        {i >= 0 && target === i && <DropLine />}
++                        <KanbanCard
++                          item={item}
++                          scope={scope}
++                          dragging={dragging === item.id}
++                          pending={!!placed[item.id]}
++                          onOpen={() => onOpen(item.id)}
++                          onDragStart={(e) => {
++                            e.dataTransfer.setData("text/x-t3m-card", item.id);
++                            // Firefox only starts a drag that carries plain text too.
++                            e.dataTransfer.setData("text/plain", item.ref);
++                            e.dataTransfer.effectAllowed = "move";
++                            // Let the browser take its drag image before the card fades.
++                            dragActive.current = true;
++                            requestAnimationFrame(() => dragActive.current && setDragging(item.id));
++                          }}
++                          onDragEnd={() => {
++                            dragActive.current = false;
++                            setDragging(null);
++                            setDrop(null);
++                          }}
++                          onKeyDown={(e) => onKeyMove(e, item)}
++                          onMove={(statusId, index) => void move(item, statusId, index)}
++                          position={col.findIndex((c) => c.id === item.id)}
++                          columnSize={col.length}
++                        />
++                      </div>
++                    );
++                  })}
++                  {target === visibleCount && <DropLine />}
++                  {col.length === 0 && target < 0 && !writable && (
++                    <p className="px-2 py-3 text-center text-xs text-muted-foreground">No cards</p>
++                  )}
++                  {writable && <QuickAdd status={s} onCreate={create} />}
++                </div>
++              </section>
++            );
++          })}
++        </div>
++      </div>
++    </>
++  );
++}
++
++function DropLine() {
++  return <div aria-hidden className="h-0.5 shrink-0 rounded-full bg-ring" />;
++}
++
++function KanbanCard({
++  item,
++  scope,
++  dragging,
++  pending,
++  onOpen,
++  onDragStart,
++  onDragEnd,
++  onKeyDown,
++  onMove,
++  position,
++  columnSize,
++}: {
++  item: BoardItem;
++  scope: BoardScope;
++  dragging: boolean;
++  pending: boolean;
++  onOpen: () => void;
++  onDragStart: (e: DragEvent<HTMLDivElement>) => void;
++  onDragEnd: () => void;
++  onKeyDown: (e: KeyboardEvent) => void;
++  onMove: (statusId: string, index: number) => void;
++  position: number;
++  columnSize: number;
++}) {
++  const { board, statuses, access } = scope;
++  const writable = access.writable;
++  const assignee = board.users.find((u) => u.id === item.assigneeId);
++  return (
++    <div
++      data-card-id={item.id}
++      draggable={writable}
++      role="button"
++      tabIndex={0}
++      onDragStart={writable ? onDragStart : undefined}
++      onDragEnd={writable ? onDragEnd : undefined}
++      onClick={onOpen}
++      onKeyDown={(e) => {
++        if (e.target !== e.currentTarget) return;
++        if (e.key === "Enter" || e.key === " ") {
++          e.preventDefault();
++          onOpen();
++        } else onKeyDown(e);
++      }}
++      aria-keyshortcuts={
++        writable ? "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight" : undefined
++      }
++      aria-label={`${item.ref}: ${item.title}.${writable ? " Alt and arrow keys move it." : ""}`}
++      className={cn(
++        "group relative flex min-w-0 shrink-0 flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-left shadow-xs/5 outline-none transition-[border-color,opacity] hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
++        writable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
++        (dragging || pending) && "opacity-50",
++      )}
++    >
++      <div className="flex min-h-4 items-center gap-2 pr-6">
++        <span className="font-mono text-2xs leading-4 text-muted-foreground">{item.ref}</span>
++      </div>
++      {writable && (
++        <CardMoveMenu
++          item={item}
++          statuses={statuses}
++          position={position}
++          columnSize={columnSize}
++          onMove={onMove}
++        />
++      )}
++      <div className="text-sm leading-snug font-medium text-foreground [overflow-wrap:anywhere]">
++        {item.title}
++      </div>
++      <CardBadges item={item} />
++      {(item.priority !== "none" || item.labels.length > 0 || assignee) && (
++        <div className="flex min-w-0 items-center gap-1.5 pt-0.5">
++          {item.priority !== "none" && <PriorityIcon priority={item.priority} />}
++          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
++            {item.labels.slice(0, 3).map((l) => (
++              <LabelChip key={l} label={l} />
++            ))}
++            {item.labels.length > 3 && (
++              <span className="text-2xs text-muted-foreground">+{item.labels.length - 3}</span>
++            )}
++          </div>
++          <Avatar user={assignee} />
++        </div>
++      )}
++    </div>
++  );
++}
++
++function CardMoveMenu({
++  item,
++  statuses,
++  position,
++  columnSize,
++  onMove,
++}: {
++  item: BoardItem;
++  statuses: BoardStatus[];
++  position: number;
++  columnSize: number;
++  onMove: (statusId: string, index: number) => void;
++}) {
++  const si = statuses.findIndex((s) => s.id === item.statusId);
++  const prev = statuses[si - 1];
++  const next = statuses[si + 1];
++  const others = statuses.filter((s, i) => s.id !== item.statusId && Math.abs(i - si) > 1);
++  return (
++    <span
++      className="absolute top-1.5 right-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100"
++      onClick={(e) => e.stopPropagation()}
++      onKeyDown={(e) => e.stopPropagation()}
++    >
++      <Menu>
++        <MenuTrigger
++          render={<Button variant="ghost-muted" size="icon-xs" aria-label={`Move ${item.ref}`} />}
++        >
++          <MoreHorizontalIcon />
++        </MenuTrigger>
++        <MenuPopup align="end">
++          {position > 0 && (
++            <MenuItem onClick={() => onMove(item.statusId, position - 1)}>
++              <ArrowUpIcon /> Move up
++            </MenuItem>
++          )}
++          {position < columnSize - 1 && (
++            <MenuItem onClick={() => onMove(item.statusId, position + 1)}>
++              <ArrowDownIcon /> Move down
++            </MenuItem>
++          )}
++          {(position > 0 || position < columnSize - 1) && (prev || next) && <MenuSeparator />}
++          {prev && (
++            <MenuItem onClick={() => onMove(prev.id, 0)}>
++              <ArrowLeftIcon /> Move to {prev.name}
++            </MenuItem>
++          )}
++          {next && (
++            <MenuItem onClick={() => onMove(next.id, 0)}>
++              <ArrowRightIcon /> Move to {next.name}
++            </MenuItem>
++          )}
++          {others.length > 0 && <MenuSeparator />}
++          {others.map((s) => (
++            <MenuItem key={s.id} onClick={() => onMove(s.id, 0)}>
++              <StatusDot status={s} className="mx-0.5" /> Move to {s.name}
++            </MenuItem>
++          ))}
++        </MenuPopup>
++      </Menu>
++    </span>
++  );
++}
++
++function QuickAdd({
++  status,
++  onCreate,
++}: {
++  status: BoardStatus;
++  onCreate: (statusId: string, title: string) => Promise<boolean>;
++}) {
++  const [open, setOpen] = useState(false);
++  const [title, setTitle] = useState("");
++  const [busy, setBusy] = useState(false);
++  if (!open)
++    return (
++      <Button
++        variant="ghost-muted"
++        size="sm"
++        className="w-full shrink-0 justify-start"
++        onClick={() => setOpen(true)}
++      >
++        <PlusIcon /> Add card
++      </Button>
++    );
++  const submit = async () => {
++    if (!title.trim()) {
++      setOpen(false);
++      return;
++    }
++    setBusy(true);
++    // Stays open for the next card; a failed one keeps its title to retry.
++    if (await onCreate(status.id, title.trim())) setTitle("");
++    setBusy(false);
++  };
++  return (
++    <Input
++      autoFocus
++      size="sm"
++      className="shrink-0"
++      value={title}
++      readOnly={busy}
++      aria-busy={busy}
++      onChange={(e) => setTitle(e.target.value)}
++      onBlur={() => !title.trim() && !busy && setOpen(false)}
++      onKeyDown={(e) => {
++        if (e.key === "Enter" && !busy && !e.nativeEvent.isComposing) void submit();
++        if (e.key === "Escape") {
++          setTitle("");
++          setOpen(false);
++        }
++      }}
++      placeholder={`New card in ${status.name}… (Enter)`}
++      aria-label={`New card title in ${status.name}`}
++    />
++  );
++}

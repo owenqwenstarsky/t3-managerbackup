@@ -22,6 +22,7 @@ let alice: typeof admin;
 let bob: typeof admin;
 let aliceToken: string;
 let bobToken: string;
+let adminToken: string;
 let created: ReturnType<typeof vi.fn>;
 
 beforeAll(async () => {
@@ -56,7 +57,16 @@ beforeEach(async () => {
   await U.owners.set("bob-env", bob.id, admin.id);
   aliceToken = await grant(alice.id);
   bobToken = await grant(bob.id);
-  const deps: BoardDeps = { db: () => db, directory: U.directory, streams: new BoardStreams(), giteaServers: () => [], now: () => Date.now() };
+  adminToken = await grant(admin.id);
+  const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ title: "Add limits banner", state: "open", pull_request: { merged: false } }) }));
+  const deps: BoardDeps = {
+    db: () => db,
+    directory: U.directory,
+    streams: new BoardStreams(),
+    giteaServers: () => [{ url: "https://git.example.com", token: "tok", updatedAt: 0 }],
+    fetcher: fetcher as unknown as BoardDeps["fetcher"],
+    now: () => Date.now(),
+  };
   created = vi.fn(async () => ({ threadId: "thread-new", projectId: "p1", runId: "r1" }));
   const planDeps: PlanDeps = {
     threads: { projects: async () => [{ id: "p1", title: "t3-manager", workspaceRoot: "/w/t3-manager" }], create: created as never, send: vi.fn(async () => ({})) },
@@ -171,5 +181,49 @@ describe("boards inside T3 Code", () => {
     expect((await desk("POST", `/boards/items/${card.body.id}/watch`, { env: "bob-env", threadId: "t-1", watching: true })).status).toBe(404);
     const gone = await desk<BoardItem>("DELETE", `/boards/items/${card.body.id}/thread`, { env: "alice-env", threadId: "t-1" });
     expect(gone.body.links).toEqual([]);
+  });
+
+  it("deletes a card only for its creator or an admin", async () => {
+    const card = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Mine" })).body;
+    expect((await desk("DELETE", `/boards/items/${card.id}`, undefined, bobToken)).status).toBe(403);
+    expect((await desk("DELETE", `/boards/items/${card.id}`)).status).toBe(200);
+    const other = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Bob's" }, bobToken)).body;
+    expect((await desk("DELETE", `/boards/items/${other.id}`, undefined, adminToken)).status).toBe(200);
+    expect((await env<BoardDetail>("GET", "/view/boards/T3M")).body.items).toEqual([]);
+  });
+
+  it("links and unlinks a pull request", async () => {
+    const card = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Banner" })).body;
+    const linked = await desk<BoardItem>("POST", `/boards/items/${card.id}/links`, { url: "https://git.example.com/BloxBlast/t3-manager/pulls/44" }, bobToken);
+    expect(linked.body.links).toEqual([expect.objectContaining({ kind: "pull_request", title: "Add limits banner", state: "open" })]);
+    expect((await desk("POST", `/boards/items/${card.id}/links`, { url: "not a link" })).status).toBe(400);
+    const gone = await desk<BoardItem>("DELETE", `/boards/items/${card.id}/links/${linked.body.links[0].id}`);
+    expect(gone.body.links).toEqual([]);
+    const d = (await env<BoardItemDetail>("GET", `/view/items/${card.id}`)).body;
+    expect(d.activity.filter((a) => a.kind === "link").map((a) => [a.actor.name, a.data.action])).toEqual([["Bob", "added"], ["Alice", "removed"]]);
+  });
+
+  it("lists the environments a person may start a card's thread in", async () => {
+    const card = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Banner" })).body;
+    const mine = await desk<{ envs: { name: string; mine: boolean }[] }>("GET", `/boards/items/${card.id}/targets`);
+    expect(mine.body.envs).toEqual([expect.objectContaining({ name: "alice-env", mine: true })]);
+    const all = await desk<{ envs: { name: string }[] }>("GET", `/boards/items/${card.id}/targets`, undefined, adminToken);
+    expect(all.body.envs.map((e) => e.name)).toEqual(expect.arrayContaining(["alice-env", "bob-env"]));
+  });
+
+  it("changes board settings only for an admin", async () => {
+    expect((await desk("POST", "/boards", { key: "OPS", title: "Ops" })).status).toBe(403);
+    expect((await desk("PATCH", "/boards/T3M", { title: "Renamed" })).status).toBe(403);
+    expect((await desk("DELETE", "/boards/T3M")).status).toBe(403);
+    expect((await desk("PUT", "/boards/T3M/fields", { fields: [] })).status).toBe(403);
+    const created = await desk<{ key: string }>("POST", "/boards", { key: "OPS", title: "Ops" }, adminToken);
+    expect(created.status).toBe(201);
+    const renamed = await desk<BoardDetail>("PATCH", "/boards/OPS", { title: "Operations" }, adminToken);
+    expect(renamed.body.title).toBe("Operations");
+    const statuses = renamed.body.statuses.map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
+    const reordered = await desk<BoardDetail>("PUT", "/boards/OPS/statuses", { statuses: [...statuses].reverse() }, adminToken);
+    expect(reordered.status).toBe(200);
+    expect((await desk("DELETE", "/boards/OPS", undefined, adminToken)).status).toBe(200);
+    expect((await env<{ key: string }[]>("GET", "/view/boards")).body.map((b) => b.key)).toEqual(["T3M"]);
   });
 });

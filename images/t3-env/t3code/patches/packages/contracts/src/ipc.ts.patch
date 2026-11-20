@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25339cb3216bcc415654da8025f4cda4c7092ca7..de52bc4c75739cc68ab7760d7e69630533084ef4 100644
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..a4fcdca8e47af9eb0db6292cd529d35cbd1da095 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1191,6 +1191,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..de52bc4c75739cc68ab7760d7e696305
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1379,3 +1381,106 @@ export interface LocalApi {
+@@ -1379,3 +1381,115 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -88,7 +88,16 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..de52bc4c75739cc68ab7760d7e696305
 +  | "plan"
 +  | "run"
 +  | "feedback"
-+  | "implement";
++  | "implement"
++  | "deleteItem"
++  | "addLink"
++  | "removeLink"
++  | "targets"
++  | "createBoard"
++  | "updateBoard"
++  | "deleteBoard"
++  | "setStatuses"
++  | "setFields";
 +
 +/** Failures are values: Electron's context bridge keeps only an error's message. */
 +export type T3ManagerResult<T> =

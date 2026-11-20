@@ -1,0 +1,205 @@
+# Boards (see PATCHING.md → Boards): the New card dialog (new file).
+diff --git a/apps/web/src/t3manager/boards/NewCard.tsx b/apps/web/src/t3manager/boards/NewCard.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e6db9dd6cd550fec5e4d2b82e0bd800438aa2b1
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/NewCard.tsx
+@@ -0,0 +1,198 @@
++import { useState, type FormEvent } from "react";
++
++import { Button } from "../../components/ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../../components/ui/dialog";
++import { Input } from "../../components/ui/input";
++import { Label } from "../../components/ui/label";
++import { Spinner } from "../../components/ui/spinner";
++import { Textarea } from "../../components/ui/textarea";
++import type { BoardItem, Priority } from "./api";
++import { Avatar, Pick, PriorityIcon, StatusDot } from "./bits";
++import { BOARD_LIMITS, PRIORITIES, PRIORITY_LABELS, commonRepo, parseLabels } from "./boards.logic";
++import { write, type BoardScope } from "./shared";
++
++/** A new card with everything a card has; it goes to the top of its column. */
++export function NewCard({
++  scope,
++  onClose,
++  onCreated,
++}: {
++  scope: BoardScope;
++  onClose: () => void;
++  onCreated: (id: string) => void;
++}) {
++  const { environmentId, board, statuses } = scope;
++  const [title, setTitle] = useState("");
++  const [statusId, setStatusId] = useState(statuses[0]?.id ?? "");
++  const [repo, setRepo] = useState(() => commonRepo(board.items));
++  const [assigneeId, setAssigneeId] = useState("");
++  const [priority, setPriority] = useState<Priority>("none");
++  const [labels, setLabels] = useState("");
++  const [body, setBody] = useState("");
++  const [busy, setBusy] = useState(false);
++  const labelList = parseLabels(labels);
++  const labelsInvalid =
++    labelList.length > BOARD_LIMITS.labels || labelList.some((l) => l.length > BOARD_LIMITS.label);
++  const valid = title.trim().length > 0 && !labelsInvalid && !!statusId;
++
++  const submit = async (e?: FormEvent) => {
++    e?.preventDefault();
++    if (!valid || busy) return;
++    setBusy(true);
++    const card = await write<BoardItem>(
++      environmentId,
++      "create",
++      {
++        key: board.key,
++        title: title.trim(),
++        statusId,
++        body,
++        repo: repo.trim() || null,
++        assigneeId: assigneeId || null,
++        priority,
++        labels: labelList,
++        top: true,
++      },
++      "Couldn't add the card",
++    );
++    setBusy(false);
++    if (!card) return;
++    void scope.refresh();
++    onCreated(card.id);
++  };
++
++  return (
++    <Dialog open onOpenChange={(open) => !open && onClose()}>
++      <DialogPopup className="sm:max-w-xl">
++        <form className="flex min-h-0 flex-col" onSubmit={(e) => void submit(e)}>
++          <DialogHeader>
++            <DialogTitle>New card in {board.title}</DialogTitle>
++            <DialogDescription>
++              It goes to the top of its column. Only the title is required.
++            </DialogDescription>
++          </DialogHeader>
++          <DialogPanel>
++            <div className="grid gap-1.5">
++              <Label htmlFor="new-card-title">Title</Label>
++              <Input
++                id="new-card-title"
++                autoFocus
++                value={title}
++                maxLength={BOARD_LIMITS.title}
++                placeholder="What needs doing?"
++                onChange={(e) => setTitle(e.target.value)}
++              />
++            </div>
++            <div className="grid gap-4 sm:grid-cols-2">
++              <div className="grid min-w-0 gap-1.5">
++                <Label>Status</Label>
++                <Pick
++                  label="Status"
++                  size="default"
++                  value={statusId}
++                  onChange={setStatusId}
++                  options={statuses.map((s) => ({
++                    value: s.id,
++                    label: s.name,
++                    icon: <StatusDot status={s} />,
++                  }))}
++                />
++              </div>
++              <div className="grid min-w-0 gap-1.5">
++                <Label htmlFor="new-card-repo">Repository</Label>
++                <Input
++                  id="new-card-repo"
++                  value={repo}
++                  placeholder="owner/name"
++                  onChange={(e) => setRepo(e.target.value)}
++                />
++              </div>
++              <div className="grid min-w-0 gap-1.5">
++                <Label>Assignee</Label>
++                <Pick
++                  label="Assignee"
++                  size="default"
++                  value={assigneeId}
++                  onChange={setAssigneeId}
++                  options={[
++                    { value: "", label: "Unassigned" },
++                    ...board.users.map((u) => ({
++                      value: u.id,
++                      label: u.displayName,
++                      icon: <Avatar user={u} />,
++                    })),
++                  ]}
++                />
++              </div>
++              <div className="grid min-w-0 gap-1.5">
++                <Label>Priority</Label>
++                <Pick
++                  label="Priority"
++                  size="default"
++                  value={priority}
++                  onChange={(v) => setPriority(v as Priority)}
++                  options={PRIORITIES.map((p) => ({
++                    value: p,
++                    label: PRIORITY_LABELS[p],
++                    icon: <PriorityIcon priority={p} />,
++                  }))}
++                />
++              </div>
++            </div>
++            <p className="-mt-2 text-xs text-muted-foreground">
++              The repository picks the T3 project when an agent works on the card.
++            </p>
++            <div className="grid gap-1.5">
++              <Label htmlFor="new-card-labels">Labels (optional)</Label>
++              <Input
++                id="new-card-labels"
++                value={labels}
++                placeholder="bug, ui"
++                aria-invalid={labelsInvalid || undefined}
++                onChange={(e) => setLabels(e.target.value)}
++              />
++              <p
++                className={
++                  labelsInvalid
++                    ? "text-xs text-destructive-foreground"
++                    : "text-xs text-muted-foreground"
++                }
++              >
++                {labelsInvalid
++                  ? `Up to ${BOARD_LIMITS.labels} labels of ${BOARD_LIMITS.label} characters at most.`
++                  : "Separate labels with commas."}
++              </p>
++            </div>
++            <div className="grid gap-1.5">
++              <Label htmlFor="new-card-body">Description (optional)</Label>
++              <Textarea
++                id="new-card-body"
++                rows={5}
++                value={body}
++                maxLength={BOARD_LIMITS.body}
++                placeholder="Markdown. What should happen, and how you'll know it's done."
++                onChange={(e) => setBody(e.target.value)}
++              />
++            </div>
++          </DialogPanel>
++          <DialogFooter>
++            <Button variant="ghost" onClick={onClose}>
++              Cancel
++            </Button>
++            <Button type="submit" disabled={!valid || busy}>
++              {busy && <Spinner />} Create card
++            </Button>
++          </DialogFooter>
++        </form>
++      </DialogPopup>
++    </Dialog>
++  );
++}

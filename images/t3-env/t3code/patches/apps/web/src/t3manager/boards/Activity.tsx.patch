@@ -1,0 +1,265 @@
+# Boards (see PATCHING.md → Boards): the card panel's activity list and comment box (new file).
+diff --git a/apps/web/src/t3manager/boards/Activity.tsx b/apps/web/src/t3manager/boards/Activity.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e21083b2919f591d25a19b63e79c8b646ec0029
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/Activity.tsx
+@@ -0,0 +1,258 @@
++import { AlertTriangleIcon, BotIcon, ZapIcon } from "lucide-react";
++import { useState, type ReactNode } from "react";
++
++import ChatMarkdown from "../../components/ChatMarkdown";
++import { Button } from "../../components/ui/button";
++import { Kbd } from "../../components/ui/kbd";
++import { Spinner } from "../../components/ui/spinner";
++import { Textarea } from "../../components/ui/textarea";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
++import type { BoardActivity, BoardActor, BoardItem, BoardItemDetail, BoardLink } from "./api";
++import { Ago, Avatar, Section } from "./bits";
++import { BOARD_LIMITS, activityValue, prNumber } from "./boards.logic";
++import { write, type BoardScope } from "./shared";
++
++const SHOWN = 15;
++
++function ActorName({ actor }: { actor: BoardActor }) {
++  if (actor.kind === "system")
++    return <span className="font-medium text-foreground">Automation</span>;
++  if (actor.kind === "agent")
++    return (
++      <span className="font-medium text-foreground">
++        {actor.name}'s agent{actor.env ? ` (${actor.env})` : ""}
++      </span>
++    );
++  return <span className="font-medium text-foreground">{actor.name}</span>;
++}
++
++const strong = (text: string) => <b className="font-medium text-foreground">{text}</b>;
++
++function describe(a: BoardActivity, scope: BoardScope, links: readonly BoardLink[]): ReactNode {
++  const d = a.data;
++  const fields = scope.board.fields ?? [];
++  const fmt = (v: unknown) =>
++    activityValue(fields, a.kind === "field_change" ? String(d.field) : "", v);
++  switch (a.kind) {
++    case "created":
++      return "created this card";
++    case "field_change":
++      if (d.field === "description") return "edited the description";
++      return (
++        <>
++          changed {String(d.field)} from {strong(fmt(d.from))} to {strong(fmt(d.to))}
++        </>
++      );
++    case "status_change":
++      return (
++        <>
++          moved this from {strong(fmt(d.from))} to {strong(fmt(d.to))}
++          {d.reason ? <span className="text-muted-foreground"> · {String(d.reason)}</span> : null}
++        </>
++      );
++    case "link": {
++      const what =
++        d.kind === "pull_request" ? "a PR" : d.kind === "issue" ? "an issue" : "a thread";
++      const url = typeof d.url === "string" ? d.url : null;
++      const number = d.kind === "pull_request" ? prNumber(url) : null;
++      // Agents often link before the title is known; the link itself has it by now.
++      const current = url ? links.find((l) => l.url === url)?.title : undefined;
++      const title =
++        typeof d.title === "string" && d.title
++          ? d.title
++          : current
++            ? current
++            : number
++              ? `PR #${number}`
++              : d.kind === "issue" && url
++                ? `issue #${url.match(/\/issues\/(\d+)/)?.[1] ?? "?"}`
++                : null;
++      return (
++        <>
++          {d.action === "removed" ? "unlinked" : "linked"} {what}
++          {title &&
++            (url ? (
++              <>
++                :{" "}
++                <a
++                  href={url}
++                  target="_blank"
++                  rel="noreferrer"
++                  className="text-foreground underline-offset-2 hover:underline"
++                >
++                  {title}
++                </a>
++              </>
++            ) : (
++              <>: {strong(title)}</>
++            ))}
++          {!title && url && (
++            <>
++              :{" "}
++              <a href={url} target="_blank" rel="noreferrer" className="break-all hover:underline">
++                {url}
++              </a>
++            </>
++          )}
++          {d.lookupError ? (
++            <Tooltip>
++              <TooltipTrigger
++                render={
++                  <span className="ml-1 inline-flex items-center gap-1 text-muted-foreground" />
++                }
++              >
++                <AlertTriangleIcon className="size-3 text-warning" /> couldn't read it from Gitea
++              </TooltipTrigger>
++              <TooltipPopup>{String(d.lookupError)}</TooltipPopup>
++            </Tooltip>
++          ) : null}
++        </>
++      );
++    }
++    case "plan":
++      return <>wrote plan v{String(d.version)}</>;
++    case "plan_feedback":
++      return "asked for changes to the plan";
++    case "implement":
++      return <>started implementing plan v{String(d.version ?? "?")}</>;
++    case "run":
++      return (
++        <>
++          started {d.mode === "plan" ? "planning" : "a thread"}
++          {d.env ? ` in ${String(d.env)}` : ""}
++          {d.project ? ` · ${String(d.project)}` : ""}
++        </>
++      );
++    case "comment":
++      return "commented";
++    default:
++      return a.kind.replace(/_/g, " ");
++  }
++}
++
++/** The card's history, newest last, and the comment box. */
++export function Activity({
++  scope,
++  item,
++  comment,
++  onComment,
++  onChanged,
++}: {
++  scope: BoardScope;
++  item: BoardItemDetail;
++  /** The comment draft, kept by the panel so closing it can ask first. */
++  comment: string;
++  onComment: (text: string) => void;
++  onChanged: () => Promise<void>;
++}) {
++  const { environmentId, board, access } = scope;
++  const [all, setAll] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const hiddenCount = all ? 0 : Math.max(0, item.activity.length - SHOWN);
++  const entries = hiddenCount > 0 ? item.activity.slice(-SHOWN) : item.activity;
++
++  const post = async () => {
++    const body = comment.trim();
++    if (!body || busy) return;
++    setBusy(true);
++    const next = await write<BoardItem>(
++      environmentId,
++      "comment",
++      { id: item.id, body },
++      "Couldn't post the comment",
++    );
++    setBusy(false);
++    if (!next) return;
++    onComment("");
++    await onChanged();
++  };
++
++  return (
++    <Section title="Activity">
++      {hiddenCount > 0 && (
++        <Button variant="ghost-muted" size="xs" className="mb-2" onClick={() => setAll(true)}>
++          Show {hiddenCount} earlier
++        </Button>
++      )}
++      <ol className="space-y-3">
++        {entries.map((a) => {
++          // Only people get their avatar; an agent acting in someone's environment gets a bot.
++          const user =
++            a.actor.kind === "user" && a.actor.userId
++              ? board.users.find((u) => u.id === a.actor.userId)
++              : undefined;
++          const body =
++            (a.kind === "comment" || a.kind === "plan_feedback") && typeof a.data.body === "string"
++              ? a.data.body
++              : null;
++          return (
++            <li key={a.id} className="flex gap-2.5 text-sm">
++              <div className="mt-px shrink-0">
++                {user ? (
++                  <Avatar user={user} />
++                ) : (
++                  <span className="grid size-5 place-items-center rounded-full bg-muted text-muted-foreground">
++                    {a.actor.kind === "system" ? (
++                      <ZapIcon className="size-3" />
++                    ) : a.actor.kind === "agent" ? (
++                      <BotIcon className="size-3" />
++                    ) : (
++                      <span className="text-3xs font-semibold">
++                        {a.actor.name.slice(0, 1).toUpperCase()}
++                      </span>
++                    )}
++                  </span>
++                )}
++              </div>
++              <div className="min-w-0 flex-1">
++                <div className="leading-5 text-muted-foreground [overflow-wrap:anywhere]">
++                  <ActorName actor={a.actor} /> {describe(a, scope, item.links)}{" "}
++                  <span className="whitespace-nowrap text-muted-foreground/80">
++                    · <Ago at={a.at} />
++                  </span>
++                </div>
++                {body && (
++                  <div className="mt-1.5 rounded-xl border bg-muted/30 px-3 py-2 text-sm text-foreground">
++                    <ChatMarkdown text={body} cwd={undefined} environmentId={environmentId} />
++                  </div>
++                )}
++              </div>
++            </li>
++          );
++        })}
++      </ol>
++      {access.writable && (
++        <form
++          className="mt-4 space-y-2"
++          onSubmit={(e) => {
++            e.preventDefault();
++            void post();
++          }}
++        >
++          <Textarea
++            aria-label="Comment"
++            rows={3}
++            value={comment}
++            maxLength={BOARD_LIMITS.comment}
++            placeholder="Leave a comment (Markdown)"
++            onChange={(e) => onComment(e.target.value)}
++            onKeyDown={(e) => {
++              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
++                e.preventDefault();
++                void post();
++              }
++            }}
++          />
++          <div className="flex items-center justify-end gap-2">
++            <span className="text-xs text-muted-foreground max-sm:hidden">
++              <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> to post
++            </span>
++            <Button type="submit" size="sm" disabled={!comment.trim() || busy}>
++              {busy && <Spinner />} Comment
++            </Button>
++          </div>
++        </form>
++      )}
++    </Section>
++  );
++}

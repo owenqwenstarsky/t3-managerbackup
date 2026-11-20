@@ -1,0 +1,717 @@
+# Boards (see PATCHING.md → Boards): Plan / Implement / Request changes, the Done summary and the start dialog (new file).
+diff --git a/apps/web/src/t3manager/boards/PlanSection.tsx b/apps/web/src/t3manager/boards/PlanSection.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744c64b6801
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/PlanSection.tsx
+@@ -0,0 +1,710 @@
++import {
++  AlertTriangleIcon,
++  CheckCircle2Icon,
++  ChevronRightIcon,
++  ExternalLinkIcon,
++  HammerIcon,
++  HistoryIcon,
++  MessageSquareDiffIcon,
++  MoreHorizontalIcon,
++  NotebookPenIcon,
++  PlayIcon,
++  TriangleAlertIcon,
++} from "lucide-react";
++import { useState, type ReactNode } from "react";
++
++import ChatMarkdown from "../../components/ChatMarkdown";
++import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
++import { Button } from "../../components/ui/button";
++import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../../components/ui/dialog";
++import { Label } from "../../components/ui/label";
++import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
++import { Skeleton } from "../../components/ui/skeleton";
++import { Spinner } from "../../components/ui/spinner";
++import { Textarea } from "../../components/ui/textarea";
++import {
++  changeBoards,
++  usePolled,
++  type BoardItem,
++  type BoardItemDetail,
++  type BoardLink,
++} from "./api";
++import { Ago, LiveSpinner, Pick, Section, linkIcon } from "./bits";
++import { BOARD_LIMITS, latestPr, planView, prNumber, threadEnded } from "./boards.logic";
++import { toastSuccess, write, type BoardScope } from "./shared";
++
++type StartKind = "plan" | "run";
++
++/** Plan → Implement for one card. One card is one thread, one branch and one pull request. */
++export function PlanSection({
++  scope,
++  item,
++  feedback,
++  onFeedback,
++  onChanged,
++  onOpenThread,
++}: {
++  scope: BoardScope;
++  item: BoardItemDetail;
++  /** The "Request changes" draft, kept by the panel so closing it can ask first. */
++  feedback: string | null;
++  onFeedback: (text: string | null) => void;
++  onChanged: () => Promise<void>;
++  /** Opens a thread when it's in this environment; null otherwise. */
++  onOpenThread: (link: BoardLink) => (() => void) | null;
++}) {
++  const { environmentId, statuses, access } = scope;
++  const writable = access.writable;
++  const [dialog, setDialog] = useState<StartKind | null>(null);
++  const [history, setHistory] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const status = statuses.find((s) => s.id === item.statusId);
++  const view = planView(item, status?.category);
++  const thread = item.links.find((l) => l.kind === "thread" && l.primary) ?? null;
++  const ended = threadEnded(thread);
++  const p = item.plan;
++  const versions = item.activity.filter((a) => a.kind === "plan");
++  const open = thread ? onOpenThread(thread) : null;
++  const openButton = open && (
++    <Button variant="ghost" size="xs" onClick={open}>
++      <ExternalLinkIcon /> Open thread
++    </Button>
++  );
++  const where = thread?.env ? ` in ${thread.env}` : "";
++
++  const implement = async () => {
++    setBusy(true);
++    const next = await write<BoardItem>(
++      environmentId,
++      "implement",
++      { id: item.id },
++      "Couldn't start implementing",
++    );
++    setBusy(false);
++    if (!next) return;
++    toastSuccess(
++      `Implementing ${item.ref}`,
++      "Same thread, out of plan mode. It ends in one pull request.",
++    );
++    await onChanged();
++  };
++  const sendFeedback = async () => {
++    const text = feedback?.trim();
++    if (!text) return;
++    setBusy(true);
++    const next = await write<BoardItem>(
++      environmentId,
++      "feedback",
++      { id: item.id, text },
++      "Couldn't send your changes",
++    );
++    setBusy(false);
++    if (!next) return;
++    onFeedback(null);
++    toastSuccess(
++      "Sent to the planning thread",
++      "The revised plan replaces this one when it's ready.",
++    );
++    await onChanged();
++  };
++
++  let body: ReactNode = null;
++  if (view === "done") {
++    const pr =
++      latestPr(item.links) ?? item.links.findLast((l) => l.kind === "pull_request") ?? null;
++    const number = pr ? prNumber(pr.url) : null;
++    body = (
++      <div className="divide-y rounded-xl border bg-card">
++        <div className="flex items-center gap-2 px-3 py-2.5 text-sm">
++          <CheckCircle2Icon className="size-4 text-success" />
++          <span className="font-medium text-foreground">Done</span>
++          {!pr && !open && <span className="text-muted-foreground">· no pull request</span>}
++        </div>
++        {pr && (
++          <Row
++            icon={linkIcon(pr, "md")}
++            title={pr.title || (number ? `PR #${number}` : "Pull request")}
++            detail={`${number ? `PR #${number}` : "PR"} ${pr.state}`}
++            action={
++              pr.url && (
++                <Button
++                  variant="ghost"
++                  size="icon-xs"
++                  aria-label="Open the pull request"
++                  render={<a href={pr.url} target="_blank" rel="noreferrer" />}
++                >
++                  <ExternalLinkIcon />
++                </Button>
++              )
++            }
++          />
++        )}
++        {thread && open && (
++          <Row
++            icon={linkIcon(thread, "md")}
++            title={thread.title || "The card's thread"}
++            detail={`Thread ${thread.state}${where}`}
++            action={openButton}
++          />
++        )}
++        {item.planMd && (
++          <PlanBody
++            markdown={item.planMd}
++            version={p.version}
++            updatedAt={p.updatedAt ?? null}
++            environmentId={environmentId}
++            defaultOpen={false}
++            bare
++          />
++        )}
++      </div>
++    );
++  } else if (view === "start") {
++    body = writable ? (
++      <div className="rounded-xl border border-dashed p-4">
++        <p className="text-sm leading-relaxed text-muted-foreground">
++          Have an agent plan this card in plan mode. The plan lands here; then you{" "}
++          <b className="font-medium text-foreground">implement</b> it in the same thread or{" "}
++          <b className="font-medium text-foreground">ask for changes</b>. One card is one thread,
++          one branch and one pull request.
++        </p>
++        <div className="mt-3 flex flex-wrap gap-2">
++          <Button size="sm" onClick={() => setDialog("plan")}>
++            <NotebookPenIcon /> Plan
++          </Button>
++          <Button size="sm" variant="ghost" onClick={() => setDialog("run")}>
++            <PlayIcon /> Run without plan
++          </Button>
++        </div>
++      </div>
++    ) : (
++      <p className="text-sm text-muted-foreground">Not planned yet.</p>
++    );
++  } else if (view === "working") {
++    body = (
++      <StateRow
++        icon={
++          thread?.state === "running" ? (
++            <LiveSpinner />
++          ) : (
++            <HammerIcon className="size-4 text-muted-foreground" />
++          )
++        }
++        action={openButton}
++      >
++        Working without a plan{where} · {thread?.state === "running" ? "working" : thread?.state}
++      </StateRow>
++    );
++  } else if (view === "planning") {
++    body = ended ? null : (
++      <StateRow icon={<LiveSpinner />} action={openButton}>
++        Planning{where}… The plan shows up here when the agent finishes it.
++      </StateRow>
++    );
++  } else {
++    const ready = p.state === "ready";
++    body = (
++      <div className="space-y-3">
++        {p.state === "revising" && (
++          <StateRow icon={<LiveSpinner />} action={openButton}>
++            Revising the plan… v{p.version} is shown until the new one arrives.
++          </StateRow>
++        )}
++        {p.state === "approved" && (
++          <StateRow
++            icon={
++              thread?.state === "running" ? (
++                <LiveSpinner />
++              ) : (
++                <HammerIcon className="size-4 text-muted-foreground" />
++              )
++            }
++            action={openButton}
++          >
++            Implementing plan v{p.version}
++            {thread?.state && thread.state !== "running" ? ` · thread ${thread.state}` : ""}
++          </StateRow>
++        )}
++        {p.stale && ready && (
++          <Alert variant="warning">
++            <TriangleAlertIcon />
++            <AlertTitle>Description changed since this plan</AlertTitle>
++            <AlertDescription>The plan may not cover what the card asks for now.</AlertDescription>
++            {writable && (
++              <AlertAction>
++                <Button
++                  size="xs"
++                  variant="outline"
++                  onClick={() =>
++                    onFeedback(
++                      `The card's description changed after plan v${p.version}. The current description is:\n\n${item.body}\n\nUpdate the plan to match.`,
++                    )
++                  }
++                >
++                  Re-plan
++                </Button>
++              </AlertAction>
++            )}
++          </Alert>
++        )}
++        {item.planMd ? (
++          <PlanBody
++            key={p.version}
++            markdown={item.planMd}
++            version={p.version}
++            updatedAt={p.updatedAt ?? null}
++            environmentId={environmentId}
++            defaultOpen={p.state !== "approved"}
++          />
++        ) : (
++          <Skeleton shape="card" className="h-24" />
++        )}
++        {writable && ready && feedback === null && thread && (
++          <div className="flex flex-wrap items-center gap-2">
++            <Button size="sm" disabled={busy} onClick={() => void implement()}>
++              {busy ? <Spinner /> : <HammerIcon />} Implement
++            </Button>
++            <Button size="sm" variant="outline" onClick={() => onFeedback("")}>
++              <MessageSquareDiffIcon /> Request changes
++            </Button>
++            <span className="flex-1" />
++            {openButton}
++          </div>
++        )}
++        {writable && ready && feedback !== null && (
++          <form
++            className="space-y-2"
++            onSubmit={(e) => {
++              e.preventDefault();
++              void sendFeedback();
++            }}
++          >
++            <Textarea
++              aria-label="Changes to the plan"
++              autoFocus
++              rows={5}
++              value={feedback}
++              maxLength={BOARD_LIMITS.comment}
++              placeholder="What should change in the plan? The same thread revises it, still in plan mode."
++              onChange={(e) => onFeedback(e.target.value)}
++            />
++            <div className="flex justify-end gap-2">
++              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onFeedback(null)}>
++                Cancel
++              </Button>
++              <Button size="sm" type="submit" disabled={busy || !feedback.trim()}>
++                {busy && <Spinner />} Send to the thread
++              </Button>
++            </div>
++          </form>
++        )}
++      </div>
++    );
++  }
++
++  // With no live thread an unfinished card can always start over, whatever its plan says.
++  const restart = writable && ended && (view === "plan" || view === "planning") && (
++    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/32 bg-warning-surface px-3 py-2 text-sm text-warning-foreground">
++      <AlertTriangleIcon className="size-3.5 shrink-0 text-warning" />
++      <span className="min-w-0 flex-1">
++        {thread ? `The card's thread is ${thread.state}.` : "The card has no thread."}
++      </span>
++      <Button size="xs" variant="ghost" onClick={() => setDialog("plan")}>
++        <NotebookPenIcon /> Plan again
++      </Button>
++      <Button size="xs" variant="ghost" onClick={() => setDialog("run")}>
++        <PlayIcon /> Run without plan
++      </Button>
++    </div>
++  );
++
++  const action =
++    view === "done"
++      ? writable && (
++          <Menu>
++            <MenuTrigger
++              render={<Button variant="ghost-muted" size="icon-xs" aria-label="Start again" />}
++            >
++              <MoreHorizontalIcon />
++            </MenuTrigger>
++            <MenuPopup align="end">
++              <MenuItem onClick={() => setDialog("plan")}>
++                <NotebookPenIcon /> Plan again in a new thread
++              </MenuItem>
++              <MenuItem onClick={() => setDialog("run")}>
++                <PlayIcon /> Run without plan
++              </MenuItem>
++            </MenuPopup>
++          </Menu>
++        )
++      : versions.length > 1 && (
++          <Button
++            size="xs"
++            variant="ghost-muted"
++            aria-expanded={history}
++            onClick={() => setHistory((h) => !h)}
++          >
++            <HistoryIcon /> {versions.length} versions
++          </Button>
++        );
++
++  return (
++    <Section title={p.version > 0 ? `Plan v${p.version}` : "Plan"} action={action}>
++      <div className="space-y-3">
++        {body}
++        {restart}
++      </div>
++      {history && view !== "done" && (
++        <ol className="mt-3 space-y-2">
++          {[...versions].reverse().map((a) => (
++            <li key={a.id}>
++              <PlanBody
++                markdown={String(a.data.markdown ?? "")}
++                version={Number(a.data.version ?? 0)}
++                updatedAt={a.at}
++                environmentId={environmentId}
++                defaultOpen={false}
++              />
++            </li>
++          ))}
++        </ol>
++      )}
++      {dialog && (
++        <StartDialog
++          kind={dialog}
++          scope={scope}
++          item={item}
++          onClose={() => setDialog(null)}
++          onStarted={onChanged}
++        />
++      )}
++    </Section>
++  );
++}
++
++function StateRow({
++  icon,
++  action,
++  children,
++}: {
++  icon: ReactNode;
++  action?: ReactNode;
++  children: ReactNode;
++}) {
++  return (
++    <div className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm text-muted-foreground">
++      {icon}
++      <span className="min-w-0 flex-1">{children}</span>
++      {action}
++    </div>
++  );
++}
++
++function Row({
++  icon,
++  title,
++  detail,
++  action,
++}: {
++  icon: ReactNode;
++  title: string;
++  detail: string;
++  action?: ReactNode;
++}) {
++  return (
++    <div className="flex min-h-11 items-center gap-2.5 px-3 py-2 text-sm">
++      <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
++      <div className="min-w-0 flex-1">
++        <div className="truncate font-medium text-foreground">{title}</div>
++        <div className="truncate text-xs text-muted-foreground">{detail}</div>
++      </div>
++      {action}
++    </div>
++  );
++}
++
++function PlanBody({
++  markdown,
++  version,
++  updatedAt,
++  environmentId,
++  defaultOpen,
++  bare = false,
++}: {
++  markdown: string;
++  version: number;
++  updatedAt: string | null;
++  environmentId: BoardScope["environmentId"];
++  defaultOpen: boolean;
++  /** Inside another bordered box (the Done summary). */
++  bare?: boolean;
++}) {
++  return (
++    <div className={bare ? undefined : "rounded-xl border bg-card"}>
++      <Collapsible defaultOpen={defaultOpen}>
++        <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground hover:text-foreground">
++          <ChevronRightIcon className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
++          <NotebookPenIcon className="size-3.5" />
++          <span>Plan v{version}</span>
++          {updatedAt && (
++            <>
++              <span aria-hidden>·</span>
++              <Ago at={updatedAt} />
++            </>
++          )}
++        </CollapsibleTrigger>
++        <CollapsiblePanel>
++          <div className="border-t px-4 py-3 text-sm">
++            <ChatMarkdown text={markdown} cwd={undefined} environmentId={environmentId} />
++          </div>
++        </CollapsiblePanel>
++      </Collapsible>
++    </div>
++  );
++}
++
++const RUNTIME_MODES = [
++  { value: "full-access", label: "Full access" },
++  { value: "auto", label: "Auto" },
++  { value: "auto-accept-edits", label: "Accept edits, ask for commands" },
++  { value: "approval-required", label: "Ask for everything" },
++];
++
++interface Target {
++  name: string;
++  mine: boolean;
++  owner: string | null;
++}
++interface ProjectRow {
++  id: string;
++  title: string;
++  workspaceRoot?: string;
++  remote?: string | null;
++  matches: boolean;
++}
++
++/** Where and how the card's thread starts. */
++function StartDialog({
++  kind,
++  scope,
++  item,
++  onClose,
++  onStarted,
++}: {
++  kind: StartKind;
++  scope: BoardScope;
++  item: BoardItemDetail;
++  onClose: () => void;
++  onStarted: () => Promise<void>;
++}) {
++  const { environmentId } = scope;
++  const targets = usePolled(
++    `targets:${environmentId}:${item.id}`,
++    () => changeBoards<{ envs: Target[] }>(environmentId, "targets", { id: item.id }),
++    60_000,
++  );
++  const [env, setEnv] = useState("");
++  const envs = targets.data?.envs ?? [];
++  const chosenEnv = env || envs.find((e) => e.mine)?.name || envs[0]?.name || "";
++  const projects = usePolled(
++    chosenEnv ? `projects:${environmentId}:${item.id}:${chosenEnv}` : null,
++    () =>
++      changeBoards<{ projects: ProjectRow[]; prompts?: { plan: string; run: string } }>(
++        environmentId,
++        "projects",
++        { id: item.id, env: chosenEnv },
++      ),
++    60_000,
++  );
++  const [projectId, setProjectId] = useState("");
++  const list = projects.data?.projects ?? [];
++  const chosenProject = list.some((p) => p.id === projectId) ? projectId : (list[0]?.id ?? "");
++  const project = list.find((p) => p.id === chosenProject);
++  const [mode, setMode] = useState("full-access");
++  const [prompt, setPrompt] = useState<string | null>(null);
++  const [busy, setBusy] = useState(false);
++  const prompts = projects.data?.prompts;
++  const shownPrompt = prompt ?? prompts?.[kind] ?? "";
++  const noEnvs = targets.data && envs.length === 0;
++  const canStart = !!chosenEnv && !!chosenProject && !busy && (!prompts || !!shownPrompt.trim());
++
++  const start = async () => {
++    if (!canStart) return;
++    setBusy(true);
++    const sendPrompt = prompt !== null && prompt.trim() ? { prompt } : {};
++    const next = await write<BoardItem>(
++      environmentId,
++      kind,
++      { id: item.id, env: chosenEnv, projectId: chosenProject, runtimeMode: mode, ...sendPrompt },
++      "Couldn't start the thread",
++    );
++    setBusy(false);
++    if (!next) return;
++    toastSuccess(
++      kind === "plan" ? `Planning ${item.ref}` : `Started ${item.ref}`,
++      `In ${chosenEnv}${project ? ` · ${project.title}` : ""}, on a branch for ${item.ref}.`,
++    );
++    onClose();
++    await onStarted();
++  };
++
++  return (
++    <Dialog open onOpenChange={(open) => !open && onClose()}>
++      <DialogPopup className="sm:max-w-2xl">
++        <DialogHeader>
++          <DialogTitle>
++            {kind === "plan" ? `Plan ${item.ref}` : `Run ${item.ref} without a plan`}
++          </DialogTitle>
++          <DialogDescription>
++            {kind === "plan"
++              ? "Starts a thread in plan mode on a new branch. Its plan comes back to this card."
++              : "Starts a thread that does the work right away, on a new branch, ending in one PR."}
++          </DialogDescription>
++        </DialogHeader>
++        <DialogPanel>
++          {targets.error ? (
++            <Alert variant="error">
++              <AlertTriangleIcon />
++              <AlertTitle>Couldn't read where this card can run</AlertTitle>
++              <AlertDescription>{targets.error}</AlertDescription>
++            </Alert>
++          ) : noEnvs ? (
++            <Alert variant="warning">
++              <TriangleAlertIcon />
++              <AlertTitle>You don't have an environment</AlertTitle>
++              <AlertDescription>
++                An admin gives you one on T3 Manager's Environments page. Then you can plan and run
++                cards there.
++              </AlertDescription>
++            </Alert>
++          ) : (
++            <>
++              <div className="grid gap-4 sm:grid-cols-2">
++                <div className="grid min-w-0 gap-1.5">
++                  <Label>Environment</Label>
++                  {targets.loading ? (
++                    <Skeleton className="h-8" />
++                  ) : (
++                    <Pick
++                      label="Environment"
++                      size="default"
++                      value={chosenEnv}
++                      onChange={(v) => {
++                        setEnv(v);
++                        setProjectId("");
++                        setPrompt(null);
++                      }}
++                      options={envs.map((e) => ({
++                        value: e.name,
++                        label: e.mine || !e.owner ? e.name : `${e.name} (${e.owner})`,
++                      }))}
++                    />
++                  )}
++                </div>
++                <div className="grid min-w-0 gap-1.5">
++                  <Label>Project</Label>
++                  {projects.loading ? (
++                    <Skeleton className="h-8" />
++                  ) : (
++                    <Pick
++                      label="Project"
++                      size="default"
++                      value={chosenProject}
++                      onChange={setProjectId}
++                      options={list.map((p) => ({
++                        value: p.id,
++                        label: `${p.matches ? "✓ " : ""}${p.title}`,
++                      }))}
++                    />
++                  )}
++                  {project && (
++                    <p className="truncate text-xs text-muted-foreground">
++                      {project.matches
++                        ? `Matches ${item.repo}`
++                        : item.repo
++                          ? `Doesn't match ${item.repo}`
++                          : (project.remote ?? project.workspaceRoot ?? "")}
++                    </p>
++                  )}
++                </div>
++              </div>
++              {projects.data && list.length === 0 && (
++                <Alert variant="warning">
++                  <TriangleAlertIcon />
++                  <AlertTitle>{chosenEnv} has no projects</AlertTitle>
++                  <AlertDescription>
++                    Add or clone {item.repo ?? "the repository"} as a project in T3 Code there, then
++                    try again.
++                  </AlertDescription>
++                </Alert>
++              )}
++              {projects.error && (
++                <Alert variant="error">
++                  <AlertTriangleIcon />
++                  <AlertTitle>Couldn't read {chosenEnv}'s projects</AlertTitle>
++                  <AlertDescription>{projects.error}</AlertDescription>
++                </Alert>
++              )}
++              {project && !project.matches && item.repo && (
++                <Alert variant="warning">
++                  <TriangleAlertIcon />
++                  <AlertTitle>No project matches the card's repository</AlertTitle>
++                  <AlertDescription>
++                    Pick the right project, or clone {item.repo} in T3 Code first.
++                  </AlertDescription>
++                </Alert>
++              )}
++              <div className="grid gap-1.5">
++                <Label>Permissions</Label>
++                <Pick
++                  label="Permissions"
++                  size="default"
++                  value={mode}
++                  onChange={setMode}
++                  options={RUNTIME_MODES}
++                />
++              </div>
++              <div className="grid gap-1.5">
++                <Label htmlFor="board-start-prompt">First message</Label>
++                {projects.loading ? (
++                  <Skeleton className="h-40" />
++                ) : (
++                  <Textarea
++                    id="board-start-prompt"
++                    rows={8}
++                    value={shownPrompt}
++                    placeholder={prompts ? undefined : "Leave empty to start from the card"}
++                    onChange={(e) => setPrompt(e.target.value)}
++                  />
++                )}
++                <p className="text-xs text-muted-foreground">
++                  {prompts
++                    ? "Built from the card. Edit it if the agent needs more context."
++                    : "Empty starts from the card's title and description."}
++                </p>
++              </div>
++            </>
++          )}
++        </DialogPanel>
++        <DialogFooter>
++          <Button variant="ghost" onClick={onClose}>
++            Cancel
++          </Button>
++          <Button disabled={!canStart} onClick={() => void start()}>
++            {busy ? <Spinner /> : kind === "plan" ? <NotebookPenIcon /> : <PlayIcon />}
++            {kind === "plan" ? "Start planning" : "Start thread"}
++          </Button>
++        </DialogFooter>
++      </DialogPopup>
++    </Dialog>
++  );
++}

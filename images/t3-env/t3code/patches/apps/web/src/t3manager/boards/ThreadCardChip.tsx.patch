@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the thread header chip, Add to board, and the sidebar badge (new file).
 diff --git a/apps/web/src/t3manager/boards/ThreadCardChip.tsx b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5bf1e2b6501761217113ccd42774d5340badd12
+index 0000000000000000000000000000000000000000..08c91d33307a7481a808c530201834ac254a72d1
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/ThreadCardChip.tsx
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,409 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -113,9 +113,8 @@ index 0000000000000000000000000000000000000000..d5bf1e2b6501761217113ccd42774d53
 +      setOpen(false);
 +    } catch (e) {
 +      setError(boardsErrorMessage(e));
-+    } finally {
-+      setBusy(false);
 +    }
++    setBusy(false);
 +  };
 +  return (
 +    <Popover open={open} onOpenChange={setOpen}>
@@ -300,9 +299,8 @@ index 0000000000000000000000000000000000000000..d5bf1e2b6501761217113ccd42774d53
 +      onDone();
 +    } catch (e) {
 +      setError(boardsErrorMessage(e));
-+    } finally {
-+      setBusy(false);
 +    }
++    setBusy(false);
 +  };
 +  if (boards.error) return <p className="text-xs text-destructive-foreground">{boards.error}</p>;
 +  if (boards.loading) return <p className="text-xs text-muted-foreground">Loading boards…</p>;

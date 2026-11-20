@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0121407d6f84f4689f7dbb33aec246b4f5d3b3ca
+index 0000000000000000000000000000000000000000..baf54ae784896a3f36ceb9e6915e9130772eae5d
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,593 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -126,7 +126,7 @@ index 0000000000000000000000000000000000000000..0121407d6f84f4689f7dbb33aec246b4
 +}
 +
 +export interface BoardsRequest {
-+  readonly method: "GET" | "POST" | "PATCH" | "DELETE";
++  readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 +  readonly path: string;
 +  readonly body?: unknown;
 +}
@@ -157,6 +157,11 @@ index 0000000000000000000000000000000000000000..0121407d6f84f4689f7dbb33aec246b4
 +          title: args.title,
 +          body: args.body,
 +          statusId: args.statusId,
++          repo: args.repo,
++          assigneeId: args.assigneeId,
++          priority: args.priority,
++          labels: args.labels,
++          top: args.top,
 +          env: args.env,
 +          threadId: args.threadId,
 +          threadTitle: args.threadTitle,
@@ -187,12 +192,48 @@ index 0000000000000000000000000000000000000000..0121407d6f84f4689f7dbb33aec246b4
 +      return {
 +        method: "POST",
 +        path: `${item()}/${op}`,
-+        body: { env: args.env, projectId: args.projectId, prompt: args.prompt },
++        body: {
++          env: args.env,
++          projectId: args.projectId,
++          prompt: args.prompt,
++          runtimeMode: args.runtimeMode,
++        },
 +      };
 +    case "feedback":
 +      return { method: "POST", path: `${item()}/plan/feedback`, body: { text: args.text } };
 +    case "implement":
 +      return { method: "POST", path: `${item()}/implement`, body: {} };
++    case "deleteItem":
++      return { method: "DELETE", path: item() };
++    case "addLink":
++      return { method: "POST", path: `${item()}/links`, body: { url: args.url } };
++    case "removeLink":
++      return { method: "DELETE", path: `${item()}/links/${seg("linkId")}` };
++    case "targets":
++      return { method: "GET", path: `${item()}/targets` };
++    // Board settings: the dashboard refuses these unless the person is an admin.
++    case "createBoard":
++      return {
++        method: "POST",
++        path: "/boards",
++        body: { key: args.key, title: args.title, description: args.description },
++      };
++    case "updateBoard":
++      return {
++        method: "PATCH",
++        path: `/boards/${seg("key")}`,
++        body: { title: args.title, description: args.description, automation: args.automation },
++      };
++    case "deleteBoard":
++      return { method: "DELETE", path: `/boards/${seg("key")}` };
++    case "setStatuses":
++      return {
++        method: "PUT",
++        path: `/boards/${seg("key")}/statuses`,
++        body: { statuses: args.statuses, moveTo: args.moveTo },
++      };
++    case "setFields":
++      return { method: "PUT", path: `/boards/${seg("key")}/fields`, body: { fields: args.fields } };
 +  }
 +  throw fail("That board change isn't supported.", "invalid");
 +}
