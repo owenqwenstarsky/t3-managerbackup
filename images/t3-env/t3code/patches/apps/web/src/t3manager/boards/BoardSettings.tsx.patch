@@ -1,0 +1,763 @@
+# Boards (see PATCHING.md → Boards): board settings for admins: name, statuses, fields, automation, delete (new file).
+diff --git a/apps/web/src/t3manager/boards/BoardSettings.tsx b/apps/web/src/t3manager/boards/BoardSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999cf475735d
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/BoardSettings.tsx
+@@ -0,0 +1,756 @@
++import type { T3ManagerBoardsOp } from "@t3tools/contracts";
++import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
++import { useState, type Dispatch, type SetStateAction } from "react";
++
++import { Button } from "../../components/ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../../components/ui/dialog";
++import { Input } from "../../components/ui/input";
++import { Label } from "../../components/ui/label";
++import { Spinner } from "../../components/ui/spinner";
++import { Switch } from "../../components/ui/switch";
++import { Textarea } from "../../components/ui/textarea";
++import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
++import { cn } from "../../lib/utils";
++import type { BoardAutomation, BoardDetail, FieldKind, StatusCategory } from "./api";
++import { Pick, StatusDot, useConfirm } from "./bits";
++import {
++  AUTOMATION_LABELS,
++  BOARD_LIMITS,
++  CATEGORY_LABELS,
++  COLOR_NAMES,
++  STATUS_CATEGORIES,
++  colorValue,
++  removedWithCards,
++  sortedStatuses,
++} from "./boards.logic";
++import { toastSuccess, write, type BoardScope } from "./shared";
++
++type Tab = "general" | "statuses" | "fields" | "automation";
++type Draft<T> = [T | null, Dispatch<SetStateAction<T | null>>];
++
++interface GeneralDraft {
++  title: string;
++  description: string;
++}
++interface StatusDraft {
++  id?: string;
++  name: string;
++  color: string;
++  category: StatusCategory;
++}
++interface StatusesDraft {
++  list: StatusDraft[];
++  /** Removed status id → where its cards go ("" = the first status of the same category). */
++  moveTo: Record<string, string>;
++}
++interface FieldDraft {
++  id?: string;
++  name: string;
++  kind: FieldKind;
++  options: { id?: string; name: string; color: string }[];
++}
++
++const KIND_LABELS: Record<FieldKind, string> = {
++  text: "Text",
++  number: "Number",
++  select: "Single select",
++  date: "Date",
++};
++
++const statusRows = (board: BoardDetail): StatusDraft[] =>
++  sortedStatuses(board.statuses).map((s) => ({
++    id: s.id,
++    name: s.name,
++    color: s.color,
++    category: s.category,
++  }));
++const fieldRows = (board: BoardDetail): FieldDraft[] =>
++  [...(board.fields ?? [])]
++    .sort((a, b) => a.position - b.position)
++    .map((f) => ({
++      id: f.id,
++      name: f.name,
++      kind: f.kind,
++      options: f.options.map((o) => ({ ...o })),
++    }));
++const generalDirty = (d: GeneralDraft, board: BoardDetail) =>
++  d.title.trim() !== board.title || d.description !== (board.description ?? "");
++
++function swap<T>(list: T[], i: number, j: number): T[] {
++  const next = [...list];
++  [next[i], next[j]] = [next[j]!, next[i]!];
++  return next;
++}
++
++/** Admin settings for one board: name, statuses, custom fields, automation, delete. */
++export function BoardSettings({
++  scope,
++  onClose,
++  onChanged,
++  onDeleted,
++}: {
++  scope: BoardScope;
++  onClose: () => void;
++  /** The board's name or description changed (the boards list shows them). */
++  onChanged: () => void;
++  onDeleted: () => void;
++}) {
++  const { board } = scope;
++  const [tab, setTab] = useState<Tab>("general");
++  // Each tab's unsaved edits live here (null = nothing changed), so switching tabs keeps them.
++  const general = useState<GeneralDraft | null>(null);
++  const statuses = useState<StatusesDraft | null>(null);
++  const fields = useState<FieldDraft[] | null>(null);
++  const confirm = useConfirm();
++  const dirty =
++    (general[0] !== null && generalDirty(general[0], board)) ||
++    (statuses[0] !== null &&
++      JSON.stringify(statuses[0].list) !== JSON.stringify(statusRows(board))) ||
++    (fields[0] !== null && JSON.stringify(fields[0]) !== JSON.stringify(fieldRows(board)));
++
++  const close = async () => {
++    if (
++      dirty &&
++      !(await confirm.ask({
++        title: "Discard your settings changes?",
++        description: "Some changes to this board aren't saved.",
++        confirmLabel: "Discard",
++        destructive: true,
++      }))
++    )
++      return;
++    onClose();
++  };
++
++  /** Saves and returns the board as T3 Manager now has it (null on failure). */
++  const save = async (op: T3ManagerBoardsOp, args: Record<string, unknown>, done: string) => {
++    const next = await write<BoardDetail>(
++      scope.environmentId,
++      op,
++      { key: board.key, ...args },
++      "Couldn't save",
++    );
++    if (!next) return null;
++    toastSuccess(done);
++    await scope.refresh();
++    onChanged();
++    return next;
++  };
++
++  return (
++    <Dialog
++      open
++      onOpenChange={(open, details) => {
++        if (open) return;
++        if (dirty) {
++          details.cancel();
++          void close();
++          return;
++        }
++        onClose();
++      }}
++    >
++      <DialogPopup className="sm:max-w-2xl">
++        <DialogHeader>
++          <DialogTitle>{board.title} settings</DialogTitle>
++          <DialogDescription>
++            Board {board.key}. Changes apply to everyone right away.
++          </DialogDescription>
++        </DialogHeader>
++        <DialogPanel>
++          <ToggleGroup
++            aria-label="Settings section"
++            variant="segmented"
++            value={[tab]}
++            onValueChange={(next) => {
++              const v = next[0] as Tab | undefined;
++              if (v) setTab(v);
++            }}
++          >
++            <Toggle value="general">General</Toggle>
++            <Toggle value="statuses">Statuses</Toggle>
++            <Toggle value="fields">Fields</Toggle>
++            <Toggle value="automation">Automation</Toggle>
++          </ToggleGroup>
++          {tab === "general" && (
++            <General scope={scope} draft={general} save={save} onDeleted={onDeleted} />
++          )}
++          {tab === "statuses" && (
++            <Statuses scope={scope} draft={statuses} save={save} confirm={confirm.ask} />
++          )}
++          {tab === "fields" && <Fields scope={scope} draft={fields} save={save} />}
++          {tab === "automation" && <Automation scope={scope} save={save} />}
++        </DialogPanel>
++        {confirm.dialog}
++      </DialogPopup>
++    </Dialog>
++  );
++}
++
++type Save = (
++  op: T3ManagerBoardsOp,
++  args: Record<string, unknown>,
++  done: string,
++) => Promise<BoardDetail | null>;
++
++function SaveButton({
++  label,
++  disabled,
++  onSave,
++}: {
++  label: string;
++  disabled: boolean;
++  onSave: () => Promise<unknown>;
++}) {
++  const [busy, setBusy] = useState(false);
++  return (
++    <Button
++      size="sm"
++      disabled={disabled || busy}
++      onClick={async () => {
++        setBusy(true);
++        await onSave();
++        setBusy(false);
++      }}
++    >
++      {busy && <Spinner />} {label}
++    </Button>
++  );
++}
++
++function General({
++  scope,
++  draft: [draft, setDraft],
++  save,
++  onDeleted,
++}: {
++  scope: BoardScope;
++  draft: Draft<GeneralDraft>;
++  save: Save;
++  onDeleted: () => void;
++}) {
++  const { board } = scope;
++  const { title, description } = draft ?? {
++    title: board.title,
++    description: board.description ?? "",
++  };
++  const [typed, setTyped] = useState("");
++  const [deleting, setDeleting] = useState(false);
++  const dirty = generalDirty({ title, description }, board);
++  const remove = async () => {
++    setDeleting(true);
++    const ok = await write(
++      scope.environmentId,
++      "deleteBoard",
++      { key: board.key },
++      "Couldn't delete the board",
++    );
++    setDeleting(false);
++    if (!ok) return;
++    toastSuccess(`${board.title} deleted`);
++    onDeleted();
++  };
++  return (
++    <div className="space-y-4">
++      <div className="grid gap-1.5">
++        <Label htmlFor="board-settings-name">Name</Label>
++        <Input
++          id="board-settings-name"
++          value={title}
++          maxLength={300}
++          onChange={(e) => setDraft({ title: e.target.value, description })}
++        />
++      </div>
++      <div className="grid gap-1.5">
++        <Label htmlFor="board-settings-description">Description</Label>
++        <Textarea
++          id="board-settings-description"
++          rows={3}
++          value={description}
++          maxLength={2000}
++          onChange={(e) => setDraft({ title, description: e.target.value })}
++        />
++        <p className="text-xs text-muted-foreground">
++          Markdown. Shown on the boards list and under the board's name.
++        </p>
++      </div>
++      <div className="flex justify-end">
++        <SaveButton
++          label="Save"
++          disabled={!dirty || !title.trim()}
++          onSave={async () => {
++            if (await save("updateBoard", { title: title.trim(), description }, "Saved"))
++              setDraft(null);
++          }}
++        />
++      </div>
++      <div className="space-y-2 rounded-xl border border-destructive/30 p-3">
++        <div className="text-sm font-medium text-foreground">Delete this board</div>
++        <p className="text-xs text-muted-foreground">
++          All {board.items.length} cards, their plans, links and activity are deleted for everyone.
++          Threads and PRs are left alone. This can't be undone.
++        </p>
++        <div className="flex flex-wrap items-center gap-2">
++          <Input
++            size="sm"
++            font="mono"
++            className="w-48"
++            aria-label={`Type ${board.key} to confirm`}
++            placeholder={`Type ${board.key} to confirm`}
++            value={typed}
++            onChange={(e) => setTyped(e.target.value.toUpperCase())}
++          />
++          <Button
++            size="sm"
++            variant="destructive"
++            disabled={typed !== board.key || deleting}
++            onClick={() => void remove()}
++          >
++            {deleting ? <Spinner /> : <Trash2Icon />} Delete board
++          </Button>
++        </div>
++      </div>
++    </div>
++  );
++}
++
++function ColorPicker({
++  value,
++  onChange,
++  label,
++}: {
++  value: string;
++  onChange: (color: string) => void;
++  label: string;
++}) {
++  return (
++    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1">
++      {COLOR_NAMES.map((c) => (
++        <button
++          key={c}
++          type="button"
++          role="radio"
++          aria-checked={value === c}
++          aria-label={c}
++          onClick={() => onChange(c)}
++          className={cn(
++            "size-5 rounded-full border-2 ring-offset-1 ring-offset-background transition-shadow focus-visible:outline-2 focus-visible:outline-ring",
++            value === c ? "border-foreground" : "border-transparent hover:ring-1 hover:ring-border",
++          )}
++          style={{ background: colorValue(c) }}
++        />
++      ))}
++    </div>
++  );
++}
++
++function Statuses({
++  scope,
++  draft: [draft, setDraft],
++  save,
++  confirm,
++}: {
++  scope: BoardScope;
++  draft: Draft<StatusesDraft>;
++  save: Save;
++  confirm: ReturnType<typeof useConfirm>["ask"];
++}) {
++  const { board } = scope;
++  const initial = statusRows(board);
++  const list = draft?.list ?? initial;
++  const moveTo = draft?.moveTo ?? {};
++  const setList = (next: StatusDraft[]) => setDraft({ list: next, moveTo });
++  const dirty = JSON.stringify(list) !== JSON.stringify(initial);
++  const count = (id?: string) => (id ? board.items.filter((i) => i.statusId === id).length : 0);
++  const removed = removedWithCards(
++    board.statuses,
++    board.items,
++    list.map((s) => s.id),
++  );
++  const targets = list.filter((s): s is StatusDraft & { id: string } => !!s.id);
++  const set = (i: number, patch: Partial<StatusDraft>) =>
++    setList(list.map((s, j) => (j === i ? { ...s, ...patch } : s)));
++  const remove = async (i: number) => {
++    const s = list[i]!;
++    const n = count(s.id);
++    if (
++      n > 0 &&
++      !(await confirm({
++        title: `Remove ${s.name || "this status"}?`,
++        description: `${n} ${n === 1 ? "card is" : "cards are"} in it. After removing it, choose below where ${n === 1 ? "it goes" : "they go"}, then save.`,
++        confirmLabel: "Remove status",
++        destructive: true,
++      }))
++    )
++      return;
++    setList(list.filter((_, j) => j !== i));
++  };
++  return (
++    <div className="space-y-3">
++      <p className="text-sm text-muted-foreground">
++        Columns, left to right. Automation moves cards by{" "}
++        <b className="font-medium text-foreground">category</b>, so you can rename columns freely.
++        Cards in a removed status move to the first status of the same category.
++      </p>
++      <ul className="space-y-2">
++        {list.map((s, i) => (
++          <li key={s.id ?? `new-${i}`} className="space-y-2 rounded-xl border bg-card p-2.5">
++            <div className="flex flex-wrap items-center gap-2">
++              <StatusDot status={s} className="ml-1" />
++              <Input
++                size="sm"
++                className="w-40 min-w-0 flex-1"
++                aria-label="Status name"
++                placeholder="Status name"
++                value={s.name}
++                maxLength={60}
++                onChange={(e) => set(i, { name: e.target.value })}
++              />
++              <Pick
++                label="Category"
++                value={s.category}
++                onChange={(v) => set(i, { category: v as StatusCategory })}
++                className="w-36"
++                options={STATUS_CATEGORIES.map((c) => ({ value: c, label: CATEGORY_LABELS[c] }))}
++              />
++              <div className="flex">
++                <Button
++                  variant="ghost-muted"
++                  size="icon-sm"
++                  aria-label="Move up (earlier column)"
++                  disabled={i === 0}
++                  onClick={() => setList(swap(list, i, i - 1))}
++                >
++                  <ArrowUpIcon />
++                </Button>
++                <Button
++                  variant="ghost-muted"
++                  size="icon-sm"
++                  aria-label="Move down (later column)"
++                  disabled={i === list.length - 1}
++                  onClick={() => setList(swap(list, i, i + 1))}
++                >
++                  <ArrowDownIcon />
++                </Button>
++                <Button
++                  variant="ghost-destructive"
++                  size="icon-sm"
++                  aria-label={`Remove ${s.name || "status"}`}
++                  disabled={list.length === 1}
++                  onClick={() => void remove(i)}
++                >
++                  <Trash2Icon />
++                </Button>
++              </div>
++            </div>
++            <div className="flex items-center justify-between gap-2 pl-1">
++              <ColorPicker
++                label={`${s.name || "Status"} colour`}
++                value={s.color}
++                onChange={(color) => set(i, { color })}
++              />
++              {s.id && (
++                <span className="text-xs text-muted-foreground tabular-nums">
++                  {count(s.id)} {count(s.id) === 1 ? "card" : "cards"}
++                </span>
++              )}
++            </div>
++          </li>
++        ))}
++      </ul>
++      {removed.length > 0 && (
++        <div className="space-y-2 rounded-xl border bg-muted/40 p-2.5">
++          {removed.map((r) => (
++            <div key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
++              <span className="min-w-0 flex-1 text-muted-foreground">
++                Move {r.count} {r.count === 1 ? "card" : "cards"} from removed{" "}
++                <b className="font-medium text-foreground">{r.name}</b> to
++              </span>
++              <Pick
++                label={`Where ${r.name}'s cards go`}
++                className="w-56"
++                value={
++                  moveTo[r.id] && targets.some((t) => t.id === moveTo[r.id]) ? moveTo[r.id]! : ""
++                }
++                onChange={(v) => setDraft({ list, moveTo: { ...moveTo, [r.id]: v } })}
++                options={[
++                  { value: "", label: "First status of the same category" },
++                  ...targets.map((t) => ({ value: t.id, label: t.name || "(unnamed)" })),
++                ]}
++              />
++            </div>
++          ))}
++        </div>
++      )}
++      <div className="flex flex-wrap justify-between gap-2">
++        <Button
++          size="sm"
++          variant="outline"
++          disabled={list.length >= BOARD_LIMITS.statuses}
++          onClick={() => setList([...list, { name: "", color: "gray", category: "in_progress" }])}
++        >
++          <PlusIcon /> Add status
++        </Button>
++        <SaveButton
++          label="Save statuses"
++          disabled={!dirty || list.some((s) => !s.name.trim())}
++          onSave={async () => {
++            const chosen = Object.fromEntries(
++              removed.flatMap((r) => {
++                const to = moveTo[r.id];
++                return to && targets.some((t) => t.id === to) ? [[r.id, to]] : [];
++              }),
++            );
++            const ok = await save(
++              "setStatuses",
++              {
++                statuses: list.map((s) => ({ ...s, name: s.name.trim() })),
++                ...(Object.keys(chosen).length ? { moveTo: chosen } : {}),
++              },
++              "Statuses saved",
++            );
++            // Saved: start again from the board T3 Manager answered with, so new rows get ids.
++            if (ok) setDraft(null);
++          }}
++        />
++      </div>
++    </div>
++  );
++}
++
++function Fields({
++  scope,
++  draft: [draft, setDraft],
++  save,
++}: {
++  scope: BoardScope;
++  draft: Draft<FieldDraft[]>;
++  save: Save;
++}) {
++  const initial = fieldRows(scope.board);
++  const list = draft ?? initial;
++  const dirty = JSON.stringify(list) !== JSON.stringify(initial);
++  const set = (i: number, patch: Partial<FieldDraft>) =>
++    setDraft(list.map((f, j) => (j === i ? { ...f, ...patch } : f)));
++  return (
++    <div className="space-y-3">
++      <p className="text-sm text-muted-foreground">
++        Every card has status, assignee, priority, labels and repository. Add your own fields here;
++        they show on the card and as Table columns. A field's type can't change after it's saved.
++      </p>
++      {list.length === 0 && (
++        <p className="rounded-xl border border-dashed px-3 py-4 text-sm text-muted-foreground">
++          No custom fields yet.
++        </p>
++      )}
++      <ul className="space-y-2">
++        {list.map((f, i) => (
++          <li key={f.id ?? `new-${i}`} className="space-y-2 rounded-xl border bg-card p-2.5">
++            <div className="flex flex-wrap items-center gap-2">
++              <Input
++                size="sm"
++                className="w-40 min-w-0 flex-1"
++                aria-label="Field name"
++                placeholder="Field name"
++                value={f.name}
++                maxLength={60}
++                onChange={(e) => set(i, { name: e.target.value })}
++              />
++              <Pick
++                label="Field type"
++                className="w-36"
++                value={f.kind}
++                disabled={!!f.id}
++                onChange={(v) => set(i, { kind: v as FieldKind })}
++                options={(Object.keys(KIND_LABELS) as FieldKind[]).map((k) => ({
++                  value: k,
++                  label: KIND_LABELS[k],
++                }))}
++              />
++              <div className="flex">
++                <Button
++                  variant="ghost-muted"
++                  size="icon-sm"
++                  aria-label="Move up"
++                  disabled={i === 0}
++                  onClick={() => setDraft(swap(list, i, i - 1))}
++                >
++                  <ArrowUpIcon />
++                </Button>
++                <Button
++                  variant="ghost-muted"
++                  size="icon-sm"
++                  aria-label="Move down"
++                  disabled={i === list.length - 1}
++                  onClick={() => setDraft(swap(list, i, i + 1))}
++                >
++                  <ArrowDownIcon />
++                </Button>
++                <Button
++                  variant="ghost-destructive"
++                  size="icon-sm"
++                  aria-label={`Remove ${f.name || "field"}`}
++                  onClick={() => setDraft(list.filter((_, j) => j !== i))}
++                >
++                  <Trash2Icon />
++                </Button>
++              </div>
++            </div>
++            {f.kind === "select" && (
++              <div className="ml-1 space-y-1.5 border-l-2 pl-3">
++                {f.options.map((o, oi) => (
++                  <div key={o.id ?? `o-${oi}`} className="flex flex-wrap items-center gap-2">
++                    <Input
++                      size="sm"
++                      className="w-40 min-w-0 flex-1"
++                      aria-label="Option name"
++                      placeholder="Option"
++                      value={o.name}
++                      maxLength={60}
++                      onChange={(e) =>
++                        set(i, {
++                          options: f.options.map((x, j) =>
++                            j === oi ? { ...x, name: e.target.value } : x,
++                          ),
++                        })
++                      }
++                    />
++                    <ColorPicker
++                      label={`${o.name || "Option"} colour`}
++                      value={o.color}
++                      onChange={(color) =>
++                        set(i, {
++                          options: f.options.map((x, j) => (j === oi ? { ...x, color } : x)),
++                        })
++                      }
++                    />
++                    <Button
++                      variant="ghost-destructive"
++                      size="icon-sm"
++                      aria-label={`Remove option ${o.name}`}
++                      onClick={() => set(i, { options: f.options.filter((_, j) => j !== oi) })}
++                    >
++                      <Trash2Icon />
++                    </Button>
++                  </div>
++                ))}
++                <Button
++                  size="xs"
++                  variant="ghost"
++                  disabled={f.options.length >= BOARD_LIMITS.options}
++                  onClick={() =>
++                    set(i, {
++                      options: [
++                        ...f.options,
++                        {
++                          name: "",
++                          color: COLOR_NAMES[(f.options.length + 1) % COLOR_NAMES.length]!,
++                        },
++                      ],
++                    })
++                  }
++                >
++                  <PlusIcon /> Add option
++                </Button>
++              </div>
++            )}
++          </li>
++        ))}
++      </ul>
++      <div className="flex flex-wrap justify-between gap-2">
++        <Button
++          size="sm"
++          variant="outline"
++          disabled={list.length >= BOARD_LIMITS.fields}
++          onClick={() => setDraft([...list, { name: "", kind: "text", options: [] }])}
++        >
++          <PlusIcon /> Add field
++        </Button>
++        <SaveButton
++          label="Save fields"
++          disabled={
++            !dirty ||
++            list.some(
++              (f) =>
++                !f.name.trim() || (f.kind === "select" && f.options.some((o) => !o.name.trim())),
++            )
++          }
++          onSave={async () => {
++            const ok = await save(
++              "setFields",
++              {
++                fields: list.map((f) => ({
++                  ...(f.id ? { id: f.id } : {}),
++                  name: f.name.trim(),
++                  kind: f.kind,
++                  ...(f.kind === "select"
++                    ? { options: f.options.map((o) => ({ ...o, name: o.name.trim() })) }
++                    : {}),
++                })),
++              },
++              "Fields saved",
++            );
++            if (ok) setDraft(null);
++          }}
++        />
++      </div>
++    </div>
++  );
++}
++
++function Automation({ scope, save }: { scope: BoardScope; save: Save }) {
++  const [pending, setPending] = useState<keyof BoardAutomation | null>(null);
++  const automation = scope.board.automation;
++  return (
++    <div className="space-y-3">
++      <p className="text-sm text-muted-foreground">
++        Cards move on their own as their thread and pull request change. Planning never moves a
++        card. If someone moved a card by hand in the last 10 minutes, automation leaves it alone.
++        Every automatic move shows in the card's activity.
++      </p>
++      {!automation ? (
++        <p className="text-sm text-muted-foreground">
++          This T3 Manager doesn't report automation settings.
++        </p>
++      ) : (
++        <ul className="divide-y rounded-xl border bg-card">
++          {(Object.keys(AUTOMATION_LABELS) as (keyof BoardAutomation)[]).map((k) => (
++            <li key={k}>
++              <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5">
++                <span className="min-w-0 flex-1">
++                  <span className="block text-sm font-medium text-foreground">
++                    {AUTOMATION_LABELS[k].label}
++                  </span>
++                  <span className="block text-xs text-muted-foreground">
++                    {AUTOMATION_LABELS[k].hint}
++                  </span>
++                </span>
++                {pending === k && <Spinner size="sm" tone="muted" />}
++                <Switch
++                  checked={automation[k]}
++                  disabled={pending !== null}
++                  onCheckedChange={async (v) => {
++                    setPending(k);
++                    await save(
++                      "updateBoard",
++                      { automation: { [k]: v } },
++                      v ? "Rule turned on" : "Rule turned off",
++                    );
++                    setPending(null);
++                  }}
++                />
++              </label>
++            </li>
++          ))}
++        </ul>
++      )}
++    </div>
++  );
++}

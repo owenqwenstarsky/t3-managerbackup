@@ -1,0 +1,179 @@
+# Boards (see PATCHING.md → Boards): the card panel's threads, PRs and issues (new file).
+diff --git a/apps/web/src/t3manager/boards/CardLinks.tsx b/apps/web/src/t3manager/boards/CardLinks.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..c07378ea92d680689ba7a780a20532c4acd2cad1
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/CardLinks.tsx
+@@ -0,0 +1,172 @@
++import { ExternalLinkIcon, EyeIcon, Link2Icon, MessageSquareShareIcon, XIcon } from "lucide-react";
++import { useState } from "react";
++
++import { Button } from "../../components/ui/button";
++import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
++import { Spinner } from "../../components/ui/spinner";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
++import type { BoardItem, BoardItemDetail, BoardLink } from "./api";
++import { Section, linkIcon, linkLabel, useConfirm } from "./bits";
++import { write, type BoardScope } from "./shared";
++
++/** The card's thread, pull requests and issues. */
++export function CardLinks({
++  scope,
++  item,
++  onChanged,
++  onOpenThread,
++}: {
++  scope: BoardScope;
++  item: BoardItemDetail;
++  onChanged: () => Promise<void>;
++  onOpenThread: (link: BoardLink) => (() => void) | null;
++}) {
++  const { environmentId, access } = scope;
++  const writable = access.writable;
++  const [url, setUrl] = useState("");
++  const [busy, setBusy] = useState<string | null>(null);
++  const confirm = useConfirm();
++
++  const add = async () => {
++    const value = url.trim();
++    if (!value || busy) return;
++    setBusy("add");
++    const next = await write<BoardItem>(
++      environmentId,
++      "addLink",
++      { id: item.id, url: value },
++      "Couldn't link it",
++    );
++    setBusy(null);
++    if (!next) return;
++    setUrl("");
++    await onChanged();
++  };
++
++  const remove = async (link: BoardLink) => {
++    if (
++      link.primary &&
++      link.kind === "thread" &&
++      !(await confirm.ask({
++        title: "Unlink the card's thread?",
++        description:
++          "The card forgets its thread and its plan state, so you can plan or run it again in a new thread. The thread itself keeps running.",
++        confirmLabel: "Unlink",
++        destructive: true,
++      }))
++    )
++      return;
++    setBusy(link.id);
++    const next =
++      link.kind === "thread"
++        ? await write<BoardItem>(
++            environmentId,
++            "unlinkThread",
++            { id: item.id, env: link.env, threadId: link.threadId },
++            "Couldn't unlink the thread",
++          )
++        : await write<BoardItem>(
++            environmentId,
++            "removeLink",
++            { id: item.id, linkId: link.id },
++            "Couldn't remove the link",
++          );
++    setBusy(null);
++    if (next) await onChanged();
++  };
++
++  return (
++    <Section title="Links">
++      {item.links.length > 0 ? (
++        <ul className="mb-2 divide-y rounded-xl border bg-card">
++          {item.links.map((l) => {
++            const open = l.kind === "thread" ? onOpenThread(l) : null;
++            return (
++              <li key={l.id} className="flex min-h-12 items-center gap-2.5 px-3 py-2 text-sm">
++                <span className="grid size-4 shrink-0 place-items-center">{linkIcon(l, "sm")}</span>
++                <div className="min-w-0 flex-1">
++                  <div className="truncate font-medium text-foreground">
++                    {l.title || l.url || "Thread"}
++                  </div>
++                  <div className="flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground">
++                    <span className="truncate">
++                      {linkLabel(l)}
++                      {l.primary && l.kind === "thread" && " · the card's thread"}
++                      {l.env && ` · ${l.env}`}
++                    </span>
++                    {l.kind === "thread" && l.watching && (
++                      <Tooltip>
++                        <TooltipTrigger
++                          render={<span className="inline-flex shrink-0 items-center gap-0.5" />}
++                        >
++                          · <EyeIcon className="size-3" /> watching
++                        </TooltipTrigger>
++                        <TooltipPopup>
++                          T3 Code wakes this thread when someone else changes the card
++                        </TooltipPopup>
++                      </Tooltip>
++                    )}
++                  </div>
++                </div>
++                {open && (
++                  <Button variant="ghost" size="xs" onClick={open}>
++                    <MessageSquareShareIcon /> Open
++                  </Button>
++                )}
++                {l.url && (
++                  <Button
++                    variant="ghost-muted"
++                    size="icon-xs"
++                    aria-label={`Open ${linkLabel(l)}`}
++                    render={<a href={l.url} target="_blank" rel="noreferrer" />}
++                  >
++                    <ExternalLinkIcon />
++                  </Button>
++                )}
++                {writable && (
++                  <Button
++                    variant="ghost-destructive"
++                    size="icon-xs"
++                    aria-label={`Unlink ${linkLabel(l)}`}
++                    disabled={busy !== null}
++                    onClick={() => void remove(l)}
++                  >
++                    {busy === l.id ? <Spinner /> : <XIcon />}
++                  </Button>
++                )}
++              </li>
++            );
++          })}
++        </ul>
++      ) : (
++        !writable && <p className="text-sm text-muted-foreground">Nothing linked yet.</p>
++      )}
++      {writable && (
++        <form
++          className="flex gap-2"
++          onSubmit={(e) => {
++            e.preventDefault();
++            void add();
++          }}
++        >
++          <InputGroup className="min-w-0 flex-1">
++            <InputGroupAddon>
++              <Link2Icon aria-hidden />
++            </InputGroupAddon>
++            <InputGroupInput
++              size="sm"
++              aria-label="Link a Gitea issue or pull request"
++              placeholder="Paste a Gitea issue or PR address"
++              value={url}
++              onChange={(e) => setUrl(e.target.value)}
++            />
++          </InputGroup>
++          <Button type="submit" variant="outline" size="sm" disabled={!url.trim() || busy !== null}>
++            {busy === "add" && <Spinner />} Link
++          </Button>
++        </form>
++      )}
++      {confirm.dialog}
++    </Section>
++  );
++}

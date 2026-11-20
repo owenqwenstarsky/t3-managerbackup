@@ -700,8 +700,10 @@ are attributed to that thread. The tools forward to
 
 ### Boards inside T3 Code (`boards-ui.ts`, T3 Code `t3manager/boards/`)
 
-T3 Code's web and desktop apps show boards at `/boards`, with Kanban, Table and
-a card panel. Board settings stay in the dashboard.
+T3 Code's web and desktop apps show boards at `/boards`: the boards list, then
+a board's Kanban or Table and its card panel, built to match the dashboard's
+Boards page. A signed-in admin also creates boards and changes their settings
+there.
 
 - **The environment's key never acts as its owner.** Agents can read the
   proxy key (it's their model key, and they have `sudo`), so anything it
@@ -713,16 +715,19 @@ a card panel. Board settings stay in the dashboard.
 - **Reading.** The app calls one RPC, `t3m.boards.call` (`boards`, `board`,
   `item`, `threadCards`), which the server forwards to `/api/env/boards/view/*`.
   It needs `orchestration:operate`; share sessions are denied it.
-- **Changing.** Title, description, status, assignee, priority, labels,
-  comments, Add to board, watch / stop watching, remove from card, Plan, Run,
-  Request changes and Implement are the person's own changes. The desktop app sends
+- **Changing.** Everything the dashboard's Boards page does is the person's
+  own change: cards (new, move, edit, delete), comments, linking and unlinking
+  PRs and issues, Add to board, watch / stop watching, remove from card, Plan,
+  Run, Request changes and Implement, and for admins new boards and board
+  settings. The desktop app sends
   them from its main process with its T3 Manager sign-in (the `t3md_` grant,
   which stays encrypted on the computer) to `/api/desktop/v1/boards/*`.
   - The renderer names an operation, not a path; the main process maps it to
     a fixed route.
-  - The dashboard applies the Boards page's rules (`planActions`). Linking a
-    thread or starting Plan or Run also checks that the person may use that
-    environment, whose name the view routes return.
+  - The dashboard applies the Boards page's rules (`planActions`; deleting a
+    card is its creator's or an admin's; board settings are admin-only).
+    Linking a thread or starting Plan or Run also checks that the person may
+    use that environment, whose name the view routes return.
   - In a browser, or a desktop app that isn't signed in, boards are read-only,
     with a note saying where to change them.
 - **Threads and cards.**

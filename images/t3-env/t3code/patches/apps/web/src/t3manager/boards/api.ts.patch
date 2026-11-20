@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068cdd9d4eb
+index 0000000000000000000000000000000000000000..798253967d24297d25655755979923b6737d3c5d
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,483 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -24,11 +24,26 @@ index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068
 +// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
 +export type StatusCategory = "todo" | "in_progress" | "review" | "done";
 +export type PlanState = "none" | "planning" | "ready" | "revising" | "approved";
++export type Priority = "none" | "low" | "medium" | "high" | "urgent";
++export type FieldKind = "text" | "number" | "select" | "date";
++export type CustomValue = string | number | null;
 +export interface BoardStatus {
 +  id: string;
 +  name: string;
 +  color: string;
 +  category: StatusCategory;
++  position: number;
++}
++export interface SelectOption {
++  id: string;
++  name: string;
++  color: string;
++}
++export interface BoardField {
++  id: string;
++  name: string;
++  kind: FieldKind;
++  options: SelectOption[];
 +  position: number;
 +}
 +export interface BoardLink {
@@ -51,33 +66,44 @@ index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068
 +  title: string;
 +  statusId: string;
 +  assigneeId: string | null;
-+  priority: "none" | "low" | "medium" | "high" | "urgent";
++  priority: Priority;
 +  labels: string[];
 +  repo: string | null;
 +  rank: string;
++  custom?: Record<string, CustomValue>;
 +  version: number;
 +  /** Sent back with title/description edits so they don't overwrite someone else's. */
 +  contentVersion?: number;
-+  plan: { state: PlanState; version: number; stale: boolean };
++  createdBy?: string | null;
++  createdAt?: string;
++  updatedAt?: string;
++  plan: { state: PlanState; version: number; stale: boolean; updatedAt?: string | null };
 +  links: BoardLink[];
 +  warnings: string[];
++}
++export interface BoardActor {
++  kind: "user" | "agent" | "system" | string;
++  userId?: string | null;
++  name: string;
++  env?: string | null;
++}
++export interface BoardActivity {
++  id: string;
++  kind: string;
++  actor: BoardActor;
++  data: Record<string, unknown>;
++  at: string;
 +}
 +export interface BoardItemDetail extends BoardItem {
 +  /** The T3 Manager environment asking, to tell whether the card's thread is here. */
 +  viewerEnv: string;
 +  body: string;
 +  planMd: string | null;
-+  activity: {
-+    id: string;
-+    kind: string;
-+    actor: { kind: string; name: string };
-+    data: Record<string, unknown>;
-+    at: string;
-+  }[];
++  activity: BoardActivity[];
 +}
 +
 +/** An activity's actor, as a person reads it: an agent is never shown as its environment's owner. */
-+export function actorName(actor: BoardItemDetail["activity"][number]["actor"]): string {
++export function actorName(actor: BoardActor): string {
 +  if (actor.kind === "system") return "Automation";
 +  return actor.kind === "agent" ? `${actor.name}'s agent` : actor.name;
 +}
@@ -85,17 +111,32 @@ index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068
 +  id: string;
 +  key: string;
 +  title: string;
++  description?: string;
 +  openCount: number;
 +  itemCount: number;
++}
++export interface BoardAutomation {
++  runToInProgress: boolean;
++  prToReview: boolean;
++  mergedToDone: boolean;
++  closedToInProgress: boolean;
++  settledToDone: boolean;
++}
++export interface BoardUser {
++  id: string;
++  username: string;
++  displayName: string;
 +}
 +export interface BoardDetail {
 +  id: string;
 +  key: string;
 +  title: string;
 +  description?: string;
++  automation?: BoardAutomation;
 +  statuses: BoardStatus[];
++  fields?: BoardField[];
 +  items: BoardItem[];
-+  users: { id: string; username: string; displayName: string }[];
++  users: BoardUser[];
 +}
 +export interface ThreadCard {
 +  itemId: string;
@@ -139,7 +180,7 @@ index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068
 +  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
 +  const result = await bridge.boards(op, args);
 +  if (!result.ok) throw new Error(result.error);
-+  if (op !== "projects") refreshThreadCards(environmentId);
++  if (op !== "projects" && op !== "targets") refreshThreadCards(environmentId);
 +  return result.value as T;
 +}
 +
@@ -148,12 +189,34 @@ index 0000000000000000000000000000000000000000..205b855eaf9264a6d26a428d1011d068
 +  signedOut: "Sign in to T3 Manager (Settings → Connections) to change cards here.",
 +} as const;
 +
-+/** Whether this client can change boards, and why not. */
-+export function useBoardsWritable(): { writable: boolean; reason: string | null } {
++export interface BoardsAccess {
++  writable: boolean;
++  /** Why this client can't change boards, when it can't. */
++  reason: string | null;
++  /** The person signed in to the desktop app, if any. */
++  userId: string | null;
++  /** Admins also create boards and change their settings. */
++  admin: boolean;
++  /** The dashboard's origin, for links to a card there. */
++  dashboardUrl: string | null;
++}
++
++/** Whether this client can change boards (and board settings), and why not. */
++export function useBoardsWritable(): BoardsAccess {
 +  const { account, loaded } = useT3Manager();
-+  if (!t3ManagerBridge()) return { writable: false, reason: READ_ONLY_REASON.browser };
-+  if (loaded && !account) return { writable: false, reason: READ_ONLY_REASON.signedOut };
-+  return { writable: !!account, reason: null };
++  const who = {
++    userId: account?.user.id ?? null,
++    admin: account?.user.role === "admin",
++    dashboardUrl: account?.dashboardUrl ?? null,
++  };
++  if (!t3ManagerBridge()) return { writable: false, reason: READ_ONLY_REASON.browser, ...who };
++  if (loaded && !account) return { writable: false, reason: READ_ONLY_REASON.signedOut, ...who };
++  return { writable: !!account, reason: null, ...who };
++}
++
++/** A card's address on the dashboard's Boards page. */
++export function dashboardCardUrl(dashboardUrl: string, boardKey: string, itemId: string): string {
++  return `${dashboardUrl.replace(/\/+$/, "")}/#/boards?b=${encodeURIComponent(boardKey)}&item=${encodeURIComponent(itemId)}`;
 +}
 +
 +export function boardsErrorMessage(error: unknown): string {

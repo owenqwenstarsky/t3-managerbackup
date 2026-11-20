@@ -1,10 +1,10 @@
-# Boards (see PATCHING.md → Boards): PR numbers and activity text for the board view (new file).
+# Boards (see PATCHING.md → Boards): pure helpers for the board view: filters, ranks, sorting, plan view, activity text (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.ts b/apps/web/src/t3manager/boards/boards.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5412710cd57baf4ec8a1ae4a1f30da7746dc54
+index 0000000000000000000000000000000000000000..77c47b2b605d33d75c1d8ee3107859202c033567
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,375 @@
 +/** The newest pull request on a card that isn't closed (links come oldest first). */
 +export function latestPr<L extends { kind: string; state: string }>(links: readonly L[]): L | null {
 +  return links.findLast((l) => l.kind === "pull_request" && l.state !== "closed") ?? null;
@@ -71,4 +71,312 @@ index 0000000000000000000000000000000000000000..ed5412710cd57baf4ec8a1ae4a1f30da
 +    default:
 +      return kind.replace(/_/g, " ");
 +  }
++}
++
++export type Priority = "none" | "low" | "medium" | "high" | "urgent";
++export const PRIORITIES: Priority[] = ["none", "low", "medium", "high", "urgent"];
++export const PRIORITY_LABELS: Record<Priority, string> = {
++  none: "No priority",
++  low: "Low",
++  medium: "Medium",
++  high: "High",
++  urgent: "Urgent",
++};
++export const STATUS_CATEGORIES = ["todo", "in_progress", "review", "done"] as const;
++export const CATEGORY_LABELS: Record<(typeof STATUS_CATEGORIES)[number], string> = {
++  todo: "To do",
++  in_progress: "In progress",
++  review: "In review",
++  done: "Done",
++};
++export const BOARD_LIMITS = {
++  title: 300,
++  body: 64_000,
++  comment: 16_000,
++  labels: 20,
++  label: 40,
++  statuses: 20,
++  fields: 30,
++  options: 50,
++};
++export const AUTOMATION_LABELS = {
++  runToInProgress: {
++    label: "Implementation starts → In progress",
++    hint: "When the card's thread starts working outside plan mode.",
++  },
++  prToReview: {
++    label: "PR opened → In review",
++    hint: "When a pull request is linked to the card or its thread.",
++  },
++  mergedToDone: {
++    label: "PR merged → Done",
++    hint: "Checked by the thread and by the Gitea sweep about once a minute.",
++  },
++  closedToInProgress: {
++    label: "PR closed without merging → In progress",
++    hint: "Moves the card back so the work isn't lost.",
++  },
++  settledToDone: {
++    label: "Thread settled without a PR → Done",
++    hint: "For cards that don't produce code.",
++  },
++} as const;
++
++/**
++ * Colour names stored on statuses, select options and labels → CSS colours. Fixed hues
++ * (they're data, like a label's colour), mixed with the theme's own surfaces where shown.
++ */
++export const COLOR_VALUES: Record<string, string> = {
++  gray: "var(--color-zinc-500, oklch(55.2% 0.016 285.938))",
++  blue: "var(--color-blue-500, oklch(62.3% 0.214 259.815))",
++  orange: "var(--color-orange-500, oklch(70.5% 0.213 47.604))",
++  teal: "var(--color-teal-500, oklch(70.4% 0.14 182.503))",
++  yellow: "var(--color-yellow-500, oklch(79.5% 0.184 86.047))",
++  pink: "var(--color-pink-500, oklch(65.6% 0.241 354.308))",
++  green: "var(--color-green-500, oklch(72.3% 0.219 149.579))",
++  purple: "var(--color-violet-500, oklch(60.6% 0.25 292.717))",
++  red: "var(--color-red-500, oklch(63.7% 0.237 25.331))",
++};
++export const COLOR_NAMES = Object.keys(COLOR_VALUES);
++export const colorValue = (name: string): string => COLOR_VALUES[name] ?? COLOR_VALUES.gray!;
++
++/** Labels get a stable colour from their text. */
++export function labelColorName(label: string): string {
++  let h = 0;
++  for (const ch of label) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
++  return ["blue", "orange", "teal", "yellow", "pink", "green", "purple", "red"][h % 8]!;
++}
++
++/** Board keys: 2–10 capitals and digits, starting with a letter ("T3M"). */
++export function isBoardKey(key: string): boolean {
++  return /^[A-Z][A-Z0-9]{1,9}$/.test(key);
++}
++
++/** A key suggested from a board's name: initials of several words, or the first four letters. */
++export function suggestKey(title: string): string {
++  const words = title
++    .toUpperCase()
++    .replace(/[^A-Z0-9 ]/g, " ")
++    .split(/\s+/)
++    .filter(Boolean);
++  const k = words.length > 1 ? words.map((w) => w[0]).join("") : (words[0] ?? "").slice(0, 4);
++  return /^[A-Z]/.test(k) ? k.slice(0, 10) : "";
++}
++
++const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
++const BASE = DIGITS.length;
++const digit = (s: string, i: number, fallback: number) =>
++  i < s.length ? DIGITS.indexOf(s[i]!) : fallback;
++
++/** A rank strictly between `a` and `b` (either may be missing: the start or end of the column). */
++export function rankBetween(a: string | null | undefined, b: string | null | undefined): string {
++  const lo = a ?? "";
++  const hi = b ?? "";
++  if (hi && lo >= hi) throw new Error(`rankBetween: ${lo} is not before ${hi}`);
++  let out = "";
++  for (let i = 0; ; i++) {
++    const x = digit(lo, i, 0);
++    const y = hi ? digit(hi, i, BASE) : BASE;
++    if (x === y) {
++      out += DIGITS[x];
++      continue;
++    }
++    if (y - x > 1) return out + DIGITS[Math.floor((x + y) / 2)];
++    out += DIGITS[x];
++    const rest = lo.slice(i + 1);
++    for (let j = 0; ; j++) {
++      const d = digit(rest, j, 0);
++      if (d < BASE - 1) return out + DIGITS[Math.ceil((d + BASE) / 2)];
++      out += DIGITS[d];
++    }
++  }
++}
++
++export function byRank<T extends { rank: string; number: number }>(a: T, b: T): number {
++  return a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.number - b.number;
++}
++
++/** A column's cards, in board order. */
++export function columnItems<T extends { statusId: string; rank: string; number: number }>(
++  items: readonly T[],
++  statusId: string,
++): T[] {
++  return items.filter((i) => i.statusId === statusId).sort(byRank);
++}
++
++export interface BoardFilter {
++  q: string;
++  assignee: string;
++  label: string;
++  priority: string;
++}
++
++interface FilterableItem {
++  ref: string;
++  title: string;
++  labels: readonly string[];
++  repo: string | null;
++  assigneeId: string | null;
++  priority: string;
++}
++
++/** Whether a card passes the board's filters. `assignee` is "", "me", "none" or a user id. */
++export function matches(item: FilterableItem, f: BoardFilter, meId: string | null): boolean {
++  if (f.q) {
++    const hay =
++      `${item.ref} ${item.title} ${item.labels.join(" ")} ${item.repo ?? ""}`.toLowerCase();
++    if (
++      !f.q
++        .toLowerCase()
++        .split(/\s+/)
++        .every((w) => hay.includes(w))
++    )
++      return false;
++  }
++  if (f.assignee === "me" && (!meId || item.assigneeId !== meId)) return false;
++  if (f.assignee === "none" && item.assigneeId) return false;
++  if (f.assignee && !["me", "none"].includes(f.assignee) && item.assigneeId !== f.assignee)
++    return false;
++  if (f.label && !item.labels.includes(f.label)) return false;
++  if (f.priority && item.priority !== f.priority) return false;
++  return true;
++}
++
++/** A table cell's sort value; `null` is an empty cell. */
++export type SortValue = string | number | null;
++
++/** Orders two sort values in `dir`. Empty cells always go last; 0 is a tie (broken by rank). */
++export function compareSortValues(x: SortValue, y: SortValue, dir: 1 | -1): number {
++  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
++  if (x === y) return 0;
++  return (x < y ? -1 : 1) * dir;
++}
++
++/** A value in a card's activity ("changed X from A to B"), with option ids and priorities named. */
++export function activityValue(
++  fields: readonly {
++    name: string;
++    kind: string;
++    options: readonly { id: string; name: string }[];
++  }[],
++  field: string,
++  v: unknown,
++): string {
++  if (v === null || v === undefined || v === "") return "nothing";
++  if (Array.isArray(v)) return v.length ? v.join(", ") : "nothing";
++  if (field === "priority" && typeof v === "string") return PRIORITY_LABELS[v as Priority] ?? v;
++  const f = fields.find((x) => x.name === field && x.kind === "select");
++  if (f && typeof v === "string")
++    return f.options.find((o) => o.id === v)?.name ?? "a removed option";
++  return String(v);
++}
++
++/** Statuses being removed that still have cards: removed id → card count. */
++export function removedWithCards(
++  statuses: readonly { id: string; name: string }[],
++  items: readonly { statusId: string }[],
++  keptIds: readonly (string | undefined)[],
++): { id: string; name: string; count: number }[] {
++  const kept = new Set(keptIds.filter(Boolean));
++  return statuses
++    .filter((s) => !kept.has(s.id))
++    .map((s) => ({
++      id: s.id,
++      name: s.name,
++      count: items.filter((i) => i.statusId === s.id).length,
++    }))
++    .filter((s) => s.count > 0);
++}
++
++/** The repository most cards on a board share, to start a new card from. */
++export function commonRepo(items: readonly { repo: string | null }[]): string {
++  const counts = new Map<string, number>();
++  for (const i of items) if (i.repo) counts.set(i.repo, (counts.get(i.repo) ?? 0) + 1);
++  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
++}
++
++/** The board's statuses in column order. */
++export function sortedStatuses<T extends { position: number }>(statuses: readonly T[]): T[] {
++  return [...statuses].sort((a, b) => a.position - b.position);
++}
++
++/**
++ * What a card's Plan section shows: `done` (a summary; starting over is tucked away), `start`
++ * (no plan, no live thread), `working` (a thread works without a plan), `planning` (the first
++ * plan is being written) or `plan` (ready, being revised, or being implemented).
++ */
++export type PlanView = "done" | "start" | "working" | "planning" | "plan";
++
++const ENDED = new Set(["settled", "archived", "deleted"]);
++
++/** Whether a card's thread has ended (or it has none), so the card can start over. */
++export function threadEnded(thread: { state: string } | null | undefined): boolean {
++  return !thread || ENDED.has(thread.state);
++}
++
++export function planView(
++  item: {
++    plan: { state: string };
++    links: readonly { kind: string; primary: boolean; state: string }[];
++  },
++  category: string | undefined,
++): PlanView {
++  const thread = item.links.find((l) => l.kind === "thread" && l.primary) ?? null;
++  const ended = threadEnded(thread);
++  // A finished card isn't something to plan: say how it ended. A live thread still shows its work.
++  if (category === "done" && (ended || thread?.state !== "running")) return "done";
++  if (item.plan.state === "none") return ended ? "start" : "working";
++  if (item.plan.state === "planning") return "planning";
++  return "plan";
++}
++
++/** The dashboard's answer when a content edit lost to someone else's (HTTP 409). */
++export function isConflictMessage(message: string): boolean {
++  return /^Someone else changed /.test(message);
++}
++
++export type CardMove = { afterId: string | null } | { beforeId: string };
++
++/**
++ * Where a card lands at `index` of a column (counted without the card itself): the `move` the
++ * dashboard takes, a rank to show until the board answers, and whether nothing changes.
++ */
++export function placeInColumn<T extends { id: string; rank: string }>(
++  column: readonly T[],
++  item: { id: string; rank: string },
++  index: number,
++): { move: CardMove; rank: string; unchanged: boolean } {
++  const others = column.filter((i) => i.id !== item.id);
++  const after = others[index - 1] ?? null;
++  const before = others[index] ?? null;
++  const at = column.findIndex((i) => i.id === item.id);
++  const unchanged =
++    at >= 0 && column[at - 1]?.id === after?.id && column[at + 1]?.id === before?.id;
++  let rank = item.rank;
++  try {
++    rank =
++      after && before && after.rank >= before.rank
++        ? rankBetween(after.rank, null)
++        : rankBetween(after?.rank, before?.rank);
++  } catch {
++    // Ranks out of order: keep the old one on screen; the dashboard decides.
++  }
++  const move: CardMove = after
++    ? { afterId: after.id }
++    : before
++      ? { beforeId: before.id }
++      : { afterId: null };
++  return { move, rank, unchanged };
++}
++
++/** Labels typed as "bug, ui", trimmed and without repeats. */
++export function parseLabels(text: string): string[] {
++  return [
++    ...new Set(
++      text
++        .split(",")
++        .map((l) => l.trim())
++        .filter(Boolean),
++    ),
++  ];
 +}

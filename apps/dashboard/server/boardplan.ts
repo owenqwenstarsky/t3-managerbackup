@@ -241,6 +241,15 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
 
 export { startSchema, feedbackSchema };
 
+/** Environments `user` may start a card's thread in: an admin any, everyone else their own. */
+export function startTargets(deps: PlanDeps, user: PlanUser): { envs: { name: string; mine: boolean; owner: string | null }[] } {
+  const owners = deps.envOwners();
+  const names = user.role === "admin" ? [...new Set([...Object.keys(settings.raw.envs), ...owners.keys()])] : [...owners.entries()].filter(([, u]) => u === user.id).map(([e]) => e);
+  return {
+    envs: names.sort().map((name) => ({ name, mine: owners.get(name) === user.id, owner: owners.get(name) ? (deps.userName(owners.get(name)!) ?? null) : null })),
+  };
+}
+
 /** The cookie routes for planning and running cards (mounted into /api/boards). */
 export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
   return (api: Hono<AuthEnv>, store: BoardStore) => {
@@ -248,13 +257,8 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
 
     /** Environments the signed-in user may start the card's thread in. */
     api.get("/items/:id/targets", async (c) => {
-      const user = c.get("user");
       await store.getItem(c.req.param("id"));
-      const owners = deps.envOwners();
-      const names = user.role === "admin" ? [...new Set([...Object.keys(settings.raw.envs), ...owners.keys()])] : [...owners.entries()].filter(([, u]) => u === user.id).map(([e]) => e);
-      return c.json({
-        envs: names.sort().map((name) => ({ name, mine: owners.get(name) === user.id, owner: owners.get(name) ? (deps.userName(owners.get(name)!) ?? null) : null })),
-      });
+      return c.json(startTargets(deps, c.get("user")));
     });
 
     api.get("/items/:id/projects", async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));

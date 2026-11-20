@@ -14,9 +14,22 @@ import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { assertEnvAccess } from "./auth.js";
-import { defaultPlanDeps, feedbackSchema, planActions, startSchema, type PlanDeps, type PlanUser } from "./boardplan.js";
+import { defaultPlanDeps, feedbackSchema, planActions, startSchema, startTargets, type PlanDeps, type PlanUser } from "./boardplan.js";
 import { parseBody, readJson, type EnvBoardRoutes } from "./boards-env.js";
-import { createBoardStore, defaultBoardDeps, itemCreateSchema, itemPatchSchema, commentSchema, type BoardDeps, type BoardStore } from "./boards.js";
+import {
+  boardCreateSchema,
+  boardPatchSchema,
+  commentSchema,
+  createBoardStore,
+  defaultBoardDeps,
+  fieldsSchema,
+  itemCreateSchema,
+  itemPatchSchema,
+  linkSchema,
+  statusesSchema,
+  type BoardDeps,
+  type BoardStore,
+} from "./boards.js";
 import type { Queryable } from "./db.js";
 import type { DesktopAuthEnv } from "./desktopauth.js";
 import { HttpError } from "./httperror.js";
@@ -142,6 +155,53 @@ export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, plan
       const input = parseBody(threadRefSchema, await readJson(c));
       assertEnvAccess(user, input.env);
       return c.json(await store.detachThread(c.req.param("id"), input.env, input.threadId, actor(user)));
+    });
+    /** Delete a card: its creator or an admin, as on the dashboard. */
+    api.delete("/boards/items/:id", async (c) => {
+      await store.deleteItem(c.req.param("id"), person(c));
+      return c.json({ ok: true });
+    });
+    /** Link or unlink a Gitea issue or pull request. */
+    api.post("/boards/items/:id/links", async (c) => {
+      const user = person(c);
+      return c.json(await store.addLink(c.req.param("id"), parseBody(linkSchema, await readJson(c)).url, actor(user)));
+    });
+    api.delete("/boards/items/:id/links/:linkId", async (c) => c.json(await store.removeLink(c.req.param("id"), c.req.param("linkId"), actor(person(c)))));
+    /** Environments the person may start the card's thread in. */
+    api.get("/boards/items/:id/targets", async (c) => {
+      await store.getItem(c.req.param("id"));
+      return c.json(startTargets(planDeps, person(c)));
+    });
+
+    // Board settings: admins only, the same calls as the dashboard's.
+    const admin = (c: Parameters<typeof person>[0]): PlanUser => {
+      const user = person(c);
+      if (user.role !== "admin") throw new HttpError(403, "Only an admin can change boards");
+      return user;
+    };
+    api.post("/boards", async (c) => {
+      const user = admin(c);
+      return c.json(await store.create(parseBody(boardCreateSchema, await readJson(c)), user.id), 201);
+    });
+    api.patch("/boards/:key", async (c) => {
+      const user = admin(c);
+      await store.update(c.req.param("key"), parseBody(boardPatchSchema, await readJson(c)), user.id);
+      return c.json(await store.get(c.req.param("key")));
+    });
+    api.delete("/boards/:key", async (c) => {
+      const user = admin(c);
+      await store.remove(c.req.param("key"), user.id);
+      return c.json({ ok: true });
+    });
+    api.put("/boards/:key/statuses", async (c) => {
+      const user = admin(c);
+      await store.setStatuses(c.req.param("key"), parseBody(statusesSchema, await readJson(c)), user.id);
+      return c.json(await store.get(c.req.param("key")));
+    });
+    api.put("/boards/:key/fields", async (c) => {
+      const user = admin(c);
+      await store.setFields(c.req.param("key"), parseBody(fieldsSchema, await readJson(c)), user.id);
+      return c.json(await store.get(c.req.param("key")));
     });
     api.get("/boards/items/:id/projects", async (c) => c.json(await actions.projects(person(c), c.req.query("env") ?? "", c.req.param("id"))));
     api.post("/boards/items/:id/plan", async (c) => c.json(await actions.start("plan", person(c), c.req.param("id"), parseBody(startSchema, await readJson(c)))));

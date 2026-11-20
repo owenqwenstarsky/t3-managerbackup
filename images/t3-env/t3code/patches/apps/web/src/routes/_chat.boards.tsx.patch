@@ -1,28 +1,39 @@
 # Boards (see PATCHING.md → Boards): the /boards route (new file).
 diff --git a/apps/web/src/routes/_chat.boards.tsx b/apps/web/src/routes/_chat.boards.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb324648130a97ad0180c2a585670d5407625719
+index 0000000000000000000000000000000000000000..039a9d64553288bc9e250ef2c8239153952b6d86
 --- /dev/null
 +++ b/apps/web/src/routes/_chat.boards.tsx
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,54 @@
 +import { createFileRoute } from "@tanstack/react-router";
 +
++import { SidebarInset } from "../components/ui/sidebar";
 +import { BoardsPage, type BoardsSearch } from "../t3manager/boards/BoardsPage";
 +
 +const short = (value: unknown, max: number) =>
 +  typeof value === "string" && value.length > 0 ? value.slice(0, max) : undefined;
 +
++const PRIORITIES = new Set(["none", "low", "medium", "high", "urgent"]);
++
 +// T3 Manager boards: the board view inside T3 Code.
 +export const Route = createFileRoute("/_chat/boards")({
 +  validateSearch: (raw: Record<string, unknown>): BoardsSearch => {
-+    const board = short(raw.board, 20);
++    const board = short(raw.board, 20)?.toUpperCase();
 +    const card = short(raw.card, 64);
 +    const environment = short(raw.environment, 200);
++    const q = short(raw.q, 200);
++    const assignee = short(raw.assignee, 64);
++    const label = short(raw.label, 40);
++    const priority = short(raw.priority, 10);
 +    return {
 +      ...(board === undefined ? {} : { board }),
 +      ...(card === undefined ? {} : { card }),
 +      ...(raw.view === "table" ? { view: "table" as const } : {}),
 +      ...(environment === undefined ? {} : { environment }),
++      ...(q === undefined ? {} : { q }),
++      ...(assignee === undefined ? {} : { assignee }),
++      ...(label === undefined ? {} : { label }),
++      ...(priority !== undefined && PRIORITIES.has(priority) ? { priority } : {}),
 +    };
 +  },
 +  component: BoardsRoute,
@@ -32,15 +43,19 @@ index 0000000000000000000000000000000000000000..cb324648130a97ad0180c2a585670d54
 +  const search = Route.useSearch();
 +  const navigate = Route.useNavigate();
 +  return (
-+    <BoardsPage
-+      search={search}
-+      // Opening a card or another board is a step Back undoes; filters and closing replace.
-+      onSearch={(next) =>
-+        void navigate({
-+          search: next,
-+          replace: !(next.card && next.card !== search.card) && next.board === search.board,
-+        })
-+      }
-+    />
++    // Like every page beside the sidebar: a min-w-0 flex child, so a wide board scrolls
++    // inside the page instead of pushing the page past the window.
++    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
++      <BoardsPage
++        search={search}
++        // Opening a board or a card is a step Back undoes; filters, views and closing replace.
++        onSearch={(next) =>
++          void navigate({
++            search: next,
++            replace: !(next.card && next.card !== search.card) && next.board === search.board,
++          })
++        }
++      />
++    </SidebarInset>
 +  );
 +}
