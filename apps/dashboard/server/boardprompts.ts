@@ -57,20 +57,131 @@ export function feedbackPrompt(card: Pick<PromptCard, "ref">, version: number, f
   ].join("\n");
 }
 
+/** The review bot, when it audits this card's PR. */
+export type ReviewBotInfo = { name: string } | null | undefined;
+
+/** Tells a card's implementing thread about the review bot (empty when there's none). */
+export function reviewBotLines(review: ReviewBotInfo): string[] {
+  if (!review) return [];
+  return [
+    `- After you open the PR, ${review.name} audits it from another thread. It pushes fixes to this branch (commits with a \`${REVIEW_FIX_TRAILER}:\` trailer) and comments on the card for each one, which wakes you.`,
+    "- Run `git pull --rebase` before every push. Don't undo its fixes without saying why on the card, and fix here what it reports but couldn't fix.",
+  ];
+}
+
 /** Leaves plan mode: build the approved plan in this same thread. */
-export function implementPrompt(card: Pick<PromptCard, "ref">, version: number): string {
+export function implementPrompt(card: Pick<PromptCard, "ref">, version: number, review?: ReviewBotInfo): string {
   return [
     `Plan v${version} for ${card.ref} is approved. Implement the approved plan for ${card.ref} in this thread, on this branch, as one PR.`,
     "",
     ONE_PR,
     `- Commit on this thread's branch and open exactly one pull request. Put "${card.ref}" in its title or body.`,
     "- If you find work outside the plan, mention it in the pull request instead of doing it in another one.",
+    ...reviewBotLines(review),
   ].join("\n");
 }
 
 /** "Run without plan": a normal-mode thread that does the card directly. */
-export function runPrompt(card: PromptCard): string {
-  return [`Work on board card ${card.ref}.`, "", context(card), "", ONE_PR, `- Commit on this thread's branch and open exactly one pull request. Put "${card.ref}" in its title or body.`].join("\n");
+export function runPrompt(card: PromptCard, review?: ReviewBotInfo): string {
+  return [
+    `Work on board card ${card.ref}.`,
+    "",
+    context(card),
+    "",
+    ONE_PR,
+    `- Commit on this thread's branch and open exactly one pull request. Put "${card.ref}" in its title or body.`,
+    ...reviewBotLines(review),
+  ].join("\n");
+}
+
+// --- review bot -----------------------------------------------------------------
+
+/** The trailer on every commit the review bot makes; its own commits never trigger another audit. */
+export const REVIEW_FIX_TRAILER = "T3-Review-Fix";
+
+export interface ReviewPromptInput {
+  card: PromptCard & { planMd: string | null };
+  bot: { name: string; instructions: string };
+  pr: { url: string; title: string; headRef: string; baseRef: string; headSha: string; canPush: boolean };
+}
+
+const MAX_PLAN_IN_PROMPT = 24_000;
+
+function reviewRules(input: ReviewPromptInput): string {
+  const { card, pr } = input;
+  const push = pr.canPush
+    ? [
+        `- Fix real problems yourself, **one commit per fix**. End each commit message with the trailer line \`${REVIEW_FIX_TRAILER}: ${card.ref}\`.`,
+        `- Before each push run \`git pull --rebase origin ${pr.headRef}\`, then \`git push origin HEAD:${pr.headRef}\`. Your local branch name doesn't matter; always push to \`${pr.headRef}\`.`,
+        `- After each pushed fix, post \`board_comment\` "Fixed: <what and why> (<short sha>)". The card's implementing thread is woken by it and pulls your fix.`,
+      ]
+    : [
+        "- This PR comes from a fork, so you can't push to it. Don't commit or push: post each fix you'd make as a `board_comment` with the file, the problem and the suggested change.",
+      ];
+  return [
+    "Rules:",
+    ...push,
+    "- Put the problems you won't or can't fix (design questions, larger changes, anything you're unsure of) in one `board_comment` for the implementing thread.",
+    "- Don't make style-only changes or rewrite working code to your taste. Fix bugs, security problems, missing requirements, broken tests and clear mistakes.",
+    "- You may use subagents to read and audit parts of a large PR, but make every commit and push yourself.",
+    "- Never force-push, push to the base branch, merge, open or close pull requests, change the card's status, title or description, or link, watch or unwatch the card.",
+    "- Finish with one short `board_comment` summing up the audit (what you checked, what you fixed, what's left), then end your turn. T3 Manager wakes you when new commits land on the PR.",
+  ].join("\n");
+}
+
+/** The first message of the review bot's thread for one PR. */
+export function reviewPrompt(input: ReviewPromptInput): string {
+  const { card, bot, pr } = input;
+  const plan = card.planMd?.trim() ? (card.planMd.length > MAX_PLAN_IN_PROMPT ? `${card.planMd.slice(0, MAX_PLAN_IN_PROMPT)}\n…` : card.planMd.trim()) : null;
+  return [
+    `You are ${bot.name}, T3 Manager's review bot. Audit pull request ${pr.url} for board card ${card.ref}${pr.canPush ? " and fix what's wrong on its branch" : ""}.`,
+    "",
+    `Pull request: ${pr.url}${pr.title ? ` (${pr.title})` : ""}`,
+    `Head branch: ${pr.headRef} at ${pr.headSha}`,
+    `Base branch: ${pr.baseRef}`,
+    "This thread works in a worktree checked out at the PR's head. Another thread (the card's implementing thread) wrote the PR and may keep pushing to it.",
+    "",
+    context(card),
+    plan ? `\n## Approved plan\n\n${plan}` : null,
+    "",
+    "What to do:",
+    `- Read the whole change: \`git fetch origin\`, then \`git diff origin/${pr.baseRef}...HEAD\` and \`git log origin/${pr.baseRef}..HEAD\`.`,
+    "- Check it for correctness, security, the card's requirements (and the approved plan), error handling, tests, and how it fits the rest of the code.",
+    bot.instructions.trim() ? `- Also check what the admin asked for:\n\n${bot.instructions.trim()}\n` : null,
+    "- Run the project's tests, type checks and linters where they're quick enough.",
+    "",
+    reviewRules(input),
+    "",
+    "`board_item_current` reads the card; `board_comment` posts on it. This thread is linked to the card as its review bot.",
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
+}
+
+/** Wakes the review bot for new commits on the PR. `commits` null: the history changed (or couldn't be compared), so audit it all again. */
+export function reviewFollowUpPrompt(input: ReviewPromptInput & { fromSha: string | null; commits: { sha: string; message: string }[] | null; manual?: boolean }): string {
+  const { pr, card } = input;
+  const head = [
+    input.manual
+      ? `Someone asked for a full re-audit of ${pr.url} (${card.ref}). It's now at ${pr.headSha}.`
+      : input.commits
+        ? `New commits landed on ${pr.url} (${card.ref}) since you last audited it at ${input.fromSha?.slice(0, 12)}. It's now at ${pr.headSha}.`
+        : `The history of ${pr.url} (${card.ref}) changed since you last audited it (a force-push or rebase). It's now at ${pr.headSha}.`,
+    "",
+  ];
+  const listed = (input.commits ?? []).slice(0, 50).map((c) => `- ${c.sha.slice(0, 12)} ${c.message.split("\n")[0].slice(0, 160)}`);
+  const more = (input.commits?.length ?? 0) > listed.length ? [`- … and ${(input.commits?.length ?? 0) - listed.length} more`] : [];
+  const what =
+    input.commits && !input.manual
+      ? [
+          "New commits:",
+          ...listed,
+          ...more,
+          "",
+          `First \`git fetch origin && git reset --hard origin/${pr.headRef}\` (if you have no unpushed work), then audit these commits and how they interact with the rest of the PR: \`git diff ${input.fromSha} origin/${pr.headRef}\`.`,
+        ]
+      : [`First \`git fetch origin && git reset --hard origin/${pr.headRef}\` (if you have no unpushed work), then audit the whole PR again: \`git diff origin/${pr.baseRef}...origin/${pr.headRef}\`.`];
+  return [...head, ...what, "", reviewRules(input)].join("\n");
 }
 
 /** A branch name for the card: "t3m-12-short-title". */

@@ -66,6 +66,27 @@ async function req<T = unknown>(method: string, url: string, body?: unknown): Pr
 }
 
 describe("agent board endpoints", () => {
+  it("show the review bot's thread and review, and label its comments", async () => {
+    await db.query(
+      "INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, role, env, thread_id, state, mode, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'thread', false, false, 'reviewer', 'alice-env', 'review-1', 'running', 'default', 1, 1)",
+      [cardId],
+    );
+    await db.query(
+      "INSERT INTO board_reviews (id, item_id, pr_url, env, thread_id, state, audited_sha, rounds, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'https://git.example.com/a/b/pulls/1', 'alice-env', 'review-1', 'idle', $2, 2, 1, 1)",
+      [cardId, "a".repeat(40)],
+    );
+    const posted = await req("POST", "/agent/items/current/comments", { threadId: "review-1", body: "Fixed: the null check (abc1234)" });
+    expect(posted.status).toBe(200);
+    const r = await req<{ card: AgentCard }>("GET", "/agent/current?threadId=thread-1");
+    expect(r.body.card.links.find((l) => l.reviewer)).toMatchObject({ kind: "thread", state: "running" });
+    expect(r.body.card.review).toEqual({ state: "idle", bot: "Review bot", auditedSha: "a".repeat(40), rounds: 2 });
+    const full = await req<{ card: AgentCard }>("GET", "/agent/items/current?threadId=thread-1");
+    expect(full.body.card.comments?.at(-1)).toMatchObject({ by: "Review bot (review bot)", body: "Fixed: the null check (abc1234)" });
+    const edit = await req<{ error: string }>("POST", "/agent/items/current/update", { threadId: "review-1", status: "done" });
+    expect(edit.status).toBe(403);
+    expect(edit.body.error).toMatch(/doesn't change cards/);
+  });
+
   it("find the calling thread's card, with its plan and description", async () => {
     const r = await req<{ card: AgentCard }>("GET", "/agent/current?threadId=thread-1");
     expect(r.body.card).toMatchObject({

@@ -720,6 +720,64 @@ wakes a thread that watches a pull request.
   archived), not when its environment is stopped.
 - Pending wakes live in memory; a dashboard restart drops ones not yet sent.
 
+### Review bot (`boardreview.ts`, `reviewbot.ts`)
+
+One admin-configured bot audits the pull request of every card that's in a
+review-category status. Settings live in `settings.json → reviewBot`
+(`GET/PUT /api/review-bot`, admin-only); reviews in the `board_reviews` table,
+one per card and PR URL.
+
+- **Where it runs.** In one reviewer environment, like the code map runner's
+  mapper environment, so usage is charged there and reviews don't depend on
+  the implementer's environment being up. The base repository is cloned once
+  to `/home/dev/reviews/<host-owner-name>` (`REVIEW_PREPARE_SCRIPT`, which also
+  fetches `refs/pull/<n>/head`) and registered as a T3 project. Each review is
+  a thread in a worktree started at `origin/<head branch>` (fork PRs:
+  `origin/pr/<n>`), launched with the configured model; the effort option is
+  `effort` for `claudeAgent` and `reasoningEffort` for `codex`.
+- **Why it pushes to the PR branch.** A separate review PR would break "one
+  card, one PR", and comments alone leave the fixing to the implementing
+  thread. The bot commits each fix separately with a `T3-Review-Fix: <ref>`
+  trailer and comments on the card. Fork PRs can't be pushed to, so there it
+  only comments.
+- **How it's linked.** A non-primary, non-watching thread link with
+  `role = 'reviewer'`. The bot's `board_comment` calls resolve its card through
+  that link; card watches only wake primary threads, so card changes never wake
+  the bot, and it can't take the card over. Its `board_item_update` calls are
+  refused (it reads and comments only). The reactor follows the link until
+  it's settled (`/api/env/boards/links`).
+- **Waking the implementer.** The bot's comments are agent changes from another
+  thread, so the card watch wakes the implementing thread as usual. The
+  watcher labels them "<name> (review bot)" and adds a line asking it to
+  `git pull --rebase` before its next push. The implement and run prompts, and
+  the message sent when a thread is added to a card, describe the bot when it
+  covers the board (`reviewBotLines`).
+- **The runner.** A 30 s tick follows active reviews, then starts new ones (at
+  most 3 per tick). A card change (`onItemChange`) also runs the start pass a
+  couple of seconds later, so a card moved to review starts at once. For each active review it
+  reads the PR from Gitea and the thread from T3 Code:
+  - merged or closed: settle once the turn ends (give up waiting after 6 h);
+  - a turn running past `turnTimeoutMinutes`: interrupt it and mark the review
+    failed, leaving the thread unsettled so someone can look at it;
+  - idle with a new head: wait `debounceSeconds` for pushes to settle, then
+    compare the audited commit with the head. Commits that all carry the
+    trailer are just marked audited. Otherwise it sends a follow-up (only the
+    new commits, or the whole PR after a force-push), up to `maxRounds` audits.
+  - its thread deleted, archived, settled by hand or unlinked from the card:
+    stop.
+  PRs whose branch names contain anything but letters, digits and `. _ / -`
+  aren't reviewed: the names end up in the git commands the bot runs.
+  Reviews are claimed in the database before a thread starts, and every state
+  change is guarded by the expected state, so a tick and a Run review / Stop
+  click can't start two threads or undo each other.
+- **Manual controls.** `POST /api/boards/items/:id/review` starts a review (or
+  asks a running one for a full re-audit); `…/review/stop` interrupts and
+  settles it. Everyone may use them, like other card actions. A stopped or
+  failed review doesn't restart by itself; a review closed with its PR restarts
+  when the PR's link reads open again.
+- Turning the bot off starts no new reviews or follow-ups; running reviews
+  still settle when their PR ends.
+
 ### Agent board tools (`boards-agent.ts`, T3 Code `mcp/toolkits/board/`)
 
 Agents in T3 Code threads get `board_*` tools in T3's own MCP server (the

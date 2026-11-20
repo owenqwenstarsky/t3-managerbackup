@@ -9,6 +9,7 @@ import { mergePricingDefaults } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import type { ApiKeyRecord } from "./apikeys.js";
 import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
+import { loadReviewBot, type ReviewBotSettings } from "./reviewbot.js";
 import type { LockCatalog, PriceRule, SettingLock, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -58,6 +59,8 @@ interface StoredSettings {
   lockCatalog: LockCatalog | null;
   /** Code maps: tracked repos, their map state and the mapping runner's settings. */
   codemaps: CodemapSettings;
+  /** The review bot that audits board cards' pull requests (boardreview.ts). */
+  reviewBot: ReviewBotSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -105,6 +108,7 @@ function load(): StoredSettings {
     lockOrganization: stored.lockOrganization ?? "T3 Manager",
     lockCatalog: stored.lockCatalog ?? null,
     codemaps: loadCodemaps(stored.codemaps),
+    reviewBot: loadReviewBot(stored.reviewBot),
   };
 }
 

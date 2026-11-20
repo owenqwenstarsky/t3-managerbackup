@@ -68,6 +68,81 @@ export async function fetchGiteaLink(link: ParsedGiteaLink, fetcher: Fetcher = f
   return { title: typeof body.title === "string" ? body.title.slice(0, 300) : "", state, kind: isPr ? "pull_request" : "issue" };
 }
 
+export interface GiteaPull {
+  state: "open" | "closed" | "merged";
+  title: string;
+  headSha: string;
+  headRef: string;
+  baseRef: string;
+  /** The base repository's HTTPS clone URL. */
+  cloneUrl: string;
+  /** The head branch lives in the base repository, so the bot can push to it (not a fork PR). */
+  sameRepo: boolean;
+}
+
+function apiBase(link: ParsedGiteaLink): string {
+  if (!link.server) throw new Error("No Gitea server with a token is set up for this address (Settings → Gitea CLI)");
+  return `${link.server.url}/api/v1/repos/${encodeURIComponent(link.owner)}/${encodeURIComponent(link.repo)}`;
+}
+
+async function giteaGet(link: ParsedGiteaLink, path: string, fetcher: Fetcher): Promise<unknown> {
+  const res = await fetcher(`${apiBase(link)}${path}`, {
+    headers: { Authorization: `token ${link.server!.token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 404) throw Object.assign(new Error("Gitea says it doesn't exist (or the token can't see it)"), { status: 404 });
+  if (!res.ok) throw Object.assign(new Error(`Gitea answered ${res.status}`), { status: res.status });
+  return res.json();
+}
+
+const SHA = /^[0-9a-f]{40,64}$/;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** Reads a pull request: its state, head and base. Throws with a short reason when it can't. */
+export async function fetchGiteaPull(link: ParsedGiteaLink, fetcher: Fetcher = fetch): Promise<GiteaPull> {
+  if (link.kind !== "pull_request") throw new Error("That link isn't a pull request");
+  const body = (await giteaGet(link, `/pulls/${link.number}`, fetcher)) as {
+    state?: unknown;
+    merged?: unknown;
+    title?: unknown;
+    head?: { ref?: unknown; sha?: unknown; repo?: { id?: unknown } | null } | null;
+    base?: { ref?: unknown; repo?: { id?: unknown; clone_url?: unknown } | null } | null;
+  };
+  const headSha = str(body.head?.sha).toLowerCase();
+  if (!SHA.test(headSha)) throw new Error("Gitea's answer has no head commit for this pull request");
+  const baseId = body.base?.repo?.id;
+  const headId = body.head?.repo?.id;
+  return {
+    state: body.merged === true ? "merged" : body.state === "closed" ? "closed" : "open",
+    title: str(body.title).slice(0, 300),
+    headSha,
+    headRef: str(body.head?.ref),
+    baseRef: str(body.base?.ref),
+    cloneUrl: str(body.base?.repo?.clone_url) || `${link.base}/${link.owner}/${link.repo}.git`,
+    sameRepo: baseId !== undefined && baseId !== null && baseId === headId,
+  };
+}
+
+export interface GiteaCommit {
+  sha: string;
+  message: string;
+  parents: string[];
+}
+
+/** At most this many commits come back from a compare. */
+export const MAX_COMPARE_COMMITS = 250;
+
+/** The commits on `head` that `base` doesn't have (oldest first). Throws when Gitea can't compare them (e.g. `base` is gone). */
+export async function fetchGiteaCompare(link: ParsedGiteaLink, base: string, head: string, fetcher: Fetcher = fetch): Promise<GiteaCommit[]> {
+  if (!SHA.test(base) || !SHA.test(head)) throw new Error("Compare needs two commit ids");
+  const body = (await giteaGet(link, `/compare/${base}...${head}`, fetcher)) as { commits?: unknown };
+  const list = Array.isArray(body.commits) ? body.commits : [];
+  return list.slice(0, MAX_COMPARE_COMMITS).map((c) => {
+    const x = c as { sha?: unknown; commit?: { message?: unknown } | null; parents?: { sha?: unknown }[] | null };
+    return { sha: str(x.sha), message: str(x.commit?.message), parents: (x.parents ?? []).map((p) => str(p?.sha)).filter(Boolean) };
+  });
+}
+
 /**
  * Normalizes a card's repository to "host/owner/name" (lowercase) for matching
  * against a project's git remote. Accepts "owner/name" (on the default Gitea

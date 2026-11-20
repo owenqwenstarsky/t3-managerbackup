@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, Loader2, MessageSquareText, NotebookPen, SignalHigh, SignalLow, SignalMedium, Siren, Minus } from "lucide-react";
+import { AlertTriangle, Bot, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, Loader2, MessageSquareText, NotebookPen, SignalHigh, SignalLow, SignalMedium, Siren, Minus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -72,7 +72,7 @@ export function LabelChip({ label, onRemove }: { label: string; onRemove?: () =>
   );
 }
 
-export function linkIcon(l: Pick<BoardLink, "kind" | "state">, className = "size-3.5") {
+export function linkIcon(l: Pick<BoardLink, "kind" | "state" | "role">, className = "size-3.5") {
   if (l.kind === "pull_request") {
     if (l.state === "merged") return <GitMerge className={className} style={{ color: "var(--s7)" }} />;
     if (l.state === "closed") return <GitPullRequestClosed className={className} style={{ color: "var(--critical)" }} />;
@@ -80,6 +80,7 @@ export function linkIcon(l: Pick<BoardLink, "kind" | "state">, className = "size
   }
   if (l.kind === "issue") return <CircleDot className={className} style={{ color: l.state === "closed" ? "var(--s7)" : "var(--good)" }} />;
   if (l.state === "running") return <Loader2 className={cx(className, "animate-spin")} style={{ color: "var(--accent)" }} />;
+  if (l.role === "reviewer") return <Bot className={cx(className, "text-ink-3")} />;
   return <MessageSquareText className={cx(className, "text-ink-3")} />;
 }
 
@@ -91,7 +92,7 @@ const LINK_STATE: Record<string, string> = {
 export function linkLabel(l: BoardLink): string {
   if (l.kind === "thread") {
     const mode = l.mode === "plan" ? "planning" : "";
-    return [`Thread`, l.state === "running" ? (mode || "working") : LINK_STATE[l.state]].filter(Boolean).join(" · ");
+    return [l.role === "reviewer" ? "Review bot" : "Thread", l.state === "running" ? (mode || "working") : LINK_STATE[l.state]].filter(Boolean).join(" · ");
   }
   const num = l.url?.match(/\/(\d+)$/)?.[1];
   const kind = l.kind === "pull_request" ? "PR" : "Issue";

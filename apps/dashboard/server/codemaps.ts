@@ -22,6 +22,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ApiProject, ApiThreadPage, PublicCodemaps } from "./shared/types.js";
 import type { CreateThreadInput } from "./threads.js";
+import { TERMINAL_THREAD_STATUSES as TERMINAL_STATUSES } from "./threadlogic.js";
 
 export const MAX_CODEMAP_REPOS = 50;
 export const CODEMAP_ROOT = "/home/dev/codemaps";
@@ -396,8 +397,6 @@ export interface CodemapDeps {
   now?: () => number;
   log?: (msg: string) => void;
 }
-
-const TERMINAL_STATUSES = new Set(["idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"]);
 
 function errText(e: unknown): string {
   return (e instanceof Error ? e.message : String(e)).trim().slice(0, 500);

@@ -235,6 +235,19 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    Changing cards from T3 Code (and **Add to board**) needs the desktop app
    signed in to T3 Manager; agents in an environment can never act as its
    owner.
+   **Review bot** (admins, on the Boards page) audits the pull request of every
+   card that's In review. Pick the environment its threads run in (its git
+   tokens must be able to push to PR branches), the model and reasoning
+   effort, extra instructions and the boards it covers. When a card is In
+   review with an open PR, the bot starts one thread for that PR, reviews the
+   whole change, pushes each fix to the PR branch as its own commit (with a
+   `T3-Review-Fix: <card>` trailer) and comments on the card for each one.
+   Those comments wake the card's own thread, which is told to pull before
+   it pushes. New commits wake the bot again once pushes settle; its own fixes
+   don't. It stops after a set number of audits, and settles its thread when
+   the PR is merged or closed. A card's **Run review** starts or repeats a
+   review and **Stop** ends it. Fork PRs get suggested fixes in comments
+   instead of pushes.
 
 Cost is an **estimate at API list prices** (edit them in **Settings →
 Pricing**). Subscription accounts aren't billed per token, so read it as

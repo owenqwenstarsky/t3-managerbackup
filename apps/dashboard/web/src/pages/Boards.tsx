@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, KanbanSquare, Plus, Search, Settings2, WifiOff } from "lucide-react";
+import { ArrowLeft, Bot, KanbanSquare, Plus, Search, Settings2, WifiOff } from "lucide-react";
 import { useState } from "react";
 import { BOARD_LIMITS, PRIORITIES, type BoardDetail, type BoardItem, type BoardSummary, type Priority } from "../../../server/shared/boards";
 import { Markdown } from "../components/boards/bits";
 import { BoardSettings } from "../components/boards/BoardSettings";
 import { BoardTable } from "../components/boards/BoardTable";
 import { ItemPanel } from "../components/boards/ItemPanel";
+import { ReviewBotSettings } from "../components/boards/ReviewBotSettings";
 import { Kanban } from "../components/boards/Kanban";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { Button, EmptyState, Field, Modal, Notice, PageHeader, Segmented, Select, Skeleton, Tooltip, cx, inputClass } from "../components/ui";
@@ -29,14 +30,25 @@ function BoardList({ onOpen }: { onOpen: (key: string) => void }) {
   const me = useMe();
   const boards = useQuery({ queryKey: ["boards"], queryFn: () => api<BoardSummary[]>("/boards") });
   const [creating, setCreating] = useState(false);
+  const [reviewBot, setReviewBot] = useState(false);
   const isAdmin = me.role === "admin";
   return (
     <div className="space-y-5">
       <PageHeader
         title="Boards"
         description="Plan work as cards, plan and build each one with an agent, and watch cards move as threads run and PRs merge."
-        actions={isAdmin && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New board</Button>}
+        actions={
+          isAdmin && (
+            <>
+              <Button icon={<Bot className="size-4" />} onClick={() => setReviewBot(true)}>
+                Review bot
+              </Button>
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>New board</Button>
+            </>
+          )
+        }
       />
+      {reviewBot && <ReviewBotSettings onClose={() => setReviewBot(false)} />}
       {boards.error && (
         <Notice tone="critical" title="Could not load boards">
           {errorMessage(boards.error)}

@@ -147,6 +147,38 @@ describe("card watches", () => {
     expect(sent.at(-1)!.message).toContain("board_item_update");
   });
 
+  it("name the review bot and ask the thread to pull its fixes", async () => {
+    await db.query(
+      "INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, role, env, thread_id, state, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'thread', false, false, 'reviewer', 'reviewer-env', 'review-1', 'running', 0, 0)",
+      [cardId],
+    );
+    const bot = W.createBoardWatcher({
+      db: () => db,
+      send: async (env, threadId, input) => void sent.push({ env, threadId, ...input }),
+      userName: () => "Alice",
+      reviewBotName: () => "Auditor",
+      quietMs: 60_000,
+      maxWaitMs: 120_000,
+    });
+    const item = await store.itemById(db, cardId);
+    await bot.changed(item, { kind: "agent", userId: alice.id, env: "reviewer-env", threadId: "review-1" }, [{ kind: "comment", data: { body: "Fixed: the null check (abc1234)" } }]);
+    await bot.flush();
+    const msg = sent.at(-1)!.message;
+    expect(msg).toContain('- Auditor (review bot) commented: "Fixed: the null check (abc1234)"');
+    expect(msg).toContain("run `git pull --rebase` before your next push");
+    // Other agents' changes don't get the line.
+    await bot.changed(item, agent("thread-9"), [{ kind: "comment", data: { body: "hello" } }]);
+    await bot.flush();
+    expect(sent.at(-1)!.message).toContain("Alice's agent (another thread) commented");
+    expect(sent.at(-1)!.message).not.toContain("git pull --rebase");
+  });
+
+  it("tell a newly linked thread about the review bot when it covers the board", () => {
+    const base = { who: "Alice", ref: "T3M-1", title: "Banner", board: "T3 Manager", status: "Todo", created: false };
+    expect(W.linkedMessage(base)).not.toContain("audits it");
+    expect(W.linkedMessage({ ...base, review: { name: "Auditor" } })).toContain("After you open the PR, Auditor audits it from another thread.");
+  });
+
   it("send on its own after the quiet period", async () => {
     const quick = W.createBoardWatcher({ db: () => db, send: async (env, threadId, input) => void sent.push({ env, threadId, ...input }), userName: () => "Alice", quietMs: 20, maxWaitMs: 50 });
     const item = await store.itemById(db, cardId);

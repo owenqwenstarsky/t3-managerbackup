@@ -123,6 +123,14 @@ export function toApiItem(i: T3Item): ApiItem {
   };
 }
 
+/** Thread statuses with no turn running. */
+export const TERMINAL_THREAD_STATUSES = new Set(["idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+
+/** No turn is running in the thread. */
+export function threadIdle(t: { activeRunId: string | null; status: string }): boolean {
+  return !t.activeRunId && TERMINAL_THREAD_STATUSES.has(String(t.status));
+}
+
 export const TITLE_MAX_CHARS = 80;
 
 /** A thread title from the first line of its first message, like `t3 thread start`. */

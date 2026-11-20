@@ -26,7 +26,7 @@ import type { CreateThreadInput } from "./threads.js";
 import { threads as threadOps } from "./threads.js";
 import { directory } from "./users.js";
 import type { ApiProject } from "./shared/types.js";
-import type { BoardItemDetail } from "./shared/boards.js";
+import { boardKeyOfRef, reviewBotFor, type BoardItemDetail } from "./shared/boards.js";
 
 export interface RepoInfo {
   /** origin's URL. */
@@ -48,6 +48,8 @@ export interface PlanDeps {
   envOwners(): ReadonlyMap<string, string>;
   userName(id: string): string | undefined;
   defaultGiteaServer(): string | undefined;
+  /** The review bot, when it audits PRs on this board (its implementing threads are told). */
+  reviewBotFor?(boardKey: string): { name: string } | null;
 }
 
 const REPO_INFO_SCRIPT = `for root in "$@"; do
@@ -78,6 +80,7 @@ export const defaultPlanDeps: PlanDeps = {
   envOwners: () => directory.owners(),
   userName: (id) => directory.user(id)?.displayName,
   defaultGiteaServer: () => (settings.raw.giteaServers.find((s) => s.isDefault) ?? settings.raw.giteaServers[0])?.url,
+  reviewBotFor: (boardKey) => reviewBotFor(settings.raw.reviewBot, boardKey),
 };
 
 const ENDED = new Set(["settled", "archived", "deleted"]);
@@ -134,6 +137,7 @@ export type StartInput = z.infer<typeof startSchema>;
 
 /** Plan / Run / Request changes / Implement, shared by the dashboard's routes and T3 Code's board view. */
 export function planActions(deps: PlanDeps, store: BoardStore) {
+  const review = (item: Pick<BoardItemDetail, "ref">) => deps.reviewBotFor?.(boardKeyOfRef(item.ref)) ?? null;
   /** Loads the card and its primary thread, checking the user may use that thread's environment. */
   const withThread = async (user: PlanUser, id: string) => {
     const item = await store.getItem(id);
@@ -156,7 +160,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
         return { ...p, remote: r?.remote ?? null, matches: !!(item.repo && r?.remote && sameRepo(item.repo, r.remote, deps.defaultGiteaServer())) };
       });
       rows.sort((a, b) => Number(b.matches) - Number(a.matches) || a.title.localeCompare(b.title));
-      return { projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item)) } };
+      return { projects: rows, prompts: { plan: planPrompt(promptCard(item)), run: runPrompt(promptCard(item), review(item)) } };
     },
 
     async start(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
@@ -182,7 +186,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       const launched = await deps.threads.create(input.env, {
         projectId: project.id,
         title: `${item.ref}: ${item.title}`.slice(0, 200),
-        message: input.prompt ?? (kind === "plan" ? planPrompt(promptCard(item)) : runPrompt(promptCard(item))),
+        message: input.prompt ?? (kind === "plan" ? planPrompt(promptCard(item)) : runPrompt(promptCard(item), review(item))),
         interactionMode: mode,
         ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
         ...(worktree ? { worktree } : {}),
@@ -228,7 +232,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
     async implementNow(user: PlanUser, id: string) {
       const { item, thread } = await withThread(user, id);
       if (item.plan.state !== "ready") throw new HttpError(409, item.plan.state === "approved" ? "This plan is already being implemented." : "There's no finished plan to implement yet.");
-      await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version), mode: "queue", interactionMode: "default" });
+      await deps.threads.send(thread.env!, thread.threadId!, { message: implementPrompt(item, item.plan.version, review(item)), mode: "queue", interactionMode: "default" });
       await store.withItem(item.id, { kind: "user", userId: user.id }, async (q) => {
         await q.query("UPDATE board_item_links SET mode = 'default', state = 'running', updated_at = $2 WHERE id = $1", [thread.id, Date.now()]);
         return { set: { plan_state: "approved" }, activity: [{ kind: "implement", data: { version: item.plan.version } }] };

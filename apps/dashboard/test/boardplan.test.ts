@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { AuthEnv } from "../server/auth";
 import { decide, MANUAL_GRACE_MS } from "../server/boardauto";
 import type { PlanDeps } from "../server/boardplan";
-import { branchFor, feedbackPrompt, implementPrompt, planPrompt } from "../server/boardprompts";
+import { branchFor, feedbackPrompt, implementPrompt, planPrompt, runPrompt } from "../server/boardprompts";
 import type { BoardDeps } from "../server/boards";
 import { BoardStreams } from "../server/boardstream";
 import type { Db } from "../server/db";
@@ -166,6 +166,16 @@ describe("prompts", () => {
     expect(implementPrompt(card, 2)).toContain("Implement the approved plan for T3M-12 in this thread, on this branch, as one PR.");
     expect(feedbackPrompt(card, 2, "Use SSE")).toContain("Changes requested to plan v2");
   });
+  it("mention the review bot only when it audits the board", () => {
+    expect(implementPrompt(card, 2)).not.toContain("T3-Review-Fix");
+    expect(runPrompt({ ...card, body: "", repo: null, links: [] })).not.toContain("T3-Review-Fix");
+    for (const p of [implementPrompt(card, 2, { name: "Auditor" }), runPrompt({ ...card, body: "", repo: null, links: [] }, { name: "Auditor" })]) {
+      expect(p).toContain("After you open the PR, Auditor audits it from another thread.");
+      expect(p).toContain("`T3-Review-Fix:`");
+      expect(p).toContain("Run `git pull --rebase` before every push.");
+    }
+  });
+
   it("names branches after the card", () => {
     expect(branchFor("T3M-12", "Show usage-limit warnings in the T3 Code composer!")).toBe("t3m-12-show-usage-limit-warnings-in-the-t3-code");
     expect(branchFor("T3M-3", "!!!")).toBe("t3m-3");
