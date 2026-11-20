@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/CompactComposerControlsMenu.tsx b/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
-index 1472f55bf60b84f33731b83d92a9b7617cb1ac31..e5fbddf56c76965afce73481b789d5e459d73763 100644
+index 1472f55bf60b84f33731b83d92a9b7617cb1ac31..6be1ce8e0937550384da28150f0a179a7f8b6b2a 100644
 --- a/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
 +++ b/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
 @@ -1,19 +1,29 @@
@@ -59,7 +59,7 @@ index 1472f55bf60b84f33731b83d92a9b7617cb1ac31..e5fbddf56c76965afce73481b789d5e4
 +                props.onToggleInteractionMode();
 +              }}
 +            >
-+              <MenuRadioItem value="default">Chat</MenuRadioItem>
++              <MenuRadioItem value="default">Build</MenuRadioItem>
 +              <MenuRadioItem value="plan">Plan</MenuRadioItem>
 +            </MenuRadioGroup>
 +            {props.showPermissions !== false ? <MenuDivider /> : null}

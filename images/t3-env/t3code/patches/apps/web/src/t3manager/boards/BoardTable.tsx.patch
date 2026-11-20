@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the sortable table view (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardTable.tsx b/apps/web/src/t3manager/boards/BoardTable.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a93eaef1ed
+index 0000000000000000000000000000000000000000..3180956a7a2526384522008fd9fc437fcf2a06fb
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardTable.tsx
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,535 @@
 +import { ArrowDownIcon, ArrowUpIcon, Columns3Icon } from "lucide-react";
 +import { useState, type MouseEvent } from "react";
 +
@@ -25,6 +25,8 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +  PRIORITY_LABELS,
 +  byRank,
 +  compareSortValues,
++  editVersion,
++  type EditStart,
 +  type SortValue,
 +} from "./boards.logic";
 +import { useLocalSetting, write, type BoardScope } from "./shared";
@@ -358,8 +360,9 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +        <TextCell
 +          label={`Repository of ${item.ref}`}
 +          value={item.repo ?? ""}
++          version={item.contentVersion}
 +          disabled={!writable}
-+          onSave={(v) => onEdit({ contentVersion: item.contentVersion, repo: v || null })}
++          onSave={(v, contentVersion) => onEdit({ contentVersion, repo: v || null })}
 +        />
 +      );
 +    case "links":
@@ -378,8 +381,8 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +    default: {
 +      const f = col.field!;
 +      const v = item.custom?.[f.id] ?? null;
-+      const save = (next: CustomValue) =>
-+        onEdit({ contentVersion: item.contentVersion, custom: { [f.id]: next } });
++      const save = (next: CustomValue, contentVersion = item.contentVersion) =>
++        onEdit({ contentVersion, custom: { [f.id]: next } });
 +      if (f.kind === "select") {
 +        const option = f.options.find((o) => o.id === v);
 +        if (!writable)
@@ -404,17 +407,21 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +          <DateCell
 +            label={`${f.name} of ${item.ref}`}
 +            value={typeof v === "string" ? v : ""}
++            version={item.contentVersion}
 +            disabled={!writable}
-+            onSave={(d) => void save(d)}
++            onSave={(d, version) => void save(d, version)}
 +          />
 +        );
 +      return (
 +        <TextCell
 +          label={`${f.name} of ${item.ref}`}
 +          value={v === null ? "" : String(v)}
++          version={item.contentVersion}
 +          numeric={f.kind === "number"}
 +          disabled={!writable}
-+          onSave={(s) => save(s === "" ? null : f.kind === "number" ? Number(s) : s)}
++          onSave={(s, version) =>
++            save(s === "" ? null : f.kind === "number" ? Number(s) : s, version)
++          }
 +        />
 +      );
 +    }
@@ -424,6 +431,7 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +/** Saves on blur or Enter; Escape (or a refused save) goes back to the card's value. */
 +export function TextCell({
 +  value,
++  version,
 +  onSave,
 +  label,
 +  numeric,
@@ -432,7 +440,9 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +  className = cellInput,
 +}: {
 +  value: string;
-+  onSave: (v: string) => Promise<boolean>;
++  /** The card's content version, for a content field: the save gets `editVersion`'s. */
++  version?: number | undefined;
++  onSave: (v: string, version: number | undefined) => Promise<boolean>;
 +  label: string;
 +  numeric?: boolean;
 +  disabled?: boolean;
@@ -440,14 +450,16 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +  className?: string;
 +}) {
 +  const [draft, setDraft] = useState<string | null>(null);
++  const [start, setStart] = useState<EditStart | null>(null);
 +  const commit = () => {
 +    if (draft === null) return;
 +    const v = draft.trim();
++    setStart(null);
 +    if (v === value || (numeric && v !== "" && !Number.isFinite(Number(v)))) {
 +      setDraft(null);
 +      return;
 +    }
-+    void onSave(v).then(() => setDraft(null));
++    void onSave(v, editVersion(start, { value, version })).then(() => setDraft(null));
 +  };
 +  return (
 +    <input
@@ -456,13 +468,17 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +      disabled={disabled}
 +      placeholder={placeholder}
 +      inputMode={numeric ? "decimal" : undefined}
-+      onChange={(e) => setDraft(e.target.value)}
++      onChange={(e) => {
++        if (draft === null) setStart({ value, version });
++        setDraft(e.target.value);
++      }}
 +      onBlur={commit}
 +      onKeyDown={(e) => {
 +        if (e.key === "Enter") e.currentTarget.blur();
 +        if (e.key === "Escape") {
 +          e.stopPropagation();
 +          setDraft(null);
++          setStart(null);
 +          requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
 +        }
 +      }}
@@ -478,23 +494,28 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +/** A date that saves once complete (on blur or Enter), not on every keystroke. */
 +export function DateCell({
 +  value,
++  version,
 +  onSave,
 +  label,
 +  disabled,
 +  className = cellInput,
 +}: {
 +  value: string;
-+  onSave: (v: string | null) => void;
++  /** The card's content version: the save gets `editVersion`'s. */
++  version: number | undefined;
++  onSave: (v: string | null, version: number | undefined) => void;
 +  label: string;
 +  disabled?: boolean;
 +  className?: string;
 +}) {
 +  const [draft, setDraft] = useState<string | null>(null);
++  const [start, setStart] = useState<EditStart | null>(null);
 +  const commit = () => {
 +    if (draft === null) return;
 +    setDraft(null);
++    setStart(null);
 +    if (draft === value || (draft !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(draft))) return;
-+    onSave(draft || null);
++    onSave(draft || null, editVersion(start, { value, version }));
 +  };
 +  return (
 +    <input
@@ -502,13 +523,17 @@ index 0000000000000000000000000000000000000000..b5760235a0dc5a2a11cfb9672c0ac7a9
 +      aria-label={label}
 +      value={draft ?? value}
 +      disabled={disabled}
-+      onChange={(e) => setDraft(e.target.value)}
++      onChange={(e) => {
++        if (draft === null) setStart({ value, version });
++        setDraft(e.target.value);
++      }}
 +      onBlur={commit}
 +      onKeyDown={(e) => {
 +        if (e.key === "Enter") e.currentTarget.blur();
 +        if (e.key === "Escape") {
 +          e.stopPropagation();
 +          setDraft(null);
++          setStart(null);
 +        }
 +      }}
 +      className={cn(className, disabled && "pointer-events-none")}

@@ -2,7 +2,7 @@
 # Multi-repo projects: git status and the details panel use the selected repository; multi-repo threads stay in the project folder.
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1ec36733f 100644
+index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..6469c4650f3490891247a5f345f43c9f2b6cad30 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -34,6 +34,7 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
@@ -93,10 +93,18 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    const composerActiveProvider = useComposerDraftStore(
      (store) => store.getComposerDraft(composerDraftTarget)?.activeProvider ?? null,
    );
-@@ -1365,6 +1383,12 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1365,6 +1383,20 @@ export default function ChatView(props: ChatViewProps) {
    const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
    const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
    const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
++  const serverInteractionMode = serverThread?.interactionMode ?? null;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the draft's mode once the server thread has it, so a later server-side change (a board's Implement) isn't undone by the next send
++  useEffect(() => {
++    if (composerInteractionMode === null || composerInteractionMode !== serverInteractionMode) {
++      return;
++    }
++    useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, null);
++  }, [composerDraftTarget, composerInteractionMode, serverInteractionMode]);
 +  const { enabled: interactionModeEnabled, interactionMode } = resolveComposerInteractionMode({
 +    planModeEnabled: settings.planModeEnabled,
 +    provider: activeProviderStatus,
@@ -106,7 +114,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    const conversationProviderStatus =
      providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
      activeProviderStatus;
-@@ -1417,6 +1441,19 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1417,6 +1449,19 @@ export default function ChatView(props: ChatViewProps) {
    const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
      setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
    });
@@ -126,7 +134,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    // Answering an approval or question on any client resumes quota spending, so include it in the key.
    const usageLimitsKey =
      activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
-@@ -1660,7 +1697,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1660,7 +1705,10 @@ export default function ChatView(props: ChatViewProps) {
      turnDiffSummaries.at(-1)?.completedAt ?? null,
    );
  
@@ -138,7 +146,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    const gitStatusAtom =
      gitStatusCwd === null
        ? null
-@@ -1688,13 +1728,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1688,13 +1736,15 @@ export default function ChatView(props: ChatViewProps) {
      useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
    const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
    const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
@@ -161,7 +169,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    useOpenFavoriteEditorShortcut({
      enabled: showOpenInPicker && !backgroundThread,
      environmentId: openInEnvironmentId,
-@@ -1909,7 +1951,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1909,7 +1959,7 @@ export default function ChatView(props: ChatViewProps) {
          threadId: activeThreadId,
          message: { messageId: newMessageId(), role: "user", text, attachments: [] },
          runtimeMode,
@@ -170,7 +178,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
          dispatchMode: "queue",
        },
      });
-@@ -2521,8 +2563,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2521,8 +2571,18 @@ export default function ChatView(props: ChatViewProps) {
      activeEnvironmentUnavailable ||
      feedbackUploading ||
      pendingApprovals.length > 0 ||
@@ -190,7 +198,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    // The context window is the current conversation's, so a handoff destination never inherits it.
    const resumeCompactionTokens =
      activeContextWindow &&
-@@ -2817,6 +2869,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2817,6 +2877,7 @@ export default function ChatView(props: ChatViewProps) {
    const sideChatsOffered =
      !embedded &&
      canOperateThread &&
@@ -198,7 +206,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      activeThread?.lineage.sideChat !== true &&
      !isSubagentThread &&
      serverConfig?.environment.capabilities.sideChats === true;
-@@ -2883,11 +2936,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2883,11 +2944,14 @@ export default function ChatView(props: ChatViewProps) {
  
    const {
      getModelDisabledReason,
@@ -213,7 +221,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    } = useComposerSelection({
      environmentId,
      composerDraftTarget,
-@@ -2901,6 +2957,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2901,6 +2965,8 @@ export default function ChatView(props: ChatViewProps) {
      supportsProviderSwitchingViaHandoff,
      multipleModelSelections,
      runtimeMode,
@@ -222,7 +230,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      isLocalDraftThread,
      canOverrideServerThreadEnvMode,
      setPendingServerThreadEnvModeEntry,
-@@ -2920,6 +2978,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2920,6 +2986,7 @@ export default function ChatView(props: ChatViewProps) {
      threadDetailLoading,
      activeEnvironmentUnavailable,
      runtimeMode,
@@ -230,7 +238,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      localCheckoutBranchMismatch,
      composerRef,
      persistThreadSettingsForNextTurn,
-@@ -2927,6 +2986,21 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2927,6 +2994,21 @@ export default function ChatView(props: ChatViewProps) {
      scrollToEnd,
      setThreadError,
    });
@@ -252,7 +260,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
    const { onSend } = useComposerSend({
      environmentId,
      routeThreadKey,
-@@ -2939,6 +3013,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2939,6 +3021,7 @@ export default function ChatView(props: ChatViewProps) {
      activeProject,
      activeProjectIsScratch,
      activeProjectDefaultModelSelection,
@@ -260,7 +268,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      activeMessageCount,
      isServerThread,
      isLocalDraftThread,
-@@ -2969,6 +3044,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2969,6 +3052,7 @@ export default function ChatView(props: ChatViewProps) {
      keepFullHistory,
      freshSessionAvailable: freshSessionCommandAvailable,
      resumeCompactionTokens,
@@ -268,7 +276,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      usageLimitsKey,
      usageLimitsOffered,
      openUsageLimits,
-@@ -2998,12 +3074,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -2998,12 +3082,14 @@ export default function ChatView(props: ChatViewProps) {
      setKeepFullHistory,
      anchorNewTurn,
      acknowledgeActiveThreadWoke,
@@ -283,7 +291,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
  
    const onWorktreeSetupWorkLocally = () => {
      if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
-@@ -3303,6 +3381,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3303,6 +3389,7 @@ export default function ChatView(props: ChatViewProps) {
      <PanelLayoutControls
        {...panelToggleControlProps}
        showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
@@ -291,7 +299,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
      />
    );
    const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
-@@ -3499,11 +3578,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3499,11 +3586,18 @@ export default function ChatView(props: ChatViewProps) {
                    // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.
                    {...(embedded
                      ? {}
@@ -312,7 +320,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
                    threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                    availableRevertTurnCounts={availableRevertTurnCounts}
                    onRevertToTurnCount={onRevertTimelineTurnStable}
-@@ -3595,270 +3681,297 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3595,270 +3689,297 @@ export default function ChatView(props: ChatViewProps) {
                      }
                    >
                      <ChildThreadApprovals threadRef={activeThreadRef} />
@@ -869,7 +877,7 @@ index fbec56205975c3b49766645c56eb6bf2e0f1c6b0..a5b1ae4f519d893898f602f64e07fca1
                      <div
                        aria-hidden
                        className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-@@ -3916,6 +4029,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3916,6 +4037,7 @@ export default function ChatView(props: ChatViewProps) {
                    }
                    gitCwd={gitCwd}
                    workspaceMutationId={workspaceMutationId}

@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+import { patchesDigest, withCheckoutRestored } from "../scripts/lib/build.ts";
+import { save, sync } from "../scripts/lib/workspace.ts";
+import { fixture } from "./helpers.ts";
+
+test("the patch digest changes with the pin even when no patched file changed", () => {
+  const f = fixture({ "a.ts": "a\n", "b.ts": "b\n" });
+  sync(f.ctx);
+  fs.writeFileSync(f.co("a.ts"), "a patched\n");
+  save(f.ctx);
+  const before = patchesDigest(f.ctx);
+  f.pin(f.commit({ "b.ts": "b changed upstream\n" }));
+  const after = patchesDigest(f.ctx);
+  assert.equal(after.count, before.count);
+  assert.notEqual(after.sha, before.sha);
+});
+
+test("a failed checkout restore never hides the build's own error", (t) => {
+  const f = fixture({ "a.ts": "a\n" });
+  sync(f.ctx);
+  // An unreadable pin makes the restoring sync fail.
+  fs.writeFileSync(path.join(f.root, "upstream.json"), "not json");
+  const warn = t.mock.method(console, "warn", () => {});
+  const scratch = fs.mkdtempSync(path.join(f.root, "scratch-"));
+  assert.throws(
+    () =>
+      withCheckoutRestored(f.ctx, scratch, () => {
+        throw new Error("vp run build failed");
+      }),
+    /vp run build failed/,
+  );
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /couldn't put \.build\/t3code back[\s\S]*npm run sync -- --force/);
+  assert.equal(fs.existsSync(scratch), false);
+
+  // After a successful build, a failed restore is the error: save would otherwise keep the stamp.
+  assert.throws(() => withCheckoutRestored(f.ctx, fs.mkdtempSync(path.join(f.root, "scratch-")), () => true), /couldn't put \.build\/t3code back/);
+});

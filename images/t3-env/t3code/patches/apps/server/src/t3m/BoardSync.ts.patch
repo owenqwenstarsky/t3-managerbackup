@@ -1,0 +1,90 @@
+# Boards (see PATCHING.md → Boards): pure helpers for the reactor's /links/sync batches (chunks under the dashboard's limits, unchanged snapshots skipped).
+diff --git a/apps/server/src/t3m/BoardSync.ts b/apps/server/src/t3m/BoardSync.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a9cbbf0bcc32804c8f8f48c9512fc4afa9b943b
+--- /dev/null
++++ b/apps/server/src/t3m/BoardSync.ts
+@@ -0,0 +1,83 @@
++// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside a pure helper.
++import * as NodeCrypto from "node:crypto";
++import type { BoardThreadSnapshot } from "./BoardSnapshot.ts";
++
++/**
++ * Limits for one POST /api/env/boards/links/sync. T3 Manager refuses more than 200 threads or a
++ * body over 512 KB, so each request stays well under both.
++ */
++export const SYNC_MAX_THREADS = 50;
++export const SYNC_MAX_BYTES = 256 * 1024;
++
++/** `{"threads":[]}` around the snapshots. */
++const ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({ threads: [] }));
++
++/**
++ * Splits snapshots into request bodies of at most `maxThreads` threads and about `maxBytes` of
++ * JSON. A snapshot bigger than `maxBytes` on its own still goes, alone.
++ */
++export function chunkSnapshots<T>(
++  threads: ReadonlyArray<T>,
++  limits: { readonly maxThreads: number; readonly maxBytes: number } = {
++    maxThreads: SYNC_MAX_THREADS,
++    maxBytes: SYNC_MAX_BYTES,
++  },
++): Array<Array<T>> {
++  const chunks: Array<Array<T>> = [];
++  let current: Array<T> = [];
++  let bytes = ENVELOPE_BYTES;
++  for (const thread of threads) {
++    // +1 for the comma between snapshots.
++    const size = Buffer.byteLength(JSON.stringify(thread)) + 1;
++    if (
++      current.length > 0 &&
++      (current.length >= limits.maxThreads || bytes + size > limits.maxBytes)
++    ) {
++      chunks.push(current);
++      current = [];
++      bytes = ENVELOPE_BYTES;
++    }
++    current.push(thread);
++    bytes += size;
++  }
++  if (current.length > 0) chunks.push(current);
++  return chunks;
++}
++
++/** A short digest of what a snapshot says, to skip resending one the dashboard already has. */
++export function snapshotHash(snapshot: BoardThreadSnapshot): string {
++  return NodeCrypto.createHash("sha256").update(JSON.stringify(snapshot)).digest("base64");
++}
++
++/** The snapshots that differ from the last one sent for their thread. */
++export function changedSnapshots(
++  snapshots: ReadonlyArray<BoardThreadSnapshot>,
++  sent: ReadonlyMap<string, string>,
++): Array<{ readonly snapshot: BoardThreadSnapshot; readonly hash: string }> {
++  return snapshots.flatMap((snapshot) => {
++    const hash = snapshotHash(snapshot);
++    return sent.get(snapshot.threadId) === hash ? [] : [{ snapshot, hash }];
++  });
++}
++
++/** Thread ids in `next` that `previous` didn't have: cards linked since the last look. */
++export function newlyLinked(
++  previous: ReadonlySet<string>,
++  next: ReadonlyArray<string>,
++): Array<string> {
++  return [...new Set(next)].filter((id) => !previous.has(id));
++}
++
++/**
++ * The last-sent hashes still worth keeping after a fresh /links answer: threads no longer linked
++ * are forgotten, and so are newly linked ones, so their first snapshot always goes out.
++ */
++export function keepSent(
++  sent: ReadonlyMap<string, string>,
++  linked: ReadonlyArray<string>,
++  added: ReadonlyArray<string>,
++): Map<string, string> {
++  const keep = new Set(linked);
++  for (const id of added) keep.delete(id);
++  return new Map([...sent].filter(([id]) => keep.has(id)));
++}

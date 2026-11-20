@@ -1,0 +1,122 @@
+# Boards (see PATCHING.md → Boards): tests that the reactor retries failed chunks, skips unchanged snapshots and rechecks only new links.
+diff --git a/apps/server/src/t3m/BoardReactor.test.ts b/apps/server/src/t3m/BoardReactor.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..da83c9ba33045d97e982c7a4120011c881da0f6a
+--- /dev/null
++++ b/apps/server/src/t3m/BoardReactor.test.ts
+@@ -0,0 +1,115 @@
++import { expect, it } from "@effect/vitest";
++import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
++import * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Queue from "effect/Queue";
++import * as Stream from "effect/Stream";
++import * as TestClock from "effect/testing/TestClock";
++import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
++import * as BoardDashboard from "./BoardDashboard.ts";
++import * as BoardReactor from "./BoardReactor.ts";
++
++type State = "idle" | "running";
++
++const event = (threadId: string, type: OrchestrationV2DomainEvent["type"]) =>
++  ({ type, threadId }) as OrchestrationV2DomainEvent;
++
++const setup = Effect.fn(function* (initial: {
++  links: Array<string>;
++  /** What /links answers from its second call on (default: `links`). */
++  linksLater?: Array<string>;
++  failPosts?: number;
++  /** Seen as soon as the reactor starts. */
++  events?: Array<OrchestrationV2DomainEvent>;
++}) {
++  let linkCalls = 0;
++  const states = new Map<string, State>();
++  const reads: Array<string> = [];
++  let failPosts = initial.failPosts ?? 0;
++  const posts = yield* Queue.unbounded<Array<string>>();
++  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
++  yield* Queue.offerAll(events, initial.events ?? []);
++
++  const dashboard = BoardDashboard.BoardDashboard.of({
++    available: true,
++    request: (method, path, _schema, body) => {
++      if (method === "GET" && path === "/links") {
++        const links = linkCalls++ === 0 ? initial.links : (initial.linksLater ?? initial.links);
++        return Effect.succeed({ threadIds: [...links] } as never);
++      }
++      const threads = (body as { threads: Array<{ threadId: string }> }).threads;
++      return Queue.offer(
++        posts,
++        threads.map((t) => t.threadId),
++      ).pipe(
++        Effect.andThen(
++          failPosts-- > 0
++            ? Effect.fail(new BoardDashboard.BoardDashboardError({ reason: "dashboard_failed" }))
++            : Effect.succeed({ ok: true } as never),
++        ),
++      );
++    },
++  });
++  const engine = {
++    streamDomainEvents: Stream.fromQueue(events),
++    getThreadRecords: (threadId: string) =>
++      Effect.sync(() => reads.push(threadId)).pipe(
++        Effect.as({
++          thread: {
++            id: threadId,
++            title: threadId,
++            interactionMode: "default",
++            archivedAt: null,
++            deletedAt: null,
++            settledAt: null,
++            settledOverride: null,
++            pullRequests: [],
++          },
++          runs: states.get(threadId) === "running" ? [{ status: "running", ordinal: 1 }] : [],
++          plans: [],
++        }),
++      ),
++  } as unknown as Orchestrator.OrchestratorV2["Service"];
++
++  const context = yield* Layer.build(
++    BoardReactor.layer.pipe(
++      Layer.provide(Layer.succeed(BoardDashboard.BoardDashboard, dashboard)),
++      Layer.provide(Layer.succeed(Orchestrator.OrchestratorV2, engine)),
++    ),
++  );
++  yield* Context.get(context, BoardReactor.BoardReactor).start();
++  const emit = (threadId: string, type: OrchestrationV2DomainEvent["type"]) =>
++    Queue.offer(events, event(threadId, type));
++  return { states, reads, posts, emit };
++});
++
++it.effect("requeues a failed sync after a pause, then skips unchanged snapshots", () =>
++  Effect.gen(function* () {
++    const { states, posts, emit } = yield* setup({ links: ["a", "b"], failPosts: 1 });
++    expect(yield* Queue.take(posts)).toEqual(["a", "b"]);
++    yield* TestClock.adjust("5 seconds");
++    expect(yield* Queue.take(posts)).toEqual(["a", "b"]);
++
++    states.set("b", "running");
++    yield* emit("a", "run.updated");
++    yield* emit("b", "run.updated");
++    expect(yield* Queue.take(posts)).toEqual(["b"]);
++  }),
++);
++
++it.effect("an unfollowed thread's event only sends newly linked threads", () =>
++  Effect.gen(function* () {
++    // "c" isn't linked yet when its event arrives; the recheck 2 s later finds it linked.
++    const { reads, posts } = yield* setup({
++      links: ["a"],
++      linksLater: ["a", "c"],
++      events: [event("c", "run.created")],
++    });
++    expect(yield* Queue.take(posts)).toEqual(["a"]);
++    yield* TestClock.adjust("2 seconds");
++    expect(yield* Queue.take(posts)).toEqual(["c"]);
++    // The recheck doesn't re-read every linked thread; the 30 s reconcile does.
++    expect(reads).toEqual(["a", "c"]);
++  }),
++);

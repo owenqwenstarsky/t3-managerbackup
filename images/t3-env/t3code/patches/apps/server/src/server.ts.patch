@@ -2,7 +2,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): wires the share grants service and reactor.
 # Boards (see PATCHING.md → Boards): wires the board reactor and its dashboard client.
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabcce904045 100644
+index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..da4d383029bedcf02926f6b2b8a1327cb4c5b2ed 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -1,3 +1,9 @@
@@ -15,7 +15,15 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
  import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
  import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
  import * as Random from "effect/Random";
-@@ -211,6 +217,8 @@ import * as UsageService from "./usage/UsageService.ts";
+@@ -172,7 +178,6 @@ import {
+ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+ import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
+ import * as CloudHttp from "./cloud/http.ts";
+-import * as GuestHttp from "./guest/http.ts";
+ import * as CloudLink from "./cloud/CloudLink.ts";
+ import * as ConnectReachability from "./cloud/ConnectReachability.ts";
+ import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
+@@ -211,6 +216,8 @@ import * as UsageService from "./usage/UsageService.ts";
  import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
  import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
  import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -24,7 +32,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
  import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
  import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
  import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
-@@ -273,6 +281,7 @@ const layerPtyAdapter = NodePtyAdapter.layer;
+@@ -273,6 +280,7 @@ const layerPtyAdapter = NodePtyAdapter.layer;
  const layerServerSettings = ServerSettings.layer.pipe(
    Layer.provide(ServerSecretStore.layer),
    Layer.provideMerge(ManagedPolicy.layer),
@@ -32,7 +40,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
    Layer.provideMerge(SqlitePersistence.layerConfig),
  );
  
-@@ -455,7 +464,14 @@ const layerGit = Layer.empty.pipe(
+@@ -455,7 +463,14 @@ const layerGit = Layer.empty.pipe(
    Layer.provideMerge(GitVcsDriver.layer),
  );
  
@@ -47,7 +55,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
    Layer.provideMerge(layerVcsDriverRegistry),
    Layer.provideMerge(layerGit),
  );
-@@ -463,6 +479,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
+@@ -463,6 +478,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
  const layerSourceControlRepositoryService = SourceControlRepositoryService.layer.pipe(
    Layer.provideMerge(GitVcsDriver.layer),
    Layer.provideMerge(layerSourceControlProviderRegistry),
@@ -55,7 +63,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
  );
  
  const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
-@@ -483,7 +500,12 @@ const layerReview = ReviewService.layer.pipe(
+@@ -483,7 +499,12 @@ const layerReview = ReviewService.layer.pipe(
  const layerVcs = Layer.empty.pipe(
    Layer.provideMerge(VcsProjectConfig.layer),
    Layer.provideMerge(layerVcsDriverRegistry),
@@ -69,7 +77,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
    Layer.provideMerge(layerGitWorkflow),
    Layer.provideMerge(layerReview),
    Layer.provideMerge(layerSourceControlRepositoryService),
-@@ -504,7 +526,10 @@ const layerVcs = Layer.empty.pipe(
+@@ -504,7 +525,10 @@ const layerVcs = Layer.empty.pipe(
    ),
  );
  
@@ -81,7 +89,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
  
  const layerPortScanner = PortScanner.layer.pipe(
    Layer.provide(ProcessRunner.layer),
-@@ -530,12 +555,16 @@ const layerDevice = DeviceService.layer.pipe(
+@@ -530,12 +554,16 @@ const layerDevice = DeviceService.layer.pipe(
    Layer.provide(NetService.layer),
  );
  
@@ -99,7 +107,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
  );
  
  const layerWorkspace = Layer.mergeAll(
-@@ -674,7 +703,29 @@ const layerServerRestart = Layer.effect(
+@@ -674,7 +702,29 @@ const layerServerRestart = Layer.effect(
    }),
  );
  
@@ -129,7 +137,7 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
    AgentAwarenessRelay.layer,
    HeldHooksWaker.layer,
    layerThreadSettlementWorker,
-@@ -754,6 +805,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+@@ -754,6 +804,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
  );
  
  const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
@@ -139,3 +147,12 @@ index 47c4a4c9a20ec7bd014ef4cd842bc03e381f5e8f..224c798245aa218b5213eb286a8ffabc
    Layer.provideMerge(layerPtyAdapter),
    Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
    Layer.provideMerge(
+@@ -840,7 +893,7 @@ const layerMakeRoutes = Layer.mergeAll(
+     ServerHttp.layerOtlpTracesProxyRoute,
+     ServerHttp.layerAssetRoute,
+     ServerHttp.layerAttachmentUploadRoute,
+-    GuestHttp.layer,
++    // T3 Manager: upstream's guest-link routes stay unmounted; shares replace guest links.
+     DeviceHubProxy.layer,
+     ServerBrowserStream.routeLayer,
+     ServerHttp.layerStaticAndDevRoute,

@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25339cb3216bcc415654da8025f4cda4c7092ca7..a4fcdca8e47af9eb0db6292cd529d35cbd1da095 100644
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..837568d0d6f6e2ae7fde181bc7420b11a1d47d31 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1191,6 +1191,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..a4fcdca8e47af9eb0db6292cd529d35c
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1379,3 +1381,115 @@ export interface LocalApi {
+@@ -1379,3 +1381,133 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -99,6 +99,16 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..a4fcdca8e47af9eb0db6292cd529d35c
 +  | "setStatuses"
 +  | "setFields";
 +
++/**
++ * Sharing as the signed-in person (T3 Manager's /api/desktop/v1/shares): the people to share
++ * with, registering shares this person's environment prepared, and incoming shares with the
++ * credentials for their owners' environments. Environments never get those credentials.
++ */
++export type T3ManagerSharesOp = "users" | "create" | "incoming";
++
++/** Setting lock changes as the signed-in admin (T3 Manager's /api/desktop/v1/locks). */
++export type T3ManagerLocksOp = "set" | "remove";
++
 +/** Failures are values: Electron's context bridge keeps only an error's message. */
 +export type T3ManagerResult<T> =
 +  | { readonly ok: true; readonly value: T }
@@ -125,6 +135,14 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..a4fcdca8e47af9eb0db6292cd529d35c
 +  readonly openDashboard: () => Promise<T3ManagerResult<null>>;
 +  readonly boards: (
 +    op: T3ManagerBoardsOp,
++    args: Readonly<Record<string, unknown>>,
++  ) => Promise<T3ManagerResult<unknown>>;
++  readonly shares: (
++    op: T3ManagerSharesOp,
++    args: Readonly<Record<string, unknown>>,
++  ) => Promise<T3ManagerResult<unknown>>;
++  readonly locks: (
++    op: T3ManagerLocksOp,
 +    args: Readonly<Record<string, unknown>>,
 +  ) => Promise<T3ManagerResult<unknown>>;
 +}

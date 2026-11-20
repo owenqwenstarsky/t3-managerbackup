@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the Share dialog, header indicator and view-only bar (new file).
 diff --git a/apps/web/src/components/chat/ThreadShareDialog.tsx b/apps/web/src/components/chat/ThreadShareDialog.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2f936869c
+index 0000000000000000000000000000000000000000..93b77ed3b0118dd3625a9a469bf1bb56ebe2fb24
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadShareDialog.tsx
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,480 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
@@ -15,11 +15,14 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +import {
 +  SHARE_MAX_TTL_MS,
 +  SHARE_MIN_TTL_MS,
++  ShareListResult,
++  ShareUsersResult,
 +  type ScopedThreadRef,
 +  type SharePermission,
 +  type ShareUser,
 +  type ThreadShare,
 +} from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
 +import { Atom } from "effect/reactivity";
 +import { UsersIcon } from "lucide-react";
 +import { useEffect, useState } from "react";
@@ -28,6 +31,7 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +import { appAtomRegistry } from "~/rpc/atomRegistry";
 +import { serverEnvironment } from "~/state/server";
 +import { useAtomCommand } from "~/state/use-atom-command";
++import { t3ManagerBridge, useT3Manager } from "~/t3manager/store";
 +import { Button } from "../ui/button";
 +import { Checkbox } from "../ui/checkbox";
 +import {
@@ -105,9 +109,29 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +
 +type UsersState =
 +  | { readonly status: "loading" }
-+  | { readonly status: "unavailable" }
++  | { readonly status: "unavailable"; readonly message: string }
 +  | { readonly status: "loaded"; readonly users: ReadonlyArray<ShareUser> }
 +  | { readonly status: "failed"; readonly message: string };
++
++const decodeUsers = Schema.decodeUnknownOption(ShareUsersResult);
++const decodeShares = Schema.decodeUnknownOption(ShareListResult);
++
++/**
++ * The T3 Manager environment name of a thread's environment, when this person owns it. Shares
++ * are registered with the desktop app's own sign-in, never the environment's key (agents read it).
++ */
++function useShareTarget(threadRef: ScopedThreadRef): { env: string } | { unavailable: string } {
++  const { account, envs, links } = useT3Manager();
++  if (t3ManagerBridge() === null)
++    return { unavailable: "Share threads from the T3 Manager desktop app." };
++  if (account === null) return { unavailable: "Sign in to T3 Manager to share threads." };
++  const name = Object.entries(links).find(
++    ([, link]) => link.environmentId === threadRef.environmentId,
++  )?.[0];
++  if (name === undefined || envs.find((env) => env.name === name)?.mine !== true)
++    return { unavailable: "You can share threads from your own environments only." };
++  return { env: name };
++}
 +
 +function ThreadShareDialog({
 +  threadRef,
@@ -117,10 +141,18 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +  readonly onClose: () => void;
 +}) {
 +  const canShare = useAtomValue(canShareThreadAtom(threadRef.environmentId));
-+  const createShare = useAtomCommand(serverEnvironment.createThreadShare, {
++  const target = useShareTarget(threadRef);
++  const targetEnv = "env" in target ? target.env : null;
++  const unavailable = "unavailable" in target ? target.unavailable : null;
++  const prepareShare = useAtomCommand(serverEnvironment.prepareThreadShare, {
 +    reportFailure: false,
 +  });
-+  const [users, setUsers] = useState<UsersState>({ status: "loading" });
++  const confirmShare = useAtomCommand(serverEnvironment.confirmThreadShare, {
++    reportFailure: false,
++  });
++  const [loadedUsers, setUsers] = useState<UsersState>({ status: "loading" });
++  const users: UsersState =
++    unavailable !== null ? { status: "unavailable", message: unavailable } : loadedUsers;
 +  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 +  const [permission, setPermission] = useState<SharePermission>("read");
 +  const [expiry, setExpiry] = useState<ShareExpiryChoice>(DEFAULT_SHARE_EXPIRY);
@@ -131,34 +163,25 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the people and current shares from the server when the dialog opens
 +  useEffect(() => {
 +    let cancelled = false;
-+    void (async () => {
-+      const result = await runAtomCommand(
-+        appAtomRegistry,
-+        serverEnvironment.listShareUsers,
-+        { environmentId: threadRef.environmentId, input: {} },
-+        { reportFailure: false },
-+      );
-+      if (cancelled) return;
-+      if (result._tag === "Success") {
++    const bridge = t3ManagerBridge();
++    if (unavailable === null && bridge !== null) {
++      void bridge.shares("users", {}).then((result) => {
++        if (cancelled) return;
++        const decoded = result.ok ? decodeUsers(result.value) : null;
 +        setUsers(
-+          result.value.available
-+            ? { status: "loaded", users: result.value.users }
-+            : { status: "unavailable" },
++          decoded?._tag === "Some"
++            ? { status: "loaded", users: decoded.value.users }
++            : { status: "failed", message: result.ok ? "Couldn't load people." : result.error },
 +        );
-+      } else if (!isAtomCommandInterrupted(result)) {
-+        setUsers({
-+          status: "failed",
-+          message: errorMessage(squashAtomCommandFailure(result), "Couldn't load people."),
-+        });
-+      }
-+    })();
++      });
++    }
 +    void loadThreadShares(threadRef).then((message) => {
 +      if (!cancelled && message !== null) setError(message);
 +    });
 +    return () => {
 +      cancelled = true;
 +    };
-+  }, [threadRef]);
++  }, [threadRef, unavailable]);
 +
 +  const share = async () => {
 +    const resolved = resolveShareExpiry(expiry, customEnd, Date.now());
@@ -166,9 +189,16 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +      setError(resolved.error);
 +      return;
 +    }
++    const bridge = t3ManagerBridge();
++    if (bridge === null || targetEnv === null) return;
 +    setSharing(true);
 +    setError(null);
-+    const result = await createShare({
++    const fail = (message: string) => {
++      setSharing(false);
++      setError(message);
++    };
++    // 1. This environment issues the recipients' sessions (they reach nothing yet).
++    const prepared = await prepareShare({
 +      environmentId: threadRef.environmentId,
 +      input: {
 +        threadId: threadRef.threadId,
@@ -177,15 +207,31 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +        expiresAt: resolved.expiresAt,
 +      },
 +    });
++    if (prepared._tag !== "Success") {
++      if (isAtomCommandInterrupted(prepared)) return setSharing(false);
++      return fail(errorMessage(squashAtomCommandFailure(prepared), "Couldn't share this thread."));
++    }
++    const { prepareId, ...registration } = prepared.value;
++    // 2. T3 Manager records them, as this person.
++    const registered = await bridge.shares("create", { env: targetEnv, ...registration });
++    const shares = registered.ok ? decodeShares(registered.value) : null;
++    // 3. The environment turns on what T3 Manager holds, or drops the sessions.
++    const confirmed = await confirmShare({
++      environmentId: threadRef.environmentId,
++      input: {
++        prepareId,
++        shareIds: shares?._tag === "Some" ? shares.value.shares.map((share) => share.id) : [],
++      },
++    });
++    if (!registered.ok) return fail(registered.error);
++    if (shares?._tag !== "Some") return fail("Couldn't share this thread.");
++    if (confirmed._tag !== "Success") {
++      if (isAtomCommandInterrupted(confirmed)) return setSharing(false);
++      return fail(errorMessage(squashAtomCommandFailure(confirmed), "Couldn't share this thread."));
++    }
 +    setSharing(false);
-+    if (result._tag === "Success") {
-+      setSelected(new Set());
-+      await loadThreadShares(threadRef);
-+      return;
-+    }
-+    if (!isAtomCommandInterrupted(result)) {
-+      setError(errorMessage(squashAtomCommandFailure(result), "Couldn't share this thread."));
-+    }
++    setSelected(new Set());
++    await loadThreadShares(threadRef);
 +  };
 +
 +  const toggleUser = (userId: string, checked: boolean) => {
@@ -217,7 +263,7 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +          <div className="flex flex-col gap-5">
 +            {users.status === "unavailable" ? (
 +              <p className="text-muted-foreground text-sm">
-+                Sharing needs a T3 Manager environment.
++                {users.message || "Sharing needs a T3 Manager environment."}
 +              </p>
 +            ) : users.status === "loading" ? (
 +              <p className="text-muted-foreground text-sm">Loading people…</p>
@@ -240,16 +286,11 @@ index 0000000000000000000000000000000000000000..f6b2993839bc83d75773f6b8da0925d2
 +                          <label className="flex cursor-pointer items-center gap-2 py-1 text-sm">
 +                            <Checkbox
 +                              checked={selected.has(user.id)}
-+                              disabled={!user.hasEnvironment || sharing}
++                              disabled={sharing}
 +                              onCheckedChange={(checked) => toggleUser(user.id, checked)}
 +                            />
 +                            <span className="min-w-0 truncate">{user.displayName}</span>
 +                            <span className="text-muted-foreground text-xs">@{user.username}</span>
-+                            {user.hasEnvironment ? null : (
-+                              <span className="ms-auto text-muted-foreground text-xs">
-+                                No environment
-+                              </span>
-+                            )}
 +                          </label>
 +                        </li>
 +                      ))}

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): sends snapshots of threads linked to board cards to the dashboard (new file).
 diff --git a/apps/server/src/t3m/BoardReactor.ts b/apps/server/src/t3m/BoardReactor.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e509f3ad91d
+index 0000000000000000000000000000000000000000..1044af2a7fea36f533dba8ebbd3b4144cc9cf641
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardReactor.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,192 @@
 +import { ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -18,12 +18,12 @@ index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e50
 +import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 +import * as BoardDashboard from "./BoardDashboard.ts";
 +import { boardThreadSnapshot, type BoardThreadSnapshot } from "./BoardSnapshot.ts";
++import { changedSnapshots, chunkSnapshots, keepSent, newlyLinked } from "./BoardSync.ts";
 +
 +/**
-+ * Keeps T3 Manager's board cards in step with their threads: state, interaction
-+ * mode, the finished plan and pull requests. Events only mark a linked thread
-+ * dirty; the worker reads the thread and sends a whole snapshot, so a missed
-+ * or failed send is repaired by the next one and by the 30 s reconcile.
++ * Keeps board cards in step with their threads (state, mode, finished plan, PRs). Events mark a
++ * linked thread dirty; the worker sends whole snapshots, so a failed send is repaired by the next
++ * one or the 30 s reconcile. Unchanged snapshots are skipped, except every 10 minutes.
 + */
 +export class BoardReactor extends Context.Service<
 +  BoardReactor,
@@ -77,6 +77,8 @@ index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e50
 +    const linked = yield* Ref.make<ReadonlySet<string>>(new Set());
 +    const deleted = yield* Ref.make<ReadonlySet<string>>(new Set());
 +    const dirty = yield* Queue.unbounded<string>();
++    /** threadId -> hash of the last snapshot the dashboard accepted. */
++    const sent = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 +    const recheck = yield* Queue.sliding<true>(1);
 +
 +    const snapshot = Effect.fn("BoardReactor.snapshot")(
@@ -105,21 +107,52 @@ index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e50
 +    const flush = Effect.gen(function* () {
 +      const ids = [...new Set(yield* Queue.takeAll(dirty))];
 +      const threads = (yield* Effect.forEach(ids, snapshot)).filter((s) => s !== null);
-+      if (threads.length === 0) return;
-+      yield* dashboard.request("POST", "/links/sync", Ok, { threads });
-+      yield* Ref.update(deleted, (set) => new Set([...set].filter((id) => !ids.includes(id))));
-+    }).pipe(
-+      Effect.catch((error) => Effect.logWarning("t3m.boards.sync-failed", { error: error.reason })),
-+    );
++      const changed = changedSnapshots(threads, yield* Ref.get(sent));
++      const done = new Set(ids);
++      const failed: Array<string> = [];
++      for (const chunk of chunkSnapshots(changed.map((c) => c.snapshot))) {
++        const chunkIds = chunk.map((s) => s.threadId);
++        const ok = yield* dashboard.request("POST", "/links/sync", Ok, { threads: chunk }).pipe(
++          Effect.as(true),
++          Effect.catch((error) =>
++            Effect.logWarning("t3m.boards.sync-failed", { error: error.reason }).pipe(
++              Effect.as(false),
++            ),
++          ),
++        );
++        if (ok) continue;
++        failed.push(...chunkIds);
++        for (const id of chunkIds) done.delete(id);
++      }
++      const hashes = new Map(changed.map((c) => [c.snapshot.threadId, c.hash]));
++      yield* Ref.update(sent, (map) => {
++        const next = new Map(map);
++        for (const [id, hash] of hashes) if (done.has(id)) next.set(id, hash);
++        return next;
++      });
++      yield* Ref.update(deleted, (set) => new Set([...set].filter((id) => !done.has(id))));
++      if (failed.length === 0) return;
++      // Back off before retrying, so a dashboard that's down isn't hammered.
++      yield* Effect.sleep("5 seconds");
++      yield* Queue.offerAll(dirty, failed);
++    });
 +
-+    const reconcile = dashboard.request("GET", "/links", Links).pipe(
-+      Effect.flatMap((r) =>
-+        Ref.set(linked, new Set(r.threadIds)).pipe(
-+          Effect.andThen(Queue.offerAll(dirty, r.threadIds)),
++    /**
++     * Refreshes the linked set. The 30 s reconcile re-offers every linked thread (unchanged ones
++     * are skipped in flush); the early recheck only offers threads linked since the last look.
++     */
++    const reconcile = (offer: "all" | "new") =>
++      dashboard.request("GET", "/links", Links).pipe(
++        Effect.flatMap((r) =>
++          Effect.gen(function* () {
++            const previous = yield* Ref.getAndSet(linked, new Set(r.threadIds));
++            const added = newlyLinked(previous, r.threadIds);
++            yield* Ref.update(sent, (map) => keepSent(map, r.threadIds, added));
++            yield* Queue.offerAll(dirty, offer === "all" ? r.threadIds : added);
++          }),
 +        ),
-+      ),
-+      Effect.catch(() => Effect.void),
-+    );
++        Effect.ignore,
++      );
 +
 +    const onEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
 +      // Untraced: this runs for every domain event in the environment.
@@ -142,11 +175,20 @@ index 0000000000000000000000000000000000000000..595f6398d9fc73bd14bd8a7c5cce6e50
 +        );
 +        yield* flush.pipe(Effect.forever, Effect.forkScoped);
 +        // A card linked from the dashboard is picked up here within 30 s, then followed live.
-+        yield* reconcile.pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
++        yield* reconcile("all").pipe(
++          Effect.repeat(Schedule.spaced("30 seconds")),
++          Effect.forkScoped,
++        );
++        // Resend everything now and then, in case the dashboard lost what it was sent.
++        yield* Ref.set(sent, new Map()).pipe(
++          Effect.delay("10 minutes"),
++          Effect.forever,
++          Effect.forkScoped,
++        );
 +        // Sooner when an unfollowed thread does something (at most every 5 s).
 +        yield* Queue.take(recheck).pipe(
 +          Effect.andThen(Effect.sleep("2 seconds")),
-+          Effect.andThen(reconcile),
++          Effect.andThen(reconcile("new")),
 +          Effect.andThen(Effect.sleep("3 seconds")),
 +          Effect.forever,
 +          Effect.forkScoped,

@@ -13,6 +13,8 @@ let L: typeof import("../server/locks");
 let store: { settingLocks: SettingLock[]; lockOrganization: string; lockCatalog: LockCatalog | null };
 let deps: LockDeps;
 let app: Hono;
+let desktop: Hono;
+let signedIn: { id: string; display_name: string; role: "admin" | "user" };
 let owner: { id: string; username: string; displayName: string; role: "admin" | "user"; disabled: boolean } | undefined;
 const catalog = (version = "0.10.0", key = "chatWidth") => ({ t3codeVersion: version, entries: [{ scope: "client" as const, key, label: "Chat width", jsonSchema: { type: "number", minimum: 200, maximum: 1000 }, default: 600 }] });
 const lock = (key = "chatWidth"): SettingLock => ({ scope: "client", key, value: 600, lockedBy: "Admin", lockedById: "admin-id", lockedAt: 100 });
@@ -28,7 +30,18 @@ beforeEach(() => {
     now: () => 100, waiters: new L.LockWaiters(), pollMs: 40,
   };
   app = L.createEnvLocksApi(deps) as unknown as Hono;
+  signedIn = { id: "admin-id", display_name: "Admin", role: "admin" };
+  desktop = desktopApp();
 });
+// The real /api/desktop/v1 checks the desktop grant first; here `signedIn` is that person.
+function desktopApp(): Hono {
+  const d = new Hono<import("../server/desktopauth").DesktopAuthEnv>();
+  d.onError((e, c) => c.json({ error: e.message }, ((e as { status?: number }).status ?? 500) as 400));
+  d.use("*", async (c, next) => { c.set("desktop", { user: signedIn, grant: { device_name: "laptop" } } as never); await next(); });
+  L.desktopLockRoutes(deps)(d);
+  return d as unknown as Hono;
+}
+const dreq = (method: string, url: string, body?: unknown) => desktop.request(`/locks${url}`, { method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const req = (method: string, url: string, body?: unknown, signal?: AbortSignal) => app.request(url, { method, signal, headers: { Authorization: "Bearer env-secret", "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const state = async () => await (await req("GET", "/")).json() as EnvLockState;
 
@@ -73,15 +86,7 @@ describe("lock validation and state helpers", () => {
     expect(L.validateCatalog(catalog(), 123).reportedAt).toBe(123);
     for (const body of [null, {}, { ...catalog(), entries: [] }, { ...catalog(), entries: Array(2001).fill(catalog().entries[0]) }, { ...catalog(), entries: [{ ...catalog().entries[0], scope: "bad" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], key: "bad/key" }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: [] }] }, { ...catalog(), entries: [{ ...catalog().entries[0], jsonSchema: null }] }, { ...catalog(), t3codeVersion: 123 }, { ...catalog(), padding: "x".repeat(1024 * 1024) }]) expect(() => L.validateCatalog(body, 123)).toThrow();
   });
-  it("only permits an active admin owner, and fails closed while the DB is unavailable", async () => {
-    expect((await L.envLockState("test-env", deps)).canManage).toBe(true);
-    owner!.role = "user";
-    expect((await L.envLockState("test-env", deps)).canManage).toBe(false);
-    owner!.role = "admin"; owner!.disabled = true;
-    expect((await L.envLockState("test-env", deps)).canManage).toBe(false);
-    owner = undefined;
-    expect((await L.envLockState("test-env", deps)).canManage).toBe(false);
-    deps.ready = () => false;
+  it("never lets an environment manage locks, even an active admin's (its agents can read the key)", async () => {
     expect((await L.envLockState("test-env", deps)).canManage).toBe(false);
   });
 });
@@ -93,40 +98,44 @@ describe("environment locks API", () => {
       expect((await app.request(url, { method, headers: { Authorization: "Bearer wrong" } })).status).toBe(401);
     }
   });
-  it("returns the exact permission error for user, disabled admin, unowned and DB-unready environments", async () => {
-    for (const next of [{ ...owner!, role: "user" as const }, { ...owner!, disabled: true }, undefined]) {
-      owner = next;
-      for (const method of ["PUT", "DELETE"]) {
-        const response = await req(method, "/client/chatWidth", { value: 0 });
-        expect(response.status).toBe(403);
-        expect(await response.json()).toEqual({ error: "Only an environment owned by an admin can change locks" });
-      }
+  it("refuses lock changes with the proxy key and says where they moved", async () => {
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await req(method, "/client/chatWidth", { value: 0 });
+      expect(response.status).toBe(410);
+      expect(await response.json()).toMatchObject({ code: "moved_to_desktop" });
     }
-    deps.ready = () => false;
-    app = L.createEnvLocksApi(deps) as unknown as Hono;
-    expect((await req("PUT", "/client/chatWidth", { value: 0 })).status).toBe(403);
-    expect((await state()).canManage).toBe(false);
+    expect(store.settingLocks).toEqual([]);
+    expect(deps.audit).not.toHaveBeenCalled();
   });
-  it("sets, replaces, gets and idempotently deletes locks with decoded path keys and audit", async () => {
-    const response = await req("PUT", "/client/ui%2Echat-width", { value: false });
+  it("lets only admins change locks from the desktop app", async () => {
+    signedIn = { ...signedIn, role: "user" };
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await dreq(method, "/client/chatWidth", { value: 0 });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Only an admin can change locks" });
+    }
+    expect(store.settingLocks).toEqual([]);
+  });
+  it("sets, replaces, gets and idempotently deletes locks from the desktop app with decoded path keys and audit", async () => {
+    const response = await dreq("PUT", "/client/ui%2Echat-width", { value: false });
     expect(response.status).toBe(200);
-    const result = await response.json() as EnvLockState;
-    expect(result).toEqual({ version: expect.any(String), organization: "T3 Manager", canManage: true, locks: [{ ...lock("ui.chat-width"), value: false }] });
-    expect(deps.audit).toHaveBeenCalledWith("admin-id", "lock.set", "client:ui.chat-width", { via: "t3code:test-env", value: false });
-    await req("PUT", "/client/ui.chat-width", { value: null });
+    expect(await response.json()).toEqual({ organization: "T3 Manager", locks: [{ ...lock("ui.chat-width"), value: false }] });
+    expect(deps.audit).toHaveBeenCalledWith("admin-id", "lock.set", "client:ui.chat-width", { via: "desktop:laptop", value: false });
+    await dreq("PUT", "/client/ui.chat-width", { value: null });
     expect((await state()).locks).toEqual([{ ...lock("ui.chat-width"), value: null }]);
-    expect((await req("DELETE", "/client/ui.chat-width")).status).toBe(200);
-    expect(deps.audit).toHaveBeenLastCalledWith("admin-id", "lock.remove", "client:ui.chat-width", { via: "t3code:test-env" });
+    expect((await dreq("DELETE", "/client/ui.chat-width")).status).toBe(200);
+    expect(deps.audit).toHaveBeenLastCalledWith("admin-id", "lock.remove", "client:ui.chat-width", { via: "desktop:laptop" });
     const count = vi.mocked(deps.audit).mock.calls.length;
-    await req("DELETE", "/client/ui.chat-width");
+    await dreq("DELETE", "/client/ui.chat-width");
     expect(deps.audit).toHaveBeenCalledTimes(count);
-    expect((await state()).locks).toEqual([]);
+    expect((await (await dreq("GET", "")).json() as { locks: unknown[] }).locks).toEqual([]);
   });
   it("rejects invalid scope, key, missing or oversize values and malformed JSON", async () => {
-    for (const [url, body] of [["/other/a", { value: 1 }], ["/client/a%2Fb", { value: 1 }], ["/client/a", {}], ["/client/a", { value: "x".repeat(65536) }]] as const) expect((await req("PUT", url, body)).status).toBe(400);
-    const malformed = await app.request("/client/a", { method: "PUT", headers: { Authorization: "Bearer env-secret", "Content-Type": "application/json" }, body: "{" });
+    for (const [url, body] of [["/other/a", { value: 1 }], ["/client/a%2Fb", { value: 1 }], ["/client/a", {}], ["/client/a", { value: "x".repeat(65536) }]] as const) expect((await dreq("PUT", url, body)).status).toBe(400);
+    const malformed = await desktop.request("/locks/client/a", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{" });
     expect(malformed.status).toBe(400);
-    expect((await req("DELETE", "/other/a")).status).toBe(400);
+    expect((await desktop.request("/locks/client/a", { method: "PUT", body: JSON.stringify({ value: "x".repeat(70 * 1024) }) })).status).toBe(413);
+    expect((await dreq("DELETE", "/other/a")).status).toBe(400);
     expect(deps.audit).not.toHaveBeenCalled();
   });
   it("accepts catalog reports from any authenticated env and replaces only equal or newer versions", async () => {
@@ -154,27 +163,14 @@ describe("environment locks API", () => {
     await req("POST", "/catalog", catalog("0.10.0", "newer"));
     expect(store.lockCatalog?.entries[0].key).toBe("newer");
   });
-  it("checks the owner after reading the body, so a revoked admin's slow request is refused", async () => {
-    const json = JSON.stringify({ value: 700 });
-    // The owner is demoted while the body is still arriving.
-    const body = new ReadableStream<Uint8Array>({ pull(controller) {
-      owner = { ...owner!, role: "user" };
-      controller.enqueue(new TextEncoder().encode(json));
-      controller.close();
-    } }, { highWaterMark: 0 });
-    // With a Content-Length the body limit doesn't buffer the body, so the handler reads it.
-    const response = await app.request("/client/chatWidth", { method: "PUT", body, duplex: "half", headers: { Authorization: "Bearer env-secret", "Content-Type": "application/json", "Content-Length": String(json.length) } } as RequestInit);
-    expect(response.status).toBe(403);
-    expect(store.settingLocks).toEqual([]);
-    expect(deps.audit).not.toHaveBeenCalled();
-  });
   it("applies nothing when the audit record can't be written", async () => {
     store.settingLocks = [lock("kept")];
     deps.audit = vi.fn(async () => { throw new Error("audit down"); });
     app = L.createEnvLocksApi(deps) as unknown as Hono;
+    desktop = desktopApp();
     const before = (await state()).version;
-    expect((await req("PUT", "/client/chatWidth", { value: 700 })).status).toBe(500);
-    expect((await req("DELETE", "/client/kept")).status).toBe(500);
+    expect((await dreq("PUT", "/client/chatWidth", { value: 700 })).status).toBe(500);
+    expect((await dreq("DELETE", "/client/kept")).status).toBe(500);
     expect(store.settingLocks).toEqual([lock("kept")]);
     expect((await state()).version).toBe(before);
   });
@@ -188,10 +184,11 @@ describe("environment locks API", () => {
   it("wakes on a lock change and removes the waiter", async () => {
     deps.pollMs = 2000;
     app = L.createEnvLocksApi(deps) as unknown as Hono;
+    desktop = desktopApp();
     const first = await state();
     const pending = req("GET", `/?since=${first.version}`);
     await vi.waitFor(() => expect(deps.waiters.size).toBe(1));
-    await req("PUT", "/server/theme", { value: "dark" });
+    await dreq("PUT", "/server/theme", { value: "dark" });
     const next = await (await pending).json() as EnvLockState;
     expect(next.version).not.toBe(first.version);
     expect(next.locks[0].value).toBe("dark");
@@ -301,7 +298,7 @@ describe("session-authenticated admin lock routes and settings persistence", () 
   it("mounts the env API and wakes on admin organization and directory changes", async () => {
     const envReq = (url: string) => realApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });
     const first = await (await envReq("/api/env/locks")).json() as EnvLockState;
-    expect(first.canManage).toBe(true);
+    expect(first.canManage).toBe(false);
     let pending = envReq(`/api/env/locks?since=${first.version}`);
     await vi.waitFor(() => expect(L.lockWaiters.size).toBe(1));
     await adminReq("PUT", "/api/settings/lock-organization", { organization: "BloxBlast" });
@@ -309,8 +306,8 @@ describe("session-authenticated admin lock routes and settings persistence", () 
     expect(next.organization).toBe("BloxBlast");
     pending = envReq(`/api/env/locks?since=${next.version}`);
     await vi.waitFor(() => expect(L.lockWaiters.size).toBe(1));
-    await U.owners.set("root-env", null, adminId);
-    expect((await (await pending).json() as EnvLockState).canManage).toBe(false);
+    await adminReq("PUT", "/api/settings/locks/client/chatWidth", { value: 640 });
+    expect((await (await pending).json() as EnvLockState).locks).toMatchObject([{ key: "chatWidth", value: 640 }]);
     const data = await (await adminReq("GET", "/api/settings/locks")).json() as LockSettingsResponse;
     expect(data.organization).toBe("BloxBlast");
   });

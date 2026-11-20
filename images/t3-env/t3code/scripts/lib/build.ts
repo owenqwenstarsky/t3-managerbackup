@@ -138,10 +138,50 @@ export function toolchain(ctx: Ctx, opts: ToolchainOptions): Toolchain {
   return { env, node, pnpm };
 }
 
+/** Digest of the pinned commit and every patch: the same patches on a new pin are a new build. */
 export function patchesDigest(ctx: Ctx): { sha: string; count: number } {
   const { patches } = readPatches(ctx.patchesDir);
-  const h = patches.map((p) => `${p.rel}\0${sha256(fs.readFileSync(p.file))}\n`).join("");
+  const h = `${readUpstream(ctx).commit}\n${patches.map((p) => `${p.rel}\0${sha256(fs.readFileSync(p.file))}\n`).join("")}`;
   return { sha: sha256(h), count: patches.length };
+}
+
+const RESTORE_HINT = ["run `npm run sync -- --force` before `npm run save`, or save would keep the build's version stamp"];
+
+/** Removes the scratch folder and puts the checkout back to pin + patches (the version stamp edits tracked files). */
+function restoreCheckout(ctx: Ctx, scratch: string): void {
+  try {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  } catch (e) {
+    console.warn(c.yellow(`warning: couldn't remove ${scratch}: ${(e as Error).message}`));
+  }
+  let restored: boolean;
+  try {
+    restored = sync({ ...ctx, log: () => {} }, { force: true });
+  } catch (e) {
+    throw new UserError(`couldn't put .build/t3code back to the pin plus patches after the build: ${(e as Error).message}`, RESTORE_HINT);
+  }
+  if (!restored) throw new UserError("couldn't put .build/t3code back to the pin plus patches after the build: the patches no longer apply", RESTORE_HINT);
+}
+
+/**
+ * Runs a build, then restores the checkout. A failed restore after a failed build is only a
+ * warning, so the build's own error is the one reported.
+ */
+export function withCheckoutRestored<T>(ctx: Ctx, scratch: string, body: () => T): T {
+  let result: T;
+  try {
+    result = body();
+  } catch (error) {
+    try {
+      restoreCheckout(ctx, scratch);
+    } catch (cleanup) {
+      const hint = cleanup instanceof UserError ? cleanup.hint.map((h) => `\n  ${h}`).join("") : "";
+      console.warn(c.yellow(`\nwarning: ${(cleanup as Error).message}${hint}`));
+    }
+    throw error;
+  }
+  restoreCheckout(ctx, scratch);
+  return result;
 }
 
 export interface BuildStamp {
@@ -233,7 +273,7 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
   console.log(c.bold(`\nbuilding T3 Code ${version} (${up.commit.slice(0, 12)}) for ${key} with Node ${tc.node}, pnpm ${tc.pnpm}`));
   const step = stepper(7);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-build-"));
-  try {
+  return withCheckoutRestored(ctx, scratch, () => {
     const digest = buildJs(ctx, tc, version, step);
     const archive = buildCliArchive(ctx, tc, version, scratch, step);
     const dist = path.join(ctx.root, "dist");
@@ -256,9 +296,5 @@ export function build(ctx: Ctx, opts: BuildOptions = {}): boolean {
     const mins = ((Date.now() - started) / 60000).toFixed(1);
     console.log(`\n${c.green("✓")} dist/ holds T3 Code ${smoke.out} (${up.commit.slice(0, 12)} + ${digest.count} patch${digest.count === 1 ? "" : "es"}), built in ${mins} min`);
     return true;
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-    // The version stamp edits tracked files; put the checkout back to pin + patches.
-    sync({ ...ctx, log: () => {} }, { force: true });
-  }
+  });
 }

@@ -125,7 +125,7 @@ when needed) and the exact pnpm from `packageManager`:
 
 1. Install dependencies (`pnpm install --frozen-lockfile`).
 2. Stamp the version from `upstream.json` (`scripts/update-release-package-versions.ts`).
-3. Build (`vp run build:desktop`).
+3. Build (`vp run build:desktop:bundle` when upstream has it, else `vp run build:desktop`).
 4. Build the Rust resource monitor (`cargo build`).
 5. Brand the web client.
 6. Build the executable (`cli.ts build-exe`).
@@ -142,7 +142,12 @@ bundles (`T3M_PATCHES_SHA256`, `T3M_BUILT_AT`). The server reports them as
 different, newer build, it shows a notice in the composer, because both report
 the same upstream version and upstream's version check can't tell them apart.
 This catches a desktop app built before the server's newest patches. Dev builds
-have no stamp and never show the notice.
+have no stamp and never show the notice. The digest also covers the upstream
+commit, so a pin bump that touches no patched file still changes it. The stamp
+lives in the patches whose preamble starts with "Build stamp"
+(`apps/server/vite.config.ts`, `apps/web/vite.config.ts`, `vite-env.d.ts`,
+`ServerEnvironment.ts`, `packages/contracts/src/environment.ts`, `t3mBuildSkew.ts`,
+`useSystemComposerBanners.tsx`).
 
 If upstream changes its release steps, update `scripts/lib/build.ts` to match
 `.github/workflows/release-desktop.yml` (and `scripts/lib/desktop.ts` to match
@@ -269,11 +274,12 @@ Thread sharing). Keep these when merging upstream:
 
 | Patch | Does |
 | --- | --- |
-| `packages/contracts/src/t3mShare.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `composerContext.ts` | Share types, the five `t3m.share.*` RPCs and `context.sharedBy` |
-| `apps/server/src/t3m/` (new) | Grants table, recipient sessions, the dashboard client and the reactor that ends shares on settle, archive, delete and expiry |
+| `packages/contracts/src/t3mShare.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `composerContext.ts` | Share types, the `t3m.share.*` RPCs (`prepare`, `confirm`, `stop`, `listForThread`, `incoming`; `create` only tells older desktop apps to update) and `context.sharedBy` |
+| `apps/server/src/t3m/` (new) | Grants and pending-share tables (`t3m_share_grants`, `t3m_share_pending`), recipient sessions, the dashboard client and the reactor that ends shares on settle, archive, delete and expiry. `ShareRedaction.ts`: what a share session sees of the owner's providers |
+| `packages/contracts/src/ipc.ts`, `apps/desktop/src/t3manager/T3ManagerAccount.ts`, `ipc/methods/t3Manager.ts`, `preload.ts` | The desktop app shares as the signed-in person (`T3ManagerSharesOp`: `users`, `create`, `incoming` to `/api/desktop/v1/shares`). The environment's proxy key never creates shares or sees credentials: agents can read it |
 | `apps/server/src/auth/RpcAuthorization.ts` | `SHARE_RPC_POLICY`: every RPC method must be classified for share sessions, so **a method upstream adds won't compile until you pick its policy** (default to `deny`) |
 | `apps/server/src/auth/EnvironmentAuth.ts`, `ws.ts`, `orchestration-v2/http.ts`, `assets/` | The HTTP allowlist, filtered shell and thread routes, redacted server config, `sharedBy` stamping and the mode ceiling |
-| `apps/web/src/t3manager/share*.ts`, `ThreadShareCoordinator.tsx` (new) | Incoming shares and the connections to owners' environments |
+| `apps/web/src/t3manager/share*.ts`, `ThreadShareCoordinator.tsx` (new) | Incoming shares (desktop sign-in only; a browser gets a toast to use the desktop app) and the connections to owners' environments |
 | `apps/web/src/components/chat/ThreadShareDialog.tsx` (new), `Sidebar*.tsx`, `ChatView.tsx`, `ChatHeader.tsx` | The Share dialog, the Shared section and the per-thread gating |
 
 When upstream adds an RPC a thread view calls on connect, check a shared
@@ -306,6 +312,23 @@ and `thread.pull-request-link-updated`. Events of threads it doesn't follow yet
 store no longer has is reported `deleted`. When upstream renames one of these or
 changes `OrchestrationV2PlanArtifact`, update `BoardSnapshot.ts` and its test.
 
+## Plan mode and the context window meter
+
+Upstream removed the Build/Plan toggle and the composer's context window meter
+(pingdotgg/t3code#33131). We restore both behind Settings → Labs → Legacy
+(`planModeEnabled`, `contextWindowMeterEnabled`, both off by default): boards
+plan in plan mode. Every patch for this starts its preamble with "Restores plan
+mode" or "Restores the composer context window indicator". Keep these when
+merging upstream:
+
+| Patch | Does |
+| --- | --- |
+| `packages/contracts/src/settings.ts` | The two Legacy settings |
+| `apps/web/src/components/chat/*` (composer, controls, `useComposerSend.ts`, `useProposedPlanSend.ts`, `ContextWindowMeter*`), `ChatView*.ts(x)`, `composer-logic.ts`, `proposedPlan.ts`, `session-logic.ts`, `modelSelection.ts`, `providerModels.ts` | The toggle (Shift+Tab, `/plan`, `/default`), plan follow-up (Implement / Refine in the same thread), the meter. With the setting off, every send is Build mode |
+| `apps/web/src/components/settings/*` (`LabsSettingsPanel.tsx`, `SettingsPanels.tsx`, `settingsSearch.ts`, …) | The Legacy rows; Restore defaults resets both |
+| `apps/mobile/src/**` (`legacy-plan-mode.ts`, `use-legacy-plan-mode-enabled.ts`, `use-thread-composer-state.ts`, `ThreadRouteScreen.tsx`, new task flow) | `/plan` and `/default` on mobile, only with the setting on; otherwise sends are Build mode, as on web |
+| `apps/desktop/src/settings/*`, `docs/user/*.md` | Desktop settings sync and the user docs |
+
 ## Setting locks
 
 T3 Manager locks settings for every environment (the dashboard side is
@@ -314,12 +337,12 @@ Setting locks). Keep these when merging upstream:
 
 | Patch | Does |
 | --- | --- |
-| `packages/contracts/src/t3mLocks.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `server.ts` | Lock types, the two `t3m.locks.*` RPCs (settings-write scope), `t3mLocks` on the server config and on `settingsUpdated` |
-| `apps/server/src/t3m/SettingLocks.ts` (new), `server.ts` | Long-polls the dashboard, caches the list, validates locks and reports the catalog |
+| `packages/contracts/src/t3mLocks.ts` (new), `server.ts` | Lock types, `t3mLocks` on the server config and on `settingsUpdated`. No lock RPCs: changes go through the desktop app's sign-in (`T3ManagerLocksOp` in `ipc.ts`, `/api/desktop/v1/locks`), never the environment's key |
+| `apps/server/src/t3m/SettingLocks.ts` (new), `server.ts` | Long-polls the dashboard, caches the list and reports the catalog |
 | `apps/server/src/serverSettings.ts` | Lays live server locks over settings (`t3mOverlay`) and vets writes against them, next to the policy file's `managed`. **Keep both overlays** when upstream changes how managed settings apply |
-| `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts` | Lock RPC handlers, `t3mLocks` in config and `settingsUpdated` (stripped for share sessions), `deny` for share sessions |
+| `apps/server/src/ws.ts` | `t3mLocks` in config and `settingsUpdated` (stripped for share sessions) |
 | `packages/client-runtime/src/state/serverConfigProjection.ts`, `state/server.ts` | Applies live locks to the cached config; the lock commands |
-| `apps/web/src/state/t3mLocks*.ts` (new), `hooks/useSettings.ts`, `hooks/useTheme.ts`, `themePalette.ts`, `appInit.tsx` | Applies device-setting and theme locks over saved values (connected environments' lists first); writes to locked keys are dropped and theme editor previews pause |
+| `apps/web/src/state/t3mLocks*.ts` (new), `hooks/useSettings.ts`, `hooks/useTheme.ts`, `themePalette.ts`, `appInit.tsx` | Applies device-setting and theme locks over saved values (connected environments' lists first, never a share-only connection's); writes to locked keys are dropped and theme editor previews pause. Lock changes: `changeT3mLocks` through the desktop bridge, admins only |
 | `apps/web/src/components/settings/T3mLockButton.tsx` (new), `settingsLayout.tsx` | `SettingsRow`'s `clientSettingKeys`, the admin lock button and "Locked by" |
 | `apps/web/src/components/settings/*` (Appearance, Chat/General/Diffs in `SettingsPanels.tsx`, Typography, Integrations, Labs, Voice, Notifications) | `clientSettingKeys` on rows that show device settings |
 | `apps/web/src/t3manager/SettingLocksPanel.tsx`, `routes/_chat.settings.locks.tsx`, `routeTree.gen.ts`, `SettingsSidebarNav.tsx`, `settingsSearch.ts` | The Server-wide locks page |

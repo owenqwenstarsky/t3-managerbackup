@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): what a card learns about its thread: state, mode, finished plan, PRs (new file).
 diff --git a/apps/server/src/t3m/BoardSnapshot.ts b/apps/server/src/t3m/BoardSnapshot.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..274246d7f368a9ce6be342f63f651cf95e0c53db
+index 0000000000000000000000000000000000000000..f46eaaf9e3f19112e77ec13614daab3b75ce7703
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardSnapshot.ts
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,82 @@
 +import type {
 +  OrchestrationV2AppThread,
 +  OrchestrationV2PlanArtifact,
@@ -24,6 +24,9 @@ index 0000000000000000000000000000000000000000..274246d7f368a9ce6be342f63f651cf9
 +    readonly state: "open" | "closed" | "merged";
 +  }>;
 +}
++
++/** T3 Manager keeps this much of a plan; sending more only fills the request. */
++export const PLAN_MARKDOWN_MAX = 64_000;
 +
 +const LIVE_RUN = new Set<OrchestrationV2Run["status"]>([
 +  "preparing",
@@ -74,7 +77,10 @@ index 0000000000000000000000000000000000000000..274246d7f368a9ce6be342f63f651cf9
 +    title: thread.title,
 +    mode: thread.interactionMode === "plan" ? "plan" : "default",
 +    state,
-+    plan: plan === undefined ? null : { id: plan.id, markdown: plan.markdown },
++    plan:
++      plan === undefined
++        ? null
++        : { id: plan.id, markdown: plan.markdown.slice(0, PLAN_MARKDOWN_MAX) },
 +    pullRequests: (thread.pullRequests ?? []).map((pr) => ({
 +      url: pr.url,
 +      state: pr.snapshot?.state ?? "open",

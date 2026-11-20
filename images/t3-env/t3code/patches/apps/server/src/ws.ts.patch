@@ -2,7 +2,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPC handlers; filtered shell, redacted config, sharedBy stamping and mode ceiling for share sessions.
 # Boards (see PATCHING.md → Boards): handles t3m.boards.call through the dashboard client.
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f492947841b7eb 100644
+index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8aff8e549e1 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,3 +1,19 @@
@@ -12,15 +12,15 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
 +  AuthOrchestrationReadScope,
 +  isShareSessionSubject,
 +  GuestShareCreateError,
-+  T3mLockError,
++  ShareError,
 +  DEFAULT_SERVER_SETTINGS,
 +  UsageDay,
 +  type ProjectId,
 +} from "@t3tools/contracts";
 +import * as ShareGrants from "./t3m/ShareGrants.ts";
++import { providerInstancesForShare, providersForShare } from "./t3m/ShareRedaction.ts";
 +import * as BoardDashboard from "./t3m/BoardDashboard.ts";
 +import { callBoards } from "./t3m/BoardUi.ts";
-+import * as SettingLocks from "./t3m/SettingLocks.ts";
 +import { DispatchModeLimit } from "./orchestration-v2/DispatchModeLimit.ts";
  import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
  // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -199,19 +199,18 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
              identities.has(project.workspaceRoot)
                ? [{ ...project, repositoryIdentity: identities.get(project.workspaceRoot) ?? null }]
                : [],
-@@ -1428,6 +1507,11 @@ export const layerWsRpc = (
+@@ -1428,6 +1507,10 @@ export const layerWsRpc = (
    Layer.effectContext(
      Effect.gen(function* () {
        const currentSessionId = currentSession.sessionId;
 +      const shareGrants = yield* ShareGrants.ShareGrants;
 +      // Optional so servers and tests without T3 Manager don't have to provide it.
 +      const boardDashboard = yield* Effect.serviceOption(BoardDashboard.BoardDashboard);
-+      const settingLocks = yield* Effect.serviceOption(SettingLocks.SettingLocks);
 +      const sharedSession = isShareSessionSubject(currentSession.subject);
        const sql = yield* SqlClient.SqlClient;
        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
        const intakeContext = yield* Effect.context<
-@@ -1472,7 +1556,6 @@ export const layerWsRpc = (
+@@ -1472,7 +1555,6 @@ export const layerWsRpc = (
        const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
        const secretRequests = yield* SecretRequests.SecretRequests;
@@ -219,7 +218,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
        const pullRequests = yield* PullRequestService.PullRequestService;
        const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
        const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
-@@ -1833,15 +1916,18 @@ export const layerWsRpc = (
+@@ -1833,15 +1915,18 @@ export const layerWsRpc = (
          const discovery = yield* resolveOpenDiscoveryForConfig({
            editors: externalLauncher.resolveAvailableEditors(),
            fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
@@ -244,7 +243,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
            environment,
            auth,
            cwd: config.cwd,
-@@ -1883,6 +1969,7 @@ export const layerWsRpc = (
+@@ -1883,6 +1968,7 @@ export const layerWsRpc = (
            ...(serverSettings.managedPolicy === undefined
              ? {}
              : { managedPolicy: serverSettings.managedPolicy }),
@@ -252,7 +251,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
            shellResumeCompletionMarker: true,
            shellThreadFamilies: true,
            threadLinkMetadata: true,
-@@ -1902,6 +1989,42 @@ export const layerWsRpc = (
+@@ -1902,6 +1988,43 @@ export const layerWsRpc = (
            ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
            serverTime: DateTime.formatIso(yield* DateTime.now),
          };
@@ -276,9 +275,10 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
 +          remoteOpenTargets: [],
 +          directEndpoints: [],
 +          // The composer resolves the thread's provider and models from these; the rest stays hidden.
++          providers: providersForShare(safe.providers),
 +          settings: {
 +            ...DEFAULT_SERVER_SETTINGS,
-+            providerInstances: safe.settings.providerInstances,
++            providerInstances: providerInstancesForShare(safe.settings.providerInstances),
 +            providerModelPreferences: safe.settings.providerModelPreferences,
 +            defaultModelSelection: safe.settings.defaultModelSelection,
 +            fallbackModelSelection: safe.settings.fallbackModelSelection,
@@ -335,8 +335,16 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
              "orchestration_v2.command_id": command.commandId,
              "orchestration_v2.command_type": command.type,
              "orchestration_v2.thread_id":
-@@ -1992,7 +2144,19 @@ export const layerWsRpc = (
-                             "creationSource" in command ? command.creationSource : "web",
+@@ -1988,11 +2140,26 @@ export const layerWsRpc = (
+                     : ThreadMessageIntake.dispatchCommand(
+                         ThreadManagementService.withCreationProvenance(command, {
+                           createdBy: "user",
++                          // Someone a thread is shared with can't pass as the provider or server.
+                           creationSource:
+-                            "creationSource" in command ? command.creationSource : "web",
++                            grant === null && "creationSource" in command
++                              ? command.creationSource
++                              : "web",
                          }),
                        )
 -                  ).pipe(Effect.provide(intakeContext)),
@@ -356,7 +364,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
                  )
                  .pipe(
                    Effect.tap((result) =>
-@@ -2011,12 +2175,18 @@ export const layerWsRpc = (
+@@ -2011,12 +2178,18 @@ export const layerWsRpc = (
                    }),
                  ),
              ),
@@ -378,7 +386,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
            nativeChildWork.getNativeChildWork(input),
          [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
-@@ -2078,8 +2248,20 @@ export const layerWsRpc = (
+@@ -2078,8 +2251,20 @@ export const layerWsRpc = (
            ),
          [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
            getOrchestrationV2ArchivedShellSnapshot,
@@ -401,7 +409,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
            threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
              Effect.mapError(
-@@ -2101,26 +2283,49 @@ export const layerWsRpc = (
+@@ -2101,26 +2286,49 @@ export const layerWsRpc = (
              ),
            ),
          [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
@@ -467,7 +475,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) =>
            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
              Effect.andThen(
-@@ -2278,7 +2483,17 @@ export const layerWsRpc = (
+@@ -2278,7 +2486,17 @@ export const layerWsRpc = (
              ),
            ),
          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
@@ -486,7 +494,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
            Stream.unwrap(
              Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-@@ -2294,7 +2509,9 @@ export const layerWsRpc = (
+@@ -2294,7 +2512,9 @@ export const layerWsRpc = (
          [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
@@ -497,7 +505,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2312,10 +2529,27 @@ export const layerWsRpc = (
+@@ -2312,10 +2532,20 @@ export const layerWsRpc = (
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
              Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
            ),
@@ -507,8 +515,9 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
 -          ),
 +        [WS_METHODS.guestShareCreate]: () =>
 +          Effect.fail(new GuestShareCreateError({ reason: "disabled" })),
-+        [WS_METHODS.t3mShareUsers]: () => shareGrants.users(),
-+        [WS_METHODS.t3mShareCreate]: (input) => shareGrants.create(input),
++        [WS_METHODS.t3mShareCreate]: () => Effect.fail(new ShareError({ reason: "moved" })),
++        [WS_METHODS.t3mSharePrepare]: (input) => shareGrants.prepare(input),
++        [WS_METHODS.t3mShareConfirm]: (input) => shareGrants.confirm(input),
 +        [WS_METHODS.t3mShareStop]: (input) => shareGrants.stop(input.shareId),
 +        [WS_METHODS.t3mShareListForThread]: (input) => shareGrants.listForThread(input.threadId),
 +        [WS_METHODS.t3mShareIncoming]: () => shareGrants.incoming(),
@@ -518,18 +527,10 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
 +                Effect.provideService(BoardDashboard.BoardDashboard, boardDashboard.value),
 +              )
 +            : Effect.fail(new BoardsError({ reason: "unavailable" })),
-+        [WS_METHODS.t3mLocksSet]: (input) =>
-+          Option.isSome(settingLocks)
-+            ? settingLocks.value.set(input.scope, input.key, input.value)
-+            : Effect.fail(new T3mLockError({ reason: "unavailable" })),
-+        [WS_METHODS.t3mLocksRemove]: (input) =>
-+          Option.isSome(settingLocks)
-+            ? settingLocks.value.remove(input.scope, input.key)
-+            : Effect.fail(new T3mLockError({ reason: "unavailable" })),
          [WS_METHODS.secretsAnswerRequest]: (input) =>
            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
              Effect.andThen(secretRequests.answer(input)),
-@@ -2699,7 +2933,25 @@ export const layerWsRpc = (
+@@ -2699,7 +2929,25 @@ export const layerWsRpc = (
            processResourceMonitor.readHistory(input),
          [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
            resourceTelemetry.readHistory(input),
@@ -556,7 +557,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-@@ -2707,19 +2959,21 @@ export const layerWsRpc = (
+@@ -2707,19 +2955,21 @@ export const layerWsRpc = (
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
@@ -590,7 +591,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
          [WS_METHODS.cloudInstallRelayClient]: (_input) =>
            Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
-@@ -2826,9 +3080,10 @@ export const layerWsRpc = (
+@@ -2826,9 +3076,10 @@ export const layerWsRpc = (
                      ),
                ),
              ),
@@ -603,7 +604,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
            withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
          [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
-@@ -2998,6 +3253,7 @@ export const layerWsRpc = (
+@@ -2998,6 +3249,7 @@ export const layerWsRpc = (
                (cause) =>
                  new ProjectMutationError({
                    commandId: mutation.commandId,
@@ -611,7 +612,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
                    message:
                      cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
                        ? cause.message
-@@ -3019,37 +3275,91 @@ export const layerWsRpc = (
+@@ -3019,37 +3271,91 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -728,7 +729,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
                  .pipe(
                    Effect.mapError(
                      (cause) =>
-@@ -3059,26 +3369,7 @@ export const layerWsRpc = (
+@@ -3059,26 +3365,7 @@ export const layerWsRpc = (
                        }),
                    ),
                  );
@@ -756,7 +757,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
                  Effect.mapError(
                    (cause) =>
                      new AssetWorkspaceContextResolutionError({
-@@ -3087,27 +3378,38 @@ export const layerWsRpc = (
+@@ -3087,27 +3374,38 @@ export const layerWsRpc = (
                      }),
                  ),
                );
@@ -813,7 +814,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.subscribeVcsBranch]: (input) => vcsStatusBroadcaster.streamBranchStatus(input),
          [WS_METHODS.vcsRefreshBranch]: (input) =>
            vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
-@@ -3248,11 +3550,15 @@ export const layerWsRpc = (
+@@ -3248,11 +3546,15 @@ export const layerWsRpc = (
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
          [WS_METHODS.previewClose]: (input) => previewManager.close(input),
@@ -831,7 +832,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
          [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
          [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
-@@ -3276,192 +3582,245 @@ export const layerWsRpc = (
+@@ -3276,192 +3578,245 @@ export const layerWsRpc = (
          [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
          [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
          [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
@@ -1039,7 +1040,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
 +                  Stream.map((providers) => ({
 +                    version: 1 as const,
 +                    type: "providerStatuses" as const,
-+                    payload: { providers },
++                    payload: { providers: providersForShare(providers) },
 +                  })),
                  ),
 -                Stream.map((settings) => ({
@@ -1254,7 +1255,31 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          [WS_METHODS.subscribeServerLifecycle]: (_input) =>
            Stream.unwrap(
              Effect.gen(function* () {
-@@ -3609,6 +3968,31 @@ export const layer = Layer.unwrap(
+@@ -3479,7 +3834,22 @@ export const layerWsRpc = (
+               const liveEvents = Stream.fromQueue(liveBuffer).pipe(
+                 Stream.filter((event) => event.sequence > snapshot.sequence),
+               );
+-              return Stream.concat(rpcInitialItems(snapshotEvents), liveEvents);
++              // Share sessions don't learn where the owner's server runs or what it bootstrapped.
++              const forSession = (event: ServerLifecycleStreamEvent): ServerLifecycleStreamEvent =>
++                sharedSession && event.type === "welcome"
++                  ? {
++                      ...event,
++                      payload: {
++                        environment: event.payload.environment,
++                        cwd: "/",
++                        projectName: event.payload.projectName,
++                      },
++                    }
++                  : event;
++              return Stream.concat(
++                rpcInitialItems(snapshotEvents.map(forSession)),
++                liveEvents.pipe(Stream.map(forSession)),
++              );
+             }),
+           ),
+         [WS_METHODS.subscribeAuthAccess]: (_input) =>
+@@ -3609,6 +3979,31 @@ export const layer = Layer.unwrap(
              "sec-websocket-extensions"
            ];
          }
@@ -1286,7 +1311,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
          const clientAnalyticsProps = readClientAnalyticsProps(request);
          yield* analytics.recordOwners(readClientOwners(request), "client");
          const reportProfiles = yield* serverBrowser.profileReporter;
-@@ -3618,7 +4002,7 @@ export const layer = Layer.unwrap(
+@@ -3618,7 +4013,7 @@ export const layer = Layer.unwrap(
              Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
              Effect.provide(
                Layer.merge(
@@ -1295,7 +1320,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..2cba7b4f5867cf77984aeee4b9f49294
                    // Anonymous product signal: the feature and its enum variant,
                    // credited to the connecting client's surface only.
                    const usage = featureUsage(method, payload);
-@@ -3702,7 +4086,10 @@ export const layer = Layer.unwrap(
+@@ -3702,7 +4097,10 @@ export const layer = Layer.unwrap(
            () =>
              Effect.raceFirst(
                framedRpcWebSocketHttpEffect,

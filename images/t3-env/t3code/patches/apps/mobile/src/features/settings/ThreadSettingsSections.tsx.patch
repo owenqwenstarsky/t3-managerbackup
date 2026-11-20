@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/settings/ThreadSettingsSections.tsx b/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
-index 41600619b3a47a8d64a1edc803aa29513fc8f7ce..85dbee06143a172816eac2af28343871b582c161 100644
+index 41600619b3a47a8d64a1edc803aa29513fc8f7ce..ffc147e35445a31e143bd716b0d0632bfa058209 100644
 --- a/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
 +++ b/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
 @@ -57,6 +57,7 @@ export function SettingsLabsRouteScreen() {
@@ -33,8 +33,8 @@ index 41600619b3a47a8d64a1edc803aa29513fc8f7ce..85dbee06143a172816eac2af28343871
 +        />
 +      </SettingsSection>
 +      <Text className="px-2 text-sm text-foreground-muted">
-+        Opt into retired interfaces kept for compatibility. Plan Mode restores the Build/Plan
-+        control; otherwise every task runs in Build mode.
++        Opt into retired interfaces kept for compatibility. Plan Mode adds the /plan and /default
++        composer commands; otherwise every task runs in Build mode.
 +      </Text>
 +    </View>
 +  );

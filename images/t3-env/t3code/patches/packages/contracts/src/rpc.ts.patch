@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
 # Boards (see PATCHING.md → Boards): the t3m.boards.call RPC.
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index e1d392cd080b699ac780cd8c5a167dc01d733661..257e7edc38407020417a03ca36a3b3c476f901a5 100644
+index e1d392cd080b699ac780cd8c5a167dc01d733661..45c3f869093a9e7472e4598694704cc78b738333 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -174,6 +174,17 @@ import {
@@ -9,46 +9,53 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..257e7edc38407020417a03ca36a3b3c4
    GuestShareCreateResult,
  } from "./guestShare.ts";
 +import {
++  ShareConfirmInput,
 +  ShareCreateInput,
 +  ShareError,
 +  ShareIncomingResult,
 +  ShareListForThreadInput,
 +  ShareListResult,
++  SharePrepared,
 +  ShareStopInput,
-+  ShareUsersResult,
 +} from "./t3mShare.ts";
 +import { BoardsCallInput, BoardsError } from "./t3mBoards.ts";
-+import { T3mLockError, T3mLockRemoveInput, T3mLockSetInput, T3mLocksState } from "./t3mLocks.ts";
  import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
  import {
    PullRequestActionInput,
-@@ -560,6 +571,14 @@ export const WS_METHODS = {
+@@ -560,6 +571,13 @@ export const WS_METHODS = {
    scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
    secretsAnswerRequest: "secrets.answerRequest",
    guestShareCreate: "guestShare.create",
-+  t3mShareUsers: "t3m.share.users",
 +  t3mShareCreate: "t3m.share.create",
++  t3mSharePrepare: "t3m.share.prepare",
++  t3mShareConfirm: "t3m.share.confirm",
 +  t3mShareStop: "t3m.share.stop",
 +  t3mShareListForThread: "t3m.share.listForThread",
 +  t3mShareIncoming: "t3m.share.incoming",
 +  t3mBoardsCall: "t3m.boards.call",
-+  t3mLocksSet: "t3m.locks.set",
-+  t3mLocksRemove: "t3m.locks.remove",
    scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
    scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
  
-@@ -2068,6 +2087,54 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
+@@ -2068,6 +2086,50 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
    error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
  });
  
-+const WsT3mShareUsersRpc = Rpc.make(WS_METHODS.t3mShareUsers, {
-+  payload: Schema.Struct({}),
-+  success: ShareUsersResult,
++// Kept for older desktop apps, which get an "update the desktop app" error: shares are registered
++// with T3 Manager by the desktop app's sign-in (prepare, then confirm), never with this server's key.
++const WsT3mShareCreateRpc = Rpc.make(WS_METHODS.t3mShareCreate, {
++  payload: ShareCreateInput,
++  success: ShareListResult,
 +  error: Schema.Union([ShareError, EnvironmentAuthorizationError]),
 +});
 +
-+const WsT3mShareCreateRpc = Rpc.make(WS_METHODS.t3mShareCreate, {
++const WsT3mSharePrepareRpc = Rpc.make(WS_METHODS.t3mSharePrepare, {
 +  payload: ShareCreateInput,
++  success: SharePrepared,
++  error: Schema.Union([ShareError, EnvironmentAuthorizationError]),
++});
++
++const WsT3mShareConfirmRpc = Rpc.make(WS_METHODS.t3mShareConfirm, {
++  payload: ShareConfirmInput,
 +  success: ShareListResult,
 +  error: Schema.Union([ShareError, EnvironmentAuthorizationError]),
 +});
@@ -77,33 +84,20 @@ index e1d392cd080b699ac780cd8c5a167dc01d733661..257e7edc38407020417a03ca36a3b3c4
 +  error: Schema.Union([BoardsError, EnvironmentAuthorizationError]),
 +});
 +
-+const WsT3mLocksSetRpc = Rpc.make(WS_METHODS.t3mLocksSet, {
-+  payload: T3mLockSetInput,
-+  success: T3mLocksState,
-+  error: Schema.Union([T3mLockError, EnvironmentAuthorizationError]),
-+});
-+
-+const WsT3mLocksRemoveRpc = Rpc.make(WS_METHODS.t3mLocksRemove, {
-+  payload: T3mLockRemoveInput,
-+  success: T3mLocksState,
-+  error: Schema.Union([T3mLockError, EnvironmentAuthorizationError]),
-+});
-+
  const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
    payload: SecretRequestAnswerInput,
    error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
-@@ -2112,6 +2179,14 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
+@@ -2112,6 +2174,13 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
  
  export const WsRpcGroup = RpcGroup.make(
    WsGuestShareCreateRpc,
-+  WsT3mShareUsersRpc,
 +  WsT3mShareCreateRpc,
++  WsT3mSharePrepareRpc,
++  WsT3mShareConfirmRpc,
 +  WsT3mShareStopRpc,
 +  WsT3mShareListForThreadRpc,
 +  WsT3mShareIncomingRpc,
 +  WsT3mBoardsCallRpc,
-+  WsT3mLocksSetRpc,
-+  WsT3mLocksRemoveRpc,
    WsServerProbeRpc,
    WsServerGetConfigRpc,
    WsServerRefreshProvidersRpc,

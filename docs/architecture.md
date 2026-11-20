@@ -477,6 +477,14 @@ control only their own environments; admins can access every environment.
 | POST | `/envs/:name/pair` | One-time pairing credential and HTTPS base URL |
 | POST | `/envs/:name/start` | Start the environment |
 | DELETE | `/session` | Revoke the current grant |
+| GET | `/shares/users` | People to share with (see Thread sharing) |
+| POST | `/shares` | Register shares the person's own environment prepared |
+| GET | `/shares/incoming` | Shares to this person, with the credentials to open them |
+| GET, PUT, DELETE | `/locks`, `/locks/:scope/:key` | Read or change setting locks (admins only for changes) |
+| … | `/boards/*` | Board changes (see Boards inside T3 Code) |
+
+The app accepts a plain `http://` dashboard only on this computer (loopback),
+and signing in again ends the sign-in it replaces.
 
 Cookie routes `/api/desktop/authorize` (POST) and `/api/desktop/grants`
 (GET, DELETE `/:id`) require a dashboard session and permit regular users;
@@ -491,18 +499,38 @@ view. This replaces upstream's guest links, which need T3 Connect; their
 entry points are hidden.
 
 ```
-owner's T3 Code ──proxy key──► dashboard /api/env/shares ◄──proxy key── recipient's T3 Code
-  issues + enforces              who shared what, until when            lists incoming shares
-        ▲                                                                      │ RPC
-        └──── recipient's browser / desktop app: bearer session, straight over the tailnet
+owner's desktop app ──1. t3m.share.prepare──► owner's T3 Code (issues sessions, nothing granted yet)
+        │ 2. POST /api/desktop/v1/shares (owner's own sign-in) ──► dashboard records the share
+        └─3. t3m.share.confirm──► owner's T3 Code checks /api/env/shares/outgoing, then grants
+recipient's desktop app ──GET /api/desktop/v1/shares/incoming (own sign-in)──► dashboard
+        └──── bearer session to the owner's environment, straight over the tailnet
 ```
 
 - **The dashboard keeps the record** in Postgres (`thread_shares`,
   `share_connections`): owner, recipient, thread, permission, expiry, and the
-  recipient's session token for the owner's environment. Environments
-  authenticate with their proxy key, as for `/api/env/cliproxy`.
-- **The owner's T3 Code issues and enforces.** Sharing issues one bearer
-  session per recipient on the owner's server, with subject
+  recipient's session token for the owner's environment.
+- **People share, environments don't.** An environment's proxy key is readable
+  by its agents, so nothing reachable with it creates a share or returns a
+  credential. Shares are registered and incoming credentials fetched by the
+  desktop app with the person's own sign-in (`/api/desktop/v1/shares`, the owner
+  of the environment only). With the proxy key an environment can only list its
+  own shares (`/outgoing`, with each recipient's session id, never a token), end
+  them, and list who shared what with its owner (`/received`, no credentials).
+  Older images get 410 `moved_to_desktop` for `POST /`, `/incoming` and `/users`.
+- **Environment ids are pinned.** Recipients' apps key share connections by the
+  owner's T3 environment id, so the dashboard reads each environment's id itself
+  (docker exec to `/.well-known/t3/environment` on loopback) every 5 minutes and
+  at each share, stores it in `env_identities` (UNIQUE), refuses an environment
+  that reports an id another one holds, and hands recipients that id, never one
+  an environment claims. A recipient's app also refuses to connect when shares
+  name one id at two addresses.
+- **The owner's T3 Code issues and enforces.** `prepare` issues one bearer
+  session per recipient on the owner's server and keeps a pending row
+  (`t3m_share_pending`): the sessions reach nothing yet. `confirm` turns on only
+  the shares `/outgoing` lists for exactly those sessions, thread, permission and
+  expiry, and an empty `confirm` (or a pending row older than 10 minutes in the
+  reconcile) revokes them. The reconcile also turns on a registered share whose
+  app never confirmed. Sessions have subject
   `t3m-share:<user id>`, and keeps per-thread grants beside it. The session
   only has `orchestration:read`, plus `orchestration:operate` and
   `filesystem:read` when a grant is Read & send, and expires with the
@@ -514,12 +542,12 @@ owner's T3 Code ──proxy key──► dashboard /api/env/shares ◄──prox
   model and plan mode, queue, revert), and caps the thread's runtime mode at
   what it was when shared. HTTP routes outside a short allowlist refuse share
   sessions.
-- **The recipient's T3 Code lists incoming shares** from the dashboard and
-  gives them to its own client (`t3m.share.incoming`, which needs
-  `access:write` because it carries tokens). The client connects to the owner's
-  environment like any bearer environment. Bearer requests aren't
-  origin-checked, and the tailnet policy above already lets members reach
-  `tag:t3` on 443. The desktop app asks the environments the account owns.
+- **The recipient's desktop app opens shared threads.** It fetches incoming
+  shares with its own sign-in and connects to the owner's environment like any
+  bearer environment. Bearer requests aren't origin-checked, and the tailnet
+  policy above already lets members reach `tag:t3` on 443. The web UI inside an
+  environment can't share or open shared threads: it only lists incoming shares
+  (`t3m.share.incoming`, from `/received`) and says to use the desktop app.
 - **When shares end:** on expiry, on Stop (the thread's Share dialog or
   **Account → Thread sharing**), when the thread is settled, archived or
   deleted, and when the owner or recipient is disabled, removed or changes
@@ -757,10 +785,10 @@ locks** in T3 Code lists every lock.
 ```
 dashboard: one lock list ──long-poll (proxy key)──► each environment's T3 Code server
    ▲                                                   │ enforces server-setting locks
-   └── PUT/DELETE /api/env/locks (owner is an admin) ──┤ sends every lock to its clients
-                                                       ▼
-                         app (env web UI, desktop): lays device-setting and theme locks
-                         over this device's own settings
+   │                                                   │ sends every lock to its clients
+   │                                                   ▼
+   └── PUT/DELETE /api/desktop/v1/locks ── app (env web UI, desktop): lays device-setting and
+       (an admin's desktop sign-in)        theme locks over this device's own settings
 ```
 
 - **One list, two kinds.** A lock is `{ scope, key, value }`. `server` locks
@@ -786,11 +814,15 @@ dashboard: one lock list ──long-poll (proxy key)──► each environment's
   over this device's saved settings and drops writes to locked keys, and
   `useTheme` does the same for the theme. Saved values are never touched, so
   unlocking brings back each person's own choice.
-- **Who can lock from T3 Code.** The dashboard answers `canManage` per
-  environment: true when the environment's owner is an admin and not disabled.
-  Share sessions never see locks or the lock RPCs. Every change is written to
-  the audit log (`lock.set`, `lock.remove`, `lock.organization`, with `via`)
-  before it is applied, so a change that can't be audited never happens.
+- **Who can lock from T3 Code.** An admin signed in to the desktop app; the
+  change goes through that sign-in (`/api/desktop/v1/locks`), never through an
+  environment, whose proxy key its agents can read. `/api/env/locks` only
+  serves the list (and `canManage` is always false; `PUT`/`DELETE` there answer
+  410 for older images). In the env web UI locks are read-only. Share sessions
+  never see locks, and an app ignores the lock list of a connection it made only
+  to open someone else's shared thread. Every change is written to the audit
+  log (`lock.set`, `lock.remove`, `lock.organization`, with `via`) before it is
+  applied, so a change that can't be audited never happens.
 - **Catalog.** Each server reports the settings it can lock (key, label, JSON
   Schema, default) to `POST /api/env/locks/catalog` on start. The dashboard
   keeps the newest build's list for its "Lock a setting" picker; a report from
@@ -798,10 +830,11 @@ dashboard: one lock list ──long-poll (proxy key)──► each environment's
   admins can clear a list that came from a non-admin environment.
 
 **Not covered.** The hosted app.t3.codes and the mobile app ignore device and
-theme locks (server locks still apply to them). An agent in an admin-owned
-environment can read that environment's proxy key, so it could change locks;
-every change is audited. Someone with sudo in a container can edit their own
-server, which bypasses enforcement for that environment only.
+theme locks (server locks still apply to them). The catalog (which settings the
+dashboard's picker offers) is still reported with the proxy key; an admin-owned
+environment's report wins, so an agent there could shape the picker, but not
+the locks. Someone with sudo in a container can edit their own server, which
+bypasses enforcement for that environment only.
 
 ## Usage limits (`apps/dashboard/server/limits.ts`, `meter.ts`, `services/proxy/t3ext/access.go`)
 

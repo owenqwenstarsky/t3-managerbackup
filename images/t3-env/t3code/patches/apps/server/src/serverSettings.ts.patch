@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): lays T3 Manager's live server-setting locks over settings and refuses writes to them, beside the policy file's locks.
 diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
-index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..d849f6a5c4720f702c82e42b15687705bfc17030 100644
+index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67f9bbbfd9 100644
 --- a/apps/server/src/serverSettings.ts
 +++ b/apps/server/src/serverSettings.ts
 @@ -17,6 +17,7 @@ import {
@@ -92,20 +92,23 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..d849f6a5c4720f702c82e42b15687705
          if (vettedProviders._tag === "Locked") {
            return yield* new ServerSettingsError({
              settingsPath,
-@@ -1340,6 +1384,21 @@ const make = Effect.gen(function* () {
+@@ -1340,6 +1384,24 @@ const make = Effect.gen(function* () {
        Effect.forkIn(watcherScope),
        Effect.asVoid,
      );
 +
 +    if (Option.isSome(settingLocks)) {
++      // One failed relock must not end the subscription: later lists still apply.
 +      const relock = (state: T3mLocksState | undefined) =>
 +        applyT3mLocks(state).pipe(
 +          Effect.andThen(invalidateMaterialized),
 +          Effect.andThen(revalidateAndEmitSafely),
++          Effect.ignoreCause({ log: true }),
 +        );
++      // Subscribed before `current` is read below, so no list falls between the two.
 +      yield* Stream.runForEach(settingLocks.value.changes, relock).pipe(
 +        Effect.ignoreCause({ log: true }),
-+        Effect.forkIn(watcherScope),
++        Effect.forkIn(watcherScope, { startImmediately: true }),
 +      );
 +      // A list that arrived between construction and this subscription.
 +      const latest = yield* settingLocks.value.current;
@@ -114,7 +117,7 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..d849f6a5c4720f702c82e42b15687705
    });
  
    const start = Effect.gen(function* () {
-@@ -1363,7 +1422,12 @@ const make = Effect.gen(function* () {
+@@ -1363,7 +1425,12 @@ const make = Effect.gen(function* () {
    });
  
    return {

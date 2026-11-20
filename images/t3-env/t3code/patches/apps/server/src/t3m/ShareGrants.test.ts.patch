@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
 diff --git a/apps/server/src/t3m/ShareGrants.test.ts b/apps/server/src/t3m/ShareGrants.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce43b75884
+index 0000000000000000000000000000000000000000..3930fd21d6d577450748276a63a01754ec40544d
 --- /dev/null
 +++ b/apps/server/src/t3m/ShareGrants.test.ts
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,876 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { expect, it } from "@effect/vitest";
@@ -21,6 +21,7 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +  ShareError,
 +  ThreadId,
 +  type OrchestrationV2DomainEvent,
++  type SharePrepared,
 +  type ThreadShare,
 +} from "@t3tools/contracts";
 +import * as Clock from "effect/Clock";
@@ -31,6 +32,7 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +import * as FileSystem from "effect/FileSystem";
 +import * as Path from "effect/Path";
 +import * as Schema from "effect/Schema";
++import * as SqlClient from "effect/sql/SqlClient";
 +import * as TestClock from "effect/testing/TestClock";
 +import * as SessionStore from "../auth/SessionStore.ts";
 +import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -54,7 +56,16 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +  otherWorkspaceRoot: string | null = null,
 +) {
 +  const state = {
-+    outgoing: [] as Array<{ id: string }>,
++    outgoing: [] as Array<{
++      id: string;
++      threadId: string;
++      recipientUserId: string;
++      permission: "read" | "read-send";
++      expiresAt: string;
++      createdAt: string;
++      recipient: { id: string; username: string; displayName: string };
++      sessionId: string;
++    }>,
 +    ended: [] as Array<{ id: string; reason: string }>,
 +    fail: false,
 +    counter: 0,
@@ -75,29 +86,7 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +        state.ended.push({ id, reason: input.reason });
 +        state.outgoing = state.outgoing.filter((share) => share.id !== id);
 +        value = { ok: true };
-+      } else {
-+        const input = body as {
-+          threadId: ThreadId;
-+          permission: "read" | "read-send";
-+          expiresAt: string;
-+          recipients: Array<{ userId: string }>;
-+        };
-+        const now = yield* Clock.currentTimeMillis;
-+        const shares: Array<ThreadShare> = input.recipients.map((recipient) => ({
-+          id: `share-${++state.counter}`,
-+          threadId: input.threadId,
-+          recipient: {
-+            id: recipient.userId,
-+            username: recipient.userId,
-+            displayName: recipient.userId,
-+          },
-+          permission: input.permission,
-+          createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-+          expiresAt: input.expiresAt,
-+        }));
-+        state.outgoing.push(...shares.map(({ id }) => ({ id })));
-+        value = { shares };
-+      }
++      } else return yield* new ShareError({ reason: "dashboard_failed" });
 +      return yield* Schema.decodeEffect(schema)(value).pipe(
 +        Effect.mapError(() => new ShareError({ reason: "dashboard_failed" })),
 +      );
@@ -163,16 +152,62 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +    occurredAt: now,
 +    payload: { ...payload, settledAt: type === "thread.settled" ? now : null },
 +  });
-+  const create = Effect.fn("ShareGrantsTest.create")(function* (
++  /** What T3 Manager does when the desktop app registers a prepared share (shares.ts). */
++  const register = Effect.fn("ShareGrantsTest.register")(function* (
++    prepared: SharePrepared,
++    sessionId?: string,
++  ) {
++    if (state.fail) return yield* new ShareError({ reason: "dashboard_failed" });
++    const now = yield* Clock.currentTimeMillis;
++    const shares: Array<ThreadShare> = [];
++    for (const recipient of prepared.recipients) {
++      const share: ThreadShare = {
++        id: `share-${++state.counter}`,
++        threadId: prepared.threadId,
++        recipient: {
++          id: recipient.userId,
++          username: recipient.userId,
++          displayName: recipient.userId,
++        },
++        permission: prepared.permission,
++        createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
++        expiresAt: prepared.expiresAt,
++      };
++      state.outgoing.push({
++        ...share,
++        recipientUserId: recipient.userId,
++        sessionId: sessionId ?? recipient.sessionId,
++      });
++      shares.push(share);
++    }
++    return shares;
++  });
++  const prepare = Effect.fn("ShareGrantsTest.prepare")(function* (
 +    permission: "read" | "read-send" = "read",
 +    id = threadId,
 +  ) {
 +    const nowMs = yield* Clock.currentTimeMillis;
-+    const result = yield* shares.create({
++    return yield* shares.prepare({
 +      threadId: id,
 +      recipientUserIds: ["recipient"],
 +      permission,
 +      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 120_000)),
++    });
++  });
++  /** The desktop app's flow: prepare here, register with T3 Manager, confirm (or cancel). */
++  const create = Effect.fn("ShareGrantsTest.create")(function* (
++    permission: "read" | "read-send" = "read",
++    id = threadId,
++  ) {
++    const prepared = yield* prepare(permission, id);
++    const registered = yield* register(prepared).pipe(
++      Effect.tapError(() =>
++        shares.confirm({ prepareId: prepared.prepareId, shareIds: [] }).pipe(Effect.ignore),
++      ),
++    );
++    const result = yield* shares.confirm({
++      prepareId: prepared.prepareId,
++      shareIds: registered.map((share) => share.id),
 +    });
 +    const session = (yield* sessions.listActive()).find(
 +      (session) => session.subject === "t3m-share:recipient",
@@ -283,9 +318,13 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +      Effect.provide(context),
 +    );
 +  return {
++    context,
++    dashboard,
 +    shares,
 +    sessions,
 +    state,
++    prepare,
++    register,
 +    projection,
 +    event,
 +    create,
@@ -738,4 +777,107 @@ index 0000000000000000000000000000000000000000..72a5353234143948c7feab22a3f69bce
 +      expect(yield* shares.attachmentThread(fork.session, "retained-attachment")).toBe(otherId);
 +      expect(yield* shares.attachmentThread(fork.session, "after-fork-attachment")).toBeNull();
 +    }),
++);
++
++it.effect("reaches nothing through a prepared session until T3 Manager holds the share", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, prepare, register } = yield* setup();
++    const prepared = yield* prepare("read");
++    const session = {
++      sessionId: prepared.recipients[0]!.sessionId,
++      subject: "t3m-share:recipient",
++    };
++    expect(yield* shares.access(session as never, threadId)).toBeNull();
++    // An id T3 Manager doesn't hold for this session is refused, and the sessions go.
++    expect(
++      yield* shares
++        .confirm({ prepareId: prepared.prepareId, shareIds: ["forged"] })
++        .pipe(Effect.flip),
++    ).toMatchObject({ reason: "invalid" });
++    expect(yield* sessions.listActive()).toEqual([]);
++    const again = yield* prepare("read");
++    const registered = yield* register(again);
++    const confirmed = yield* shares.confirm({
++      prepareId: again.prepareId,
++      shareIds: registered.map((share) => share.id),
++    });
++    expect(confirmed.shares.map((share) => share.id)).toEqual(registered.map((share) => share.id));
++    const live = { sessionId: again.recipients[0]!.sessionId, subject: "t3m-share:recipient" };
++    expect(yield* shares.access(live as never, threadId)).toBe("read");
++  }),
++);
++
++it.effect("refuses a registered share whose session this server didn't issue for it", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, prepare, register } = yield* setup();
++    const prepared = yield* prepare("read-send");
++    const registered = yield* register(prepared, "someone-elses-session");
++    expect(
++      yield* shares
++        .confirm({ prepareId: prepared.prepareId, shareIds: registered.map((share) => share.id) })
++        .pipe(Effect.flip),
++    ).toMatchObject({ reason: "invalid" });
++    expect(yield* sessions.listActive()).toEqual([]);
++    expect(state.ended).toEqual([]);
++  }),
++);
++
++it.effect("cancels a prepared share and ends what T3 Manager already registered", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, state, prepare, register } = yield* setup();
++    const prepared = yield* prepare("read");
++    const [share] = yield* register(prepared);
++    expect(yield* shares.confirm({ prepareId: prepared.prepareId, shareIds: [] })).toEqual({
++      shares: [],
++    });
++    expect(yield* sessions.listActive()).toEqual([]);
++    expect(state.ended).toEqual([{ id: share!.id, reason: "stopped" }]);
++  }),
++);
++
++it.effect("turns on a registered share the desktop app never confirmed, and drops stale ones", () =>
++  Effect.gen(function* () {
++    const { shares, sessions, prepare, register } = yield* setup();
++    const registered = yield* prepare("read");
++    yield* register(registered);
++    yield* shares.reconcile();
++    const session = {
++      sessionId: registered.recipients[0]!.sessionId,
++      subject: "t3m-share:recipient",
++    };
++    expect(yield* shares.access(session as never, threadId)).toBe("read");
++    const abandoned = yield* prepare("read", otherId);
++    yield* TestClock.adjust("90 seconds");
++    yield* shares.reconcile();
++    expect((yield* sessions.listActive()).map((s) => s.sessionId)).toContain(
++      abandoned.recipients[0]!.sessionId,
++    );
++    yield* TestClock.adjust("10 minutes");
++    yield* shares.reconcile();
++    expect(yield* sessions.listActive()).toEqual([]);
++  }),
++);
++
++it.effect("starts with an unreadable grant row: ends that grant instead of failing", () =>
++  Effect.gen(function* () {
++    const { context, dashboard, sessions, create } = yield* setup();
++    const { session } = yield* create("read");
++    const sql = Context.get(context, SqlClient.SqlClient);
++    yield* sql`UPDATE t3m_share_grants SET grant_json = ${"{not json"}`;
++    const restarted = yield* Layer.build(
++      ShareGrants.layer.pipe(
++        Layer.provide(Layer.succeedContext(context)),
++        Layer.provide(Layer.succeed(ShareDashboard.ShareDashboard, dashboard)),
++        Layer.provide(
++          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
++            getEnvironmentId: Effect.succeed(EnvironmentId.make("share-test")),
++          }),
++        ),
++        Layer.provide(NodeServices.layer),
++      ),
++    );
++    const grants = Context.get(restarted, ShareGrants.ShareGrants);
++    expect(yield* grants.access(session, threadId)).toBeNull();
++    expect(yield* sessions.listActive()).toEqual([]);
++  }),
 +);

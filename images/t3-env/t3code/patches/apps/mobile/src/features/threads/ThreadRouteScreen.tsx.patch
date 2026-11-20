@@ -1,13 +1,31 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-index 4d814d3a8a4f7d2c73b36f9c81d02817b6c15047..4ec4f332e51ece20962d1ea8668fd41066a8c12a 100644
+index 4d814d3a8a4f7d2c73b36f9c81d02817b6c15047..038e9b803dd85fc47c07b651e445308c1e1c5220 100644
 --- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-@@ -1102,6 +1102,7 @@ function ThreadRouteContent(
+@@ -91,6 +91,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
+ import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
+ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+ import { useThreadComposerState } from "../../state/use-thread-composer-state";
++import { useLegacyPlanModeState } from "./use-legacy-plan-mode-enabled";
+ import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
+ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+ import { threadEnvironment } from "../../state/threads";
+@@ -383,6 +384,7 @@ function ThreadRouteContent(
+   const { selectedThreadCwd } = useSelectedThreadWorktree();
+   const startSideChat = useStartSideChat();
+   const composer = useThreadComposerState({ startSideChat });
++  const legacyPlanMode = useLegacyPlanModeState();
+   const gitState = useSelectedThreadGitState();
+   const gitActions = useSelectedThreadGitActions();
+   const requests = useSelectedThreadRequests();
+@@ -1102,6 +1104,9 @@ function ThreadRouteContent(
            offersSideChat={composer.sideChatUnavailableReason === null}
            onReconnectEnvironment={handleReconnectEnvironment}
            canSwitchThreadProvider={composer.canSwitchThreadProvider}
-+          onUpdateThreadInteractionMode={composer.onUpdateInteractionMode}
++          onUpdateThreadInteractionMode={
++            legacyPlanMode.enabled ? composer.onUpdateInteractionMode : undefined
++          }
            onRespondToApproval={requests.onRespondToApproval}
            onSelectUserInputOption={requests.onSelectUserInputOption}
            onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}

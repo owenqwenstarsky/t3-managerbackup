@@ -1,22 +1,24 @@
 # Multi-repo projects: one git worktree per repository in a plain thread folder, all on one branch, with rollback.
 diff --git a/apps/server/src/project/AggregateWorktrees.ts b/apps/server/src/project/AggregateWorktrees.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3faf1268ff
+index 0000000000000000000000000000000000000000..d539a0d584f0c05d68a2ee4802dfe57acefea806
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorktrees.ts
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,468 @@
 +import {
 +  GitCommandError,
 +  MULTI_REPOSITORY_DEFAULT_BASE_REF,
 +  type ProjectRepository,
 +} from "@t3tools/contracts";
 +import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Cause from "effect/Cause";
 +import * as Context from "effect/Context";
 +import * as SecureRandom from "effect/crypto/SecureRandom";
 +import * as Effect from "effect/Effect";
 +import * as Exit from "effect/Exit";
 +import * as FileSystem from "effect/FileSystem";
 +import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
 +import * as Path from "effect/Path";
 +
 +import * as ServerConfig from "../config.ts";
@@ -205,7 +207,8 @@ index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3f
 +  const removeEmptyContainer = (container: string) =>
 +    fileSystem.readDirectory(container).pipe(
 +      Effect.flatMap((entries) =>
-+        entries.length === 0 ? fileSystem.remove(container) : Effect.void,
++        // remove() refuses a directory unless recursive; it's empty, so nothing else goes.
++        entries.length === 0 ? fileSystem.remove(container, { recursive: true }) : Effect.void,
 +      ),
 +      Effect.ignore,
 +    );
@@ -231,6 +234,7 @@ index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3f
 +      })),
 +    });
 +    const created: Array<MemberPlan> = [];
++    const branched = new Set<MemberPlan>();
 +    const createAll = Effect.gen(function* () {
 +      yield* fileSystem
 +        .makeDirectory(container, { recursive: true })
@@ -261,15 +265,39 @@ index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3f
 +              }
 +            }
 +          }
-+          // Recorded before the call: a failed `worktree add` can leave the branch behind.
++          // Someone may have taken the name since plan(); then the branch is theirs, not ours.
++          if (yield* refExists(cwd, `refs/heads/${input.branch}`)) {
++            return yield* failure(
++              "provision",
++              cwd,
++              `${member.repository.slug}: branch '${input.branch}' already exists.`,
++            );
++          }
 +          created.push(member);
-+          yield* git.createWorktree({
-+            cwd,
-+            refName: startRef,
-+            newRefName: input.branch,
-+            baseRefName,
-+            path: path.join(container, member.repository.slug),
-+          });
++          yield* git
++            .createWorktree({
++              cwd,
++              refName: startRef,
++              newRefName: input.branch,
++              baseRefName,
++              path: path.join(container, member.repository.slug),
++            })
++            .pipe(
++              // A failed `worktree add` can leave our branch behind; a refused `git branch`
++              // means the name was taken in between and creates nothing.
++              Effect.onExit((exit) =>
++                Effect.sync(() => {
++                  const refused =
++                    Exit.isFailure(exit) &&
++                    Cause.findErrorOption(exit.cause).pipe(
++                      Option.exists(
++                        (error) => error.operation === "GitVcsDriver.createWorktree.createBranch",
++                      ),
++                    );
++                  if (!refused) branched.add(member);
++                }),
++              ),
++            );
 +        }),
 +        { concurrency: 4, discard: true },
 +      );
@@ -288,7 +316,7 @@ index 0000000000000000000000000000000000000000..5a8f60b5effa2a491ff7017a1c185b3f
 +                    force: true,
 +                  })
 +                  .pipe(Effect.ignore);
-+                yield* deleteBranchIfPresent(cwd, input.branch);
++                if (branched.has(member)) yield* deleteBranchIfPresent(cwd, input.branch);
 +              }
 +              yield* removeEmptyContainer(container);
 +              yield* roots.forgetWorktree(container);

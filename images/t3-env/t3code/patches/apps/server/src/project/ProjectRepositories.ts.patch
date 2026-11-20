@@ -1,10 +1,10 @@
 # Multi-repo projects: side tables (repository lists, multi-repo worktree folders) and the AggregateRoots lookup; aggregate folders never become Git repositories.
 diff --git a/apps/server/src/project/ProjectRepositories.ts b/apps/server/src/project/ProjectRepositories.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..19e7bf5b71948fdf2fb16694c5d0052116b35fec
+index 0000000000000000000000000000000000000000..f02e1b55dcc9e15ea7677854b852665ed00000ec
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.ts
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,325 @@
 +import { ProjectRepositories } from "@t3tools/contracts";
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
@@ -113,6 +113,23 @@ index 0000000000000000000000000000000000000000..19e7bf5b71948fdf2fb16694c5d00521
 +
 +  const canonical = (value: string) =>
 +    fileSystem.realPath(path.resolve(value)).pipe(Effect.orElseSucceed(() => path.resolve(value)));
++  // Worktree folders are recorded before they exist, so resolve the deepest existing ancestor.
++  const containerKey = (value: string): Effect.Effect<string> => {
++    const resolved = path.resolve(value);
++    return fileSystem.realPath(resolved).pipe(
++      Effect.catch(() => {
++        const parent = path.dirname(resolved);
++        return parent === resolved
++          ? Effect.succeed(resolved)
++          : containerKey(parent).pipe(
++              Effect.map((real) => path.join(real, path.basename(resolved))),
++            );
++      }),
++    );
++  };
++  /** The recorded key, plus the plain resolved path that rows written before keys were real used. */
++  const containerKeys = (value: string) =>
++    containerKey(value).pipe(Effect.map((key) => [key, path.resolve(value)] as const));
 +
 +  const projectRows = sql<{
 +    readonly projectId: string;
@@ -157,9 +174,11 @@ index 0000000000000000000000000000000000000000..19e7bf5b71948fdf2fb16694c5d00521
 +        };
 +      }
 +      const container = path.resolve(cwd);
++      const [key, legacyKey] = yield* containerKeys(cwd);
 +      const worktrees = yield* sql<{ readonly projectId: string; readonly repositoryIds: string }>`
 +        SELECT project_id AS "projectId", repository_ids_json AS "repositoryIds"
-+        FROM t3m_aggregate_worktrees WHERE container_path = ${container}
++        FROM t3m_aggregate_worktrees WHERE container_path IN (${key}, ${legacyKey})
++        ORDER BY container_path = ${key} DESC
 +      `.pipe(Effect.orDie);
 +      const worktree = worktrees[0];
 +      if (worktree === undefined) return null;
@@ -199,16 +218,26 @@ index 0000000000000000000000000000000000000000..19e7bf5b71948fdf2fb16694c5d00521
 +  );
 +
 +  const recordWorktree: AggregateRoots["Service"]["recordWorktree"] = (input) =>
-+    sql`
-+      INSERT INTO t3m_aggregate_worktrees (container_path, project_id, repository_ids_json)
-+      VALUES (${path.resolve(input.container)}, ${input.projectId}, ${JSON.stringify(input.members)})
-+      ON CONFLICT (container_path) DO UPDATE SET
-+        project_id = excluded.project_id,
-+        repository_ids_json = excluded.repository_ids_json
-+    `.pipe(Effect.asVoid, Effect.orDie);
++    containerKey(input.container).pipe(
++      Effect.flatMap(
++        (key) => sql`
++          INSERT INTO t3m_aggregate_worktrees (container_path, project_id, repository_ids_json)
++          VALUES (${key}, ${input.projectId}, ${JSON.stringify(input.members)})
++          ON CONFLICT (container_path) DO UPDATE SET
++            project_id = excluded.project_id,
++            repository_ids_json = excluded.repository_ids_json
++        `,
++      ),
++      Effect.asVoid,
++      Effect.orDie,
++    );
 +
 +  const forgetWorktree: AggregateRoots["Service"]["forgetWorktree"] = (container) =>
-+    sql`DELETE FROM t3m_aggregate_worktrees WHERE container_path = ${path.resolve(container)}`.pipe(
++    containerKeys(container).pipe(
++      Effect.flatMap(
++        ([key, legacyKey]) =>
++          sql`DELETE FROM t3m_aggregate_worktrees WHERE container_path IN (${key}, ${legacyKey})`,
++      ),
 +      Effect.asVoid,
 +      Effect.orDie,
 +    );

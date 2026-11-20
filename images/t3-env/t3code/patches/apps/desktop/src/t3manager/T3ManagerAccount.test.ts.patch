@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f6298ae5407
+index 0000000000000000000000000000000000000000..d819e4454498250a0012e681c012cf75300fee65
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,332 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -14,7 +14,9 @@ index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f62
 +
 +import {
 +  boardsRequest,
++  locksRequest,
 +  normalizeDashboardUrl,
++  sharesRequest,
 +  pkceChallenge,
 +  T3ManagerAccountStore,
 +} from "./T3ManagerAccount.ts";
@@ -66,12 +68,20 @@ index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f62
 +  it.each([
 +    ["t3-manager.example.ts.net", "https://t3-manager.example.ts.net"],
 +    ["  https://t3-manager.example.ts.net/#users  ", "https://t3-manager.example.ts.net"],
-+    ["http://10.0.0.5:8080/path", "http://10.0.0.5:8080"],
++    ["http://localhost:8080/path", "http://localhost:8080"],
++    ["http://127.0.0.1:5173", "http://127.0.0.1:5173"],
 +  ])("%s", (input, expected) => {
 +    expect(normalizeDashboardUrl(input)).toBe(expected);
 +  });
 +
-+  it.each(["", "ftp://x", "https://user:pw@x"])("rejects %j", (input) => {
++  // The sign-in token travels on every request: plain http only on this computer.
++  it.each([
++    "",
++    "ftp://x",
++    "https://user:pw@x",
++    "http://10.0.0.5:8080",
++    "http://dash.example.ts.net",
++  ])("rejects %j", (input) => {
 +    expect(() => normalizeDashboardUrl(input)).toThrow();
 +  });
 +});
@@ -128,6 +138,35 @@ index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f62
 +        lastDashboardUrl: "https://dash.example.ts.net",
 +      });
 +      expect(after.signedOutReason).toContain("ended");
++    } finally {
++      await NodeFSP.rm(dir, { recursive: true, force: true });
++    }
++  });
++
++  it("ends the sign-in a new one replaces", async () => {
++    const seen: { challenge?: string | undefined } = {};
++    const revoked: string[] = [];
++    let issued = 0;
++    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
++      const url = new URL(String(input));
++      if (url.pathname === "/api/desktop/token") {
++        issued += 1;
++        return json(200, {
++          token: `t3md_${issued}`,
++          expiresAt: 0,
++          me: { user: USER, dashboardUrl: url.origin, grantId: `g${issued}` },
++        });
++      }
++      if (url.pathname === "/api/desktop/v1/session" && init?.method === "DELETE")
++        revoked.push(String(new Headers(init.headers).get("Authorization")));
++      return json(200, { ok: true });
++    }) as typeof fetch;
++    const { store, dir } = await makeStore(fetchImpl, approvingBrowser(seen));
++    try {
++      await store.signIn("dash.example.ts.net");
++      await store.signIn("dash.example.ts.net");
++      expect(revoked).toEqual(["Bearer t3md_1"]);
++      expect((await store.getState()).account?.grantId).toBe("g2");
 +    } finally {
 +      await NodeFSP.rm(dir, { recursive: true, force: true });
 +    }
@@ -249,5 +288,52 @@ index 0000000000000000000000000000000000000000..6311552c4f42f4026a6ef5bb8a989f62
 +  it("refuses an unknown change or a missing id", () => {
 +    expect(() => boardsRequest("delete" as never, { id: "i1" })).toThrow("isn't supported");
 +    expect(() => boardsRequest("implement", {})).toThrow("id is required");
++  });
++});
++
++describe("sharesRequest and locksRequest", () => {
++  it("maps sharing operations to fixed routes and passes only the share fields", () => {
++    expect(sharesRequest("users", {})).toEqual({ method: "GET", path: "/shares/users" });
++    expect(sharesRequest("incoming", {})).toEqual({ method: "GET", path: "/shares/incoming" });
++    const recipients = [{ userId: "u2", sessionId: "s", sessionToken: "t" }];
++    expect(
++      sharesRequest("create", {
++        env: "dev",
++        environmentId: "e1",
++        threadId: "t1",
++        threadTitle: "Title",
++        permission: "read",
++        expiresAt: "2026-01-01T00:00:00.000Z",
++        recipients,
++        prepareId: "never-sent",
++      }),
++    ).toEqual({
++      method: "POST",
++      path: "/shares",
++      body: {
++        env: "dev",
++        environmentId: "e1",
++        threadId: "t1",
++        threadTitle: "Title",
++        permission: "read",
++        expiresAt: "2026-01-01T00:00:00.000Z",
++        recipients,
++      },
++    });
++    expect(() => sharesRequest("delete" as never, {})).toThrow("isn't supported");
++  });
++
++  it("maps lock changes to escaped routes and refuses bad scopes and keys", () => {
++    expect(locksRequest("set", { scope: "client", key: "ui.width/x", value: 0 })).toEqual({
++      method: "PUT",
++      path: "/locks/client/ui.width%2Fx",
++      body: { value: 0 },
++    });
++    expect(locksRequest("remove", { scope: "server", key: "defaultAutoPull" })).toEqual({
++      method: "DELETE",
++      path: "/locks/server/defaultAutoPull",
++    });
++    expect(() => locksRequest("set", { scope: "device", key: "a" })).toThrow("scope");
++    expect(() => locksRequest("set", { scope: "client", key: "a".repeat(201) })).toThrow("key");
 +  });
 +});

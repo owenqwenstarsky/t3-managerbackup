@@ -1,9 +1,16 @@
 # Tests for gt: login parsing, precedence over fj/tea, API error mapping, discovery; existing tests run without gt. Conflicting mergeability rows.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
-index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc2747133bef020d 100644
+index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a13b983375 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
-@@ -12,7 +12,11 @@ import * as TestClock from "effect/testing/TestClock";
+@@ -6,13 +6,18 @@ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
+ import * as PlatformError from "effect/PlatformError";
++import * as Result from "effect/Result";
+ import * as Schema from "effect/Schema";
+ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+ import * as TestClock from "effect/testing/TestClock";
  import * as HttpClient from "effect/http/HttpClient";
  import * as HttpClientRequest from "effect/http/HttpClientRequest";
  import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -16,7 +23,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
  import { firstNonEmptyLine } from "@t3tools/source-control-core/server/discovery";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-@@ -34,6 +38,19 @@ const requestJson = (request: HttpClientRequest.HttpClientRequest): unknown => {
+@@ -34,6 +39,19 @@ const requestJson = (request: HttpClientRequest.HttpClientRequest): unknown => {
      : undefined;
  };
  const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -36,7 +43,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
  
  it.effect("reads clone URLs on the given host rather than the checkout's", () => {
    const urls: string[] = [];
-@@ -92,6 +109,7 @@ it.effect("reads clone URLs on the given host rather than the checkout's", () =>
+@@ -92,6 +110,7 @@ it.effect("reads clone URLs on the given host rather than the checkout's", () =>
                  processOutput("origin\thttps://code.example/maria/project.git (fetch)"),
                );
              }
@@ -44,7 +51,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              return Effect.succeed(processOutput(""));
-@@ -555,7 +573,9 @@ it.effect.each([
+@@ -555,7 +574,9 @@ it.effect.each([
    ["Ready", false, true, false, "mergeable"],
    ["Draft", true, false, true, "unknown"],
    ["WIP: Legacy draft", undefined, false, true, "unknown"],
@@ -55,7 +62,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
  ] as const)(
    "reads Forgejo mergeability for %s (draft=%s, mergeable=%s) across list, summary and detail",
    ([title, draft, mergeable, isDraft, mergeability]) => {
-@@ -1597,6 +1617,213 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
+@@ -1597,6 +1618,297 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
    ),
  );
  
@@ -266,10 +273,94 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
 +  ),
 +);
 +
++it.effect("treats a gt that isn't Gitea's as absent, and reports Gitea gt's own errors", () =>
++  Effect.gen(function* () {
++    for (const scenario of ["graphite", "gitea-error", "graphite-with-tea"] as const) {
++      const failure = yield* Effect.gen(function* () {
++        const cli = yield* ForgejoCli.make;
++        return yield* cli
++          .resolveRepository({
++            cwd: "/repo",
++            repository: "http://forgejo.local:3000/maria/project",
++          })
++          .pipe(Effect.result);
++      }).pipe(
++        Effect.provideService(
++          FileSystem.FileSystem,
++          FileSystem.makeNoop({ exists: () => Effect.succeed(false) }),
++        ),
++        Effect.provideService(
++          HttpClient.HttpClient,
++          HttpClient.make(() => {
++            throw new Error("no HTTP request is expected");
++          }),
++        ),
++        Effect.provide(
++          TestSourceControlHost.layer({
++            process: {
++              run: (input) => {
++                if (input.command === "gt")
++                  return Effect.succeed(
++                    scenario === "gitea-error"
++                      ? processOutput("", {
++                          exitCode: ChildProcessSpawner.ExitCode(1),
++                          stderr:
++                            '{"error":{"code":1,"kind":"failure","message":"invalid hosts.yml"}}\n',
++                        })
++                      : processOutput("", {
++                          exitCode: ChildProcessSpawner.ExitCode(1),
++                          stderr: "ERROR: Unknown arguments: status, json, no-input\n",
++                        }),
++                  );
++                if (input.command === "tea" && scenario === "graphite-with-tea")
++                  return Effect.succeed(
++                    processOutput(
++                      encodeJson([
++                        {
++                          name: "work",
++                          url: "http://forgejo.local:3000",
++                          user: "maria",
++                          default: "true",
++                        },
++                      ]),
++                    ),
++                  );
++                return Effect.fail(
++                  new VcsProcessSpawnError({
++                    operation: input.operation,
++                    command: input.command,
++                    cwd: input.cwd,
++                    cause: new Error(`${input.command} not found`),
++                  }),
++                );
++              },
++            },
++          }),
++        ),
++      );
++      if (scenario === "graphite-with-tea") {
++        assert.isTrue(Result.isSuccess(failure));
++        if (Result.isSuccess(failure)) assert.strictEqual(failure.success.command, "tea");
++        continue;
++      }
++      assert.isTrue(Result.isFailure(failure), scenario);
++      if (!Result.isFailure(failure)) continue;
++      if (scenario === "graphite") {
++        // A missing tea is reported as missing, never hidden behind Graphite's gt.
++        assert.strictEqual(failure.failure.command, "tea");
++        assert.strictEqual(failure.failure.reason, "missing-cli");
++      } else {
++        assert.strictEqual(failure.failure.command, "gt");
++        assert.include(failure.failure.detail, "invalid hosts.yml");
++      }
++    }
++  }),
++);
++
  it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
    Effect.gen(function* () {
      const cli = yield* ForgejoCli.make;
-@@ -1631,27 +1858,36 @@ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
+@@ -1631,27 +1943,36 @@ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
        TestSourceControlHost.layer({
          process: {
            run: (input) =>
@@ -327,7 +418,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
          },
        }),
      ),
-@@ -1729,6 +1965,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
+@@ -1729,6 +2050,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -335,7 +426,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
              if (input.command === "git")
                return Effect.succeed(
                  processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) }),
-@@ -1867,6 +2104,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
+@@ -1867,6 +2189,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -343,7 +434,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
              commands.push(input.command);
              if (input.command === "git") {
                repositoryCwd = input.cwd;
-@@ -1995,6 +2233,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
+@@ -1995,6 +2318,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
                  processOutput("origin\thttps://forgejo.test/maria/project.git (fetch)"),
                );
              }
@@ -351,7 +442,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              assert.strictEqual(input.cwd, "/home/maria");
-@@ -2123,6 +2362,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2123,6 +2447,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
            TestSourceControlHost.layer({
              process: {
                run: (input) => {
@@ -359,7 +450,7 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
                  assert.strictEqual(
                    input.command,
                    "fj",
-@@ -2139,17 +2379,27 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2139,44 +2464,64 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
  );
  
  it.effect(
@@ -375,8 +466,13 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
 +        "invalid-storage",
 +        "gt",
 +        "gt-signed-out",
++        // gt is signed in only to another server: fj serves this repository.
++        "gt-other-host",
++        // Graphite's `gt`: never offered, so fj's own sign-in problem is reported.
++        "graphite",
 +      ] as const) {
          const commands: string[] = [];
++        const signedOutFj = scenario === "revoked" || scenario === "graphite";
          yield* Effect.gen(function* () {
            const spec = yield* ForgejoSourceControlProvider.makeDiscovery;
            assert.strictEqual(spec.type, "managed-cli");
@@ -387,19 +483,30 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
 +            result.executable,
 +            scenario === "missing" ? "tea" : scenario === "gt" ? "gt" : "fj",
 +          );
++          const signedOut = scenario === "revoked" || scenario === "graphite";
            assert.strictEqual(
              result.auth.status,
-             scenario === "revoked"
-@@ -2162,21 +2412,22 @@ it.effect(
+-            scenario === "revoked"
++            signedOut
+               ? "unauthenticated"
+               : scenario === "invalid-storage"
+                 ? "unknown"
+                 : "authenticated",
+           );
+-          if (scenario !== "revoked" && scenario !== "invalid-storage")
++          if (!signedOut && scenario !== "invalid-storage")
              assert.deepStrictEqual(result.auth.host, Option.some("forgejo.local:3000"));
++          if (scenario === "graphite")
++            assert.notInclude(
++              Option.getOrElse(result.auth.detail, () => ""),
++              "gt auth",
++            );
            assert.deepStrictEqual(
              result.auth.account,
 -            scenario === "authenticated" || scenario === "missing"
 -              ? Option.some("maria")
 -              : Option.none(),
-+            scenario === "revoked" || scenario === "invalid-storage"
-+              ? Option.none()
-+              : Option.some("maria"),
++            signedOut || scenario === "invalid-storage" ? Option.none() : Option.some("maria"),
            );
            assert.strictEqual(
              commands.some((command) => command.startsWith("tea ")),
@@ -414,19 +521,33 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
                Layer.mock(ForgejoCli.ForgejoCli)({
                  getAccount: (input) => {
 -                  assert.strictEqual(scenario, "authenticated");
-+                  assert.oneOf(scenario, ["authenticated", "gt-signed-out"]);
++                  assert.oneOf(scenario, ["authenticated", "gt-signed-out", "gt-other-host"]);
                    assert.deepStrictEqual(input, {
                      cwd: "/repo",
                      baseUrl: "http://forgejo.local:3000",
-@@ -2215,6 +2466,32 @@ it.effect(
+@@ -2215,6 +2560,49 @@ it.effect(
                        return Effect.succeed(
                          processOutput("http://forgejo.local:3000/maria/project.git\n"),
                        );
 +                    if (input.command === "gt") {
-+                      if (scenario !== "gt" && scenario !== "gt-signed-out")
++                      if (
++                        scenario !== "gt" &&
++                        scenario !== "gt-signed-out" &&
++                        scenario !== "gt-other-host" &&
++                        scenario !== "graphite"
++                      )
 +                        return missingGt(input);
 +                      if (input.args[0] === "--version")
-+                        return Effect.succeed(processOutput("gt version 1.2.0"));
++                        return Effect.succeed(
++                          processOutput(scenario === "graphite" ? "1.4.3" : "gt version 1.2.0"),
++                        );
++                      if (scenario === "graphite")
++                        return Effect.succeed(
++                          processOutput("", {
++                            exitCode: ChildProcessSpawner.ExitCode(1),
++                            stderr: "ERROR: Unknown arguments: status, no-input, json\n",
++                          }),
++                        );
 +                      assert.deepStrictEqual(input.args, [
 +                        "auth",
 +                        "status",
@@ -437,11 +558,14 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
 +                        processOutput(
 +                          encodeJson([
 +                            {
-+                              host: "http://forgejo.local:3000",
++                              host:
++                                scenario === "gt-other-host"
++                                  ? "https://elsewhere.test"
++                                  : "http://forgejo.local:3000",
 +                              user: "maria",
 +                              active: true,
 +                              credential_store: "file",
-+                              credential_available: scenario === "gt",
++                              credential_available: scenario !== "gt-signed-out",
 +                              verified: null,
 +                            },
 +                          ]),
@@ -451,3 +575,12 @@ index 76137928af065dc100a5439664463067d13224e6..be8d29473a0a53a1b706c493cc274713
                      if (input.command === "fj") {
                        assert.strictEqual(input.cwd, "/home/maria");
                        if (scenario === "missing")
+@@ -2239,7 +2627,7 @@ it.effect(
+                       ]);
+                       return Effect.succeed(
+                         processOutput("", {
+-                          exitCode: ChildProcessSpawner.ExitCode(scenario === "revoked" ? 1 : 0),
++                          exitCode: ChildProcessSpawner.ExitCode(signedOutFj ? 1 : 0),
+                         }),
+                       );
+                     }

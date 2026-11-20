@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
 diff --git a/apps/web/src/t3manager/shareConnections.logic.test.ts b/apps/web/src/t3manager/shareConnections.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..46e85e5461356af2331002a90a771c34f8ff2ffc
+index 0000000000000000000000000000000000000000..9e37eb6af4232640be085b4407c86ca42b82b371
 --- /dev/null
 +++ b/apps/web/src/t3manager/shareConnections.logic.test.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,136 @@
 +import { EnvironmentId, type IncomingShare, ThreadId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -95,6 +95,14 @@ index 0000000000000000000000000000000000000000..46e85e5461356af2331002a90a771c34
 +    expect(plan(ended)).toEqual([{ kind: "remove", environmentId: OWNER_ENV }]);
 +    expect(plan({ ...ended, complete: false })).toEqual([]);
 +    expect(plan({ markers: marker })).toEqual([{ kind: "unmark", environmentId: OWNER_ENV }]);
++  });
++
++  it("connects to neither address when shares name one environment at two", () => {
++    expect(
++      plan({
++        shares: [share(), share({ id: "share-2", baseUrl: "https://elsewhere.tail.ts.net" })],
++      }),
++    ).toEqual([{ kind: "conflict", environmentId: OWNER_ENV }]);
 +  });
 +
 +  it("never removes an environment the T3 Manager sign-in linked", () => {

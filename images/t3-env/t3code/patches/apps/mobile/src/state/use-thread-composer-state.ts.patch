@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
-index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..c11e8b595cfe09e13435fb111f957beacdc87a5b 100644
+index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c5c615151 100644
 --- a/apps/mobile/src/state/use-thread-composer-state.ts
 +++ b/apps/mobile/src/state/use-thread-composer-state.ts
 @@ -27,11 +27,11 @@ import { useEffect, useRef, useState } from "react";
@@ -16,15 +16,19 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..c11e8b595cfe09e13435fb111f957bea
    type RuntimeMode,
    type ScopedThreadRef,
    type ThreadId,
-@@ -54,6 +54,7 @@ import {
+@@ -54,6 +54,11 @@ import {
    describeUnavailableModelSelection,
    isModelSelectionUnavailable,
  } from "../lib/modelOptions";
-+import { resolveProviderInteractionMode } from "./legacy-plan-mode";
++import {
++  resolveLegacyPlanModeEnabled,
++  resolvePendingTaskInteractionMode,
++  resolveProviderInteractionMode,
++} from "./legacy-plan-mode";
  
  import type { DraftComposerImageAttachment } from "../lib/composerImages";
  import { scopedThreadKey } from "../lib/scopedEntities";
-@@ -87,6 +88,7 @@ import {
+@@ -87,6 +92,7 @@ import {
    setComposerDraftText,
    setFreshSessionPending,
    useComposerDraft,
@@ -32,7 +36,20 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..c11e8b595cfe09e13435fb111f957bea
    useComposerDraftSettings,
  } from "./use-composer-drafts";
  import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-@@ -330,8 +332,15 @@ export function useThreadComposerState(input: {
+@@ -305,6 +311,12 @@ export function useThreadComposerState(input: {
+   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
+     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
+     : DEFAULT_FOLLOW_UP_BEHAVIOR;
++  const planModeEnabled = resolveLegacyPlanModeEnabled({
++    loaded: AsyncResult.isSuccess(preferencesResult),
++    preference: AsyncResult.isSuccess(preferencesResult)
++      ? preferencesResult.value.planModeEnabled
++      : undefined,
++  });
+   const queueWorkflow = useAtomValue(
+     selectedThreadDetailRef === null
+       ? EMPTY_QUEUE_WORKFLOW_ATOM
+@@ -330,8 +342,17 @@ export function useThreadComposerState(input: {
      serverConfig?.providers ?? [],
    );
    const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
@@ -41,28 +58,31 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..c11e8b595cfe09e13435fb111f957bea
 +  const selectedProvider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
 +    (provider) => provider.instanceId === modelSelection?.instanceId,
 +  );
++  // With Legacy Plan mode off every send runs in build mode, as on web.
 +  const interactionMode = selectedThread
-+    ? resolveProviderInteractionMode(
-+        selectedProvider,
-+        selectedDraft.interactionMode ?? selectedThread.interactionMode,
-+      )
++    ? resolvePendingTaskInteractionMode({
++        planModeEnabled,
++        provider: selectedProvider,
++        draftInteractionMode: selectedDraft.interactionMode ?? selectedThread.interactionMode,
++      })
 +    : null;
    const canSwitchThreadProvider = threadAllowsProviderSwitch({
      thread: selectedThreadShell,
      projection: selectedThreadProjection?.projection,
-@@ -818,7 +827,10 @@ export function useThreadComposerState(input: {
+@@ -818,7 +839,11 @@ export function useThreadComposerState(input: {
        context: draft.context,
        modelSelection,
        runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
 -      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-+      interactionMode: resolveProviderInteractionMode(
++      interactionMode: resolvePendingTaskInteractionMode({
++        planModeEnabled,
 +        provider,
-+        draft.interactionMode ?? thread.interactionMode,
-+      ),
++        draftInteractionMode: draft.interactionMode ?? thread.interactionMode,
++      }),
        ...(compactBeforeSend
          ? { compactBeforeSend, dispatchMode: "queue" as const }
          : followUpDispatchMode === null
-@@ -902,6 +914,20 @@ export function useThreadComposerState(input: {
+@@ -902,6 +927,20 @@ export function useThreadComposerState(input: {
      removeComposerDraftAttachment(threadKey, imageId);
    };
  
@@ -83,7 +103,7 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..c11e8b595cfe09e13435fb111f957bea
    return {
      feedbackSubmissions,
      dismissFeedback,
-@@ -951,6 +977,7 @@ export function useThreadComposerState(input: {
+@@ -951,6 +990,7 @@ export function useThreadComposerState(input: {
      onNativePasteText,
      onRemoveDraftImage,
      onSendMessage,

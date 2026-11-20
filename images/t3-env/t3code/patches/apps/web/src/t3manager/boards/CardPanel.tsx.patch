@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the card side panel: properties, description, plan, links, activity (new file).
 diff --git a/apps/web/src/t3manager/boards/CardPanel.tsx b/apps/web/src/t3manager/boards/CardPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb989ca8329
+index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee732c7627
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/CardPanel.tsx
-@@ -0,0 +1,765 @@
+@@ -0,0 +1,784 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -49,7 +49,13 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +} from "./api";
 +import { Avatar, LabelChip, Pick, PriorityIcon, Section, StatusDot, useConfirm } from "./bits";
 +import { DateCell, TextCell } from "./BoardTable";
-+import { BOARD_LIMITS, PRIORITIES, PRIORITY_LABELS } from "./boards.logic";
++import {
++  BOARD_LIMITS,
++  PRIORITIES,
++  PRIORITY_LABELS,
++  editVersion,
++  type EditStart,
++} from "./boards.logic";
 +import { CardLinks } from "./CardLinks";
 +import { PlanSection } from "./PlanSection";
 +import { toastSuccess, write, type BoardScope } from "./shared";
@@ -272,8 +278,9 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +              <div className="space-y-3">
 +                <TitleField
 +                  title={item.title}
++                  version={item.contentVersion}
 +                  disabled={!access.writable}
-+                  onSave={(title) => edit({ title }, true)}
++                  onSave={(title, version) => edit({ title }, version ?? true)}
 +                />
 +                {item.warnings.map((w) => (
 +                  <Alert key={w} variant="warning">
@@ -387,17 +394,21 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +/** The card's title, edited in place: Enter saves, Escape puts it back. */
 +function TitleField({
 +  title,
++  version,
 +  disabled,
 +  onSave,
 +}: {
 +  title: string;
++  version: number | undefined;
 +  disabled: boolean;
-+  onSave: (title: string) => Promise<boolean>;
++  onSave: (title: string, version: number | undefined) => Promise<boolean>;
 +}) {
 +  const [draft, setDraft] = useState<string | null>(null);
++  const [start, setStart] = useState<EditStart | null>(null);
 +  const commit = async () => {
 +    const next = draft?.trim();
-+    if (next && next !== title) await onSave(next);
++    setStart(null);
++    if (next && next !== title) await onSave(next, editVersion(start, { value: title, version }));
 +    // Saved or refused, the field shows the card's title as the board now has it.
 +    setDraft(null);
 +  };
@@ -408,7 +419,10 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +      rows={1}
 +      readOnly={disabled}
 +      maxLength={BOARD_LIMITS.title}
-+      onChange={(e) => setDraft(e.target.value.replace(/\n/g, " "))}
++      onChange={(e) => {
++        if (draft === null) setStart({ value: title, version });
++        setDraft(e.target.value.replace(/\n/g, " "));
++      }}
 +      onBlur={() => void commit()}
 +      onKeyDown={(e) => {
 +        if (e.key === "Enter") {
@@ -417,6 +431,7 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +        }
 +        if (e.key === "Escape") {
 +          setDraft(null);
++          setStart(null);
 +          const el = e.currentTarget;
 +          requestAnimationFrame(() => el.blur());
 +        }
@@ -454,7 +469,7 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +}: {
 +  scope: BoardScope;
 +  item: BoardItemDetail;
-+  onEdit: (patch: Record<string, unknown>, content?: boolean) => Promise<boolean>;
++  onEdit: (patch: Record<string, unknown>, content?: boolean | number) => Promise<boolean>;
 +}) {
 +  const { board, statuses, access } = scope;
 +  const writable = access.writable;
@@ -541,15 +556,17 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +        <TextCell
 +          label="Repository"
 +          value={item.repo ?? ""}
++          version={item.contentVersion}
 +          disabled={!writable}
 +          placeholder={writable ? "owner/name, or a Gitea URL" : "None"}
 +          className={propInput}
-+          onSave={(v) => onEdit({ repo: v || null }, true)}
++          onSave={(v, version) => onEdit({ repo: v || null }, version ?? true)}
 +        />
 +      </PropRow>
 +      {fields.map((f) => {
 +        const v = item.custom?.[f.id] ?? null;
-+        const save = (next: CustomValue) => onEdit({ custom: { [f.id]: next } }, true);
++        const save = (next: CustomValue, version?: number) =>
++          onEdit({ custom: { [f.id]: next } }, version ?? true);
 +        return (
 +          <PropRow key={f.id} label={f.name}>
 +            {f.kind === "select" ? (
@@ -572,19 +589,23 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +              <DateCell
 +                label={f.name}
 +                value={typeof v === "string" ? v : ""}
++                version={item.contentVersion}
 +                disabled={!writable}
 +                className={propInput}
-+                onSave={(d) => void save(d)}
++                onSave={(d, version) => void save(d, version)}
 +              />
 +            ) : (
 +              <TextCell
 +                label={f.name}
 +                value={v === null ? "" : String(v)}
++                version={item.contentVersion}
 +                numeric={f.kind === "number"}
 +                disabled={!writable}
 +                placeholder={writable ? "Empty" : "None"}
 +                className={propInput}
-+                onSave={(s) => save(s === "" ? null : f.kind === "number" ? Number(s) : s)}
++                onSave={(s, version) =>
++                  save(s === "" ? null : f.kind === "number" ? Number(s) : s, version)
++                }
 +              />
 +            )}
 +          </PropRow>
@@ -688,6 +709,12 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +  const theirs = item.body !== edit.base;
 +  // Another content edit (a title, a field) moved the version but left the description alone.
 +  const version = theirs ? edit.version : item.contentVersion;
++  const save = async () => {
++    if (saving || edit.draft === item.body) return;
++    setSaving(true);
++    await onSave(edit.draft, version);
++    setSaving(false);
++  };
 +  return (
 +    <div className="space-y-2">
 +      {theirs && (
@@ -746,7 +773,7 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +          onKeyDown={(e) => {
 +            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 +              e.preventDefault();
-+              void onSave(edit.draft, version);
++              void save();
 +            }
 +          }}
 +        />
@@ -755,15 +782,7 @@ index 0000000000000000000000000000000000000000..98dc9ab067c3c22e2996bfbb01c25eb9
 +        <Button size="sm" variant="ghost" disabled={saving} onClick={() => void onCancel()}>
 +          Cancel
 +        </Button>
-+        <Button
-+          size="sm"
-+          disabled={saving || edit.draft === item.body}
-+          onClick={async () => {
-+            setSaving(true);
-+            await onSave(edit.draft, version);
-+            setSaving(false);
-+          }}
-+        >
++        <Button size="sm" disabled={saving || edit.draft === item.body} onClick={() => void save()}>
 +          {saving && <Spinner />} Save
 +        </Button>
 +      </div>

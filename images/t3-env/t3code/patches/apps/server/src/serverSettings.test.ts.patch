@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): T3 Manager locks apply live and refuse writes.
 diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
-index 873649cb168f5499b93de8cdadf178de119b7be5..976e7f0d7500c6935080ec5dae33bb8e712b3dab 100644
+index 873649cb168f5499b93de8cdadf178de119b7be5..6443ff1c55a8bc9e7ad7811505fa66ea3badf461 100644
 --- a/apps/server/src/serverSettings.test.ts
 +++ b/apps/server/src/serverSettings.test.ts
 @@ -5,6 +5,7 @@ import {
@@ -36,7 +36,7 @@ index 873649cb168f5499b93de8cdadf178de119b7be5..976e7f0d7500c6935080ec5dae33bb8e
      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
      Layer.provideMerge(
        Layer.fresh(
-@@ -2523,6 +2531,59 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+@@ -2523,6 +2531,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
          ),
      );
  
@@ -50,8 +50,6 @@ index 873649cb168f5499b93de8cdadf178de119b7be5..976e7f0d7500c6935080ec5dae33bb8e
 +            available: true,
 +            current: Ref.get(current),
 +            changes: Stream.fromPubSub(pubsub),
-+            set: () => Effect.die("unused"),
-+            remove: () => Effect.die("unused"),
 +          }),
 +        );
 +        const publish = (state: T3mLocksState) =>

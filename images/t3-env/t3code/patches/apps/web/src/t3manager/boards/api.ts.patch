@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8eb5a8f9c7b534af8130f0b24903a1f23ad58c27
+index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6f665e92e
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,490 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -246,7 +246,12 @@ index 0000000000000000000000000000000000000000..8eb5a8f9c7b534af8130f0b24903a1f2
 +      if (request === latest.current) setState({ key, data, error: null });
 +    } catch (error) {
 +      if (request === latest.current)
-+        setState((s) => ({ ...s, key, error: boardsErrorMessage(error) }));
++        // Keep the last data only for the same key: another key's data would be shown as this one's.
++        setState((s) => ({
++          key,
++          data: s.key === key ? s.data : null,
++          error: boardsErrorMessage(error),
++        }));
 +    }
 +  });
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager, an external system

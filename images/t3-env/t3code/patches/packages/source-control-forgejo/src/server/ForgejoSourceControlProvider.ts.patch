@@ -1,6 +1,6 @@
 # gt in discovery (Settings status), unknown-remote recognition and PR checkout, preferred over fj and tea.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
-index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75b61d0159 100644
+index 8a1b8d49b876fa8954ca0312926155791eba5be7..a1531738e9ad1e563ccde54bd426c7739e84fc2e 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.ts
 @@ -1,4 +1,4 @@
@@ -9,7 +9,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
  import * as Clock from "effect/Clock";
  import * as DateTime from "effect/DateTime";
  import * as Effect from "effect/Effect";
-@@ -22,6 +22,40 @@ import {
+@@ -22,6 +22,45 @@ import {
  import { ForgejoPullRequestSchema, toForgejoChangeRequest } from "./forgejoPullRequests.ts";
  
  const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
@@ -18,7 +18,8 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
 +const installHint =
 +  "Install `gt` 1.0 or later from https://gitea.com/gitea/cli and run `gt auth login --host <server-url>`, install `fj` 0.6 or later from https://codeberg.org/forgejo-contrib/forgejo-cli and run `fj --host <server-url> auth add-token`, or install `tea` 0.16 or later from https://gitea.com/gitea/tea and run `tea login add` for each Forgejo or Gitea server.";
 +
-+const gtDiscovery = (remoteUrl: string) =>
++/** `seen.gitea` records whether the `gt` probed is Gitea's CLI rather than Graphite's. */
++const gtDiscovery = (remoteUrl: string, seen: { gitea: boolean }) =>
 +  ({
 +    type: "cli",
 +    kind: SourceControlProviderKind.make("forgejo"),
@@ -27,14 +28,18 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
 +    versionArgs: ["--version"],
 +    authArgs: ["auth", "status", "--no-input", "--json"],
 +    parseAuth: (input) => {
++      seen.gitea = ForgejoCli.isGiteaGtAuthStatus(input);
 +      const logins = ForgejoCli.parseGtLogins(input.stdout);
 +      const remote = ForgejoCli.parseForgejoRemote(remoteUrl);
-+      const login = (remote && ForgejoCli.matchForgejoLogin(logins, remote)) || logins[0];
++      // A login for another server says nothing about this repository's.
++      const login = remote ? ForgejoCli.matchForgejoLogin(logins, remote) : logins[0];
 +      if (!login)
 +        return providerAuth({
 +          status: "unauthenticated",
-+          detail:
-+            "Run `gt auth login --host <server-url>` to authenticate a Forgejo or Gitea server.",
++          ...(remote ? { host: remote.host } : {}),
++          detail: remote
++            ? `gt has no login for ${remote.host}. Run \`gt auth login --host <server-url>\` for this repository's server.`
++            : "Run `gt auth login --host <server-url>` to authenticate a Forgejo or Gitea server.",
 +        });
 +      const host = ForgejoCli.parseForgejoRemote(login.url)?.host;
 +      return login.valid === "true"
@@ -50,7 +55,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
  
  export const discovery = {
    type: "cli",
-@@ -62,8 +96,7 @@ export const discovery = {
+@@ -62,8 +101,7 @@ export const discovery = {
          }
        : null;
    },
@@ -60,22 +65,27 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
  } satisfies SourceControlCliDiscoverySpec;
  
  export const makeDiscovery = Effect.gen(function* () {
-@@ -91,6 +124,14 @@ export const makeDiscovery = Effect.gen(function* () {
+@@ -91,6 +129,19 @@ export const makeDiscovery = Effect.gen(function* () {
            Effect.map((result) => result.stdout.trim()),
            Effect.orElseSucceed(() => ""),
          );
-+      const gt = yield* probeSourceControlProvider({ cwd, process, spec: gtDiscovery(remoteUrl) });
-+      if (gt.status === "available" && gt.auth.status === "authenticated") return gt;
++      const seen = { gitea: false };
++      const gt = yield* probeSourceControlProvider({
++        cwd,
++        process,
++        spec: gtDiscovery(remoteUrl, seen),
++      });
++      const giteaGt = gt.status === "available" && seen.gitea;
++      if (giteaGt && gt.auth.status === "authenticated") return gt;
 +      // A signed-in fj or tea beats a signed-out gt; otherwise gt's sign-in hint is shown.
 +      const preferGt = (legacy: typeof gt) =>
-+        (legacy.status === "available" && legacy.auth.status === "authenticated") ||
-+        gt.status !== "available"
++        (legacy.status === "available" && legacy.auth.status === "authenticated") || !giteaGt
 +          ? legacy
 +          : gt;
        const credentials = yield* Effect.result(listLogins({ cwd, command: "fj", remoteUrl }));
        const logins = Result.isSuccess(credentials) ? credentials.success : [];
        const remote = ForgejoCli.parseForgejoRemote(remoteUrl);
-@@ -136,7 +177,7 @@ export const makeDiscovery = Effect.gen(function* () {
+@@ -136,7 +187,7 @@ export const makeDiscovery = Effect.gen(function* () {
        if (fj.status === "available" && (login || Result.isFailure(credentials))) {
          if (login && fj.auth.status === "authenticated" && cli.getAccount) {
            const account = yield* cli.getAccount({ cwd, baseUrl: login.url }).pipe(Effect.result);
@@ -84,7 +94,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
              ...fj,
              auth: Result.isSuccess(account)
                ? providerAuth({
-@@ -149,15 +190,15 @@ export const makeDiscovery = Effect.gen(function* () {
+@@ -149,15 +200,15 @@ export const makeDiscovery = Effect.gen(function* () {
                    detail: account.failure.detail,
                    host: ForgejoCli.parseForgejoRemote(login.url)?.host,
                  }),
@@ -103,7 +113,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
      }),
      refineUnknownRemote: Effect.fn("ForgejoSourceControlProvider.refineUnknownRemote")(
        function* (input: {
-@@ -167,14 +208,15 @@ export const makeDiscovery = Effect.gen(function* () {
+@@ -167,14 +218,15 @@ export const makeDiscovery = Effect.gen(function* () {
          const remote = ForgejoCli.parseForgejoRemote(input.context.remoteUrl);
          if (!remote) return null;
          let failure: ForgejoCli.ForgejoCliError | undefined;
@@ -116,12 +126,12 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
            }).pipe(
              Effect.catchIf(
 -              (error) => isMissingExecutable(error.cause),
-+              // Another tool may be installed as `gt`, such as Graphite's.
-+              (error) => command === "gt" || isMissingExecutable(error.cause),
++              // listLogins reports a `gt` that isn't Gitea's (such as Graphite's) as missing.
++              (error) => error.reason === "missing-cli" || isMissingExecutable(error.cause),
                () => Effect.succeed([]),
              ),
              Effect.result,
-@@ -558,7 +600,32 @@ export const make = Effect.gen(function* () {
+@@ -558,7 +610,32 @@ export const make = Effect.gen(function* () {
        function* (input) {
          const repo = yield* cli.resolveRepository(input);
          const pull = yield* getPull(input);
@@ -155,7 +165,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
            // fj checkout cannot target a repository outside the local remotes.
            const urls = yield* request(
              { ...input, path: repositoryPath(repo.repository) },
-@@ -594,7 +661,7 @@ export const make = Effect.gen(function* () {
+@@ -594,7 +671,7 @@ export const make = Effect.gen(function* () {
                  ? ["checkout", branch]
                  : ["checkout", "-b", branch, "FETCH_HEAD"],
            });
@@ -164,7 +174,7 @@ index 8a1b8d49b876fa8954ca0312926155791eba5be7..632867865a27d6fa0a76d46381ff4e75
            yield* cli.execute({
              cwd: input.cwd,
              args: [
-@@ -617,7 +684,7 @@ export const make = Effect.gen(function* () {
+@@ -617,7 +694,7 @@ export const make = Effect.gen(function* () {
                detail: "Forgejo reported a pull request head that is not a commit.",
                reason: "invalid-response",
              });

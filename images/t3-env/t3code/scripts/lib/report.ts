@@ -20,6 +20,8 @@ const LABEL: Record<ProblemKind, string> = {
   hunk: "hunk doesn't match",
   "not-normalized": "not normalized",
   "stray-file": "stray file",
+  ignored: "ignored by upstream",
+  "no-preamble": "no preamble",
   other: "apply failed",
 };
 

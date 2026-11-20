@@ -1,38 +1,36 @@
 # Setting locks (see PATCHING.md → Setting locks): the lock store fed by every connected environment's server config (new file).
 diff --git a/apps/web/src/state/t3mLocks.ts b/apps/web/src/state/t3mLocks.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..579421dfd2039be957fb9679304be4a04d4af408
+index 0000000000000000000000000000000000000000..7799c39793977dd3745bb53625a8ceb7eca7de69
 --- /dev/null
 +++ b/apps/web/src/state/t3mLocks.ts
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,138 @@
 +import {
-+  type EnvironmentId,
 +  type T3mLock,
 +  type T3mLockScope,
 +  type T3mLocksState,
 +  t3mLockedByMessage,
 +} from "@t3tools/contracts";
-+import {
-+  isAtomCommandInterrupted,
-+  runAtomCommand,
-+  squashAtomCommandFailure,
-+} from "@t3tools/client-runtime/state/runtime";
 +import { useSyncExternalStore } from "react";
 +
 +import { setClientSettingLocks } from "~/hooks/useSettings";
 +import { setThemeLock } from "~/hooks/useTheme";
 +import { appAtomRegistry } from "~/rpc/atomRegistry";
++import { shareConnectionMarkersAtom } from "~/t3manager/shareState";
++import { t3ManagerBridge, useT3Manager } from "~/t3manager/store";
 +import { environmentPresentations } from "./presentation";
-+import { serverEnvironment } from "./server";
 +import { clientSettingLocks, pickT3mLocks, themeLock } from "./t3mLocks.logic";
 +
 +export interface T3mLocksView {
 +  readonly state: T3mLocksState;
-+  /** An environment whose owner is a T3 Manager admin; lock changes go through it. */
-+  readonly manageEnvironmentId: EnvironmentId | null;
++  /**
++   * An admin signed in to the desktop app. Lock changes go through that sign-in: never through
++   * an environment, whose key its agents can read.
++   */
++  readonly canManage: boolean;
 +}
 +
-+let view: T3mLocksView | null = null;
++let view: { readonly state: T3mLocksState } | null = null;
 +let viewSignature = "null";
 +const listeners = new Set<() => void>();
 +
@@ -44,35 +42,42 @@ index 0000000000000000000000000000000000000000..579421dfd2039be957fb9679304be4a0
 +
 +/** Keeps every connected T3 Manager environment's lock list applied to this device. */
 +export function startT3mLockSync(): void {
-+  appAtomRegistry.subscribe(
-+    environmentPresentations.presentationsAtom,
-+    (presentations) => {
-+      const configs = new Map(
-+        [...presentations]
-+          .filter(([, presentation]) => presentation.entry.enabled)
-+          .map(([environmentId, presentation]) => [
-+            environmentId,
-+            {
-+              connected: presentation.connection.phase === "connected",
-+              t3mLocks: presentation.serverConfig?.t3mLocks,
-+            },
-+          ]),
-+      );
-+      const next = pickT3mLocks(configs);
-+      const signature = JSON.stringify(next);
-+      if (signature === viewSignature) return;
-+      viewSignature = signature;
-+      view = next;
-+      setClientSettingLocks(clientSettingLocks(next?.state));
-+      setThemeLock(themeLock(next?.state));
-+      for (const listener of listeners) listener();
-+    },
-+    { immediate: true },
-+  );
++  const update = () => {
++    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
++    const configs = new Map(
++      [...presentations]
++        .filter(([, presentation]) => presentation.entry.enabled)
++        .map(([environmentId, presentation]) => [
++          environmentId,
++          {
++            connected: presentation.connection.phase === "connected",
++            t3mLocks: presentation.serverConfig?.t3mLocks,
++          },
++        ]),
++    );
++    const next = pickT3mLocks(
++      configs,
++      new Set(appAtomRegistry.get(shareConnectionMarkersAtom).keys()),
++    );
++    const signature = JSON.stringify(next);
++    if (signature === viewSignature) return;
++    viewSignature = signature;
++    view = next;
++    setClientSettingLocks(clientSettingLocks(next?.state));
++    setThemeLock(themeLock(next?.state));
++    for (const listener of listeners) listener();
++  };
++  appAtomRegistry.subscribe(environmentPresentations.presentationsAtom, update, {
++    immediate: true,
++  });
++  appAtomRegistry.subscribe(shareConnectionMarkersAtom, update);
 +}
 +
 +export function useT3mLocks(): T3mLocksView | null {
-+  return useSyncExternalStore(subscribe, getView, () => null);
++  const current = useSyncExternalStore(subscribe, getView, () => null);
++  const admin = useT3Manager().account?.user.role === "admin";
++  const canManage = admin && t3ManagerBridge() !== null;
++  return current === null ? null : { ...current, canManage };
 +}
 +
 +export function findT3mLock(
@@ -98,9 +103,8 @@ index 0000000000000000000000000000000000000000..579421dfd2039be957fb9679304be4a0
 +const failureMessage = (error: unknown, fallback: string) =>
 +  error instanceof Error && error.message.length > 0 ? error.message : fallback;
 +
-+/** Locks or unlocks settings everywhere. Resolves with an error message, or null on success. */
++/** Locks or unlocks settings everywhere, as the admin signed in to the desktop app. */
 +export async function changeT3mLocks(
-+  environmentId: EnvironmentId,
 +  changes: ReadonlyArray<
 +    | {
 +        readonly kind: "set";
@@ -111,24 +115,31 @@ index 0000000000000000000000000000000000000000..579421dfd2039be957fb9679304be4a0
 +    | { readonly kind: "remove"; readonly scope: T3mLockScope; readonly key: string }
 +  >,
 +): Promise<string | null> {
++  const bridge = t3ManagerBridge();
++  if (bridge === null) return T3M_LOCKS_READ_ONLY;
 +  for (const change of changes) {
-+    const result =
-+      change.kind === "set"
-+        ? await runAtomCommand(appAtomRegistry, serverEnvironment.setSettingLock, {
-+            environmentId,
-+            input: { scope: change.scope, key: change.key, value: change.value },
-+          })
-+        : await runAtomCommand(appAtomRegistry, serverEnvironment.removeSettingLock, {
-+            environmentId,
-+            input: { scope: change.scope, key: change.key },
-+          });
-+    if (result._tag === "Failure") {
-+      if (isAtomCommandInterrupted(result)) return null;
-+      return failureMessage(
-+        squashAtomCommandFailure(result),
-+        change.kind === "set" ? "Couldn't lock that setting." : "Couldn't unlock that setting.",
++    const result = await bridge
++      .locks(change.kind, {
++        scope: change.scope,
++        key: change.key,
++        ...(change.kind === "set" ? { value: change.value } : {}),
++      })
++      .catch((error: unknown) => ({
++        ok: false as const,
++        error: failureMessage(error, ""),
++        code: "error",
++      }));
++    if (!result.ok) {
++      if (result.code === "signed_out") return "Sign in to T3 Manager to change locks.";
++      return (
++        result.error ||
++        (change.kind === "set" ? "Couldn't lock that setting." : "Couldn't unlock that setting.")
 +      );
 +    }
 +  }
 +  return null;
 +}
++
++/** Why this app can't change locks itself. */
++export const T3M_LOCKS_READ_ONLY =
++  "Change locks in the T3 Manager desktop app (as an admin) or the dashboard.";

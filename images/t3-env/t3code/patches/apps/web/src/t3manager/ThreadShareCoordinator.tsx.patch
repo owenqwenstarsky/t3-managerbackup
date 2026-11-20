@@ -1,13 +1,13 @@
 # Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
 diff --git a/apps/web/src/t3manager/ThreadShareCoordinator.tsx b/apps/web/src/t3manager/ThreadShareCoordinator.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7bedbb4e9
+index 0000000000000000000000000000000000000000..ffba3fc3fb4c36ca1d293591b270cd2fbaa712a5
 --- /dev/null
 +++ b/apps/web/src/t3manager/ThreadShareCoordinator.tsx
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import type { EnvironmentId } from "@t3tools/contracts";
-+import { AsyncResult, Atom } from "effect/reactivity";
++import { AsyncResult } from "effect/reactivity";
 +import { useEffect } from "react";
 +
 +import { environmentCatalog } from "../connection/catalog";
@@ -18,6 +18,7 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +  forgetShareConnectionToken,
 +  pruneExpiredShares,
 +  refreshIncomingShares,
++  type ShareSource,
 +  useIncomingShares,
 +} from "./shares";
 +import { shareConnectionMarkersAtom } from "./shareState";
@@ -25,41 +26,42 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +
 +const POLL_MS = 30_000;
 +
-+/** The sources where this session may read incoming shares, which carry credentials. */
-+const permittedSourcesAtom = Atom.family((sourcesKey: string) =>
-+  Atom.make((get) =>
-+    (sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]))
-+      .filter((environmentId) =>
-+        get(serverEnvironment.listIncomingShares.permissionAtom(environmentId)),
-+      )
-+      .join(","),
-+  ).pipe(Atom.withLabel(`t3m-share:sources:${sourcesKey}`)),
-+);
-+
-+/** The environments that list this user's incoming shares: their own T3 Manager environments. */
-+function useShareSources(): ReadonlyArray<EnvironmentId> {
++/**
++ * The desktop app signed in to T3 Manager gets incoming shares with their credentials; anywhere
++ * else this user's primary environment only lists them (its key is readable by agents).
++ */
++function useShareSource(): ShareSource {
 +  const primary = usePrimaryEnvironmentId();
-+  const { account, envs, links } = useT3Manager();
-+  if (t3ManagerBridge() === null || account === null) return primary === null ? [] : [primary];
-+  return envs.flatMap((env) => {
-+    const link = env.mine ? links[env.name] : undefined;
-+    return link === undefined ? [] : [link.environmentId as EnvironmentId];
-+  });
++  const { account } = useT3Manager();
++  const permitted = useAtomValue(
++    serverEnvironment.listIncomingShares.permissionAtom(primary ?? ("" as EnvironmentId)),
++  );
++  if (t3ManagerBridge() !== null) return account === null ? NONE : DESKTOP;
++  return primary !== null && permitted ? { kind: "environment", environmentId: primary } : NONE;
 +}
++const NONE: ShareSource = { kind: "none" };
++const DESKTOP: ShareSource = { kind: "desktop" };
++const sourceKey = (source: ShareSource) =>
++  source.kind === "environment" ? `environment:${source.environmentId}` : source.kind;
++const sourceFromKey = (key: string): ShareSource =>
++  key.startsWith("environment:")
++    ? { kind: "environment", environmentId: key.slice("environment:".length) as EnvironmentId }
++    : key === "desktop"
++      ? DESKTOP
++      : NONE;
 +
 +/** Keeps incoming shares and the connections they need current. */
 +export function ThreadShareCoordinator() {
-+  const sourcesKey = useAtomValue(permittedSourcesAtom(useShareSources().join(",")));
++  const key = sourceKey(useShareSource());
 +  const catalogReady = useAtomValue(environmentCatalog.catalogValueAtom).isReady;
 +  const markers = useAtomValue(shareConnectionMarkersAtom);
 +  const shares = useIncomingShares();
 +  const nextExpiry = nextShareExpiry(shares);
 +
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the owner's server for incoming shares and refetches on window focus
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls T3 Manager for incoming shares and refetches on window focus
 +  useEffect(() => {
 +    if (!catalogReady) return;
-+    const ids = sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]);
-+    const refresh = () => void refreshIncomingShares(ids);
++    const refresh = () => void refreshIncomingShares(sourceFromKey(key));
 +    refresh();
 +    const timer = window.setInterval(refresh, POLL_MS);
 +    window.addEventListener("focus", refresh);
@@ -67,7 +69,7 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +      window.clearInterval(timer);
 +      window.removeEventListener("focus", refresh);
 +    };
-+  }, [sourcesKey, catalogReady]);
++  }, [key, catalogReady]);
 +
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one timer drops the next share to end at its expiry time
 +  useEffect(() => {
@@ -85,7 +87,7 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +        <ShareConnectionWatcher
 +          key={environmentId}
 +          environmentId={environmentId as EnvironmentId}
-+          sourcesKey={sourcesKey}
++          sourceKey={key}
 +        />
 +      ))}
 +    </>
@@ -94,10 +96,10 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +
 +function ShareConnectionWatcher({
 +  environmentId,
-+  sourcesKey,
++  sourceKey: key,
 +}: {
 +  readonly environmentId: EnvironmentId;
-+  readonly sourcesKey: string;
++  readonly sourceKey: string;
 +}) {
 +  const result = useAtomValue(environmentCatalog.stateAtom(environmentId));
 +  const failure = AsyncResult.isSuccess(result) ? result.value.lastFailure : null;
@@ -106,7 +108,7 @@ index 0000000000000000000000000000000000000000..b4e902d709ab90845772ad405dbd7bd7
 +  useEffect(() => {
 +    if (!rejected) return;
 +    forgetShareConnectionToken(environmentId);
-+    void refreshIncomingShares(sourcesKey === "" ? [] : (sourcesKey.split(",") as EnvironmentId[]));
-+  }, [rejected, environmentId, sourcesKey]);
++    void refreshIncomingShares(sourceFromKey(key));
++  }, [rejected, environmentId, key]);
 +  return null;
 +}

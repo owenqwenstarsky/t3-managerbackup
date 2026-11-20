@@ -328,4 +328,22 @@ ALTER TABLE board_items ADD COLUMN content_version integer NOT NULL DEFAULT 0;
 ALTER TABLE boards ADD COLUMN default_repo text;
 `,
   },
+  {
+    id: 11,
+    name: "environment identities and desktop shares",
+    sql: `
+-- Each environment's T3 environment id as the dashboard read it from the container (shares.ts).
+-- UNIQUE: no environment can claim another's id, which recipients' apps key their connections by.
+CREATE TABLE env_identities (
+  env_name text PRIMARY KEY,
+  environment_id text NOT NULL UNIQUE,
+  pinned_at bigint NOT NULL
+);
+-- Shares used to be created with the environment's proxy key, which agents can read, and carried
+-- an environment id nobody checked. End them once; they lasted at most 24 hours anyway.
+UPDATE thread_shares SET ended_at = (extract(epoch from now()) * 1000)::bigint, end_reason = 'security-update'
+  WHERE ended_at IS NULL;
+DELETE FROM share_connections;
+`,
+  },
 ];

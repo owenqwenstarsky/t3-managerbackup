@@ -1,0 +1,80 @@
+# Boards (see PATCHING.md → Boards): tests for the sync batching helpers.
+diff --git a/apps/server/src/t3m/BoardSync.test.ts b/apps/server/src/t3m/BoardSync.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb8b3023587baa27dfa3412eda0e9804e9136e69
+--- /dev/null
++++ b/apps/server/src/t3m/BoardSync.test.ts
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from "@effect/vitest";
++import type { BoardThreadSnapshot } from "./BoardSnapshot.ts";
++import {
++  changedSnapshots,
++  chunkSnapshots,
++  keepSent,
++  newlyLinked,
++  snapshotHash,
++  SYNC_MAX_THREADS,
++} from "./BoardSync.ts";
++
++const snap = (threadId: string, markdown = ""): BoardThreadSnapshot => ({
++  threadId,
++  title: "",
++  mode: "default",
++  state: "idle",
++  plan: markdown === "" ? null : { id: `plan:${threadId}`, markdown },
++  pullRequests: [],
++});
++
++describe("chunkSnapshots", () => {
++  it("keeps each request under the thread and byte limits, in order", () => {
++    const many = Array.from({ length: 120 }, (_, i) => snap(`t${i}`));
++    const byCount = chunkSnapshots(many);
++    expect(byCount.map((c) => c.length)).toEqual([SYNC_MAX_THREADS, SYNC_MAX_THREADS, 20]);
++    expect(byCount.flat()).toEqual(many);
++
++    const big = Array.from({ length: 5 }, (_, i) => snap(`b${i}`, "x".repeat(60_000)));
++    const byBytes = chunkSnapshots(big, { maxThreads: 50, maxBytes: 130_000 });
++    expect(byBytes.map((c) => c.length)).toEqual([2, 2, 1]);
++    for (const chunk of byBytes)
++      expect(Buffer.byteLength(JSON.stringify({ threads: chunk }))).toBeLessThanOrEqual(130_000);
++  });
++
++  it("still sends a snapshot bigger than the limit, alone", () => {
++    const chunks = chunkSnapshots([snap("a"), snap("huge", "x".repeat(2_000)), snap("b")], {
++      maxThreads: 50,
++      maxBytes: 1_000,
++    });
++    expect(chunks.map((c) => c.map((s) => s.threadId))).toEqual([["a"], ["huge"], ["b"]]);
++  });
++});
++
++describe("changedSnapshots", () => {
++  it("skips snapshots identical to the last one sent", () => {
++    const a = snap("a");
++    const b = snap("b");
++    const sent = new Map([
++      ["a", snapshotHash(a)],
++      ["b", snapshotHash(b)],
++    ]);
++    const bRunning = { ...b, state: "running" as const };
++    expect(changedSnapshots([a, bRunning, snap("c")], sent).map((c) => c.snapshot)).toEqual([
++      bRunning,
++      snap("c"),
++    ]);
++  });
++});
++
++describe("newlyLinked / keepSent", () => {
++  it("offers only threads linked since the last look, and always resends them", () => {
++    const added = newlyLinked(new Set(["a", "b"]), ["a", "b", "c", "c"]);
++    expect(added).toEqual(["c"]);
++    expect(newlyLinked(new Set(["a"]), ["a"])).toEqual([]);
++
++    const sent = new Map([
++      ["a", "ha"],
++      ["gone", "hg"],
++      ["c", "stale"],
++    ]);
++    expect([...keepSent(sent, ["a", "b", "c"], added)]).toEqual([["a", "ha"]]);
++  });
++});
