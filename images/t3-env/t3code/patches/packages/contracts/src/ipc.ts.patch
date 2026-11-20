@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25339cb3216bcc415654da8025f4cda4c7092ca7..837568d0d6f6e2ae7fde181bc7420b11a1d47d31 100644
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..a0191653405d38e69f930bb37b2b00bd28eef6d0 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1191,6 +1191,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..837568d0d6f6e2ae7fde181bc7420b11
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1379,3 +1381,133 @@ export interface LocalApi {
+@@ -1379,3 +1381,134 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -93,6 +93,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..837568d0d6f6e2ae7fde181bc7420b11
 +  | "addLink"
 +  | "removeLink"
 +  | "targets"
++  | "models"
 +  | "createBoard"
 +  | "updateBoard"
 +  | "deleteBoard"

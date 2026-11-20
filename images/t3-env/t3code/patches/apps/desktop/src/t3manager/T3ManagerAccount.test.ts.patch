@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d819e4454498250a0012e681c012cf75300fee65
+index 0000000000000000000000000000000000000000..9f762ae57a2b0b205bca7f05283875dd401100e8
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,370 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -283,6 +283,44 @@ index 0000000000000000000000000000000000000000..d819e4454498250a0012e681c012cf75
 +      path: "/boards/OPS",
 +    });
 +    expect(() => boardsRequest("removeLink", { id: "i1" })).toThrow("linkId is required");
++  });
++
++  it("passes models when starting, implementing and saving board defaults", () => {
++    const opus = {
++      provider: "claudeAgent",
++      model: "claude-opus-5-5",
++      effort: "max",
++      fastMode: false,
++    };
++    expect(
++      boardsRequest("plan", { id: "i1", env: "e", projectId: "p", models: { plan: opus } }),
++    ).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/plan",
++      body: { env: "e", projectId: "p", models: { plan: opus } },
++    });
++    expect(boardsRequest("implement", { id: "i1" })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/implement",
++      body: {},
++    });
++    expect(boardsRequest("implement", { id: "i1", implement: null })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/implement",
++      body: { implement: null },
++    });
++    expect(boardsRequest("models", { key: "T3M", env: "alice env" })).toEqual({
++      method: "GET",
++      path: "/boards/T3M/models?env=alice%20env",
++    });
++    expect(() => boardsRequest("models", { key: "T3M" })).toThrow("env is required");
++    expect(
++      boardsRequest("updateBoard", { key: "OPS", threadModels: { plan: opus, implement: null } }),
++    ).toEqual({
++      method: "PATCH",
++      path: "/boards/OPS",
++      body: { threadModels: { plan: opus, implement: null } },
++    });
 +  });
 +
 +  it("refuses an unknown change or a missing id", () => {

@@ -70,6 +70,7 @@ beforeEach(async () => {
   created = vi.fn(async () => ({ threadId: "thread-new", projectId: "p1", runId: "r1" }));
   const planDeps: PlanDeps = {
     threads: { projects: async () => [{ id: "p1", title: "t3-manager", workspaceRoot: "/w/t3-manager" }], create: created as never, send: vi.fn(async () => ({})) },
+    catalogs: { get: async () => ({ providers: [{ id: "claudeAgent", driverKind: "claudeAgent", label: "Claude", models: [{ id: "claude-opus-5-5", label: "Opus", efforts: ["high"], fastMode: false }] }] }) },
     repoInfo: async () => ({ "/w/t3-manager": { remote: "https://git.example.com/o/t3-manager.git", defaultRef: "origin/master", head: "master" } }),
     envOwners: () => U.directory.owners(),
     userName: () => undefined,
@@ -161,6 +162,14 @@ describe("boards inside T3 Code", () => {
     expect(created).toHaveBeenCalledWith("alice-env", expect.objectContaining({ interactionMode: "plan" }));
   });
 
+  it("lists models only for an environment the person may use", async () => {
+    expect((await desk("GET", "/boards/T3M/models?env=alice-env", undefined, bobToken)).status).toBe(404);
+    const r = await desk<{ providers: { id: string }[] }>("GET", "/boards/T3M/models?env=alice-env");
+    expect(r.status).toBe(200);
+    expect(r.body.providers.map((p) => p.id)).toEqual(["claudeAgent"]);
+    expect((await desk("GET", "/boards/NOPE/models?env=alice-env")).status).toBe(404);
+  });
+
   it("drops a plan that belongs to the card's previous thread when a new thread is linked", async () => {
     const item = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Replan" })).body;
     await desk("POST", `/boards/items/${item.id}/plan`, { env: "alice-env", projectId: "p1" });
@@ -223,6 +232,10 @@ describe("boards inside T3 Code", () => {
     const statuses = renamed.body.statuses.map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
     const reordered = await desk<BoardDetail>("PUT", "/boards/OPS/statuses", { statuses: [...statuses].reverse() }, adminToken);
     expect(reordered.status).toBe(200);
+    const models = { plan: { provider: "claudeAgent", model: "claude-opus-5-5", effort: "high", fastMode: false }, implement: null };
+    expect((await desk("PATCH", "/boards/OPS", { threadModels: models })).status).toBe(403);
+    expect((await desk<BoardDetail>("PATCH", "/boards/OPS", { threadModels: models }, adminToken)).body.threadModels).toEqual(models);
+    expect((await env<{ key: string; threadModels: unknown }[]>("GET", "/view/boards")).body.find((b) => b.key === "OPS")?.threadModels).toEqual(models);
     expect((await desk("DELETE", "/boards/OPS", undefined, adminToken)).status).toBe(200);
     expect((await env<{ key: string }[]>("GET", "/view/boards")).body.map((b) => b.key)).toEqual(["T3M"]);
   });

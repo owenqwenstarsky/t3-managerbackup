@@ -4,6 +4,7 @@
  * which the runner uses, imports settings.ts.
  */
 import type { ReviewBotSettings } from "./shared/boards.js";
+import { selectionOptions, type ModelOption } from "./threadmodels.js";
 
 export type { ReviewBotSettings };
 
@@ -43,14 +44,9 @@ export function loadReviewBot(stored: Partial<ReviewBotSettings> | undefined): R
 
 /**
  * T3 model options for the bot's thread. The effort option's id differs per provider:
- * Claude calls it `effort`, Codex `reasoningEffort` (T3 Code's packages/shared/src/model.ts and
- * contracts/src/modelSelection.ts). Other providers get no effort option, so an unknown id
- * can't make the launch fail.
+ * Claude calls it `effort`, Codex `reasoningEffort`. Other providers get no effort option, so an
+ * unknown id can't make the launch fail. Board threads use the same rule (threadmodels.ts).
  */
-export function modelOptions(model: ReviewBotSettings["model"]): { id: string; value: string | boolean }[] {
-  const out: { id: string; value: string | boolean }[] = [];
-  const effortId = model.provider === "claudeAgent" ? "effort" : model.provider === "codex" ? "reasoningEffort" : null;
-  if (effortId && model.effort) out.push({ id: effortId, value: model.effort });
-  if (model.fastMode) out.push({ id: "fastMode", value: true });
-  return out;
+export function modelOptions(model: ReviewBotSettings["model"]): ModelOption[] {
+  return selectionOptions(model);
 }

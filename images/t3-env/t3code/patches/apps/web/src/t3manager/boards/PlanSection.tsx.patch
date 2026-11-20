@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): Plan / Implement / Request changes, the Done summary and the start dialog (new file).
 diff --git a/apps/web/src/t3manager/boards/PlanSection.tsx b/apps/web/src/t3manager/boards/PlanSection.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744c64b6801
+index 0000000000000000000000000000000000000000..2c2a8b89b9c14163cf343d7329414837cd36be97
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/PlanSection.tsx
-@@ -0,0 +1,710 @@
+@@ -0,0 +1,828 @@
 +import {
 +  AlertTriangleIcon,
 +  CheckCircle2Icon,
@@ -40,13 +40,26 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +import { Textarea } from "../../components/ui/textarea";
 +import {
 +  changeBoards,
++  useModelCatalog,
 +  usePolled,
 +  type BoardItem,
 +  type BoardItemDetail,
 +  type BoardLink,
++  type ThreadModel,
++  type ThreadModels,
 +} from "./api";
 +import { Ago, LiveSpinner, Pick, Section, linkIcon } from "./bits";
-+import { BOARD_LIMITS, latestPr, planView, prNumber, threadEnded } from "./boards.logic";
++import {
++  BOARD_LIMITS,
++  implementModel,
++  latestPr,
++  modelProblem,
++  planView,
++  prNumber,
++  threadEnded,
++  threadModelLabel,
++} from "./boards.logic";
++import { ModelPicker } from "./ModelPicker";
 +import { toastSuccess, write, type BoardScope } from "./shared";
 +
 +type StartKind = "plan" | "run";
@@ -69,9 +82,12 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +  /** Opens a thread when it's in this environment; null otherwise. */
 +  onOpenThread: (link: BoardLink) => (() => void) | null;
 +}) {
-+  const { environmentId, statuses, access } = scope;
++  const { environmentId, statuses, access, board } = scope;
 +  const writable = access.writable;
 +  const [dialog, setDialog] = useState<StartKind | null>(null);
++  // undefined: implement with the model chosen at start; anything else replaces it for this run.
++  const [implementWith, setImplementWith] = useState<ThreadModel | null | undefined>(undefined);
++  const [changingModel, setChangingModel] = useState(false);
 +  const [history, setHistory] = useState(false);
 +  const [busy, setBusy] = useState(false);
 +  const status = statuses.find((s) => s.id === item.statusId);
@@ -87,17 +103,28 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +    </Button>
 +  );
 +  const where = thread?.env ? ` in ${thread.env}` : "";
++  const implementCatalog = useModelCatalog(
++    environmentId,
++    board.key,
++    changingModel ? thread?.env : null,
++  );
++  const implementTarget =
++    implementWith !== undefined
++      ? implementWith
++      : implementModel(thread?.models, board.threadModels);
 +
 +  const implement = async () => {
 +    setBusy(true);
 +    const next = await write<BoardItem>(
 +      environmentId,
 +      "implement",
-+      { id: item.id },
++      { id: item.id, ...(implementWith !== undefined ? { implement: implementWith } : {}) },
 +      "Couldn't start implementing",
 +    );
 +    setBusy(false);
 +    if (!next) return;
++    setChangingModel(false);
++    setImplementWith(undefined);
 +    toastSuccess(
 +      `Implementing ${item.ref}`,
 +      "Same thread, out of plan mode. It ends in one pull request.",
@@ -275,15 +302,44 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +        ) : (
 +          <Skeleton shape="card" className="h-24" />
 +        )}
++        {writable && ready && feedback === null && thread && changingModel && (
++          <div className="space-y-2 rounded-xl border p-3">
++            <ModelPicker
++              label="Implement with"
++              value={implementTarget}
++              onChange={setImplementWith}
++              catalog={implementCatalog.data}
++              loading={implementCatalog.loading}
++              nullLabel="Keep the planning model"
++            />
++            <p className="text-xs text-muted-foreground">
++              Only for this card. The thread switches to it before it starts implementing.
++            </p>
++          </div>
++        )}
 +        {writable && ready && feedback === null && thread && (
 +          <div className="flex flex-wrap items-center gap-2">
-+            <Button size="sm" disabled={busy} onClick={() => void implement()}>
++            <Button
++              size="sm"
++              disabled={busy || !!modelProblem(implementWith ?? null)}
++              onClick={() => void implement()}
++            >
 +              {busy ? <Spinner /> : <HammerIcon />} Implement
 +            </Button>
 +            <Button size="sm" variant="outline" onClick={() => onFeedback("")}>
 +              <MessageSquareDiffIcon /> Request changes
 +            </Button>
-+            <span className="flex-1" />
++            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
++              {!changingModel && (
++                <>
++                  Implements with{" "}
++                  {implementTarget ? threadModelLabel(implementTarget) : "the planning model"} ·{" "}
++                  <Button variant="link" size="xs" onClick={() => setChangingModel(true)}>
++                    Change
++                  </Button>
++                </>
++              )}
++            </span>
 +            {openButton}
 +          </div>
 +        )}
@@ -525,11 +581,11 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +  const projects = usePolled(
 +    chosenEnv ? `projects:${environmentId}:${item.id}:${chosenEnv}` : null,
 +    () =>
-+      changeBoards<{ projects: ProjectRow[]; prompts?: { plan: string; run: string } }>(
-+        environmentId,
-+        "projects",
-+        { id: item.id, env: chosenEnv },
-+      ),
++      changeBoards<{
++        projects: ProjectRow[];
++        prompts?: { plan: string; run: string };
++        threadModels?: ThreadModels;
++      }>(environmentId, "projects", { id: item.id, env: chosenEnv }),
 +    60_000,
 +  );
 +  const [projectId, setProjectId] = useState("");
@@ -542,7 +598,19 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +  const prompts = projects.data?.prompts;
 +  const shownPrompt = prompt ?? prompts?.[kind] ?? "";
 +  const noEnvs = targets.data && envs.length === 0;
-+  const canStart = !!chosenEnv && !!chosenProject && !busy && (!prompts || !!shownPrompt.trim());
++  // null until someone changes a model here: then the board's defaults apply on T3 Manager.
++  const [models, setModels] = useState<ThreadModels | null>(null);
++  const [editModels, setEditModels] = useState(false);
++  const catalog = useModelCatalog(environmentId, scope.board.key, editModels ? chosenEnv : null);
++  const shownModels = models ??
++    projects.data?.threadModels ??
++    scope.board.threadModels ?? { plan: null, implement: null };
++  const setModel = (side: keyof ThreadModels, v: ThreadModel | null) =>
++    setModels({ ...shownModels, [side]: v });
++  const modelsProblem =
++    modelProblem(kind === "plan" ? shownModels.plan : null) ?? modelProblem(shownModels.implement);
++  const canStart =
++    !!chosenEnv && !!chosenProject && !busy && !modelsProblem && (!prompts || !!shownPrompt.trim());
 +
 +  const start = async () => {
 +    if (!canStart) return;
@@ -551,7 +619,14 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +    const next = await write<BoardItem>(
 +      environmentId,
 +      kind,
-+      { id: item.id, env: chosenEnv, projectId: chosenProject, runtimeMode: mode, ...sendPrompt },
++      {
++        id: item.id,
++        env: chosenEnv,
++        projectId: chosenProject,
++        runtimeMode: mode,
++        ...sendPrompt,
++        ...(models ? { models: kind === "plan" ? models : { implement: models.implement } } : {}),
++      },
 +      "Couldn't start the thread",
 +    );
 +    setBusy(false);
@@ -680,6 +755,49 @@ index 0000000000000000000000000000000000000000..c9e0309a93a61203eb8d24f7f54c6744
 +                  options={RUNTIME_MODES}
 +                />
 +              </div>
++              {editModels ? (
++                <div className="space-y-4 rounded-xl border p-3">
++                  {kind === "plan" && (
++                    <ModelPicker
++                      label="Planning"
++                      value={shownModels.plan}
++                      onChange={(v) => setModel("plan", v)}
++                      catalog={catalog.data}
++                      loading={catalog.loading}
++                    />
++                  )}
++                  <ModelPicker
++                    label={kind === "plan" ? "Implementing" : "Model"}
++                    value={shownModels.implement}
++                    onChange={(v) => setModel("implement", v)}
++                    catalog={catalog.data}
++                    loading={catalog.loading}
++                    nullLabel={kind === "plan" ? "Keep the planning model" : "Environment default"}
++                  />
++                  <p className="text-xs text-muted-foreground">
++                    {kind === "plan"
++                      ? "Implement switches the thread to the implementing model. "
++                      : ""}
++                    Defaults come from the board's settings.
++                  </p>
++                </div>
++              ) : (
++                <div className="flex flex-wrap items-center gap-2 text-sm">
++                  <Label>Model</Label>
++                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
++                    {kind === "plan"
++                      ? `Plans with ${threadModelLabel(shownModels.plan)} · implements with ${
++                          shownModels.implement
++                            ? threadModelLabel(shownModels.implement)
++                            : "the same"
++                        }`
++                      : threadModelLabel(shownModels.implement)}
++                  </span>
++                  <Button variant="ghost" size="xs" onClick={() => setEditModels(true)}>
++                    Change
++                  </Button>
++                </div>
++              )}
 +              <div className="grid gap-1.5">
 +                <Label htmlFor="board-start-prompt">First message</Label>
 +                {projects.loading ? (

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6f665e92e
+index 0000000000000000000000000000000000000000..5a22069d1d6a654bc3675b7a4a404b6cc8b9a6bf
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,543 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -46,6 +46,36 @@ index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6
 +  options: SelectOption[];
 +  position: number;
 +}
++/** A board thread's model; `effort` "" is the provider's default. */
++export interface ThreadModel {
++  provider: string;
++  model: string;
++  effort: string;
++  fastMode: boolean;
++}
++/** Planning, then implementing (also Run without plan). null: the environment's default. */
++export interface ThreadModels {
++  plan: ThreadModel | null;
++  implement: ThreadModel | null;
++}
++/** An environment's providers and models, read by T3 Manager from its T3 Code. */
++export interface ModelCatalog {
++  providers: {
++    id: string;
++    driverKind: string;
++    label: string;
++    unavailable?: string;
++    models: {
++      id: string;
++      label: string;
++      efforts: string[];
++      effortDefault?: string;
++      fastMode: boolean;
++    }[];
++  }[];
++  /** Set when the environment couldn't be read; pickers fall back to typed fields. */
++  error?: string;
++}
 +export interface BoardLink {
 +  id: string;
 +  kind: "thread" | "pull_request" | "issue";
@@ -58,6 +88,8 @@ index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6
 +  mode: "plan" | "default" | null;
 +  /** Thread links: T3 Code wakes the thread when someone else changes the card. */
 +  watching?: boolean;
++  /** Thread links started from the board: the models chosen for planning and implementing. */
++  models?: ThreadModels;
 +}
 +export interface BoardItem {
 +  id: string;
@@ -134,6 +166,8 @@ index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6
 +  description?: string;
 +  /** New cards start with this repository. Missing from older dashboards. */
 +  defaultRepo?: string | null;
++  /** Default models for the board's threads. Missing from older dashboards. */
++  threadModels?: ThreadModels;
 +  automation?: BoardAutomation;
 +  statuses: BoardStatus[];
 +  fields?: BoardField[];
@@ -182,7 +216,7 @@ index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6
 +  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
 +  const result = await bridge.boards(op, args);
 +  if (!result.ok) throw new Error(result.error);
-+  if (op !== "projects" && op !== "targets") refreshThreadCards(environmentId);
++  if (op !== "projects" && op !== "targets" && op !== "models") refreshThreadCards(environmentId);
 +  return result.value as T;
 +}
 +
@@ -278,6 +312,25 @@ index 0000000000000000000000000000000000000000..1ef86f9ee7bad23af8044b436d0241b6
 +    loading: key !== null && (!current || (state.data === null && state.error === null)),
 +    refresh,
 +  };
++}
++
++/**
++ * The providers and models `env` offers, for the model pickers. A failure comes back as a catalog
++ * with `error` (the pickers switch to typed fields).
++ */
++export function useModelCatalog(
++  environmentId: EnvironmentId,
++  boardKey: string,
++  env: string | null | undefined,
++) {
++  return usePolled<ModelCatalog>(
++    env ? `models:${environmentId}:${boardKey}:${env}` : null,
++    () =>
++      changeBoards<ModelCatalog>(environmentId, "models", { key: boardKey, env }).catch(
++        (error: unknown) => ({ providers: [], error: boardsErrorMessage(error) }),
++      ),
++    300_000,
++  );
 +}
 +
 +interface CardsEntry {

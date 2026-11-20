@@ -1,11 +1,28 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { byRank, type BoardDetail, type BoardEvent, type BoardItem, type BoardItemDetail, type ItemPatch } from "../../../server/shared/boards";
+import { byRank, type BoardDetail, type BoardEvent, type BoardItem, type BoardItemDetail, type ItemPatch, type ModelCatalog } from "../../../server/shared/boards";
 import { ApiError, api } from "./api";
 import { PRIORITY_NAMES, reconnectDelay, rollbackCard } from "./boardlogic";
 
 export const boardKey = (key: string) => ["board", key] as const;
 export const itemKey = (id: string) => ["board-item", id] as const;
+
+/**
+ * The providers and models `env` offers, for the model pickers. A failure comes back as a catalog
+ * with `error` (the pickers switch to typed fields), never as a query error.
+ */
+export function useModelCatalog(board: string, env: string | null | undefined) {
+  return useQuery({
+    queryKey: ["board-models", board, env],
+    enabled: !!env,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: () =>
+      api<ModelCatalog>(`/boards/${encodeURIComponent(board)}/models?env=${encodeURIComponent(env ?? "")}`).catch(
+        (e: unknown): ModelCatalog => ({ providers: [], error: e instanceof Error ? e.message : String(e) }),
+      ),
+  });
+}
 
 /** Colour tokens stored on statuses, options and labels → theme variables. */
 export const COLOR_VARS: Record<string, string> = {

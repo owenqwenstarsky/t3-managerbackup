@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { assertEnvAccess } from "./auth.js";
-import { defaultPlanDeps, feedbackSchema, planActions, startSchema, startTargets, type PlanDeps, type PlanUser } from "./boardplan.js";
+import { defaultPlanDeps, feedbackSchema, implementSchema, planActions, startSchema, startTargets, type PlanDeps, type PlanUser } from "./boardplan.js";
 import { parseBody, readJson, type EnvBoardRoutes } from "./boards-env.js";
 import {
   boardCreateSchema,
@@ -207,6 +207,11 @@ export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, plan
     api.post("/boards/items/:id/plan", async (c) => c.json(await actions.start("plan", person(c), c.req.param("id"), parseBody(startSchema, await readJson(c)))));
     api.post("/boards/items/:id/run", async (c) => c.json(await actions.start("run", person(c), c.req.param("id"), parseBody(startSchema, await readJson(c)))));
     api.post("/boards/items/:id/plan/feedback", async (c) => c.json(await actions.feedback(person(c), c.req.param("id"), parseBody(feedbackSchema, await readJson(c)).text)));
-    api.post("/boards/items/:id/implement", async (c) => c.json(await actions.implement(person(c), c.req.param("id"))));
+    api.post("/boards/items/:id/implement", async (c) => c.json(await actions.implement(person(c), c.req.param("id"), parseBody(implementSchema, await readJson(c)))));
+    /** The providers and models an environment offers, for the start dialog and board settings. */
+    api.get("/boards/:key/models", async (c) => {
+      await store.boardIdOf(c.req.param("key"));
+      return c.json(await actions.models(person(c), c.req.query("env") ?? ""));
+    });
   };
 }

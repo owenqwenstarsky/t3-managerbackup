@@ -712,9 +712,16 @@ function describe(a: Activity, board: BoardDetail): ReactNode {
     case "plan_feedback":
       return "asked for changes to the plan";
     case "implement":
-      return <>started implementing plan v{String(d.version ?? "?")}</>;
+      return <>started implementing plan v{String(d.version ?? "?")}{d.model ? ` on ${String(d.model)}` : ""}</>;
     case "run":
-      return <>started {d.mode === "plan" ? "planning" : "a thread"}{d.env ? ` in ${String(d.env)}` : ""}{d.project ? ` · ${String(d.project)}` : ""}</>;
+      return (
+        <>
+          started {d.mode === "plan" ? "planning" : "a thread"}
+          {d.env ? ` in ${String(d.env)}` : ""}
+          {d.project ? ` · ${String(d.project)}` : ""}
+          {d.model ? ` · ${String(d.model)}` : ""}
+        </>
+      );
     case "comment":
       return "commented";
     default:

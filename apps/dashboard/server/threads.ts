@@ -18,6 +18,7 @@ import {
   type T3Link,
 } from "./t3mcp.js";
 import { titleFromMessage, toApiItem, toApiRun, toApiThread, type T3ReadResult, type T3Thread } from "./threadlogic.js";
+import type { CapabilitiesResult } from "./threadmodels.js";
 import type { ApiProject, ApiThread, ApiThreadPage } from "./shared/types.js";
 
 /** Label of the dashboard's MCP client session in each environment's device list. */
@@ -257,6 +258,19 @@ export function makeThreadOps(callTool: ToolCaller) {
         ...(input.notification ? { notification: input.notification } : {}),
       });
       return { runId: r.runId ?? null, delivery: r.delivery ?? null };
+    },
+
+    /** Providers, models and their options in an environment (T3's orchestrator_capabilities). */
+    async capabilities(env: string): Promise<CapabilitiesResult> {
+      return callTool<CapabilitiesResult>(env, "orchestrator_capabilities", {}, { timeoutMs: 20_000 });
+    },
+
+    /** Switches a thread's provider, model and options; the next turn uses them. */
+    async configure(env: string, threadId: string, model: { provider: string; model: string; options?: { id: string; value: string | boolean }[] }): Promise<void> {
+      await callTool(env, "t3_thread_configure", {
+        threadId,
+        modelSelection: { instanceId: model.provider, model: model.model, ...(model.options?.length ? { options: model.options } : {}) },
+      });
     },
 
     /** Interrupts the thread's running turn (nothing happens when it's idle). */

@@ -677,6 +677,24 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
   `interactionMode: "default"`. That argument is the T3 Code patch to
   `t3_thread_send`, which switches the thread's mode first and refuses to go
   above the caller's ceiling. Older images reject it, so they need **Update**.
+- **Models** (`threadmodels.ts`, migration 13). A board keeps default models
+  for planning and implementing (`boards.thread_models`, set in board
+  settings, admins only); the Plan / Run dialog starts from them and can
+  change them for one card. The choice is stored on the thread's link
+  (`board_item_links.models`). Plan launches with the planning model, Run
+  without plan with the implementing one. **Implement** switches the thread
+  to the implementing model with `t3_thread_configure` *before* it sends the
+  prompt, only when that differs from the planning one; if the switch fails
+  it answers 422 and sends nothing, so a plan is never implemented on a model
+  nobody chose. null means the environment's default (for Implement: keep
+  the thread's model). Pickers read `GET /api/boards/:key/models?env=`
+  (also `/api/desktop/v1/boards/:key/models`, `assertEnvAccess`), which
+  calls T3 Code's `orchestrator_capabilities` and caches each environment's
+  answer for a minute. Launches use that catalog for each model's own option
+  ids (Claude `effort`, Codex `reasoningEffort`, `fastMode`) and drop an
+  effort the model doesn't offer; with no catalog they fall back to the
+  review bot's rule. An unreachable environment answers `{ providers: [],
+  error }` and the pickers switch to typed fields.
 - **Automation** (`boardauto.ts`, pure) maps an event and the board's rules to
   at most one move by status category:
   - Implementation starting moves a card out of Todo. Planning never moves it.

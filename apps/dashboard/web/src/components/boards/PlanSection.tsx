@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ExternalLink, Hammer, History, Loader2, MessageSquareDiff, NotebookPen, Play } from "lucide-react";
 import { useState } from "react";
-import type { BoardDetail, BoardItem, BoardItemDetail } from "../../../../server/shared/boards";
-import { applyItem, itemKey } from "../../lib/boards";
+import { boardKeyOfRef, threadModelLabel, type BoardDetail, type BoardItem, type BoardItemDetail, type ThreadModel, type ThreadModels } from "../../../../server/shared/boards";
+import { applyItem, itemKey, useModelCatalog } from "../../lib/boards";
+import { modelProblem } from "../../lib/modelpicker";
 import { api } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { useUnsavedChangesGuard } from "../../lib/hooks";
 import { errorMessage, useToast } from "../feedback";
 import { Button, Field, Modal, Notice, Select, Skeleton, Spinner, cx, inputClass } from "../ui";
 import { Markdown, Section } from "./bits";
+import { ModelPicker } from "./ModelPicker";
 
 interface Target {
   name: string;
@@ -38,10 +40,16 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
     applyItem(qc, board.key, next);
     void qc.invalidateQueries({ queryKey: itemKey(item.id) });
   };
+  // undefined: implement with the model chosen at start; anything else replaces it for this run.
+  const [implementWith, setImplementWith] = useState<ThreadModel | null | undefined>(undefined);
+  const [changingModel, setChangingModel] = useState(false);
+  const implementCatalog = useModelCatalog(board.key, changingModel ? thread?.env : null);
   const implement = useMutation({
-    mutationFn: () => api<BoardItem>(`/boards/items/${item.id}/implement`, { method: "POST" }),
+    mutationFn: () => api<BoardItem>(`/boards/items/${item.id}/implement`, { method: "POST", body: implementWith !== undefined ? { implement: implementWith } : {} }),
     onSuccess: (next) => {
       done(next);
+      setChangingModel(false);
+      setImplementWith(undefined);
       toast.success(`Implementing ${item.ref}`, "Same thread, out of plan mode. It ends in one pull request.");
     },
     onError: (e) => toast.error("Could not start implementing", errorMessage(e)),
@@ -150,15 +158,43 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
         ) : (
           <Skeleton className="h-24" />
         )}
+        {ready && feedback === null && thread && changingModel && (
+          <div className="space-y-2 rounded-xl border border-line p-3">
+            <ModelPicker
+              label="Implement with"
+              value={implementWith !== undefined ? implementWith : implementModel(thread.models, board.threadModels)}
+              onChange={setImplementWith}
+              catalog={implementCatalog.data}
+              loading={implementCatalog.isLoading}
+              nullLabel="Keep the planning model"
+            />
+            <p className="text-xs text-ink-3">Only for this card. The thread switches to it before it starts implementing.</p>
+          </div>
+        )}
         {ready && feedback === null && thread && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" icon={<Hammer className="size-4" />} loading={implement.isPending} onClick={() => implement.mutate()}>
+            <Button
+              variant="primary"
+              icon={<Hammer className="size-4" />}
+              loading={implement.isPending}
+              disabled={!!modelProblem(implementWith ?? null)}
+              onClick={() => implement.mutate()}
+            >
               Implement
             </Button>
             <Button icon={<MessageSquareDiff className="size-4" />} onClick={() => setFeedback("")}>
               Request changes
             </Button>
-            <span className="flex-1" />
+            <span className="flex-1 text-xs text-ink-3">
+              {!changingModel && (
+                <>
+                  Implements with {implementLabel(implementWith !== undefined ? implementWith : implementModel(thread.models, board.threadModels))} ·{" "}
+                  <button type="button" className="text-accent hover:underline" onClick={() => setChangingModel(true)}>
+                    Change
+                  </button>
+                </>
+              )}
+            </span>
             {openThread}
           </div>
         )}
@@ -243,6 +279,12 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
   );
 }
 
+/** The model Implement switches to: the one chosen at start, or the board's default for older threads. */
+function implementModel(models: ThreadModels | undefined, defaults: ThreadModels): ThreadModel | null {
+  return models ? models.implement : defaults.implement;
+}
+const implementLabel = (m: ThreadModel | null) => (m ? threadModelLabel(m) : "the planning model");
+
 const RUNTIME_MODES = [
   { value: "full-access", label: "Full access" },
   { value: "auto", label: "Auto" },
@@ -260,8 +302,16 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
     queryKey: ["board-projects", item.id, chosenEnv],
     enabled: !!chosenEnv,
     retry: false,
-    queryFn: () => api<{ projects: ProjectRow[]; prompts: { plan: string; run: string } }>(`/boards/items/${item.id}/projects?env=${encodeURIComponent(chosenEnv)}`),
+    queryFn: () =>
+      api<{ projects: ProjectRow[]; prompts: { plan: string; run: string }; threadModels?: ThreadModels }>(`/boards/items/${item.id}/projects?env=${encodeURIComponent(chosenEnv)}`),
   });
+  // null until someone changes a model here: then the board's defaults apply on the server.
+  const [models, setModels] = useState<ThreadModels | null>(null);
+  const [editModels, setEditModels] = useState(false);
+  const catalog = useModelCatalog(boardKeyOfRef(item.ref), editModels ? chosenEnv : null);
+  const shownModels = models ?? projects.data?.threadModels ?? { plan: null, implement: null };
+  const setModel = (side: keyof ThreadModels, v: ThreadModel | null) => setModels({ ...shownModels, [side]: v });
+  const modelsProblem = modelProblem(kind === "plan" ? shownModels.plan : null) ?? modelProblem(shownModels.implement);
   const [projectId, setProjectId] = useState("");
   const chosenProject = projectId || projects.data?.projects[0]?.id || "";
   const [prompt, setPrompt] = useState<string | null>(null);
@@ -270,7 +320,13 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
   const start = useMutation({
     mutationFn: () =>
       api<BoardItem>(`/boards/items/${item.id}/${kind}`, {
-        body: { env: chosenEnv, projectId: chosenProject, runtimeMode: mode, ...(prompt !== null ? { prompt } : {}) },
+        body: {
+          env: chosenEnv,
+          projectId: chosenProject,
+          runtimeMode: mode,
+          ...(prompt !== null ? { prompt } : {}),
+          ...(models ? { models: kind === "plan" ? models : { implement: models.implement } } : {}),
+        },
       }),
     onSuccess: (next) => {
       onStarted(next);
@@ -298,7 +354,7 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
           <Button
             variant="primary"
             loading={start.isPending}
-            disabled={!chosenEnv || !chosenProject || !shownPrompt.trim()}
+            disabled={!chosenEnv || !chosenProject || !shownPrompt.trim() || !!modelsProblem}
             icon={kind === "plan" ? <NotebookPen className="size-4" /> : <Play className="size-4" />}
             onClick={() => start.mutate()}
           >
@@ -369,6 +425,36 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
           <Field label="Permissions">
             <Select label="Permissions" className="w-full" value={mode} onChange={setMode} options={RUNTIME_MODES.map((m) => ({ value: m.value, label: m.label }))} />
           </Field>
+          {editModels ? (
+            <div className="space-y-4 rounded-xl border border-line p-3">
+              {kind === "plan" && (
+                <ModelPicker label="Planning" value={shownModels.plan} onChange={(v) => setModel("plan", v)} catalog={catalog.data} loading={catalog.isLoading} />
+              )}
+              <ModelPicker
+                label={kind === "plan" ? "Implementing" : "Model"}
+                value={shownModels.implement}
+                onChange={(v) => setModel("implement", v)}
+                catalog={catalog.data}
+                loading={catalog.isLoading}
+                nullLabel={kind === "plan" ? "Keep the planning model" : "Environment default"}
+              />
+              <p className="text-xs text-ink-3">
+                {kind === "plan" ? "Implement switches the thread to the implementing model. " : ""}Defaults come from the board's settings.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="font-medium text-ink">Model</span>
+              <span className="min-w-0 flex-1 truncate text-ink-2">
+                {kind === "plan"
+                  ? `Plans with ${threadModelLabel(shownModels.plan)} · implements with ${shownModels.implement ? threadModelLabel(shownModels.implement) : "the same"}`
+                  : threadModelLabel(shownModels.implement)}
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => setEditModels(true)}>
+                Change
+              </Button>
+            </div>
+          )}
           <Field label="First message" hint="Built from the card. Edit it if the agent needs more context.">
             {projects.isLoading ? (
               <Skeleton className="h-40" />

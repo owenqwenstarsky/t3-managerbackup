@@ -62,6 +62,65 @@ export interface BoardField {
   position: number;
 }
 
+/**
+ * The model a board thread runs on. `provider` is a T3 provider instance id (e.g. "claudeAgent"),
+ * `effort` "" is the provider's default, `fastMode` applies where the model offers it.
+ */
+export interface ThreadModel {
+  provider: string;
+  model: string;
+  effort: string;
+  fastMode: boolean;
+}
+
+/** Models for a card's thread: planning, then implementing (also "Run without plan"). null: the environment's default. */
+export interface ThreadModels {
+  plan: ThreadModel | null;
+  implement: ThreadModel | null;
+}
+
+export const NO_THREAD_MODELS: ThreadModels = { plan: null, implement: null };
+
+/** Fills in a stored value (jsonb, possibly from an older dashboard). */
+export function threadModelsOf(v: Partial<ThreadModels> | null | undefined): ThreadModels {
+  return { plan: v?.plan ?? null, implement: v?.implement ?? null };
+}
+
+/** Whether two selections run the same thread setup (null is the environment's default). */
+export function sameThreadModel(a: ThreadModel | null | undefined, b: ThreadModel | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.provider === b.provider && a.model === b.model && a.effort === b.effort && a.fastMode === b.fastMode;
+}
+
+/** "claude-opus-5-5 · high · fast", or "Environment default". */
+export function threadModelLabel(m: ThreadModel | null | undefined): string {
+  if (!m) return "Environment default";
+  return [m.model, m.effort || null, m.fastMode ? "fast" : null].filter(Boolean).join(" · ");
+}
+
+/** One environment's providers and models, read from its T3 Code (GET /boards/models?env=). */
+export interface ModelCatalog {
+  providers: CatalogProvider[];
+  /** Set when the environment couldn't be read; pickers fall back to typed fields. */
+  error?: string;
+}
+export interface CatalogProvider {
+  id: string;
+  driverKind: string;
+  label: string;
+  /** Why it can't run threads right now (e.g. not signed in). */
+  unavailable?: string;
+  models: CatalogModel[];
+}
+export interface CatalogModel {
+  id: string;
+  label: string;
+  /** Effort levels the model takes; empty: no effort option. */
+  efforts: string[];
+  effortDefault?: string;
+  fastMode: boolean;
+}
+
 export interface BoardSummary {
   id: string;
   key: string;
@@ -71,6 +130,8 @@ export interface BoardSummary {
   openCount: number;
   /** New cards start with this repository (owner/name). */
   defaultRepo: string | null;
+  /** Default models for the board's threads. */
+  threadModels: ThreadModels;
   createdAt: string;
 }
 
@@ -91,6 +152,8 @@ export interface BoardLink {
   watching: boolean;
   /** "reviewer": the review bot's thread on this card. */
   role?: "reviewer";
+  /** Thread links started from the board: the models chosen for planning and implementing. */
+  models?: ThreadModels;
   updatedAt: string;
 }
 
@@ -200,7 +263,7 @@ export interface ReviewBotSettings {
   /** Shown in comments and prompts. */
   name: string;
   /** effort "" is the provider's default. */
-  model: { provider: string; model: string; effort: string; fastMode: boolean };
+  model: ThreadModel;
   /** Extra audit focus from the admin (markdown). */
   instructions: string;
   /** Board keys it reviews; empty: every board. */
@@ -238,6 +301,8 @@ export interface BoardDetail {
   description: string;
   /** New cards start with this repository (owner/name) unless they name another. */
   defaultRepo: string | null;
+  /** Default models for threads started from the board's cards. */
+  threadModels: ThreadModels;
   automation: BoardAutomation;
   statuses: BoardStatus[];
   fields: BoardField[];

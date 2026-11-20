@@ -598,6 +598,8 @@ const USER_ROUTES: [string, RegExp][] = [
   ["DELETE", /^\/api\/boards\/items\/[^/]+\/links\/[^/]+$/],
   // Planning and running a card: environment access is checked per request.
   ["GET", /^\/api\/boards\/items\/[^/]+\/(targets|projects)$/],
+  // Providers and models of an environment the user may use (assertEnvAccess), for model pickers.
+  ["GET", /^\/api\/boards\/[A-Za-z][A-Za-z0-9]{1,9}\/models$/],
   ["POST", /^\/api\/boards\/items\/[^/]+\/(plan|plan\/feedback|implement|run)$/],
   // The review bot on a card: Run review / Stop (its settings, /api/review-bot, stay admin-only).
   ["POST", /^\/api\/boards\/items\/[^/]+\/review(\/stop)?$/],
