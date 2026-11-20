@@ -178,6 +178,49 @@ describe("boards", () => {
     expect((await req("GET", "/T3M")).status).toBe(404);
     expect((await db.query("SELECT 1 FROM board_items")).length).toBe(0);
   });
+
+  it("new cards start with the board's repository unless they name another or none", async () => {
+    await newBoard();
+    expect((await req("PATCH", "/T3M", { defaultRepo: "o/r" })).status).toBe(403);
+    const saved = await req<BoardDetail & { filled: number }>("PATCH", "/T3M", { defaultRepo: "  o/r  " }, admin.id);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ defaultRepo: "o/r", filled: 0 });
+    expect((await board()).defaultRepo).toBe("o/r");
+    expect((await req<{ defaultRepo: string | null }[]>("GET", "/")).body[0].defaultRepo).toBe("o/r");
+    expect((await newItem("Default")).repo).toBe("o/r");
+    expect((await newItem("None", { repo: null })).repo).toBeNull();
+    expect((await newItem("Blank", { repo: "" })).repo).toBeNull();
+    expect((await newItem("Other", { repo: "o/other" })).repo).toBe("o/other");
+    // Other settings leave it alone; an empty value clears it.
+    await req("PATCH", "/T3M", { title: "Renamed" }, admin.id);
+    expect((await board()).defaultRepo).toBe("o/r");
+    await req("PATCH", "/T3M", { defaultRepo: "" }, admin.id);
+    expect((await board()).defaultRepo).toBeNull();
+    expect((await newItem("After clearing")).repo).toBeNull();
+  });
+
+  it("fills the repository in on cards that have none when asked", async () => {
+    await newBoard();
+    const blank = await newItem("Blank");
+    const other = await newItem("Other", { repo: "o/other" });
+    const r = await req<BoardDetail & { filled: number }>("PATCH", "/T3M", { defaultRepo: "o/r", fillEmptyRepos: true }, admin.id);
+    expect(r.status).toBe(200);
+    expect(r.body.filled).toBe(1);
+    const items = new Map(r.body.items.map((i) => [i.id, i]));
+    expect(items.get(blank.id)?.repo).toBe("o/r");
+    expect(items.get(blank.id)?.contentVersion).toBe(blank.contentVersion + 1);
+    expect(items.get(other.id)).toMatchObject({ repo: "o/other", contentVersion: other.contentVersion });
+    const d = (await req<BoardItemDetail>("GET", `/items/${blank.id}`)).body;
+    expect(d.activity.at(-1)).toMatchObject({
+      kind: "field_change",
+      actor: expect.objectContaining({ kind: "user", name: "Root" }),
+      data: { field: "repo", from: null, to: "o/r" },
+    });
+    // Nothing left to fill, and clearing the default never fills.
+    expect((await req<{ filled: number }>("PATCH", "/T3M", { fillEmptyRepos: true }, admin.id)).body.filled).toBe(0);
+    await newItem("Blank again", { repo: null });
+    expect((await req<{ filled: number }>("PATCH", "/T3M", { defaultRepo: "", fillEmptyRepos: true }, admin.id)).body.filled).toBe(0);
+  });
 });
 
 describe("cards", () => {

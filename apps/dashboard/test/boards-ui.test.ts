@@ -218,8 +218,8 @@ describe("boards inside T3 Code", () => {
     expect((await desk("PUT", "/boards/T3M/fields", { fields: [] })).status).toBe(403);
     const created = await desk<{ key: string }>("POST", "/boards", { key: "OPS", title: "Ops" }, adminToken);
     expect(created.status).toBe(201);
-    const renamed = await desk<BoardDetail>("PATCH", "/boards/OPS", { title: "Operations" }, adminToken);
-    expect(renamed.body.title).toBe("Operations");
+    const renamed = await desk<BoardDetail & { filled: number }>("PATCH", "/boards/OPS", { title: "Operations", defaultRepo: "o/ops", fillEmptyRepos: true }, adminToken);
+    expect(renamed.body).toMatchObject({ title: "Operations", defaultRepo: "o/ops", filled: 0 });
     const statuses = renamed.body.statuses.map((s) => ({ id: s.id, name: s.name, color: s.color, category: s.category }));
     const reordered = await desk<BoardDetail>("PUT", "/boards/OPS/statuses", { statuses: [...statuses].reverse() }, adminToken);
     expect(reordered.status).toBe(200);

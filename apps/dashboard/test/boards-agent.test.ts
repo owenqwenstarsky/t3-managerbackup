@@ -138,9 +138,19 @@ describe("agent board endpoints", () => {
     expect(again.status).toBe(409);
     expect(again.body.error).toContain("already on T3M-2");
     expect((await req<{ error: string }>("POST", "/agent/boards/NOPE/items", { threadId: "thread-3", title: "x" })).body.error).toContain("Boards: T3M");
+    expect(r.body.card.repo).toBeNull();
     expect((await req<{ error: string }>("POST", "/agent/boards/T3M/items", { threadId: "thread-3", title: "x", assignee: "bob" })).body.error).toContain("Usernames: alice, root");
     // Nothing was left behind by the refused calls.
     expect((await store.get("T3M")).items).toHaveLength(2);
+  });
+
+  it("give new cards the board's repository, and show it in the boards list", async () => {
+    await store.update("T3M", { defaultRepo: "BloxBlast/t3-manager" }, admin.id);
+    expect((await req<{ boards: { repo: string | null }[] }>("GET", "/agent/boards")).body.boards[0].repo).toBe("BloxBlast/t3-manager");
+    const r = await req<{ card: AgentCard }>("POST", "/agent/boards/T3M/items", { threadId: "thread-4", title: "Uses the default" });
+    expect(r.body.card.repo).toBe("BloxBlast/t3-manager");
+    const other = await req<{ card: AgentCard }>("POST", "/agent/boards/T3M/items", { threadId: "thread-5", title: "Elsewhere", repo: "BloxBlast/proxy" });
+    expect(other.body.card.repo).toBe("BloxBlast/proxy");
   });
 
   it("watch and unwatch a card", async () => {

@@ -1,15 +1,16 @@
 # Boards (see PATCHING.md → Boards): board settings for admins: name, statuses, fields, automation, delete (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardSettings.tsx b/apps/web/src/t3manager/boards/BoardSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999cf475735d
+index 0000000000000000000000000000000000000000..8c0b99b0cde3691736de16ff7037f14f304bc3ee
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardSettings.tsx
-@@ -0,0 +1,756 @@
+@@ -0,0 +1,805 @@
 +import type { T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 +import { useState, type Dispatch, type SetStateAction } from "react";
 +
 +import { Button } from "../../components/ui/button";
++import { Checkbox } from "../../components/ui/checkbox";
 +import {
 +  Dialog,
 +  DialogDescription,
@@ -45,6 +46,10 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +interface GeneralDraft {
 +  title: string;
 +  description: string;
++  /** New cards start with this repository. */
++  repo: string;
++  /** Also give the repository to the cards that have none. */
++  fill: boolean;
 +}
 +interface StatusDraft {
 +  id?: string;
@@ -88,7 +93,10 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +      options: f.options.map((o) => ({ ...o })),
 +    }));
 +const generalDirty = (d: GeneralDraft, board: BoardDetail) =>
-+  d.title.trim() !== board.title || d.description !== (board.description ?? "");
++  d.title.trim() !== board.title ||
++  d.description !== (board.description ?? "") ||
++  d.repo.trim() !== (board.defaultRepo ?? "") ||
++  (d.fill && !!d.repo.trim());
 +
 +function swap<T>(list: T[], i: number, j: number): T[] {
 +  const next = [...list];
@@ -137,15 +145,16 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +  };
 +
 +  /** Saves and returns the board as T3 Manager now has it (null on failure). */
-+  const save = async (op: T3ManagerBoardsOp, args: Record<string, unknown>, done: string) => {
-+    const next = await write<BoardDetail>(
++  const save: Save = async (op, args, done) => {
++    // A board update also says how many cards it gave the default repository.
++    const next = await write<BoardDetail & { filled?: number }>(
 +      scope.environmentId,
 +      op,
 +      { key: board.key, ...args },
 +      "Couldn't save",
 +    );
 +    if (!next) return null;
-+    toastSuccess(done);
++    toastSuccess(typeof done === "function" ? done(next.filled ?? 0) : done);
 +    await scope.refresh();
 +    onChanged();
 +    return next;
@@ -204,7 +213,8 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +type Save = (
 +  op: T3ManagerBoardsOp,
 +  args: Record<string, unknown>,
-+  done: string,
++  /** The success toast, or one made from how many cards got the board's repository. */
++  done: string | ((filled: number) => string),
 +) => Promise<BoardDetail | null>;
 +
 +function SaveButton({
@@ -244,13 +254,18 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +  onDeleted: () => void;
 +}) {
 +  const { board } = scope;
-+  const { title, description } = draft ?? {
++  const current = draft ?? {
 +    title: board.title,
 +    description: board.description ?? "",
++    repo: board.defaultRepo ?? "",
++    fill: false,
 +  };
++  const { title, description, repo, fill } = current;
++  const edit = (change: Partial<GeneralDraft>) => setDraft({ ...current, ...change });
++  const blank = board.items.filter((i) => !i.repo).length;
 +  const [typed, setTyped] = useState("");
 +  const [deleting, setDeleting] = useState(false);
-+  const dirty = generalDirty({ title, description }, board);
++  const dirty = generalDirty(current, board);
 +  const remove = async () => {
 +    setDeleting(true);
 +    const ok = await write(
@@ -272,7 +287,7 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +          id="board-settings-name"
 +          value={title}
 +          maxLength={300}
-+          onChange={(e) => setDraft({ title: e.target.value, description })}
++          onChange={(e) => edit({ title: e.target.value })}
 +        />
 +      </div>
 +      <div className="grid gap-1.5">
@@ -282,19 +297,53 @@ index 0000000000000000000000000000000000000000..c722a1e33bd96978d3073cae9534999c
 +          rows={3}
 +          value={description}
 +          maxLength={2000}
-+          onChange={(e) => setDraft({ title, description: e.target.value })}
++          onChange={(e) => edit({ description: e.target.value })}
 +        />
 +        <p className="text-xs text-muted-foreground">
 +          Markdown. Shown on the boards list and under the board's name.
 +        </p>
++      </div>
++      <div className="grid gap-1.5">
++        <Label htmlFor="board-settings-repo">Repository</Label>
++        <Input
++          id="board-settings-repo"
++          value={repo}
++          maxLength={300}
++          placeholder="owner/name"
++          onChange={(e) => edit({ repo: e.target.value })}
++        />
++        <p className="text-xs text-muted-foreground">
++          New cards start with this, and it picks the T3 project an agent works in. A card can still
++          name another.
++        </p>
++        {repo.trim() !== "" && blank > 0 && (
++          <label className="mt-1 flex items-center gap-2 text-sm text-foreground">
++            <Checkbox
++              checked={fill}
++              onCheckedChange={(checked) => edit({ fill: checked === true })}
++            />
++            Also set it on the {blank} {blank === 1 ? "card that has" : "cards that have"} no
++            repository
++          </label>
++        )}
 +      </div>
 +      <div className="flex justify-end">
 +        <SaveButton
 +          label="Save"
 +          disabled={!dirty || !title.trim()}
 +          onSave={async () => {
-+            if (await save("updateBoard", { title: title.trim(), description }, "Saved"))
-+              setDraft(null);
++            const saved = await save(
++              "updateBoard",
++              {
++                title: title.trim(),
++                description,
++                defaultRepo: repo.trim(),
++                fillEmptyRepos: fill && !!repo.trim(),
++              },
++              (n) =>
++                n ? `Saved, and set the repository on ${n} ${n === 1 ? "card" : "cards"}` : "Saved",
++            );
++            if (saved) setDraft(null);
 +          }}
 +        />
 +      </div>

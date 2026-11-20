@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): pure helpers for the board view: filters, ranks, sorting, plan view, activity text (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.ts b/apps/web/src/t3manager/boards/boards.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..77c47b2b605d33d75c1d8ee3107859202c033567
+index 0000000000000000000000000000000000000000..25ad6ff3791d3a47271d1d4fed3df98182805f6b
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.ts
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,368 @@
 +/** The newest pull request on a card that isn't closed (links come oldest first). */
 +export function latestPr<L extends { kind: string; state: string }>(links: readonly L[]): L | null {
 +  return links.findLast((l) => l.kind === "pull_request" && l.state !== "closed") ?? null;
@@ -286,13 +286,6 @@ index 0000000000000000000000000000000000000000..77c47b2b605d33d75c1d8ee310785920
 +      count: items.filter((i) => i.statusId === s.id).length,
 +    }))
 +    .filter((s) => s.count > 0);
-+}
-+
-+/** The repository most cards on a board share, to start a new card from. */
-+export function commonRepo(items: readonly { repo: string | null }[]): string {
-+  const counts = new Map<string, number>();
-+  for (const i of items) if (i.repo) counts.set(i.repo, (counts.get(i.repo) ?? 0) + 1);
-+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
 +}
 +
 +/** The board's statuses in column order. */

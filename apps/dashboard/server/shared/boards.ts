@@ -69,6 +69,8 @@ export interface BoardSummary {
   description: string;
   itemCount: number;
   openCount: number;
+  /** New cards start with this repository (owner/name). */
+  defaultRepo: string | null;
   createdAt: string;
 }
 
@@ -169,6 +171,8 @@ export interface BoardDetail {
   key: string;
   title: string;
   description: string;
+  /** New cards start with this repository (owner/name) unless they name another. */
+  defaultRepo: string | null;
   automation: BoardAutomation;
   statuses: BoardStatus[];
   fields: BoardField[];

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the New card dialog (new file).
 diff --git a/apps/web/src/t3manager/boards/NewCard.tsx b/apps/web/src/t3manager/boards/NewCard.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e6db9dd6cd550fec5e4d2b82e0bd800438aa2b1
+index 0000000000000000000000000000000000000000..bbad6e176156de7377d2bdeb61ea8c4b40804d0a
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/NewCard.tsx
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,199 @@
 +import { useState, type FormEvent } from "react";
 +
 +import { Button } from "../../components/ui/button";
@@ -23,7 +23,7 @@ index 0000000000000000000000000000000000000000..6e6db9dd6cd550fec5e4d2b82e0bd800
 +import { Textarea } from "../../components/ui/textarea";
 +import type { BoardItem, Priority } from "./api";
 +import { Avatar, Pick, PriorityIcon, StatusDot } from "./bits";
-+import { BOARD_LIMITS, PRIORITIES, PRIORITY_LABELS, commonRepo, parseLabels } from "./boards.logic";
++import { BOARD_LIMITS, PRIORITIES, PRIORITY_LABELS, parseLabels } from "./boards.logic";
 +import { write, type BoardScope } from "./shared";
 +
 +/** A new card with everything a card has; it goes to the top of its column. */
@@ -39,7 +39,8 @@ index 0000000000000000000000000000000000000000..6e6db9dd6cd550fec5e4d2b82e0bd800
 +  const { environmentId, board, statuses } = scope;
 +  const [title, setTitle] = useState("");
 +  const [statusId, setStatusId] = useState(statuses[0]?.id ?? "");
-+  const [repo, setRepo] = useState(() => commonRepo(board.items));
++  // The board's repository; a card can name another or none.
++  const [repo, setRepo] = useState(board.defaultRepo ?? "");
 +  const [assigneeId, setAssigneeId] = useState("");
 +  const [priority, setPriority] = useState<Priority>("none");
 +  const [labels, setLabels] = useState("");
