@@ -40,7 +40,9 @@ const snapshotSchema = z.object({
   title: cut(500).default(""),
   mode: z.enum(["plan", "default"]),
   state: z.enum(["running", "idle", "settled", "archived", "deleted"]),
-  plan: z.object({ id: z.string().min(1).max(200), markdown: cut(64_000) }).nullable(),
+  // T3 Code's plan ids embed the thread and run ids, encoded twice: threads the board launches
+  // ("mcp:launch:<64 hex>") give ids well past 200 characters.
+  plan: z.object({ id: z.string().min(1).max(1000), markdown: cut(64_000) }).nullable(),
   pullRequests: z
     .array(z.object({ url: z.string().max(500), state: z.enum(["open", "closed", "merged"]) }))
     .transform((prs) => prs.slice(0, 20)),
@@ -48,6 +50,21 @@ const snapshotSchema = z.object({
 export type ThreadSnapshot = z.infer<typeof snapshotSchema>;
 /** Each snapshot is checked on its own (see /links/sync), so a bad one doesn't block the others. */
 const syncSchema = z.object({ threads: z.array(z.unknown()).max(200) });
+
+/**
+ * Rejections already logged. The reactor resends every linked thread each 30 s, so a snapshot that
+ * keeps failing is logged once per environment, thread and reason.
+ */
+const loggedRejections = new Set<string>();
+function warnRejected(env: string, threadId: string | null, error: string): void {
+  const key = `${env}\n${threadId}\n${error}`;
+  if (loggedRejections.has(key)) return;
+  if (loggedRejections.size >= 1000) loggedRejections.clear();
+  loggedRejections.add(key);
+  // The thread id comes from the environment unchecked: clip and quote it.
+  const thread = threadId === null ? "(none)" : JSON.stringify(threadId.slice(0, 200));
+  console.warn(`[boards] rejected snapshot for thread ${thread} from ${env}: ${error}`);
+}
 
 export type EnvHono = Hono<EnvAuth & { Variables: { ownerId: string | null } }>;
 
@@ -97,6 +114,9 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
       if (prevMode === "plan" && snap.mode === "default" && (planState === "ready" || planState === "revising")) {
         set.plan_state = "approved";
         activity.push({ kind: "implement", data: { version: (set.plan_version as number | undefined) ?? row.plan_version, via: "T3 Code" } });
+        // Implementation is running, even when the link never left "running" (so no run transition below).
+        // Only with a live run: switching the composer out of plan mode alone starts nothing.
+        if (snap.state === "running") events.push({ kind: "run", mode: "default" });
       }
       // Started planning in T3 Code on a linked thread.
       if (snap.mode === "plan" && snap.state === "running" && planState === "none") set.plan_state = "planning";
@@ -234,7 +254,10 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
       const threadId = typeof (raw as { threadId?: unknown })?.threadId === "string" ? (raw as { threadId: string }).threadId : null;
       const parsed = snapshotSchema.safeParse(raw);
       if (!parsed.success) {
-        rejected.push({ threadId, error: parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ") });
+        const error = parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ");
+        // The reactor doesn't act on rejections, so say it here: otherwise the card silently stops updating.
+        warnRejected(c.get("env"), threadId, error);
+        rejected.push({ threadId, error });
         continue;
       }
       try {
