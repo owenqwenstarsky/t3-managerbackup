@@ -255,6 +255,26 @@ describe("plan → implement", () => {
     expect(await category(item.id)).toBe("in_progress");
   });
 
+  it("takes the long plan id of a thread the board launched, and implementing it in T3 Code moves the card", async () => {
+    // T3 Code's plan ids embed the thread id twice-encoded; board threads are "mcp:launch:<64 hex>", so
+    // their plan ids run past 200 characters (TM-1's was 266).
+    const tid = `mcp:launch:${"7".repeat(64)}`;
+    const enc = encodeURIComponent(tid);
+    const planId = `plan:thread:${enc}:provider:claudeAgent:run:${encodeURIComponent(`run:thread:${enc}:ordinal:1`)}:2b441459-6ea9-4f8b-a09b-bfd17248c818`;
+    expect(planId.length).toBeGreaterThan(200);
+    const item = await planned();
+    // The first snapshot that gets through: the plan finished and T3 Code's Implement already ran.
+    // The link never left "running" (it was written that way at launch).
+    const r = await envReq<{ applied: number; rejected: unknown[] }>("POST", "/links/sync", {
+      threads: [snap({ mode: "default", state: "running", plan: { id: planId, markdown: "# Long" } })],
+    });
+    expect(r.body).toMatchObject({ applied: 1, rejected: [] });
+    const d = await detail(item.id);
+    expect(d.plan).toMatchObject({ state: "approved", version: 1 });
+    expect(d.planMd).toBe("# Long");
+    expect(await category(item.id)).toBe("in_progress");
+  });
+
   it("moves through review to done with the thread's PR, and warns about a second one", async () => {
     const item = await planned();
     await sync(snap({ plan: { id: "p", markdown: "# P" } }));
@@ -386,11 +406,18 @@ describe("hardening", () => {
 
   it("applies the good snapshots when one in the batch is bad, and cuts long text", async () => {
     const item = await planned();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let warned: unknown[][];
     const r = await envReq<{ applied: number; rejected: { threadId: string | null }[] }>("POST", "/links/sync", {
       threads: [{ threadId: "thread-x", mode: "weird" }, snap({ title: "T".repeat(900), plan: { id: "p", markdown: "# P" } })],
+    }).finally(() => {
+      warned = [...warn.mock.calls];
+      warn.mockRestore();
     });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ applied: 1, rejected: [{ threadId: "thread-x" }] });
+    // Rejections are logged: the reactor doesn't act on them.
+    expect(warned!).toContainEqual([expect.stringContaining("rejected snapshot for thread thread-x from alice-env")]);
     const d = await detail(item.id);
     expect(d.plan.state).toBe("ready");
     expect(d.links[0].title).toHaveLength(500);

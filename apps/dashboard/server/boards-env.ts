@@ -40,7 +40,9 @@ const snapshotSchema = z.object({
   title: cut(500).default(""),
   mode: z.enum(["plan", "default"]),
   state: z.enum(["running", "idle", "settled", "archived", "deleted"]),
-  plan: z.object({ id: z.string().min(1).max(200), markdown: cut(64_000) }).nullable(),
+  // T3 Code's plan ids embed the thread and run ids, encoded twice: threads the board launches
+  // ("mcp:launch:<64 hex>") give ids well past 200 characters.
+  plan: z.object({ id: z.string().min(1).max(1000), markdown: cut(64_000) }).nullable(),
   pullRequests: z
     .array(z.object({ url: z.string().max(500), state: z.enum(["open", "closed", "merged"]) }))
     .transform((prs) => prs.slice(0, 20)),
@@ -97,6 +99,8 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
       if (prevMode === "plan" && snap.mode === "default" && (planState === "ready" || planState === "revising")) {
         set.plan_state = "approved";
         activity.push({ kind: "implement", data: { version: (set.plan_version as number | undefined) ?? row.plan_version, via: "T3 Code" } });
+        // Implementation started, even when the link never left "running" (so no run transition below).
+        events.push({ kind: "run", mode: "default" });
       }
       // Started planning in T3 Code on a linked thread.
       if (snap.mode === "plan" && snap.state === "running" && planState === "none") set.plan_state = "planning";
@@ -234,7 +238,10 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
       const threadId = typeof (raw as { threadId?: unknown })?.threadId === "string" ? (raw as { threadId: string }).threadId : null;
       const parsed = snapshotSchema.safeParse(raw);
       if (!parsed.success) {
-        rejected.push({ threadId, error: parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ") });
+        const error = parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ");
+        // The reactor doesn't act on rejections, so say it here: otherwise the card silently stops updating.
+        console.warn(`[boards] rejected snapshot for thread ${threadId ?? "(none)"} from ${c.get("env")}: ${error}`);
+        rejected.push({ threadId, error });
         continue;
       }
       try {
