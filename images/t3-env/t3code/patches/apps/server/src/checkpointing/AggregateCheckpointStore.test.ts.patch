@@ -1,10 +1,10 @@
 # Multi-repo projects: aggregate checkpoints against real repositories, and diff path prefixing.
 diff --git a/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts b/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f9d7470223161fd713a8f75e7c020fd808912a2
+index 0000000000000000000000000000000000000000..3b169be9c0826863a366fffbb61e226af276c050
 --- /dev/null
 +++ b/apps/server/src/checkpointing/AggregateCheckpointStore.test.ts
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,235 @@
 +// @effect-diagnostics nodeBuiltinImport:off
 +import * as NodePath from "node:path";
 +
@@ -61,50 +61,57 @@ index 0000000000000000000000000000000000000000..7f9d7470223161fd713a8f75e7c020fd
 +
 +const ref = (turn: number) => CheckpointRef.make(`refs/t3/checkpoints/aggregate-test/turn/${turn}`);
 +
++const makeAggregate = (name: string) =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    const projects = yield* ProjectStore.ProjectStoreV2;
++    const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-aggregate-cp-" });
++    const root = NodePath.join(base, "bloxblast");
++    const external = NodePath.join(base, "elsewhere", "lobby");
++    yield* initRepo(NodePath.join(root, "core"));
++    yield* initRepo(external);
++    yield* fileSystem.symlink(external, NodePath.join(root, "lobby"));
++    const projectId = ProjectId.make(`project-${name}`);
++    yield* projects.apply({
++      sequence: 1,
++      eventId: EventId.make(`event-${name}`),
++      aggregateKind: "project",
++      aggregateId: projectId,
++      occurredAt: "2026-11-16T00:00:00.000Z",
++      commandId: null,
++      causationEventId: null,
++      correlationId: null,
++      metadata: {},
++      type: "project.created",
++      payload: {
++        projectId,
++        title: "BloxBlast",
++        workspaceRoot: root,
++        defaultModelSelection: null,
++        scripts: [],
++        repositories: [
++          {
++            id: "repo-core",
++            slug: "core",
++            path: NodePath.join(root, "core"),
++            ownership: "managed",
++          },
++          { id: "repo-lobby", slug: "lobby", path: external, ownership: "external" },
++        ],
++        createdAt: "2026-11-16T00:00:00.000Z",
++        updatedAt: "2026-11-16T00:00:00.000Z",
++      },
++    });
++    return { root, external };
++  });
++
 +it.layer(layer)("aggregate checkpoints", (it) => {
 +  it.effect("capture, diff and restore every repository of an aggregate workspace", () =>
 +    Effect.scoped(
 +      Effect.gen(function* () {
 +        const fileSystem = yield* FileSystem.FileSystem;
 +        const store = yield* CheckpointStore.CheckpointStore;
-+        const projects = yield* ProjectStore.ProjectStoreV2;
-+        const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-aggregate-cp-" });
-+        const root = NodePath.join(base, "bloxblast");
-+        const external = NodePath.join(base, "elsewhere", "lobby");
-+        yield* initRepo(NodePath.join(root, "core"));
-+        yield* initRepo(external);
-+        yield* fileSystem.symlink(external, NodePath.join(root, "lobby"));
-+        const projectId = ProjectId.make("project-aggregate-checkpoints");
-+        yield* projects.apply({
-+          sequence: 1,
-+          eventId: EventId.make("event-aggregate-checkpoints"),
-+          aggregateKind: "project",
-+          aggregateId: projectId,
-+          occurredAt: "2026-11-16T00:00:00.000Z",
-+          commandId: null,
-+          causationEventId: null,
-+          correlationId: null,
-+          metadata: {},
-+          type: "project.created",
-+          payload: {
-+            projectId,
-+            title: "BloxBlast",
-+            workspaceRoot: root,
-+            defaultModelSelection: null,
-+            scripts: [],
-+            repositories: [
-+              {
-+                id: "repo-core",
-+                slug: "core",
-+                path: NodePath.join(root, "core"),
-+                ownership: "managed",
-+              },
-+              { id: "repo-lobby", slug: "lobby", path: external, ownership: "external" },
-+            ],
-+            createdAt: "2026-11-16T00:00:00.000Z",
-+            updatedAt: "2026-11-16T00:00:00.000Z",
-+          },
-+        });
++        const { root, external } = yield* makeAggregate("aggregate-checkpoints");
 +
 +        assert.isTrue(yield* store.isGitRepository(root));
 +        yield* store.captureCheckpoint({ cwd: root, checkpointRef: ref(0) });
@@ -152,6 +159,38 @@ index 0000000000000000000000000000000000000000..7f9d7470223161fd713a8f75e7c020fd
 +
 +        // The aggregate folder itself never became a repository.
 +        assert.isFalse(yield* fileSystem.exists(NodePath.join(root, ".git")));
++      }),
++    ),
++  );
++
++  it.effect("puts restored repositories back when another repository fails to restore", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const store = yield* CheckpointStore.CheckpointStore;
++        const { root, external } = yield* makeAggregate("aggregate-restore-rollback");
++        yield* store.captureCheckpoint({ cwd: root, checkpointRef: ref(10) });
++        yield* fileSystem.writeFileString(NodePath.join(root, "core", "README.md"), "# core\n");
++        yield* fileSystem.writeFileString(NodePath.join(external, "README.md"), "# lobby\n");
++        // A read-only folder makes git restore fail in lobby after core has been restored.
++        yield* fileSystem.chmod(external, 0o555);
++        yield* Effect.addFinalizer(() => fileSystem.chmod(external, 0o755).pipe(Effect.ignore));
++
++        const error = yield* Effect.flip(
++          store.restoreCheckpoint({ cwd: root, checkpointRef: ref(10) }),
++        );
++        assert.include(error.message, 'Restoring repository "lobby" failed');
++        assert.include(error.message, '"core"');
++        assert.equal(
++          yield* fileSystem.readFileString(NodePath.join(root, "core", "README.md")),
++          "# core\n",
++          "core is back to its state before the restore",
++        );
++        const leftover = yield* git(NodePath.join(root, "core"), [
++          "for-each-ref",
++          "refs/t3/aggregate-restore/",
++        ]);
++        assert.equal(leftover.stdout, "", "rollback refs are removed");
 +      }),
 +    ),
 +  );

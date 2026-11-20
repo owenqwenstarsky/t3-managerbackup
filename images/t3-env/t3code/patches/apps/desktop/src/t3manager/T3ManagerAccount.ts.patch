@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f33302797f94
+index 0000000000000000000000000000000000000000..7c729a0c792c49e1081830afe002a239cd48b5dd
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,599 @@
+@@ -0,0 +1,673 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -22,7 +22,9 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +  T3ManagerBoardsOp,
 +  T3ManagerEnv,
 +  T3ManagerLink,
++  T3ManagerLocksOp,
 +  T3ManagerPair,
++  T3ManagerSharesOp,
 +  T3ManagerState,
 +  T3ManagerUser,
 +} from "@t3tools/contracts";
@@ -81,7 +83,10 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +  } catch {
 +    throw fail(`"${raw}" isn't a web address.`, "invalid_url");
 +  }
-+  if (url.protocol !== "https:" && url.protocol !== "http:") {
++  // The sign-in token and environment credentials travel on every request: plain http only
++  // for a dashboard on this computer (development).
++  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
++  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
 +    throw fail("Use an https:// address.", "invalid_url");
 +  }
 +  if (url.username || url.password) {
@@ -244,6 +249,55 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +  throw fail("That board change isn't supported.", "invalid");
 +}
 +
++/** The dashboard call for each sharing operation (fixed routes, like boardsRequest). */
++export function sharesRequest(
++  op: T3ManagerSharesOp,
++  args: Readonly<Record<string, unknown>>,
++): BoardsRequest {
++  switch (op) {
++    case "users":
++      return { method: "GET", path: "/shares/users" };
++    case "incoming":
++      return { method: "GET", path: "/shares/incoming" };
++    case "create":
++      return {
++        method: "POST",
++        path: "/shares",
++        body: {
++          env: args.env,
++          environmentId: args.environmentId,
++          threadId: args.threadId,
++          threadTitle: args.threadTitle,
++          permission: args.permission,
++          expiresAt: args.expiresAt,
++          recipients: args.recipients,
++        },
++      };
++  }
++  throw fail("That sharing operation isn't supported.", "invalid");
++}
++
++/** The dashboard call for a lock change; the dashboard refuses it unless the person is an admin. */
++export function locksRequest(
++  op: T3ManagerLocksOp,
++  args: Readonly<Record<string, unknown>>,
++): BoardsRequest {
++  if (args.scope !== "server" && args.scope !== "client")
++    throw fail("scope is required", "invalid");
++  const key = args.key;
++  if (typeof key !== "string" || key.length === 0 || key.length > 200) {
++    throw fail("key is required", "invalid");
++  }
++  const path = `/locks/${args.scope}/${encodeURIComponent(key)}`;
++  switch (op) {
++    case "set":
++      return { method: "PUT", path, body: { value: args.value } };
++    case "remove":
++      return { method: "DELETE", path };
++  }
++  throw fail("That lock change isn't supported.", "invalid");
++}
++
 +interface PendingSignIn {
 +  readonly cancel: () => void;
 +}
@@ -372,18 +426,28 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +    // Links belong to one account on one dashboard.
 +    const sameAccount =
 +      prev.account?.dashboardUrl === dashboardUrl && prev.account.user.id === res.me.user.id;
-+    await this.save({
-+      version: 1,
-+      account: {
-+        dashboardUrl,
-+        user: res.me.user,
-+        grantId: res.me.grantId,
-+        signedInAt: this.now(),
-+        token: res.token,
-+      },
-+      lastDashboardUrl: dashboardUrl,
-+      links: sameAccount ? prev.links : {},
-+    });
++    try {
++      await this.save({
++        version: 1,
++        account: {
++          dashboardUrl,
++          user: res.me.user,
++          grantId: res.me.grantId,
++          signedInAt: this.now(),
++          token: res.token,
++        },
++        lastDashboardUrl: dashboardUrl,
++        links: sameAccount ? prev.links : {},
++      });
++    } catch (e) {
++      // Not saved means not signed in: don't leave a live grant nobody holds.
++      await this.revoke(dashboardUrl, res.token);
++      throw e;
++    }
++    // The sign-in this one replaces: end it (and its environment sessions) in T3 Manager.
++    if (prev.account && prev.account.token !== res.token) {
++      await this.revoke(prev.account.dashboardUrl, prev.account.token);
++    }
 +    this.signedOutReason = null;
 +    return this.getState();
 +  }
@@ -482,18 +546,16 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +    });
 +  }
 +
++  /** Best effort: the dashboard also revokes the environment sessions this sign-in made. */
++  private async revoke(dashboardUrl: string, token: string): Promise<void> {
++    await this.call(dashboardUrl, "DELETE", "/api/desktop/v1/session", undefined, token).catch(
++      () => undefined,
++    );
++  }
++
 +  async signOut(): Promise<T3ManagerState> {
 +    const file = await this.load();
-+    if (file.account) {
-+      // Best effort: the dashboard also revokes the environment sessions this sign-in made.
-+      await this.call(
-+        file.account.dashboardUrl,
-+        "DELETE",
-+        "/api/desktop/v1/session",
-+        undefined,
-+        file.account.token,
-+      ).catch(() => undefined);
-+    }
++    if (file.account) await this.revoke(file.account.dashboardUrl, file.account.token);
 +    await this.save({ ...file, account: null, links: {} });
 +    this.signedOutReason = null;
 +    return this.getState();
@@ -549,6 +611,18 @@ index 0000000000000000000000000000000000000000..1e6c68334a9bd8dbb1d9b502cf40f333
 +  /** A board change as the signed-in person. */
 +  boards(op: T3ManagerBoardsOp, args: Readonly<Record<string, unknown>>): Promise<unknown> {
 +    const request = boardsRequest(op, args);
++    return this.authed(request.method, request.path, request.body);
++  }
++
++  /** A sharing operation as the signed-in person. */
++  shares(op: T3ManagerSharesOp, args: Readonly<Record<string, unknown>>): Promise<unknown> {
++    const request = sharesRequest(op, args);
++    return this.authed(request.method, request.path, request.body);
++  }
++
++  /** A setting lock change as the signed-in person. */
++  locks(op: T3ManagerLocksOp, args: Readonly<Record<string, unknown>>): Promise<unknown> {
++    const request = locksRequest(op, args);
 +    return this.authed(request.method, request.path, request.body);
 +  }
 +

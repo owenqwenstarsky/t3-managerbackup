@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): incoming shares: fetch, connect to owner environments, per-thread access (new file).
 diff --git a/apps/web/src/t3manager/shareConnections.logic.ts b/apps/web/src/t3manager/shareConnections.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c074269f295869e9edd5846f91f7f3fc10a8e03d
+index 0000000000000000000000000000000000000000..1a9bd9513e14e4c9981e4954fcc45bf9da3972ee
 --- /dev/null
 +++ b/apps/web/src/t3manager/shareConnections.logic.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,125 @@
 +import type { IncomingShare } from "@t3tools/contracts";
 +
 +/** A connection this client saved only to open threads shared with its user. */
@@ -36,7 +36,9 @@ index 0000000000000000000000000000000000000000..c074269f295869e9edd5846f91f7f3fc
 +      readonly ownerName: string;
 +    }
 +  | { readonly kind: "remove"; readonly environmentId: string }
-+  | { readonly kind: "unmark"; readonly environmentId: string };
++  | { readonly kind: "unmark"; readonly environmentId: string }
++  /** Shares name one environment id at two addresses: register neither, so none can take over. */
++  | { readonly kind: "conflict"; readonly environmentId: string };
 +
 +/** The newest share per owner environment carries the session the owner's server issued last. */
 +function latestShareByEnvironment(shares: ReadonlyArray<IncomingShare>) {
@@ -58,6 +60,13 @@ index 0000000000000000000000000000000000000000..c074269f295869e9edd5846f91f7f3fc
 +    const marker = input.markers.get(environmentId);
 +    if (input.linkedEnvironmentIds.has(environmentId)) {
 +      if (marker !== undefined) actions.push({ kind: "unmark", environmentId });
++      continue;
++    }
++    const addresses = new Set(
++      input.shares.filter((s) => s.environmentId === environmentId).map((s) => s.baseUrl),
++    );
++    if (addresses.size > 1) {
++      actions.push({ kind: "conflict", environmentId });
 +      continue;
 +    }
 +    // Saved for other reasons, such as an admin's own connection: reuse it as it is.

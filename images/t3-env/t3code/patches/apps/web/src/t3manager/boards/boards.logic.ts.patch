@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): pure helpers for the board view: filters, ranks, sorting, plan view, activity text (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.ts b/apps/web/src/t3manager/boards/boards.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..25ad6ff3791d3a47271d1d4fed3df98182805f6b
+index 0000000000000000000000000000000000000000..5730923ab351617937718a8bf4aaba58f4494ecf
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.ts
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,383 @@
 +/** The newest pull request on a card that isn't closed (links come oldest first). */
 +export function latestPr<L extends { kind: string; state: string }>(links: readonly L[]): L | null {
 +  return links.findLast((l) => l.kind === "pull_request" && l.state !== "closed") ?? null;
@@ -326,6 +326,21 @@ index 0000000000000000000000000000000000000000..25ad6ff3791d3a47271d1d4fed3df981
 +/** The dashboard's answer when a content edit lost to someone else's (HTTP 409). */
 +export function isConflictMessage(message: string): boolean {
 +  return /^Someone else changed /.test(message);
++}
++
++/** A content field (title, description, repository, custom field) as an edit of it began. */
++export interface EditStart {
++  value: string;
++  version: number | undefined;
++}
++
++/**
++ * The content version a field's save sends. If someone else changed this field since the edit
++ * began, the version it began from, so the save is refused instead of overwriting them; otherwise
++ * the card's current one (another field's change moved it, which this save leaves alone).
++ */
++export function editVersion(start: EditStart | null, current: EditStart): number | undefined {
++  return start !== null && start.value !== current.value ? start.version : current.version;
 +}
 +
 +export type CardMove = { afterId: string | null } | { beforeId: string };

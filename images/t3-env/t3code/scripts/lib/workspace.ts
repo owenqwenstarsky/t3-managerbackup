@@ -10,6 +10,10 @@ import {
   diffIndex,
   diffWorkingTree,
   digestDiffs,
+  ignoredByIndex,
+  ignoredSourceFiles,
+  leadingComments,
+  preambleText,
   readPatches,
   withTempIndex,
   writePatches,
@@ -271,6 +275,13 @@ export function save(ctx: Ctx, opts: SaveOptions = {}): boolean {
       "resolve them, then `git -C .build/t3code add <file>` (or `git reset`), then save again",
     ]);
   }
+  const ignored = ignoredSourceFiles(ctx.checkout);
+  if (ignored.length) {
+    throw new UserError(`upstream's .gitignore matches these new files, so save would leave them out of patches/:\n${ignored.map((p) => `  .build/t3code/${p}`).join("\n")}`, [
+      "delete the ones that aren't part of the change",
+      "to keep one, un-ignore it (`!path`) in the .gitignore that matches it; `git -C .build/t3code check-ignore -v <path>` names that file and line",
+    ]);
+  }
   const diffs = diffWorkingTree(ctx.checkout, up.commit);
   const markers = filesWithMarkers(ctx.checkout, [...diffs.keys()]);
   if (markers.length) {
@@ -289,10 +300,17 @@ export function save(ctx: Ctx, opts: SaveOptions = {}): boolean {
   const { patches, problems } = readPatches(ctx.patchesDir);
   const stray = problems.filter((p) => p.kind === "stray-file");
   if (stray.length) throw new UserError(formatProblems("patches/ has files that aren't patches", stray, ["move or delete them, then save again"]));
-  // The checkout is the source of truth: broken .patch files are replaced or removed.
-  for (const p of problems) fs.rmSync(path.join(ctx.patchesDir, ...p.rel.split("/")), { force: true });
+  // The checkout is the source of truth: broken .patch files are replaced or removed, keeping
+  // their `#` preamble for the path they change.
+  const recovered = new Map<string, string>();
+  for (const p of problems) {
+    const file = path.join(ctx.patchesDir, ...p.rel.split("/"));
+    const preamble = fs.existsSync(file) ? leadingComments(fs.readFileSync(file)) : "";
+    if (preamble && p.path && !recovered.has(p.path)) recovered.set(p.path, preamble);
+    fs.rmSync(file, { force: true });
+  }
 
-  const res = writePatches(ctx.patchesDir, diffs, patches);
+  const res = writePatches(ctx.patchesDir, diffs, patches, recovered);
   writeState(ctx, { pin: up.commit, diffs: digestDiffs(diffs), failed: [] });
   const list = (label: string, paths: string[], color: (s: string) => string) => {
     if (paths.length) ctx.log(`${color(label)}\n${paths.map((p) => `  patches/${p}.patch`).join("\n")}`);
@@ -319,21 +337,27 @@ export function status(ctx: Ctx): boolean {
   if (problems.length) ctx.log(formatProblems("patches/ has invalid files", problems));
   const tree = diffWorkingTree(ctx.checkout, state.pin);
   const saved = new Map(patches.map((p) => [p.path, p.diff]));
-  const rows: string[] = [];
+  const rows: { path: string; line: string }[] = [];
   for (const [p, d] of tree) {
     const s = saved.get(p);
-    if (!s) rows.push(`  ${c.green("new     ")} ${p}`);
-    else if (!s.equals(d)) rows.push(`  ${c.yellow("modified")} ${p}`);
+    if (!s) rows.push({ path: p, line: `  ${c.green("new     ")} ${p}` });
+    else if (!s.equals(d)) rows.push({ path: p, line: `  ${c.yellow("modified")} ${p}` });
   }
-  for (const p of saved.keys()) if (!tree.has(p)) rows.push(`  ${c.red("missing ")} ${p}  ${c.dim("(patch not applied in the checkout)")}`);
+  for (const p of saved.keys()) {
+    if (!tree.has(p)) rows.push({ path: p, line: `  ${c.red("missing ")} ${p}  ${c.dim("(patch not applied in the checkout)")}` });
+  }
   if (rows.length) {
     ctx.log(`\nthe checkout differs from patches/ (\`npm run save\` to keep the checkout, \`npm run sync -- --force\` to reset it):`);
-    rows.sort((a, b) => (a.slice(12) < b.slice(12) ? -1 : 1)).forEach((r) => ctx.log(r));
+    rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).forEach((r) => ctx.log(r.line));
   } else ctx.log(`\n${c.green("✓")} checkout and patches/ match (${patches.length} patch${patches.length === 1 ? "" : "es"})`);
   const markers = filesWithMarkers(ctx.checkout, [...tree.keys()]);
   if (markers.length) ctx.log(c.yellow(`\nconflict markers in:\n${markers.map((p) => `  ${p}`).join("\n")}`));
   if (state.unpatched) ctx.log(c.yellow("\nthe last sync failed and applied no patches; run `npm run sync -- --3way`"));
   if (state.failed.length) ctx.log(c.yellow(`\nunresolved failed patches:\n${state.failed.map((p) => `  ${p}`).join("\n")}`));
+  const ignored = ignoredSourceFiles(ctx.checkout);
+  if (ignored.length) {
+    ctx.log(c.yellow(`\nupstream's .gitignore matches these new files; \`npm run save\` refuses until they're deleted or un-ignored:\n${ignored.map((p) => `  ${p}`).join("\n")}`));
+  }
   return true;
 }
 
@@ -346,6 +370,16 @@ export function check(ctx: Ctx): boolean {
   ensureRepo(ctx, up);
   ensureCommit(ctx, up.commit);
   const { patches, problems } = readPatches(ctx.patchesDir);
+  for (const p of patches) {
+    if (preambleText(p.preamble)) continue;
+    problems.push({
+      kind: "no-preamble",
+      rel: p.rel,
+      path: p.path,
+      message: "has no `#` preamble saying why we patch this file",
+      details: ["add a line such as `# Why: <reason>` above `diff --git`; `npm run save` keeps it"],
+    });
+  }
   withTempIndex(null, (indexFile) => {
     gitBuf(ctx.checkout, ["read-tree", up.commit], { env: { GIT_INDEX_FILE: indexFile } });
     const t: ApplyTarget = { cwd: ctx.checkout, pin: up.commit, indexFile };
@@ -353,6 +387,19 @@ export function check(ctx: Ctx): boolean {
     problems.push(...applyProblems);
     if (applyProblems.length) return;
     applyAll(t, patches);
+    // Sync writes added files untracked, and `save` skips ignored ones, so it would drop these.
+    const added = patches.filter((p) => p.meta.kind === "add");
+    const ignored = new Set(ignoredByIndex(ctx.checkout, indexFile, added.map((p) => p.path)));
+    for (const p of added) {
+      if (!ignored.has(p.path)) continue;
+      problems.push({
+        kind: "ignored",
+        rel: p.rel,
+        path: p.path,
+        message: "adds a file upstream's .gitignore ignores, so the next `npm run save` would delete this patch",
+        details: ["move the file, or un-ignore it (`!path`) in the matching .gitignore in the checkout, then `npm run save`"],
+      });
+    }
     const diffs = diffIndex(ctx.checkout, indexFile, up.commit);
     for (const p of patches) {
       if (diffs.get(p.path)?.equals(p.diff)) continue;

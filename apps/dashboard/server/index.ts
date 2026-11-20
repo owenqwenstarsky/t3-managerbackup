@@ -33,7 +33,7 @@ import {
 } from "./codemaps.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
-import { createEnvSharesApi, myShares, stopShare } from "./shares.js";
+import { createEnvSharesApi, desktopShareRoutes, forgetIdentity, myShares, startIdentitySweep, stopShare } from "./shares.js";
 import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createBoardWatcher } from "./boardwatch.js";
 import { createEnvBoardsApi } from "./boards-env.js";
@@ -41,7 +41,7 @@ import { agentRoutes } from "./boards-agent.js";
 import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
 import { startGiteaSweep } from "./boards-sync.js";
 import { planRoutes } from "./boardplan.js";
-import { createAdminLocksApi, createEnvLocksApi } from "./locks.js";
+import { createAdminLocksApi, createEnvLocksApi, desktopLockRoutes } from "./locks.js";
 import { docker, exec as dockerExec, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
 import { envs, HttpError } from "./envs.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
@@ -332,11 +332,13 @@ const adminOps = {
     const created = await envs.create({ ...input, actor: actor ?? undefined });
     // Covers an environment removed without the dashboard, whose flags were never cleared.
     await forgetDesktopEnvPrefs(input.name);
+    await forgetIdentity(input.name);
     return created;
   },
   async removeEnv(name: string, purge: boolean) {
     await envs.remove(name, purge);
     await forgetDesktopEnvPrefs(name);
+    await forgetIdentity(name);
   },
   async envAction(name: string, action: "start" | "stop" | "restart") {
     await envs.action(name, action);
@@ -492,7 +494,7 @@ const desktopAuth = createDesktopAuth(desktopDeps);
 // The grants' cleanup rows are already committed; this only works through them sooner.
 onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
 app.route("/api/desktop", desktopAuth.tokenApi);
-app.route("/api/desktop/v1", createDesktopApi(desktopDeps, [desktopBoardRoutes()]));
+app.route("/api/desktop/v1", createDesktopApi(desktopDeps, [desktopBoardRoutes(), desktopShareRoutes(), desktopLockRoutes()]));
 
 // --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
 // T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
@@ -1527,6 +1529,7 @@ function start(): void {
       void directory.refresh().catch(() => undefined);
     }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
+    startIdentitySweep();
     startGiteaSweep();
     directory
       .refresh()

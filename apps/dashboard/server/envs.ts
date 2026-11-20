@@ -738,6 +738,22 @@ export const envs = {
     return { id: c.Id, port };
   },
 
+  /**
+   * The T3 environment id a running environment's server reports, read over loopback through
+   * docker exec (so it doesn't depend on the tailnet). The container prints it, so callers must
+   * still treat it as a claim: shares.ts pins it and never lets two environments hold one id.
+   */
+  async environmentId(name: string): Promise<string> {
+    const { id, port } = await this.apiTarget(name);
+    const res = await exec(id, ["curl", "-fsS", "--max-time", "5", `http://127.0.0.1:${port}/.well-known/t3/environment`], { user: "dev", timeoutMs: 15_000 });
+    if (res.exitCode !== 0) throw new HttpError(502, `${name}'s T3 Code didn't answer. Try again in a minute.`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(res.stdout); } catch { parsed = null; }
+    const environmentId = (parsed as { environmentId?: unknown } | null)?.environmentId;
+    if (typeof environmentId !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(environmentId)) throw new HttpError(502, `${name}'s T3 Code sent no valid environment id`);
+    return environmentId;
+  },
+
   /** Runs the t3 CLI as dev in a running environment. */
   t3(containerId: string, args: string[], timeoutMs = 60_000) {
     return exec(containerId, ["t3", ...args], { user: "dev", env: T3_ENV, timeoutMs });

@@ -1,14 +1,14 @@
 # Boards (see PATCHING.md → Boards): snapshot tests (new file).
 diff --git a/apps/server/src/t3m/BoardSnapshot.test.ts b/apps/server/src/t3m/BoardSnapshot.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..810099df5306c66403c6bda5c4d47699131918bb
+index 0000000000000000000000000000000000000000..a638cb45de38313ac1a0831ac7e46db1df1e9e60
 --- /dev/null
 +++ b/apps/server/src/t3m/BoardSnapshot.test.ts
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,97 @@
 +import { describe, expect, it } from "@effect/vitest";
 +import * as DateTime from "effect/DateTime";
 +import { PlanId, ThreadId, type OrchestrationV2PlanArtifact } from "@t3tools/contracts";
-+import { boardThreadSnapshot } from "./BoardSnapshot.ts";
++import { boardThreadSnapshot, PLAN_MARKDOWN_MAX } from "./BoardSnapshot.ts";
 +
 +const thread = {
 +  id: ThreadId.make("thread:card"),
@@ -45,6 +45,12 @@ index 0000000000000000000000000000000000000000..810099df5306c66403c6bda5c4d47699
 +      state: "idle",
 +      plan: { id: "plan:2", markdown: "# v2" },
 +    });
++    const long = boardThreadSnapshot({
++      thread,
++      runs: [],
++      plans: [plan("plan:4", "completed", "x".repeat(PLAN_MARKDOWN_MAX + 10))],
++    });
++    expect(long.plan?.markdown.length).toBe(PLAN_MARKDOWN_MAX);
 +  });
 +
 +  it("reports running before archived or settled, and each PR's state", () => {

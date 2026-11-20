@@ -1,12 +1,11 @@
 # Setting locks (see PATCHING.md → Setting locks): the admin lock/unlock button and the locked mark on settings rows (new file).
 diff --git a/apps/web/src/components/settings/T3mLockButton.tsx b/apps/web/src/components/settings/T3mLockButton.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd8f040f8d
+index 0000000000000000000000000000000000000000..ca7b8bf5517b20e6758c75a4b8a4952360962c07
 --- /dev/null
 +++ b/apps/web/src/components/settings/T3mLockButton.tsx
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,177 @@
 +import {
-+  type EnvironmentId,
 +  ServerSettings,
 +  T3M_THEME_LOCK_KEY,
 +  T3M_UNLOCKABLE_CLIENT_KEYS,
@@ -37,7 +36,6 @@ index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd
 +  /** "Locked by <organization>." when the dashboard locks any of the row's settings. */
 +  readonly reason: string | undefined;
 +  readonly canManage: boolean;
-+  readonly environmentId: EnvironmentId | null;
 +  readonly keys: ReadonlyArray<LockKey>;
 +  readonly lockedKeys: ReadonlyArray<LockKey>;
 +  /** The row's current values, as a lock would hold them, or an error message. */
@@ -62,14 +60,12 @@ index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd
 +      .map((key) => ({ scope: "client" as const, key })),
 +  ];
 +  const lockedKeys = keys.filter((entry) => findT3mLock(locks, entry.scope, entry.key));
-+  const environmentId = locks?.manageEnvironmentId ?? null;
 +  return {
 +    reason:
 +      locks !== null && lockedKeys.length > 0
 +        ? t3mLockedByMessage(locks.state.organization)
 +        : undefined,
-+    canManage: environmentId !== null && keys.length > 0,
-+    environmentId,
++    canManage: locks?.canManage === true && keys.length > 0,
 +    keys,
 +    lockedKeys,
 +    currentValues: () => {
@@ -115,7 +111,7 @@ index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd
 +  const [busy, setBusy] = useState(false);
 +  const locked = lock.lockedKeys.length > 0;
 +  const onClick = async () => {
-+    if (lock.environmentId === null) return;
++    if (!lock.canManage) return;
 +    const values = locked ? [] : lock.currentValues();
 +    if (typeof values === "string" || (!locked && values.length < lock.keys.length)) {
 +      toastManager.add({
@@ -126,7 +122,6 @@ index 0000000000000000000000000000000000000000..cd324382a82b22a1d9eac3e53a8bbdbd
 +    }
 +    setBusy(true);
 +    const error = await changeT3mLocks(
-+      lock.environmentId,
 +      locked
 +        ? lock.lockedKeys.map((entry) => ({ kind: "remove" as const, ...entry }))
 +        : values.map((entry) => ({ kind: "set" as const, ...entry })),

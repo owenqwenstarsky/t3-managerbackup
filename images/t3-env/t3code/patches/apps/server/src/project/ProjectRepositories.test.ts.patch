@@ -2,10 +2,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): test fixtures updated for share services.
 diff --git a/apps/server/src/project/ProjectRepositories.test.ts b/apps/server/src/project/ProjectRepositories.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e87095f5ed943d8d8ebdc7fd7ddd5d3a6c3faec5
+index 0000000000000000000000000000000000000000..a5fc6888ece20f6d829449aaf7d5ef1db775f6b7
 --- /dev/null
 +++ b/apps/server/src/project/ProjectRepositories.test.ts
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,355 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
 +import {
@@ -148,6 +148,45 @@ index 0000000000000000000000000000000000000000..e87095f5ed943d8d8ebdc7fd7ddd5d3a
 +
 +        yield* projects.apply(deleted(projectId));
 +        assert.isFalse(yield* roots.isAggregateRoot(root));
++      }),
++    ),
++  );
++
++  it.effect("finds a worktree folder recorded before it existed, also through a symlink", () =>
++    Effect.scoped(
++      Effect.gen(function* () {
++        const fileSystem = yield* FileSystem.FileSystem;
++        const path = yield* Path.Path;
++        const projects = yield* ProjectStore.ProjectStoreV2;
++        const roots = yield* ProjectRepositories.AggregateRoots;
++        const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3m-aggregate-" });
++        const real = path.join(base, "real");
++        yield* fileSystem.makeDirectory(path.join(real, "bloxblast"), { recursive: true });
++        yield* fileSystem.symlink(real, path.join(base, "link"));
++        const projectId = ProjectId.make("project-worktree-link");
++        yield* projects.apply(
++          created(projectId, path.join(real, "bloxblast"), [repository("core")]),
++        );
++
++        // Recorded through the link before the folder exists, as provision does.
++        const viaLink = path.join(base, "link", "worktrees", "t3-fix");
++        const viaReal = path.join(real, "worktrees", "t3-fix");
++        yield* roots.recordWorktree({
++          container: viaLink,
++          projectId,
++          members: [{ repositoryId: "repo-core", slug: "core", sourcePath: "/srv/code/core" }],
++        });
++        yield* fileSystem.makeDirectory(viaReal, { recursive: true });
++        assert.equal((yield* roots.workspace(viaReal))?.projectId, projectId);
++        assert.equal((yield* roots.workspace(viaLink))?.projectId, projectId);
++        assert.equal(
++          (yield* roots.workspace(viaLink))?.expected[0]?.path,
++          path.join(viaLink, "core"),
++          "members keep the caller's view of the folder",
++        );
++
++        yield* roots.forgetWorktree(viaReal);
++        assert.isNull(yield* roots.workspace(viaLink));
 +      }),
 +    ),
 +  );

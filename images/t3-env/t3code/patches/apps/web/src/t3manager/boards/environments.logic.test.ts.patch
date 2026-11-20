@@ -1,9 +1,10 @@
+# Boards (see PATCHING.md → Boards): tests for picking the environments that have boards.
 diff --git a/apps/web/src/t3manager/boards/environments.logic.test.ts b/apps/web/src/t3manager/boards/environments.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6eb94b43de3c1fcf89c13703f8952e51ecee09bc
+index 0000000000000000000000000000000000000000..131b48c9aa2b66e489ce35b29e385092695c99eb
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/environments.logic.test.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,129 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -56,7 +57,8 @@ index 0000000000000000000000000000000000000000..6eb94b43de3c1fcf89c13703f8952e51
 +    [{ _tag: "EnvironmentRpcUnavailableError" }, null, null],
 +    [{ _tag: "BoardsError", reason: "unavailable" }, null, false],
 +    [{ _tag: "BoardsError", reason: "unavailable" }, true, false],
-+    [{ _tag: "BoardsError", reason: "dashboard_failed" }, null, false],
++    // Only an environment with T3 Manager boards gets as far as asking T3 Manager.
++    [{ _tag: "BoardsError", reason: "dashboard_failed" }, null, true],
 +    // A passing T3 Manager failure or a dropped connection keeps the cards already shown.
 +    [{ _tag: "BoardsError", reason: "dashboard_failed" }, true, true],
 +    [{ _tag: "EnvironmentRpcUnavailableError" }, true, true],

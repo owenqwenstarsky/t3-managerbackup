@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): contracts for shares, the share RPCs and the sharedBy attribution (new file).
 diff --git a/packages/contracts/src/t3mShare.ts b/packages/contracts/src/t3mShare.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701621df713
+index 0000000000000000000000000000000000000000..1834271bcab74e3854339684cb27b2092beb37d3
 --- /dev/null
 +++ b/packages/contracts/src/t3mShare.ts
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,169 @@
 +import * as Schema from "effect/Schema";
 +
 +import { EnvironmentId, IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -55,9 +55,8 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +});
 +export type ThreadShare = typeof ThreadShare.Type;
 +
-+/** One thread someone shared with this server's owner. Carries the credential for the owner's
-+    environment, so only clients that may manage access here can read it. */
-+export const IncomingShare = Schema.Struct({
++/** One thread someone shared with this server's owner, without the credential to open it. */
++export const ShareSummary = Schema.Struct({
 +  id: TrimmedNonEmptyString,
 +  owner: SharePerson,
 +  threadId: ThreadId,
@@ -65,6 +64,15 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +  permission: SharePermission,
 +  createdAt: IsoDateTime,
 +  expiresAt: IsoDateTime,
++});
++export type ShareSummary = typeof ShareSummary.Type;
++
++/**
++ * A share with the credential for the owner's environment. Only the desktop app gets these, from
++ * T3 Manager with the person's own sign-in: an environment's key is readable by its agents.
++ */
++export const IncomingShare = Schema.Struct({
++  ...ShareSummary.fields,
 +  environmentId: EnvironmentId,
 +  /** The owner environment's HTTPS origin. */
 +  baseUrl: TrimmedNonEmptyString,
@@ -72,11 +80,7 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +});
 +export type IncomingShare = typeof IncomingShare.Type;
 +
-+/** `available` is false when this server isn't run by T3 Manager (or can't reach it). */
-+export const ShareUsersResult = Schema.Struct({
-+  available: Schema.Boolean,
-+  users: Schema.Array(ShareUser),
-+});
++export const ShareUsersResult = Schema.Struct({ users: Schema.Array(ShareUser) });
 +export type ShareUsersResult = typeof ShareUsersResult.Type;
 +
 +export const ShareCreateInput = Schema.Struct({
@@ -90,6 +94,34 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +});
 +export type ShareCreateInput = typeof ShareCreateInput.Type;
 +
++/**
++ * Sessions this server issued for a share it hasn't turned on yet. The desktop app registers them
++ * with T3 Manager as the signed-in owner, then `confirm` turns on only what T3 Manager holds.
++ */
++export const SharePrepared = Schema.Struct({
++  prepareId: TrimmedNonEmptyString,
++  environmentId: EnvironmentId,
++  threadId: ThreadId,
++  threadTitle: Schema.String,
++  permission: SharePermission,
++  expiresAt: IsoDateTime,
++  recipients: Schema.Array(
++    Schema.Struct({
++      userId: TrimmedNonEmptyString,
++      sessionId: TrimmedNonEmptyString,
++      sessionToken: TrimmedNonEmptyString,
++    }),
++  ),
++});
++export type SharePrepared = typeof SharePrepared.Type;
++
++/** `shareIds` are the shares T3 Manager registered; an empty list cancels the prepared share. */
++export const ShareConfirmInput = Schema.Struct({
++  prepareId: TrimmedNonEmptyString,
++  shareIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(SHARE_MAX_RECIPIENTS)),
++});
++export type ShareConfirmInput = typeof ShareConfirmInput.Type;
++
 +export const ShareListResult = Schema.Struct({ shares: Schema.Array(ThreadShare) });
 +export type ShareListResult = typeof ShareListResult.Type;
 +
@@ -101,7 +133,7 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +
 +export const ShareIncomingResult = Schema.Struct({
 +  available: Schema.Boolean,
-+  shares: Schema.Array(IncomingShare),
++  shares: Schema.Array(ShareSummary),
 +});
 +export type ShareIncomingResult = typeof ShareIncomingResult.Type;
 +
@@ -112,6 +144,7 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +  invalid: "The share request isn't valid.",
 +  not_found: "That share no longer exists.",
 +  dashboard_failed: "T3 Manager couldn't be reached. Try again.",
++  moved: "Update the T3 Manager desktop app to share threads.",
 +} as const;
 +
 +export class ShareError extends Schema.TaggedError<ShareError>()("ShareError", {
@@ -121,6 +154,7 @@ index 0000000000000000000000000000000000000000..58ddb65bf7ae73eeba21ce2a57c2c701
 +    "invalid",
 +    "not_found",
 +    "dashboard_failed",
++    "moved",
 +  ]),
 +  /** A specific reason from T3 Manager, shown in place of the generic one. */
 +  detail: Schema.optional(Schema.String),

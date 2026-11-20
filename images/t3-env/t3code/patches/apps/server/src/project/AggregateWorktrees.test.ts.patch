@@ -1,10 +1,10 @@
 # Multi-repo projects: create, rename, recreate, remove and subset worktrees against real repositories.
 diff --git a/apps/server/src/project/AggregateWorktrees.test.ts b/apps/server/src/project/AggregateWorktrees.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf57f4b213780c83d31867f3df2c7c20012f5b4a
+index 0000000000000000000000000000000000000000..fd51262c76ec66869f79098a9e4cd38358681434
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorktrees.test.ts
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,293 @@
 +// @effect-diagnostics nodeBuiltinImport:off
 +import * as NodePath from "node:path";
 +
@@ -156,6 +156,27 @@ index 0000000000000000000000000000000000000000..bf57f4b213780c83d31867f3df2c7c20
 +          .pipe(Effect.flip);
 +        assert.include(taken.detail, "lobby: branch 't3/taken' already exists");
 +        assert.isFalse(yield* hasBranch(core, "t3/taken"));
++
++        // A name someone takes after the checks, just before `git branch`, stays theirs.
++        const raceHook = NodePath.join(lobby, ".git", "hooks", "reference-transaction");
++        yield* fileSystem.writeFileString(
++          raceHook,
++          [
++            "#!/bin/sh",
++            '[ -n "$T3M_RACE" ] && exit 0',
++            'grep -q " refs/heads/t3/raced$" || exit 0',
++            'case "$1" in',
++            "  prepared) exit 1 ;;",
++            "  aborted) T3M_RACE=1 git branch t3/raced HEAD ;;",
++            "esac",
++            "",
++          ].join("\n"),
++        );
++        yield* fileSystem.chmod(raceHook, 0o755);
++        yield* worktrees.provision({ ...provisionInput, branch: "t3/raced" }).pipe(Effect.flip);
++        yield* fileSystem.remove(raceHook);
++        assert.isTrue(yield* hasBranch(lobby, "t3/raced"));
++        assert.isFalse(yield* hasBranch(core, "t3/raced"));
 +        const { worktreesDir } = yield* ServerConfig.ServerConfig;
 +        const projectWorktrees = NodePath.join(worktreesDir, "bloxblast");
 +        assert.deepEqual(

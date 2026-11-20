@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): lock types, RPC inputs, unlockable keys and value decoding (new file).
 diff --git a/packages/contracts/src/t3mLocks.ts b/packages/contracts/src/t3mLocks.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ebe7aac1d06b787c655a3dd744e0f209469b2694
+index 0000000000000000000000000000000000000000..3c450422b5c9d5ca319db45c76fafa189b7315b6
 --- /dev/null
 +++ b/packages/contracts/src/t3mLocks.ts
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,148 @@
 +import * as Schema from "effect/Schema";
 +
 +import { TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -48,27 +48,14 @@ index 0000000000000000000000000000000000000000..ebe7aac1d06b787c655a3dd744e0f209
 +});
 +export type T3mLock = typeof T3mLock.Type;
 +
-+/** What clients learn: the whole list, and whether this environment may change it. */
++/** What clients learn: the whole list. Changes come from the dashboard or the desktop app's sign-in. */
 +export const T3mLocksState = Schema.Struct({
 +  organization: TrimmedNonEmptyString,
-+  /** The environment's owner is a T3 Manager admin; never true for a share session. */
++  /** Always false from current dashboards (an environment's key is readable by its agents). */
 +  canManage: Schema.Boolean,
 +  locks: Schema.Array(T3mLock),
 +});
 +export type T3mLocksState = typeof T3mLocksState.Type;
-+
-+export const T3mLockSetInput = Schema.Struct({
-+  scope: T3mLockScope,
-+  key: T3mLockKey,
-+  value: Schema.Unknown,
-+});
-+export type T3mLockSetInput = typeof T3mLockSetInput.Type;
-+
-+export const T3mLockRemoveInput = Schema.Struct({
-+  scope: T3mLockScope,
-+  key: T3mLockKey,
-+});
-+export type T3mLockRemoveInput = typeof T3mLockRemoveInput.Type;
 +
 +const LOCK_ERROR_MESSAGES = {
 +  unavailable: "Setting locks need a T3 Manager environment.",

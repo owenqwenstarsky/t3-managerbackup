@@ -244,6 +244,10 @@ describe("desktop bearer API", () => {
     expect((await req("GET", "/api/me", { token, target: realApp })).status).toBe(401);
     expect((await req("GET", "/api/v1/me", { token, target: realApp })).status).toBe(401);
     expect((await req("GET", "/api/desktop/v1/me", { cookie, target: realApp })).status).toBe(401);
+    // Share credentials and lock changes are served only to a desktop sign-in.
+    for (const [method, url] of [["GET", "/api/desktop/v1/shares/incoming"], ["GET", "/api/desktop/v1/shares/users"], ["POST", "/api/desktop/v1/shares"], ["PUT", "/api/desktop/v1/locks/client/chatWidth"], ["DELETE", "/api/desktop/v1/locks/client/chatWidth"]] as const)
+      expect((await req(method, url, { cookie: adminCookie, target: realApp, ...(method === "GET" ? {} : { body: {} }) })).status, url).toBe(401);
+    expect((await req("GET", "/api/desktop/v1/shares/incoming", { token, target: realApp })).status).toBe(200);
   });
   it("returns a JSON 404 for unknown paths without falling through to cookie auth", async () => {
     const { token } = await signIn();

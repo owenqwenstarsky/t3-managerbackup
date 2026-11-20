@@ -1,10 +1,10 @@
 # Multi-repo projects: validates repositories, links local ones and clones URLs into a plain folder outside any Git repository, with rollback; detach unlinks.
 diff --git a/apps/server/src/project/AggregateWorkspaces.ts b/apps/server/src/project/AggregateWorkspaces.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c03f3137d0f871b78ac776457122df0b5b066fe2
+index 0000000000000000000000000000000000000000..88cc2b676070e54dcc9f37d55fe657a7640c8886
 --- /dev/null
 +++ b/apps/server/src/project/AggregateWorkspaces.ts
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,297 @@
 +import {
 +  PROJECT_REPOSITORY_SLUG_PATTERN,
 +  type ProjectRepository,
@@ -278,7 +278,23 @@ index 0000000000000000000000000000000000000000..c03f3137d0f871b78ac776457122df0b
 +      if (input.repository.ownership !== "external") return;
 +      const entry = path.join(input.workspaceRoot, input.repository.slug);
 +      const linked = yield* fileSystem.readLink(entry).pipe(Effect.orElseSucceed(() => null));
-+      if (linked !== null) yield* fileSystem.remove(entry).pipe(Effect.ignore);
++      if (linked === null) return;
++      // The link may since have been re-pointed by hand; then it isn't ours to remove.
++      const real = (value: string) =>
++        fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => null));
++      const target = path.resolve(path.dirname(entry), linked);
++      const linkReal = yield* real(entry);
++      const ours =
++        target === path.resolve(input.repository.path) ||
++        (linkReal !== null && linkReal === (yield* real(input.repository.path)));
++      if (!ours) {
++        return yield* Effect.logWarning("left a repository link that points elsewhere", {
++          entry,
++          target,
++          repository: input.repository.path,
++        });
++      }
++      yield* fileSystem.remove(entry).pipe(Effect.ignore);
 +    },
 +  );
 +

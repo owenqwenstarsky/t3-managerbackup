@@ -1,0 +1,59 @@
+# Thread sharing (see PATCHING.md → Thread sharing): tests that share sessions don't see the owner's provider accounts or paths.
+diff --git a/apps/server/src/t3m/ShareRedaction.test.ts b/apps/server/src/t3m/ShareRedaction.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..74c907836c5dbdce2aa4e276a969d2b6bd934767
+--- /dev/null
++++ b/apps/server/src/t3m/ShareRedaction.test.ts
+@@ -0,0 +1,52 @@
++import { describe, expect, it } from "@effect/vitest";
++import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
++
++import { providerInstancesForShare, providersForShare } from "./ShareRedaction.ts";
++
++describe("share session redaction", () => {
++  it("keeps what picks a model and drops the owner's account details and paths", () => {
++    const provider = {
++      instanceId: ProviderInstanceId.make("claude"),
++      driver: ProviderDriverKind.make("claudeAgent"),
++      displayName: "Claude",
++      enabled: true,
++      installed: true,
++      version: "1.0.0",
++      status: "ready",
++      auth: {
++        status: "authenticated",
++        type: "subscription",
++        label: "Max",
++        email: "owner@example.com",
++        profileId: "profile",
++        workspaceId: "workspace",
++        endpoint: "https://proxy.internal",
++      },
++      runtimePaths: { homePath: "/home/dev/.claude", shadowHomePath: null },
++      checkedAt: "2026-11-20T00:00:00.000Z",
++      models: [],
++      slashCommands: [],
++      skills: [],
++    } as unknown as ServerProvider;
++    const [shared] = providersForShare([provider]);
++    expect(shared?.auth).toEqual({ status: "authenticated", type: "subscription", label: "Max" });
++    expect(shared).not.toHaveProperty("runtimePaths");
++    expect(shared?.displayName).toBe("Claude");
++    expect(JSON.stringify(shared)).not.toContain("owner@example.com");
++
++    const instances = providerInstancesForShare({
++      claude: {
++        driver: ProviderDriverKind.make("claudeAgent"),
++        displayName: "Claude",
++        enabled: true,
++        environment: [
++          { name: "ANTHROPIC_BASE_URL", value: "https://proxy.internal", sensitive: false },
++        ],
++        config: { binaryPath: "/home/dev/.local/bin/claude" },
++      },
++    } as never);
++    expect(instances).toEqual({
++      claude: { driver: "claudeAgent", displayName: "Claude", enabled: true },
++    });
++  });
++});

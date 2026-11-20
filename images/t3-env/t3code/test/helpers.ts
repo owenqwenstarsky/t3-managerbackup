@@ -76,4 +76,18 @@ export function fixture(initial: Record<string, string | Buffer>): Fixture {
   return f;
 }
 
+/** Gives every patch without one the preamble `check` requires. */
+export function explainPatches(f: Fixture): void {
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith(".patch") && !fs.readFileSync(full, "utf8").startsWith("#")) {
+        fs.writeFileSync(full, Buffer.concat([Buffer.from("# Why: test fixture.\n"), fs.readFileSync(full)]));
+      }
+    }
+  };
+  walk(f.ctx.patchesDir);
+}
+
 export const lines = (n: number, prefix = "line") => Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`).join("\n") + "\n";

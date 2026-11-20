@@ -1,10 +1,14 @@
 # Multi-repo projects: checkpoint operations on an aggregate folder fan out to its repositories; diff paths gain the repository slug.
 diff --git a/apps/server/src/checkpointing/AggregateCheckpointStore.ts b/apps/server/src/checkpointing/AggregateCheckpointStore.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb8435b73dfb4e760ad2d942f35222625b976192
+index 0000000000000000000000000000000000000000..8c88e108133e7207341a43546bab082ba136383a
 --- /dev/null
 +++ b/apps/server/src/checkpointing/AggregateCheckpointStore.ts
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,331 @@
++// @effect-diagnostics nodeBuiltinImport:off
++import * as NodeCrypto from "node:crypto";
++
++import { CheckpointRef, VcsProcessExitError } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
 +import * as Option from "effect/Option";
 +
@@ -175,16 +179,74 @@ index 0000000000000000000000000000000000000000..eb8435b73dfb4e760ad2d942f3522262
 +    restoreCheckpoint: (input) =>
 +      fanOut(input.cwd, base.restoreCheckpoint(input), (members) =>
 +        Effect.gen(function* () {
-+          // Check every member before changing any, so a missing ref can't half-restore.
-+          const targets =
-+            input.fallbackToHead === true
-+              ? members
-+              : yield* membersWithRefs(members, [input.checkpointRef]);
++          // Aggregates ignore fallbackToHead: its only caller passes false, and HEAD per member
++          // would mix states. Check every member first so a missing ref can't half-restore.
++          const targets = yield* membersWithRefs(members, [input.checkpointRef]);
 +          if (targets.length === 0) return false;
-+          const restored = yield* Effect.forEach(targets, (member) =>
-+            base.restoreCheckpoint({ ...input, cwd: member.path }),
++          const restoreTo = (member: AggregateMember, checkpointRef: CheckpointRef) =>
++            base.restoreCheckpoint({ cwd: member.path, checkpointRef });
++          if (targets.length === 1) return yield* restoreTo(targets[0]!, input.checkpointRef);
++
++          // Snapshot each member first so a failure part-way can put the others back.
++          const rollbackRef = CheckpointRef.make(
++            `refs/t3/aggregate-restore/${NodeCrypto.randomUUID()}`,
 +          );
-+          return restored.every(Boolean);
++          const dropRollbackRefs = Effect.forEach(
++            targets,
++            (member) =>
++              base
++                .deleteCheckpointRefs({ cwd: member.path, checkpointRefs: [rollbackRef] })
++                .pipe(Effect.ignore),
++            { concurrency: 4, discard: true },
++          );
++          return yield* Effect.gen(function* () {
++            yield* Effect.forEach(
++              targets,
++              (member) => base.captureCheckpoint({ cwd: member.path, checkpointRef: rollbackRef }),
++              { concurrency: 4, discard: true },
++            );
++            const restored: Array<AggregateMember> = [];
++            for (const member of targets) {
++              const outcome = yield* Effect.result(restoreTo(member, input.checkpointRef));
++              if (outcome._tag === "Success" && outcome.success) {
++                restored.push(member);
++                continue;
++              }
++              const reason =
++                outcome._tag === "Success"
++                  ? "its checkpoint ref disappeared"
++                  : outcome.failure.message;
++              const notRolledBack: Array<string> = [];
++              for (const done of [...restored, member]) {
++                const back = yield* Effect.result(restoreTo(done, rollbackRef));
++                if (back._tag === "Failure" || !back.success) notRolledBack.push(done.slug);
++              }
++              const names = (list: ReadonlyArray<string>) =>
++                list.map((slug) => `"${slug}"`).join(", ");
++              const rolledBack = restored
++                .map((done) => done.slug)
++                .filter((slug) => !notRolledBack.includes(slug));
++              return yield* new VcsProcessExitError({
++                operation: "AggregateCheckpointStore.restoreCheckpoint",
++                command: "git restore",
++                cwd: input.cwd,
++                exitCode:
++                  outcome._tag === "Failure" && "exitCode" in outcome.failure
++                    ? outcome.failure.exitCode
++                    : 1,
++                detail: [
++                  `Restoring repository "${member.slug}" failed: ${reason}.`,
++                  rolledBack.length > 0 ? `Put ${names(rolledBack)} back as they were.` : "",
++                  notRolledBack.length > 0
++                    ? `Could not put ${names(notRolledBack)} back; check them by hand.`
++                    : "",
++                ]
++                  .filter(Boolean)
++                  .join(" "),
++              });
++            }
++            return true;
++          }).pipe(Effect.ensuring(dropRollbackRefs));
 +        }),
 +      ),
 +

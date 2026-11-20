@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { buildCliArchive, buildJs, capture, CLI_TOOLS, missingTools, readJson, run, stepper, toolchain, which } from "./build.ts";
+import { buildCliArchive, buildJs, capture, CLI_TOOLS, missingTools, readJson, run, stepper, toolchain, which, withCheckoutRestored } from "./build.ts";
 import { sha256 } from "./patches.ts";
 import { c, UserError } from "./report.ts";
 import { readUpstream, sync } from "./workspace.ts";
@@ -346,7 +346,7 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
   console.log(c.bold(`\nbuilding ${PRODUCT_NAME} ${version} desktop (${up.commit.slice(0, 12)}) for ${key}: ${t.target}, unsigned, no auto-update, T3 Connect ${cloud ? "on" : "off"}`));
   const step = stepper(t.needsCliArchive ? 9 : 4);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-desktop-"));
-  try {
+  return withCheckoutRestored(ctx, scratch, () => {
     const digest = buildJs(ctx, tc, version, step);
 
     const extra: string[] = [];
@@ -408,9 +408,5 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
     console.log(`\n${c.green("✓")} ${rel}/ holds ${PRODUCT_NAME} ${version} (${up.commit.slice(0, 12)} + ${digest.count} patch${digest.count === 1 ? "" : "es"}), built in ${mins} min:`);
     for (const f of installers) console.log(`    ${path.relative(ctx.root, f)}`);
     return true;
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-    // The version stamp edits tracked files; put the checkout back to pin + patches.
-    sync({ ...ctx, log: () => {} }, { force: true });
-  }
+  });
 }

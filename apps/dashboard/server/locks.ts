@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { requireAdmin, type AuthEnv } from "./auth.js";
 import { db, dbState } from "./db.js";
+import type { DesktopAuthEnv } from "./desktopauth.js";
 import { envKeyAuth, type EnvAuth, type EnvKeyDeps } from "./envauth.js";
 import { HttpError } from "./httperror.js";
 import { settings } from "./settings.js";
@@ -131,8 +132,13 @@ export async function lockOwner(env: string, deps: LockDeps) {
   return owner?.role === "admin" && !owner.disabled ? owner : undefined;
 }
 const snapshot = (deps: LockDeps): LockSettings => ({ organization: deps.read().lockOrganization, locks: deps.read().settingLocks });
-export async function envLockState(env: string, deps: LockDeps = defaultLockDeps): Promise<EnvLockState> {
-  const canManage = !!await lockOwner(env, deps);
+/**
+ * `canManage` is always false: an environment's proxy key is readable by its agents, so lock
+ * changes come from people only (the dashboard, or the desktop app's sign-in). Kept in the answer
+ * so older images hide their lock buttons.
+ */
+export async function envLockState(_env: string, deps: LockDeps = defaultLockDeps): Promise<EnvLockState> {
+  const canManage = false;
   const { organization, locks } = snapshot(deps);
   return { version: lockVersion(organization, locks, canManage), organization, canManage, locks };
 }
@@ -182,23 +188,10 @@ export function createEnvLocksApi(overrides: Partial<LockDeps> = {}): Hono<EnvAu
     }
     return c.json(state);
   });
-  api.put("/:scope/:key", async (c) => {
-    const env = c.get("env");
-    // Read the body before checking the owner, so a slow body can't outlast a revoked admin.
-    const body: unknown = await c.req.json().catch(() => null);
-    const owner = await lockOwner(env, deps);
-    if (!owner) return c.json({ error: "Only an environment owned by an admin can change locks" }, 403);
-    // Hono decodes URL-encoded route parameters once.
-    await setLock(deps, c.req.param("scope"), c.req.param("key"), body, owner, `t3code:${env}`);
-    return c.json(await envLockState(env, deps));
-  });
-  api.delete("/:scope/:key", async (c) => {
-    const env = c.get("env");
-    const owner = await lockOwner(env, deps);
-    if (!owner) return c.json({ error: "Only an environment owned by an admin can change locks" }, 403);
-    await deleteLock(deps, c.req.param("scope"), c.req.param("key"), owner, `t3code:${env}`);
-    return c.json(await envLockState(env, deps));
-  });
+  // Older images still offer lock changes here: say where they went.
+  const moved = { error: "Change locks in the T3 Manager desktop app or the dashboard. Update this environment.", code: "moved_to_desktop" };
+  api.put("/:scope/:key", (c) => c.json(moved, 410));
+  api.delete("/:scope/:key", (c) => c.json(moved, 410));
   api.post("/catalog", async (c) => {
     const catalog = validateCatalog(await c.req.json().catch(() => null), deps.now());
     if (await lockOwner(c.get("env"), deps)) catalog.fromAdmin = true;
@@ -240,4 +233,31 @@ export function createAdminLocksApi(overrides: Partial<LockDeps> = {}): Hono<Aut
     return c.json({ ...snapshot(deps), catalog: null });
   });
   return api;
+}
+
+/** Lock changes from T3 Code, as an admin signed in to the desktop app (mounted into /api/desktop/v1). */
+export function desktopLockRoutes(overrides: Partial<LockDeps> = {}) {
+  const deps = { ...defaultLockDeps, ...overrides };
+  return (api: Hono<DesktopAuthEnv>) => {
+    const admin = (c: { get(key: "desktop"): DesktopAuthEnv["Variables"]["desktop"] }) => {
+      const u = c.get("desktop").user;
+      if (u.role !== "admin") throw new HttpError(403, "Only an admin can change locks");
+      return { id: u.id, displayName: u.display_name };
+    };
+    const via = (c: { get(key: "desktop"): DesktopAuthEnv["Variables"]["desktop"] }) => `desktop:${c.get("desktop").grant.device_name}`.slice(0, 120);
+    api.get("/locks", (c) => c.json(snapshot(deps)));
+    api.put("/locks/:scope/:key", async (c) => {
+      const actor = admin(c);
+      const text = await c.req.text();
+      if (text.length > MAX_LOCK_VALUE_BYTES + 1024) throw new HttpError(413, "Request is too large");
+      let body: unknown = null;
+      try { body = JSON.parse(text); } catch { /* validateLockValue refuses it */ }
+      await setLock(deps, c.req.param("scope"), c.req.param("key"), body, actor, via(c));
+      return c.json(snapshot(deps));
+    });
+    api.delete("/locks/:scope/:key", async (c) => {
+      await deleteLock(deps, c.req.param("scope"), c.req.param("key"), admin(c), via(c));
+      return c.json(snapshot(deps));
+    });
+  };
 }

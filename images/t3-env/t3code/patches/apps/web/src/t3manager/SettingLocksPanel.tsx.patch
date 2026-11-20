@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): the Server-wide locks page (new file).
 diff --git a/apps/web/src/t3manager/SettingLocksPanel.tsx b/apps/web/src/t3manager/SettingLocksPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366da1868e81
+index 0000000000000000000000000000000000000000..af8d8e4cc0557cbda383195203a1e0f66d7a909f
 --- /dev/null
 +++ b/apps/web/src/t3manager/SettingLocksPanel.tsx
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,110 @@
 +import { type T3mLock, T3M_THEME_LOCK_KEY } from "@t3tools/contracts";
 +import { LockIcon } from "lucide-react";
 +import { useState } from "react";
@@ -16,7 +16,7 @@ index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366d
 +} from "../components/settings/settingsLayout";
 +import { Button } from "../components/ui/button";
 +import { toastManager } from "../components/ui/toast";
-+import { changeT3mLocks, useT3mLocks } from "../state/t3mLocks";
++import { changeT3mLocks, T3M_LOCKS_READ_ONLY, useT3mLocks } from "../state/t3mLocks";
 +
 +const humanize = (key: string) => {
 +  if (key === T3M_THEME_LOCK_KEY) return "Theme";
@@ -61,17 +61,15 @@ index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366d
 +      </SettingsPageContainer>
 +    );
 +  }
-+  const { state, manageEnvironmentId } = locks;
++  const { state, canManage } = locks;
 +  const sorted = state.locks.toSorted((left, right) =>
 +    humanize(left.key).localeCompare(humanize(right.key)),
 +  );
 +  const unlock = async (lock: T3mLock) => {
-+    if (manageEnvironmentId === null) return;
++    if (!canManage) return;
 +    const id = `${lock.scope}:${lock.key}`;
 +    setBusy(id);
-+    const error = await changeT3mLocks(manageEnvironmentId, [
-+      { kind: "remove", scope: lock.scope, key: lock.key },
-+    ]);
++    const error = await changeT3mLocks([{ kind: "remove", scope: lock.scope, key: lock.key }]);
 +    setBusy(null);
 +    if (error !== null) toastManager.add({ type: "error", title: error });
 +  };
@@ -81,8 +79,8 @@ index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366d
 +        <SettingsRow
 +          title={`Locked by ${state.organization}`}
 +          description={
-+            manageEnvironmentId === null
-+              ? "These settings apply to everyone and can't be changed here. Ask an admin to unlock one."
++            !canManage
++              ? `These settings apply to everyone and can't be changed here. ${T3M_LOCKS_READ_ONLY}`
 +              : "These settings apply to everyone, admins included. Lock more with the lock button beside a setting, or in the T3 Manager dashboard."
 +          }
 +        />
@@ -98,7 +96,7 @@ index 0000000000000000000000000000000000000000..b84e58bad4e06f1e70879ceeb6d0366d
 +                description={describeLock(lock)}
 +                status={formatValue(lock.value)}
 +                control={
-+                  manageEnvironmentId === null ? undefined : (
++                  !canManage ? undefined : (
 +                    <Button
 +                      size="sm"
 +                      variant="outline"

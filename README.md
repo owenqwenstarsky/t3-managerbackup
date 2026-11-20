@@ -19,12 +19,13 @@ environments over Tailscale.
   An outdated map still comes back, with the commit it describes, so agents
   only read what changed since.
 - **Thread sharing.** Share a thread with someone else on the dashboard, as
-  read-only or read & send, for up to 24 hours. It shows up under **Shared** in
-  their sidebar and stops when the thread is settled.
+  read-only or read & send, for up to 24 hours, from the T3 Manager desktop app.
+  It shows up under **Shared** in their desktop app's sidebar and stops when the
+  thread is settled.
 - **Setting locks.** Admins can lock any T3 Code setting (appearance, chat,
   environment settings) for everyone, from the dashboard or from a lock button
-  in T3 Code. Nobody can change a locked setting, admins included, until it's
-  unlocked.
+  in the T3 Manager desktop app. Nobody can change a locked setting, admins
+  included, until it's unlocked.
 - **Usage analytics.** Every request is recorded with:
   - environment, account and model
   - tokens: input, cache read, cache write, output, reasoning

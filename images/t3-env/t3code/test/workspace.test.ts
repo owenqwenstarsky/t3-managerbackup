@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { readPatches } from "../scripts/lib/patches.ts";
 import { UserError } from "../scripts/lib/report.ts";
 import { check, save, status, sync, upgrade } from "../scripts/lib/workspace.ts";
-import { fixture, lines } from "./helpers.ts";
+import { explainPatches, fixture, lines } from "./helpers.ts";
 
 const read = (p: string) => fs.readFileSync(p, "utf8");
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3, 255, 254, 0]);
@@ -63,6 +63,7 @@ test("save writes one cumulative patch per file and sync reproduces the tree", (
   assert.equal(fs.statSync(f.co("scripts/run.sh")).mode & 0o111, 0o111);
   assert.deepEqual(fs.readFileSync(f.co("assets/logo.png")), Buffer.concat([PNG, Buffer.from([7, 7, 7])]));
 
+  explainPatches(f);
   assert.equal(check(f.ctx), true, f.output());
   assert.equal(save(f.ctx), true);
   assert.match(read(mainPatch), /^# Why: we log differently\.\ndiff --git/);
@@ -192,6 +193,7 @@ test("--3way leaves conflict markers, save refuses them, and resolving them save
 
   fs.writeFileSync(file, lines(30, "server").replace("server 10\n", "server 10 theirs + ours\n"));
   assert.equal(save(f.ctx), true);
+  explainPatches(f);
   assert.equal(check(f.ctx), true, f.output());
 });
 
@@ -221,6 +223,7 @@ test("upgrade with no conflicts moves the pin and re-saves the patches", () => {
   assert.equal(JSON.parse(read(path.join(f.root, "upstream.json"))).commit, newer);
   assert.notEqual(read(f.patch("apps/server/src/main.ts")), before, "index line is refreshed for the new pin");
   assert.match(read(file), /server 3 ours[\s\S]*server 28 theirs/);
+  explainPatches(f);
   assert.equal(check(f.ctx), true, f.output());
 });
 
@@ -249,6 +252,7 @@ test("upgrade reports conflicts and failures, and save won't silently drop a fai
   assert.throws(() => save(f.ctx), (e: unknown) => e instanceof UserError && /failed to apply/.test(e.message));
   assert.equal(save(f.ctx, { dropFailed: true }), true);
   assert.equal(fs.existsSync(f.patch("apps/web/src/remove-me.ts")), false);
+  explainPatches(f);
   assert.equal(check(f.ctx), true, f.output());
 });
 
@@ -258,4 +262,94 @@ test("upgrade refuses with unsaved edits", () => {
   fs.writeFileSync(f.co("x.ts"), "x\n");
   f.commit({ "y.ts": "y\n" });
   assert.throws(() => upgrade(f.ctx, "main"), /unsaved edits/);
+});
+
+test("save refuses new files upstream's .gitignore would drop; status warns; generated files don't count", () => {
+  const f = fixture({
+    "apps/server/src/main.ts": "main\n",
+    ".gitignore": "node_modules/\ndist/\nrelease/\n.t3\n*.log\n.env*\n",
+  });
+  sync(f.ctx);
+  fs.writeFileSync(f.co("apps/server/src/main.ts"), "main patched\n");
+  // Generated output and dependencies are ignored on purpose and never block a save.
+  fs.mkdirSync(f.co("apps/server/dist"), { recursive: true });
+  fs.writeFileSync(f.co("apps/server/dist/main.js"), "built\n");
+  fs.mkdirSync(f.co("node_modules/pkg"), { recursive: true });
+  fs.writeFileSync(f.co("node_modules/pkg/index.js"), "dep\n");
+  fs.writeFileSync(f.co("apps/server/debug.log"), "log\n");
+  fs.mkdirSync(f.co(".t3/userdata"), { recursive: true });
+  fs.writeFileSync(f.co(".t3/userdata/state.sqlite"), "db\n");
+  fs.writeFileSync(f.co(".env"), "T3CODE_DEV_AUTH_TOKEN=x\n");
+  fs.mkdirSync(f.co("release"), { recursive: true });
+  fs.writeFileSync(f.co("release/t3.tar.gz"), "archive\n");
+  assert.equal(save(f.ctx), true);
+
+  // A new source file whose path upstream ignores would silently go missing.
+  fs.mkdirSync(f.co("apps/server/src/release"), { recursive: true });
+  fs.writeFileSync(f.co("apps/server/src/release/notes.ts"), "export {};\n");
+  fs.writeFileSync(f.co(".env.example"), "KEY=\n");
+  assert.throws(
+    () => save(f.ctx),
+    (e: unknown) => e instanceof UserError && /\.build\/t3code\/\.env\.example\n {2}\.build\/t3code\/apps\/server\/src\/release\/$/.test(e.message),
+  );
+  status(f.ctx);
+  assert.match(f.output(), /save` refuses[\s\S]*\.env\.example\n {2}apps\/server\/src\/release\//);
+
+  // Un-ignoring it in the .gitignore makes it part of the change.
+  fs.rmSync(f.co(".env.example"));
+  fs.appendFileSync(f.co(".gitignore"), "!apps/server/src/release/\n");
+  assert.equal(save(f.ctx), true, f.output());
+  assert.ok(fs.existsSync(f.patch("apps/server/src/release/notes.ts")));
+});
+
+test("check fails on a patch that adds an ignored file, and on a patch without a preamble", () => {
+  const f = fixture({ "apps/server/src/main.ts": "main\n", ".gitignore": "release/\n" });
+  sync(f.ctx);
+  fs.writeFileSync(f.co("apps/server/src/main.ts"), "main patched\n");
+  save(f.ctx);
+  // A hand-made patch adding apps/release/x.ts (save itself would never write it).
+  fs.mkdirSync(path.join(f.ctx.patchesDir, "apps/release"), { recursive: true });
+  fs.writeFileSync(
+    f.patch("apps/release/x.ts"),
+    "# Why: test.\ndiff --git a/apps/release/x.ts b/apps/release/x.ts\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..0f0b4c2a8c1b5d0d1b0c3b4c1d7c7d3c0b9b8b7a\n--- /dev/null\n+++ b/apps/release/x.ts\n@@ -0,0 +1 @@\n+x\n",
+  );
+  fs.writeFileSync(f.patch("apps/server/src/main.ts"), `#\n#   \n${read(f.patch("apps/server/src/main.ts"))}`);
+  assert.equal(check(f.ctx), false);
+  const out = f.output();
+  assert.match(out, /patches\/apps\/release\/x\.ts\.patch \[ignored by upstream\]/);
+  assert.match(out, /patches\/apps\/server\/src\/main\.ts\.patch \[no preamble\]/);
+});
+
+test("save keeps the preamble of a patch file that no longer parses", () => {
+  const f = base();
+  sync(f.ctx);
+  fs.writeFileSync(f.co("apps/server/src/main.ts"), read(f.co("apps/server/src/main.ts")).replace("server 5\n", "server 5 patched\n"));
+  save(f.ctx);
+  const p = f.patch("apps/server/src/main.ts");
+  // A bad merge left text before the diff: the file is corrupt, but its preamble is still ours.
+  fs.writeFileSync(p, `# Why: we log differently.\n# Keep on upgrade.\n<<<<<<< ours\n${read(p)}`);
+  assert.equal(readPatches(f.ctx.patchesDir).problems[0]?.kind, "corrupt");
+  assert.equal(save(f.ctx), true);
+  assert.match(read(p), /^# Why: we log differently\.\n# Keep on upgrade\.\ndiff --git /);
+});
+
+test("status lists rows by path, whatever their kind", () => {
+  const f = base();
+  sync(f.ctx);
+  fs.writeFileSync(f.co("apps/web/src/remove-me.ts"), "x\n");
+  fs.writeFileSync(f.co("zz.ts"), "z\n");
+  save(f.ctx);
+  fs.writeFileSync(f.co("apps/web/src/remove-me.ts"), "export const gone = true;\n");
+  fs.writeFileSync(f.co("zz.ts"), "z2\n");
+  fs.writeFileSync(f.co("aa.ts"), "a\n");
+  process.env.FORCE_COLOR = "1";
+  delete process.env.NO_COLOR;
+  try {
+    status(f.ctx);
+  } finally {
+    delete process.env.FORCE_COLOR;
+    process.env.NO_COLOR = "1";
+  }
+  const rows = f.logs.filter((l) => /^ {2}\S/.test(l.replace(/\x1b\[[0-9;]*m/g, ""))).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim().split(/\s+/)[1]);
+  assert.deepEqual(rows, ["aa.ts", "apps/web/src/remove-me.ts", "zz.ts"]);
 });

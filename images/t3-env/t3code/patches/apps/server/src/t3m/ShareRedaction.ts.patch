@@ -1,0 +1,40 @@
+# Thread sharing (see PATCHING.md → Thread sharing): what a share session sees of the owner's providers (no account details, endpoints or paths).
+diff --git a/apps/server/src/t3m/ShareRedaction.ts b/apps/server/src/t3m/ShareRedaction.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..99175ddc236e3b5b30c67178fef68fe6b01a9c20
+--- /dev/null
++++ b/apps/server/src/t3m/ShareRedaction.ts
+@@ -0,0 +1,33 @@
++import type { ServerConfig, ServerProvider } from "@t3tools/contracts";
++
++/**
++ * What a share session (another person) may see of the owner's providers: enough to pick the
++ * thread's model, never account details, endpoints or paths on the owner's machine.
++ */
++export const providersForShare = (
++  providers: ReadonlyArray<ServerProvider>,
++): Array<ServerProvider> =>
++  providers.map(
++    ({ runtimePaths: _paths, usageLimits: _limits, updateState: _update, ...provider }) => ({
++      ...provider,
++      auth: {
++        status: provider.auth.status,
++        ...(provider.auth.type === undefined ? {} : { type: provider.auth.type }),
++        ...(provider.auth.label === undefined ? {} : { label: provider.auth.label }),
++      },
++    }),
++  );
++export const providerInstancesForShare = (
++  instances: ServerConfig["settings"]["providerInstances"],
++) =>
++  Object.fromEntries(
++    Object.entries(instances).map(([id, instance]) => [
++      id,
++      {
++        driver: instance.driver,
++        ...(instance.displayName === undefined ? {} : { displayName: instance.displayName }),
++        ...(instance.accentColor === undefined ? {} : { accentColor: instance.accentColor }),
++        ...(instance.enabled === undefined ? {} : { enabled: instance.enabled }),
++      },
++    ]),
++  ) as ServerConfig["settings"]["providerInstances"];

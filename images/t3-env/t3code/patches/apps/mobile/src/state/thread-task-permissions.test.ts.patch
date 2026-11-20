@@ -1,9 +1,56 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/thread-task-permissions.test.ts b/apps/mobile/src/state/thread-task-permissions.test.ts
-index d037ac106a0253f4f2fc740c3205753adb56434d..f8cd341a2cf1657e8112fb6ddc74b2bdf33a58b3 100644
+index d037ac106a0253f4f2fc740c3205753adb56434d..ed0940f62a72dbed2849426367ed98d904cc9df5 100644
 --- a/apps/mobile/src/state/thread-task-permissions.test.ts
 +++ b/apps/mobile/src/state/thread-task-permissions.test.ts
-@@ -277,7 +277,11 @@ describe("mobile task permissions", () => {
+@@ -10,6 +10,7 @@ import {
+   TurnItemId,
+   type ModelSelection,
+   type OrchestrationV2ThreadProjection,
++  type ProviderInteractionMode,
+   type RuntimeMode,
+   type ServerConfig,
+ } from "@t3tools/contracts";
+@@ -32,6 +33,7 @@ const state = vi.hoisted(() => ({
+     attachments: [] as DraftComposerImageAttachment[],
+     modelSelection: undefined as ModelSelection | undefined,
+     runtimeMode: undefined as RuntimeMode | undefined,
++    interactionMode: undefined as ProviderInteractionMode | undefined,
+   },
+   serverConfig: null as ServerConfig | null,
+   projection: null as OrchestrationV2ThreadProjection | null,
+@@ -193,11 +195,20 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
+ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
+ 
+ import { Alert } from "react-native";
++import { appAtomRegistry } from "./atom-registry";
++import { mobilePreferencesAtom } from "./preferences";
+ import { useThreadComposerState } from "./use-thread-composer-state";
+ import { useSelectedThreadRequests } from "./use-selected-thread-requests";
+ 
+ const NO_SIDE_CHATS = { startSideChat: async () => false };
+ 
++function setPlanModeEnabled(planModeEnabled: boolean | undefined) {
++  appAtomRegistry.set(
++    mobilePreferencesAtom as unknown as Atom.Writable<unknown>,
++    AsyncResult.success(planModeEnabled === undefined ? {} : { planModeEnabled }),
++  );
++}
++
+ beforeEach(() => {
+   state.grantedEnvironments = new Set(["primary"]);
+   state.connectionState = "connected";
+@@ -206,7 +217,9 @@ beforeEach(() => {
+     attachments: [],
+     modelSelection: undefined,
+     runtimeMode: undefined,
++    interactionMode: undefined,
+   };
++  setPlanModeEnabled(undefined);
+   state.freshPending = false;
+   state.compactModel = null;
+   state.compactDueAt = "";
+@@ -277,7 +290,29 @@ describe("mobile task permissions", () => {
      expect(state.enqueue).not.toHaveBeenCalled();
      expect(state.clearDraft).not.toHaveBeenCalled();
      composer.onChangeDraftMessage("Edited locally");
@@ -12,6 +59,24 @@ index d037ac106a0253f4f2fc740c3205753adb56434d..f8cd341a2cf1657e8112fb6ddc74b2bd
 +    expect(state.updateSettings).toHaveBeenCalledWith("secondary:thread", {
 +      interactionMode: "plan",
 +    });
++  });
++
++  it("sends a plan-mode draft in plan mode only while Legacy Plan mode is on", async () => {
++    state.grantedEnvironments.add("secondary");
++    state.draft = { ...state.draft, interactionMode: "plan" };
++    const off = useThreadComposerState(NO_SIDE_CHATS);
++    expect(off.interactionMode).toBe("default");
++    await off.onSendMessage();
++    expect(state.enqueue).toHaveBeenLastCalledWith(
++      expect.objectContaining({ interactionMode: "default" }),
++    );
++    setPlanModeEnabled(true);
++    const on = useThreadComposerState(NO_SIDE_CHATS);
++    expect(on.interactionMode).toBe("plan");
++    await on.onSendMessage();
++    expect(state.enqueue).toHaveBeenLastCalledWith(
++      expect.objectContaining({ interactionMode: "plan" }),
++    );
    });
  
    it("keeps an armed fresh session for the message after an approval redirect", async () => {

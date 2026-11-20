@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): small shared pieces: status dot, priority icon, avatar, label chip, link badges (new file).
 diff --git a/apps/web/src/t3manager/boards/bits.tsx b/apps/web/src/t3manager/boards/bits.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..21e354807521e875b2aa6907f9f2cec261da9d7c
+index 0000000000000000000000000000000000000000..a1a17060047456580669b756a15e2870979bde69
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/bits.tsx
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,431 @@
 +import {
 +  AlertTriangleIcon,
 +  LockIcon,
@@ -18,7 +18,7 @@ index 0000000000000000000000000000000000000000..21e354807521e875b2aa6907f9f2cec2
 +  SirenIcon,
 +  XIcon,
 +} from "lucide-react";
-+import { useState, type CSSProperties, type ReactNode } from "react";
++import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 +
 +import {
 +  AlertDialog,
@@ -398,13 +398,19 @@ index 0000000000000000000000000000000000000000..21e354807521e875b2aa6907f9f2cec2
 +    (ConfirmRequest & { resolve: (ok: boolean) => void }) | null
 +  >(null);
 +  const [shown, setShown] = useState<ConfirmRequest | null>(null);
++  // The open question's resolve, current even between two asks in one render.
++  const open = useRef<((ok: boolean) => void) | null>(null);
 +  const ask = (request: ConfirmRequest) =>
 +    new Promise<boolean>((resolve) => {
++      // A second question replaces the first, which counts as cancelled.
++      open.current?.(false);
++      open.current = resolve;
 +      setShown(request);
 +      setPending({ ...request, resolve });
 +    });
 +  const answer = (ok: boolean) => {
 +    pending?.resolve(ok);
++    if (open.current === pending?.resolve) open.current = null;
 +    setPending(null);
 +  };
 +  const dialog = (

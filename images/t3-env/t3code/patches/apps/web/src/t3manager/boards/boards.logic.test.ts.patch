@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): tests for the board view's pure helpers (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.test.ts b/apps/web/src/t3manager/boards/boards.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8661ab59a2713f720235bfcb7b12e5739563ba83
+index 0000000000000000000000000000000000000000..4dd45d2c71af95a9199ee06a57b238a26aa98b46
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.test.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,194 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..8661ab59a2713f720235bfcb7b12e573
 +  byRank,
 +  columnItems,
 +  compareSortValues,
++  editVersion,
 +  isBoardKey,
 +  isConflictMessage,
 +  labelColorName,
@@ -187,5 +188,14 @@ index 0000000000000000000000000000000000000000..8661ab59a2713f720235bfcb7b12e573
 +    expect(isConflictMessage("Someone else changed T3M-4's title")).toBe(true);
 +    expect(isConflictMessage("Not found")).toBe(false);
 +    expect(parseLabels(" bug, ui ,bug,, ")).toEqual(["bug", "ui"]);
++  });
++
++  it("saves a field with the version its edit began from once someone else changed it", () => {
++    const start = { value: "Old title", version: 3 };
++    // Their title change: send 3, so the dashboard refuses (409) instead of overwriting it.
++    expect(editVersion(start, { value: "Their title", version: 4 })).toBe(3);
++    // Another field moved the version; this field is as the edit found it.
++    expect(editVersion(start, { value: "Old title", version: 4 })).toBe(4);
++    expect(editVersion(null, { value: "x", version: 5 })).toBe(5);
 +  });
 +});

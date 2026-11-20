@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { git, gitBuf } from "./git.ts";
+import { git, GitError, gitBuf, gitRaw } from "./git.ts";
 
 export const PATCH_EXT = ".patch";
 const DIFF_HEADER = Buffer.from("diff --git ");
@@ -44,6 +44,8 @@ export type ProblemKind =
   | "hunk"
   | "not-normalized"
   | "stray-file"
+  | "ignored"
+  | "no-preamble"
   | "other";
 
 export interface Problem {
@@ -190,6 +192,26 @@ export function parsePatch(rel: string, file: string, content: Buffer): PatchFil
 
 export const isProblem = (x: PatchFile | Problem): x is Problem => "kind" in x && "message" in x;
 
+/** The words of a preamble, without its `#` markers; empty when it says nothing. */
+export function preambleText(preamble: string): string {
+  return preamble
+    .split("\n")
+    .map((l) => l.replace(/^#+/, "").trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The leading `#` lines of a patch file, even one that doesn't parse, so `save` can keep them. */
+export function leadingComments(content: Buffer): string {
+  const lines = content.toString("utf8").split("\n");
+  let end = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("#")) end = i + 1;
+    else if (lines[i].trim() !== "") break;
+  }
+  return end === 0 ? "" : `${lines.slice(0, end).join("\n")}\n`;
+}
+
 /** Reads and validates every file under patches/. */
 export function readPatches(dir: string): { patches: PatchFile[]; problems: Problem[] } {
   const patches: PatchFile[] = [];
@@ -272,9 +294,75 @@ export function diffWorkingTree(checkout: string, pin: string): Map<string, Buff
   return withTempIndex(realIndex, (indexFile) => {
     const env = { GIT_INDEX_FILE: indexFile };
     if (!fs.existsSync(indexFile)) gitBuf(checkout, ["read-tree", pin], { env });
-    gitBuf(checkout, ["add", "-A", "--ignore-errors", "."], { env });
+    // No --ignore-errors: an unreadable file must fail the save, not become a deleted patch.
+    gitBuf(checkout, ["add", "-A", "."], { env });
     return diffIndex(checkout, indexFile, pin);
   });
+}
+
+// Ignored on purpose and never part of a change: dependencies, tool state (any ignored folder
+// whose name starts with "."), build output outside source folders, and local env files.
+const DEPENDENCY_DIRS = new Set(["node_modules", "__pycache__", "__screenshots__", "squashfs-root", "playwright-report", "test-results"]);
+const OUTPUT_DIRS = new Set(["dist", "dist-exe", "dist-electron", "build", "out", "release", "release-mock", "coverage", "target"]);
+const GENERATED_FILE = /(?:\.log|\.tsbuildinfo)$|^(?:\.DS_Store|\.eslintcache|\.env|\.env\.local)$|^\.vitest-/;
+
+function isGenerated(entry: string): boolean {
+  const isDir = entry.endsWith("/");
+  const parts = entry.replace(/\/$/, "").split("/");
+  const dirs = isDir ? parts : parts.slice(0, -1);
+  if (!isDir && GENERATED_FILE.test(parts[parts.length - 1])) return true;
+  return dirs.some(
+    (dir, i) => DEPENDENCY_DIRS.has(dir) || dir.startsWith(".") || (OUTPUT_DIRS.has(dir) && !dirs.slice(0, i).includes("src")),
+  );
+}
+
+/**
+ * New files `save` would leave out because upstream's .gitignore matches them (its `add -A`
+ * skips ignored files). Wholly ignored folders are listed once, as `dir/`. Generated folders
+ * and files are left out, and so is anything in a folder upstream tracks nothing in.
+ */
+export function ignoredSourceFiles(checkout: string): string[] {
+  const split = (buf: Buffer) => buf.toString("utf8").split("\0").filter(Boolean);
+  const entries = split(gitBuf(checkout, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]));
+  if (entries.length === 0) return [];
+  const trackedDirs = new Set([""]);
+  for (const file of split(gitBuf(checkout, ["ls-files", "-z", "--cached"]))) {
+    for (let dir = path.posix.dirname(file); dir !== "." && !trackedDirs.has(dir); dir = path.posix.dirname(dir)) trackedDirs.add(dir);
+  }
+  return entries
+    .filter((entry) => !isGenerated(entry) && trackedDirs.has(entry.replace(/\/$/, "").split("/").slice(0, -1).join("/")))
+    .sort();
+}
+
+/**
+ * Which of `paths` the .gitignore files in `indexFile` ignore. Only those files count (not the
+ * working tree, the user's global excludes or .git/info/exclude), so the answer is the same on
+ * every machine and in CI's bare checkout.
+ */
+export function ignoredByIndex(cwd: string, indexFile: string, paths: string[]): string[] {
+  if (paths.length === 0) return [];
+  const env = { GIT_INDEX_FILE: indexFile };
+  const ignoreFiles = gitBuf(cwd, ["ls-files", "-z", "--cached", "--", ":(glob)**/.gitignore"], { env })
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean);
+  if (ignoreFiles.length === 0) return [];
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-ignore-"));
+  try {
+    gitBuf(scratch, ["init", "-q"]);
+    for (const file of ignoreFiles) {
+      const target = path.join(scratch, ...file.split("/"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, gitBuf(cwd, ["cat-file", "blob", `:${file}`], { env }));
+    }
+    const args = ["-c", `core.excludesFile=${os.devNull}`, "check-ignore", "--no-index", "--stdin", "-z"];
+    const r = gitRaw(scratch, args, { input: `${paths.join("\0")}\0` });
+    // check-ignore exits 1 when nothing is ignored.
+    if (r.code > 1) throw new GitError(args, r.code, r.stderr);
+    return r.stdout.toString("utf8").split("\0").filter(Boolean);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 export interface WriteResult {
@@ -284,14 +372,22 @@ export interface WriteResult {
   unchanged: number;
 }
 
-/** Makes patches/ hold exactly `diffs`, keeping each existing file's preamble. */
-export function writePatches(dir: string, diffs: Map<string, Buffer>, existing: PatchFile[]): WriteResult {
+/**
+ * Makes patches/ hold exactly `diffs`, keeping each existing file's preamble. `recovered` holds
+ * preambles of patch files that didn't parse (already removed), by the path they change.
+ */
+export function writePatches(
+  dir: string,
+  diffs: Map<string, Buffer>,
+  existing: PatchFile[],
+  recovered: ReadonlyMap<string, string> = new Map(),
+): WriteResult {
   const res: WriteResult = { added: [], updated: [], removed: [], unchanged: 0 };
   const byPath = new Map(existing.map((p) => [p.path, p]));
   for (const [p, diff] of [...diffs].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const file = path.join(dir, ...relForPath(p).split("/"));
     const old = byPath.get(p);
-    const content = Buffer.concat([Buffer.from(old?.preamble ?? "", "utf8"), diff]);
+    const content = Buffer.concat([Buffer.from(old?.preamble ?? recovered.get(p) ?? "", "utf8"), diff]);
     if (old && fs.readFileSync(old.file).equals(content)) {
       res.unchanged++;
       continue;

@@ -1,9 +1,10 @@
+# Boards (see PATCHING.md → Boards): which environments have boards, so the sidebar entry shows when any does and the page opens on one that does.
 diff --git a/apps/web/src/t3manager/boards/environments.logic.ts b/apps/web/src/t3manager/boards/environments.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e362b40a3a7e4fa21441caeb2f5490254485d9a5
+index 0000000000000000000000000000000000000000..fb7af67355cca9a9be98abec12c3f549b33c8692
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/environments.logic.ts
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,74 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +
 +/**
@@ -48,15 +49,16 @@ index 0000000000000000000000000000000000000000..e362b40a3a7e4fa21441caeb2f549025
 +}
 +
 +/**
-+ * `available` after a failed request. Only the environment's own answer decides it: a passing
-+ * T3 Manager failure keeps what was known, and an unreached environment stays unanswered.
++ * `available` after a failed request. Only the environment's own answer decides it: a T3 Manager
++ * failure means the environment does talk to T3 Manager (it only calls it when it has boards), so
++ * it has boards unless it said otherwise before; an unreached environment stays unanswered.
 + */
 +export function availabilityAfterFailure(
 +  previous: boolean | null,
 +  failure: BoardsFailure,
 +): boolean | null {
 +  if (failure === "unavailable") return false;
-+  if (failure === "failed") return previous ?? false;
++  if (failure === "failed") return previous ?? true;
 +  return previous;
 +}
 +

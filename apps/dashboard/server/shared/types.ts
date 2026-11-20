@@ -724,7 +724,19 @@ export interface ThreadShare {
   createdAt: string;
   expiresAt: string;
 }
-export interface OutgoingShare { id: string; threadId: string; recipientUserId: string; permission: SharePermission; expiresAt: string }
+/** An environment's own shares. `sessionId` is the session the dashboard holds for that recipient, so the
+    owner's server only turns on grants for sessions it issued and the dashboard registered. */
+export interface OutgoingShare {
+  id: string; threadId: string; recipientUserId: string; permission: SharePermission; expiresAt: string;
+  createdAt: string; recipient: SharePerson; sessionId: string | null;
+}
+/** A desktop app registering shares its owner's server prepared (`/api/desktop/v1/shares`). */
+export interface DesktopShareCreateInput extends ShareCreateInput { env: string }
+/** An incoming share without its credential: what an environment (readable by agents) may see. */
+export interface ShareSummary {
+  id: string; owner: SharePerson; threadId: string; threadTitle: string;
+  permission: SharePermission; createdAt: string; expiresAt: string;
+}
 export interface IncomingShare {
   id: string;
   owner: SharePerson;
@@ -781,4 +793,5 @@ export interface ShareUsersResponse { users: ShareUser[] }
 export interface ShareCreateResponse { shares: ThreadShare[] }
 export interface ShareOutgoingResponse { shares: OutgoingShare[] }
 export interface ShareIncomingResponse { shares: IncomingShare[] }
+export interface ShareReceivedResponse { shares: ShareSummary[] }
 export interface ShareEndInput { reason: ShareEndReason }

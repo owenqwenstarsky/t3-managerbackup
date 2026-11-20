@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): account state, sync and actions (new file).
 diff --git a/apps/web/src/t3manager/store.ts b/apps/web/src/t3manager/store.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7a16f92859986fd34461a312e93c0c608d715c9
+index 0000000000000000000000000000000000000000..24cf85977f8831e48af1f7760650403814cdb758
 --- /dev/null
 +++ b/apps/web/src/t3manager/store.ts
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,436 @@
 +import {
 +  ExecutionEnvironmentDescriptor,
 +  type EnvironmentId,
@@ -256,12 +256,19 @@ index 0000000000000000000000000000000000000000..f7a16f92859986fd34461a312e93c0c6
 +async function syncOnce(): Promise<void> {
 +  const bridge = t3ManagerBridge();
 +  if (!bridge || !state.account) return;
++  // Signing out or switching accounts mid-sync must not bring back the old account's links.
++  const grantId = state.account.grantId;
++  const stale = () => state.account?.grantId !== grantId;
 +  set({ syncing: true });
 +  let envs: ReadonlyArray<T3ManagerEnv>;
 +  try {
 +    envs = await unwrap(bridge.listEnvs());
 +  } catch (error) {
-+    set({ syncing: false, syncError: await handleFailure(error) });
++    set({ syncing: false, ...(stale() ? {} : { syncError: await handleFailure(error) }) });
++    return;
++  }
++  if (stale()) {
++    set({ syncing: false });
 +    return;
 +  }
 +  set({ envs, envsLoaded: true, syncError: null });
@@ -284,20 +291,24 @@ index 0000000000000000000000000000000000000000..f7a16f92859986fd34461a312e93c0c6
 +      hiddenChanged = (await apply(bridge, action, links, enabledNow)) || hiddenChanged;
 +    } catch (error) {
 +      envErrors[action.name] = await handleFailure(error, links);
-+      if (!state.account) {
-+        set({ syncing: false });
-+        return;
-+      }
++    }
++    if (stale()) {
++      set({ syncing: false });
++      return;
 +    }
 +  }
 +
++  if (JSON.stringify(links) !== JSON.stringify(state.links)) {
++    await unwrap(bridge.setLinks(links)).catch(() => undefined);
++    if (stale()) {
++      set({ syncing: false });
++      return;
++    }
++  }
 +  previousEnabled.clear();
 +  for (const link of Object.values(links)) {
 +    const enabled = enabledNow.get(link.environmentId);
 +    if (enabled !== undefined) previousEnabled.set(link.environmentId, enabled);
-+  }
-+  if (JSON.stringify(links) !== JSON.stringify(state.links)) {
-+    await unwrap(bridge.setLinks(links)).catch(() => undefined);
 +  }
 +  set({ links, envErrors, syncing: false, lastSyncAt: Date.now() });
 +  if (hiddenChanged) again = true;

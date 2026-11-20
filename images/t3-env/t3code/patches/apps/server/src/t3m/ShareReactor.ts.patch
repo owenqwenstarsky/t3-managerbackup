@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the owner's share grants, broker client and settle/expiry reactor (new file).
 diff --git a/apps/server/src/t3m/ShareReactor.ts b/apps/server/src/t3m/ShareReactor.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c94ed14fa0cde56c4a16b134f0c160cf1824af8
+index 0000000000000000000000000000000000000000..763994eb52b93be6537a8d1a15da064dba3eb36a
 --- /dev/null
 +++ b/apps/server/src/t3m/ShareReactor.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +import * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
 +import * as Layer from "effect/Layer";
@@ -28,10 +28,15 @@ index 0000000000000000000000000000000000000000..6c94ed14fa0cde56c4a16b134f0c160c
 +    const engine = yield* Orchestrator.OrchestratorV2;
 +    return ShareReactor.of({
 +      start: Effect.fn("ShareReactor.start")(function* () {
-+        // One failed event or pass must not end the loop that revokes shares.
++        // One failed event or pass must not end the loop that revokes shares, and a stream that
++        // fails or ends is followed again (the 30 s reconcile covers events missed meanwhile).
 +        yield* Stream.runForEach(engine.streamDomainEvents, (event) =>
 +          shares.onEvent(event).pipe(Effect.ignoreCause({ log: true })),
-+        ).pipe(Effect.forkScoped({ startImmediately: true }));
++        ).pipe(
++          Effect.ignoreCause({ log: true }),
++          Effect.repeat(Schedule.spaced("5 seconds")),
++          Effect.forkScoped({ startImmediately: true }),
++        );
 +        // Forked, so a slow or unreachable dashboard doesn't hold up server startup; access checks
 +        // already ignore expired grants and closed threads.
 +        yield* shares

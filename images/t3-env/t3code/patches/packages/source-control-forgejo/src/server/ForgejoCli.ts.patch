@@ -1,6 +1,6 @@
 # Adds Gitea's official CLI (gt) as the preferred Forgejo/Gitea CLI, ahead of fj and tea: logins, repository resolution and API calls. t3-env ships only gt.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoCli.ts b/packages/source-control-forgejo/src/server/ForgejoCli.ts
-index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d5c535f93 100644
+index 6a408b47550be590d82c36b05f0b62ab9d3512cc..4035e278b24725e7648a17e41ef674b83513a428 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoCli.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoCli.ts
 @@ -20,8 +20,10 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
@@ -15,7 +15,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
    cwd: Schema.String,
    detail: Schema.String,
    reason: Schema.optional(
-@@ -52,6 +54,59 @@ export function parseForgejoLogins(raw: string) {
+@@ -52,6 +54,74 @@ export function parseForgejoLogins(raw: string) {
    return Result.isSuccess(decoded) ? decoded.success : [];
  }
  
@@ -27,9 +27,24 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
 +  verified: Schema.optional(Schema.NullOr(Schema.Boolean)),
 +});
 +
++const decodeGtAccounts = decodeJsonResult(Schema.Array(GtAccountSchema));
++
++/**
++ * Graphite's CLI is also called `gt`. Only Gitea's answers `gt auth status --json` with its
++ * account list (`[]` when signed out) or, under GITEA_CLI_ERROR_FORMAT=json, a JSON error.
++ */
++export function isGiteaGtAuthStatus(output: {
++  readonly stdout: string;
++  readonly stderr: string;
++}): boolean {
++  return (
++    Result.isSuccess(decodeGtAccounts(output.stdout)) || parseGtError(output.stderr) !== undefined
++  );
++}
++
 +/** `gt auth status --json` as one login per instance: the account gt acts as without `--user`. */
 +export function parseGtLogins(raw: string): ReturnType<typeof parseForgejoLogins> {
-+  const decoded = decodeJsonResult(Schema.Array(GtAccountSchema))(raw);
++  const decoded = decodeGtAccounts(raw);
 +  if (Result.isFailure(decoded)) return [];
 +  const byHost = new Map<string, Array<typeof GtAccountSchema.Type>>();
 +  for (const account of decoded.success) {
@@ -75,7 +90,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
  export const ForgejoKeysSchema = Schema.Struct({
    hosts: Schema.Record(
      Schema.String,
-@@ -111,7 +166,7 @@ export interface ForgejoRepositoryInput {
+@@ -111,7 +181,7 @@ export interface ForgejoRepositoryInput {
  }
  
  export interface ForgejoRepository {
@@ -84,7 +99,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
    readonly login: string;
    readonly repository: string;
    readonly baseUrl: string;
-@@ -127,16 +182,17 @@ export class ForgejoCli extends Context.Service<
+@@ -127,16 +197,17 @@ export class ForgejoCli extends Context.Service<
    ForgejoCli,
    {
      readonly execute: (input: {
@@ -104,7 +119,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
        readonly remoteUrl?: string;
      }) => Effect.Effect<ReturnType<typeof parseForgejoLogins>, ForgejoCliError>;
      readonly getAccount?: (input: {
-@@ -223,6 +279,51 @@ const ForgejoKeysConfig = Config.all({
+@@ -223,6 +294,51 @@ const ForgejoKeysConfig = Config.all({
    appData: Config.String("APPDATA").pipe(Config.option),
  });
  
@@ -156,7 +171,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
  export const make = Effect.gen(function* () {
    // Optional strings cannot fail to decode.
    const { dataHome, appData } = yield* Effect.suspend(() => ForgejoKeysConfig).pipe(Effect.orDie);
-@@ -237,6 +338,14 @@ export const make = Effect.gen(function* () {
+@@ -237,6 +353,14 @@ export const make = Effect.gen(function* () {
          ...input,
          operation: "ForgejoCli.execute",
          command: input.command ?? "tea",
@@ -171,7 +186,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
          timeoutMs: input.timeoutMs ?? 30_000,
        })
        .pipe(
-@@ -253,9 +362,11 @@ export const make = Effect.gen(function* () {
+@@ -253,9 +377,11 @@ export const make = Effect.gen(function* () {
                    : {}),
                detail:
                  cause._tag === "VcsProcessSpawnError"
@@ -185,7 +200,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
                      : "Forgejo CLI command failed.",
              }),
          ),
-@@ -327,9 +438,49 @@ export const make = Effect.gen(function* () {
+@@ -327,9 +453,68 @@ export const make = Effect.gen(function* () {
      });
    };
  
@@ -211,10 +226,29 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      "ForgejoCli.listLogins",
    )(function* (input) {
 +    if (input.command === "gt") {
-+      const logins = parseGtLogins(
-+        (yield* execute({ command: "gt", cwd: input.cwd, args: ["auth", "status", "--json"] }))
-+          .stdout,
-+      );
++      const status = yield* execute({
++        command: "gt",
++        cwd: input.cwd,
++        args: ["auth", "status", "--json"],
++        allowNonZeroExit: true,
++      });
++      if (!isGiteaGtAuthStatus(status))
++        return yield* new ForgejoCliError({
++          command: "gt",
++          cwd: input.cwd,
++          // Treated as no gt at all, so fj and tea are tried and their own hints shown.
++          reason: "missing-cli",
++          detail: "The `gt` command here is not Gitea's CLI. Graphite's CLI is also called `gt`.",
++        });
++      const statusError = parseGtError(status.stderr);
++      if (Result.isFailure(decodeGtAccounts(status.stdout)) && statusError)
++        return yield* new ForgejoCliError({
++          command: "gt",
++          cwd: input.cwd,
++          ...(statusError.kind === "authentication" ? { reason: "authentication" as const } : {}),
++          detail: `Gitea CLI failed: ${statusError.message}`,
++        });
++      const logins = parseGtLogins(status.stdout);
 +      const remote = input.remoteUrl ? parseForgejoRemote(input.remoteUrl) : null;
 +      // gt keeps a custom SSH host per instance in its settings, not in `auth status`.
 +      const readSshHosts =
@@ -235,7 +269,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      if (input.command === "fj") {
        const keys = yield* readKeys(input.cwd).pipe(Effect.result);
        if (Result.isFailure(keys)) {
-@@ -589,12 +740,6 @@ export const make = Effect.gen(function* () {
+@@ -589,12 +774,6 @@ export const make = Effect.gen(function* () {
          ssh: false,
          path: remote?.path ?? "",
        };
@@ -248,7 +282,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      const requestedHost = input.host ?? input.context?.requestedHost;
      const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
      const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
-@@ -602,47 +747,79 @@ export const make = Effect.gen(function* () {
+@@ -602,47 +781,79 @@ export const make = Effect.gen(function* () {
          ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
          : (logins.find((item) => item.default === "true") ??
            (new Set(logins.map((item) => item.name)).size === 1 ? logins[0] : undefined));
@@ -361,7 +395,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      if (hostOnly)
        return { command, login: login.name, repository: "", baseUrl: login.url.replace(/\/+$/, "") };
      const path =
-@@ -660,6 +837,15 @@ export const make = Effect.gen(function* () {
+@@ -660,6 +871,15 @@ export const make = Effect.gen(function* () {
      if (command === "fj" && !repositoryPath.includes("/")) {
        login = { ...login, user: yield* getAccount({ cwd: input.cwd, baseUrl: login.url }) };
      }
@@ -377,7 +411,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      const repository = repositoryPath.includes("/")
        ? repositoryPath
        : `${login.user}/${repositoryPath}`;
-@@ -717,6 +903,34 @@ export const make = Effect.gen(function* () {
+@@ -717,6 +937,34 @@ export const make = Effect.gen(function* () {
          ...(stdin === undefined ? {} : { body: stdin }),
        });
      }
@@ -412,7 +446,7 @@ index 6a408b47550be590d82c36b05f0b62ab9d3512cc..67a57877bd30f7be6ccc51447df5123d
      const result = yield* execute({
        cwd: input.cwd,
        args: [
-@@ -733,36 +947,15 @@ export const make = Effect.gen(function* () {
+@@ -733,36 +981,15 @@ export const make = Effect.gen(function* () {
        ...(stdin === undefined ? {} : { stdin }),
      });
      // tea reports HTTP failures with exit code zero; use its response status.

@@ -1,21 +1,20 @@
 # Thread sharing (see PATCHING.md → Thread sharing): client commands for the share RPCs.
 # Boards (see PATCHING.md → Boards): the callBoards RPC command.
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index cbc4de0beac723b2e13ccaa5e9dc104016265737..a7f8e1eda56a26b69b2b851f8d242c06ab9e8b6d 100644
+index cbc4de0beac723b2e13ccaa5e9dc104016265737..248ecfac22069060d8bf248c2d1b021897df19a6 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1800,6 +1800,53 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1800,6 +1800,40 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:guest-share:create",
        tag: WS_METHODS.guestShareCreate,
      }),
-+    listShareUsers: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:t3m-share:users",
-+      tag: WS_METHODS.t3mShareUsers,
-+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
++    prepareThreadShare: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:prepare",
++      tag: WS_METHODS.t3mSharePrepare,
 +    }),
-+    createThreadShare: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:t3m-share:create",
-+      tag: WS_METHODS.t3mShareCreate,
++    confirmThreadShare: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:t3m-share:confirm",
++      tag: WS_METHODS.t3mShareConfirm,
 +    }),
 +    stopThreadShare: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:t3m-share:stop",
@@ -42,18 +41,6 @@ index cbc4de0beac723b2e13ccaa5e9dc104016265737..a7f8e1eda56a26b69b2b851f8d242c06
 +    callBoards: createEnvironmentRpcCommand(runtime, {
 +      label: "environment-data:server:t3m-boards:call",
 +      tag: WS_METHODS.t3mBoardsCall,
-+    }),
-+    setSettingLock: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:t3m-locks:set",
-+      tag: WS_METHODS.t3mLocksSet,
-+      scheduler: configScheduler,
-+      concurrency: configConcurrency,
-+    }),
-+    removeSettingLock: createEnvironmentRpcCommand(runtime, {
-+      label: "environment-data:server:t3m-locks:remove",
-+      tag: WS_METHODS.t3mLocksRemove,
-+      scheduler: configScheduler,
-+      concurrency: configConcurrency,
 +    }),
      // Off the config lane: answering a card must not queue behind settings
      // edits. One answer per card at a time.

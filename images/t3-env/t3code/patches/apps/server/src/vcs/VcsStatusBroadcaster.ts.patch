@@ -1,20 +1,34 @@
 # Multi-repo projects: a member repository follows its project's auto-pull setting.
 diff --git a/apps/server/src/vcs/VcsStatusBroadcaster.ts b/apps/server/src/vcs/VcsStatusBroadcaster.ts
-index b691b9d2978a270720e5a824347577c388c596c9..aa043a2264f0b2e100670c71495a8f4b22924a66 100644
+index b691b9d2978a270720e5a824347577c388c596c9..66b84e515a13ee2e8432ddbe822e7a924360b041 100644
 --- a/apps/server/src/vcs/VcsStatusBroadcaster.ts
 +++ b/apps/server/src/vcs/VcsStatusBroadcaster.ts
-@@ -179,9 +179,16 @@ export const layerAutoPullPolicy = Layer.effect(
+@@ -175,13 +175,30 @@ export const layerAutoPullPolicy = Layer.effect(
+   Effect.gen(function* () {
+     const projects = yield* ProjectStore.ProjectStoreV2;
+     const serverSettings = yield* ServerSettings.ServerSettingsService;
++    const fileSystem = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const canonical = (value: string) =>
++      fileSystem
++        .realPath(path.resolve(value))
++        .pipe(Effect.orElseSucceed(() => path.resolve(value)));
+     return {
        isEnabled: Effect.fn("VcsAutoPullPolicy.isEnabled")(
          function* (cwd: string) {
            const project = yield* projects.findActiveByWorkspaceRoot(cwd);
 -          if (project._tag === "None") return false;
 +          // Multi-repository projects (T3 Manager): a member repository follows its project.
-+          const projectId =
-+            project._tag === "Some"
-+              ? project.value.projectId
-+              : (yield* projects.list()).find((row) =>
-+                  row.repositories?.some((repository) => repository.path === cwd),
-+                )?.projectId;
++          let projectId = project._tag === "Some" ? project.value.projectId : undefined;
++          if (projectId === undefined) {
++            const target = yield* canonical(cwd);
++            for (const row of yield* projects.list()) {
++              for (const repository of row.repositories ?? []) {
++                if ((yield* canonical(repository.path)) === target) projectId = row.projectId;
++              }
++              if (projectId !== undefined) break;
++            }
++          }
 +          if (projectId === undefined) return false;
            const settings = yield* serverSettings.getSettings;
 -          return resolveProjectSettings(settings, project.value.projectId).settings.defaultAutoPull;

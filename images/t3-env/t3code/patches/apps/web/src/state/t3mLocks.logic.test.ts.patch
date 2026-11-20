@@ -1,10 +1,10 @@
 # Setting locks (see PATCHING.md → Setting locks): lock decoding and patch filtering (new file).
 diff --git a/apps/web/src/state/t3mLocks.logic.test.ts b/apps/web/src/state/t3mLocks.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b8c27ee8e7d83b42e3485c574df095960df2540
+index 0000000000000000000000000000000000000000..a8ef4e1c7776ce911415704e29168785267fd3da
 --- /dev/null
 +++ b/apps/web/src/state/t3mLocks.logic.test.ts
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,86 @@
 +import type { T3mLocksState } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -65,7 +65,14 @@ index 0000000000000000000000000000000000000000..5b8c27ee8e7d83b42e3485c574df0959
 +      ["env-b", { connected: true, t3mLocks: state([]) }],
 +      ["env-c", { connected: true, t3mLocks: state([], true) }],
 +    ]);
-+    expect(pickT3mLocks(configs)?.manageEnvironmentId).toBe("env-c");
++    // Only the share connection claims any locks: it never applies here.
++    expect(
++      pickT3mLocks(
++        new Map([["share", { connected: true, t3mLocks: state([], true) }]]),
++        new Set(["share"]),
++      ),
++    ).toBeNull();
++    expect(pickT3mLocks(configs, new Set(["env-c"]))?.state).toBe(configs.get("env-b")?.t3mLocks);
 +    expect(pickT3mLocks(new Map([["env-a", { connected: true }]]))).toBeNull();
 +  });
 +
@@ -77,7 +84,7 @@ index 0000000000000000000000000000000000000000..5b8c27ee8e7d83b42e3485c574df0959
 +        ["live", { connected: true, t3mLocks: live }],
 +      ]),
 +    );
-+    expect(picked).toEqual({ state: live, manageEnvironmentId: null });
++    expect(picked).toEqual({ state: live });
 +    const offlineOnly = state([{ scope: "client", key: "chatWidth", value: "full" }]);
 +    expect(
 +      pickT3mLocks(new Map([["offline", { connected: false, t3mLocks: offlineOnly }]]))?.state,

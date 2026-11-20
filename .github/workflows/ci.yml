@@ -91,6 +91,78 @@ jobs:
       - run: npm test
       - run: npm run check
 
+  # Upstream's own typecheck and tests, in the patched checkout, for the packages
+  # our patches change. Node and pnpm match upstream's engines.node and
+  # packageManager (update them with the pin). apps/server's tests run one file
+  # at a time, so they are split over shards like upstream's CI does.
+  t3code-patched:
+    name: t3code-patched (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [packages, web, server-1, server-2, server-3, server-4]
+    defaults:
+      run:
+        working-directory: images/t3-env/t3code/.build/t3code
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+      - name: Install pnpm
+        working-directory: .
+        run: npm install --global --no-audit --no-fund pnpm@12.14.0
+      - name: Sync the patched checkout
+        working-directory: images/t3-env/t3code
+        run: npm run sync
+      - name: Resolve pnpm store
+        id: pnpm_store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.path }}
+          key: t3code-pnpm-${{ runner.os }}-${{ hashFiles('images/t3-env/t3code/.build/t3code/pnpm-lock.yaml') }}
+          restore-keys: t3code-pnpm-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        if: matrix.suite == 'packages'
+        run: |
+          for pkg in @t3tools/contracts @t3tools/client-runtime @t3tools/shared @t3tools/source-control-forgejo \
+            t3 @t3tools/web @t3tools/desktop @t3tools/mobile; do
+            pnpm exec vp run --filter "$pkg" typecheck
+          done
+      # The desktop tests compile the libsecret helper and need the Electron runtime.
+      - name: Desktop test prerequisites
+        if: matrix.suite == 'packages'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config
+          pnpm exec vp run --filter @t3tools/desktop ensure:electron
+      - name: Test
+        if: matrix.suite == 'packages'
+        run: |
+          for pkg in @t3tools/contracts @t3tools/client-runtime @t3tools/shared @t3tools/source-control-forgejo \
+            @t3tools/desktop; do
+            pnpm exec vp run --filter "$pkg" test
+          done
+
+      # apps/web's browser project runs in headless Chromium.
+      - name: Install Chromium
+        if: matrix.suite == 'web'
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Test web
+        if: matrix.suite == 'web'
+        run: pnpm exec vp run --filter @t3tools/web test
+
+      - name: Test server
+        if: startsWith(matrix.suite, 'server-')
+        env:
+          SHARD: ${{ matrix.suite }}
+        run: pnpm exec vp run --filter t3 test --shard "${SHARD#server-}/4"
+
   proxy:
     runs-on: ubuntu-latest
     defaults:
