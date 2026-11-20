@@ -51,6 +51,21 @@ export type ThreadSnapshot = z.infer<typeof snapshotSchema>;
 /** Each snapshot is checked on its own (see /links/sync), so a bad one doesn't block the others. */
 const syncSchema = z.object({ threads: z.array(z.unknown()).max(200) });
 
+/**
+ * Rejections already logged. The reactor resends every linked thread each 30 s, so a snapshot that
+ * keeps failing is logged once per environment, thread and reason.
+ */
+const loggedRejections = new Set<string>();
+function warnRejected(env: string, threadId: string | null, error: string): void {
+  const key = `${env}\n${threadId}\n${error}`;
+  if (loggedRejections.has(key)) return;
+  if (loggedRejections.size >= 1000) loggedRejections.clear();
+  loggedRejections.add(key);
+  // The thread id comes from the environment unchecked: clip and quote it.
+  const thread = threadId === null ? "(none)" : JSON.stringify(threadId.slice(0, 200));
+  console.warn(`[boards] rejected snapshot for thread ${thread} from ${env}: ${error}`);
+}
+
 export type EnvHono = Hono<EnvAuth & { Variables: { ownerId: string | null } }>;
 
 /** Applies one snapshot to the card linked to its thread. Returns the automation events it implies. */
@@ -99,8 +114,9 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
       if (prevMode === "plan" && snap.mode === "default" && (planState === "ready" || planState === "revising")) {
         set.plan_state = "approved";
         activity.push({ kind: "implement", data: { version: (set.plan_version as number | undefined) ?? row.plan_version, via: "T3 Code" } });
-        // Implementation started, even when the link never left "running" (so no run transition below).
-        events.push({ kind: "run", mode: "default" });
+        // Implementation is running, even when the link never left "running" (so no run transition below).
+        // Only with a live run: switching the composer out of plan mode alone starts nothing.
+        if (snap.state === "running") events.push({ kind: "run", mode: "default" });
       }
       // Started planning in T3 Code on a linked thread.
       if (snap.mode === "plan" && snap.state === "running" && planState === "none") set.plan_state = "planning";
@@ -240,7 +256,7 @@ export function createEnvBoardsApi(overrides: Partial<EnvBoardDeps> = {}, extra:
       if (!parsed.success) {
         const error = parsed.error.issues.map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`).join("; ");
         // The reactor doesn't act on rejections, so say it here: otherwise the card silently stops updating.
-        console.warn(`[boards] rejected snapshot for thread ${threadId ?? "(none)"} from ${c.get("env")}: ${error}`);
+        warnRejected(c.get("env"), threadId, error);
         rejected.push({ threadId, error });
         continue;
       }
