@@ -1,9 +1,12 @@
 # Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
 diff --git a/apps/web/src/components/settings/LocalEnvironmentSetting.tsx b/apps/web/src/components/settings/LocalEnvironmentSetting.tsx
-index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb45ce833d3 100644
+index 769a664a7e6088923a6da1427c7c54a6e06a3fa3..7a0868ba3d9214582b8d396feac8eb6bcf933934 100644
 --- a/apps/web/src/components/settings/LocalEnvironmentSetting.tsx
 +++ b/apps/web/src/components/settings/LocalEnvironmentSetting.tsx
-@@ -1,102 +1,17 @@
+@@ -1,115 +1,18 @@
+-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+-import { m } from "~/i18n/messages";
+-import { T, useGT } from "gt-react";
 -import { useState } from "react";
 -
 -import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -20,12 +23,14 @@ index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb4
 -import { Spinner } from "../ui/spinner";
  import { Switch } from "../ui/switch";
  import { SettingsRow } from "./settingsLayout";
- import { searchableSetting } from "./settingsSearch";
+ import { useSearchableSetting } from "./settingsSearch";
  
 -// Toggling relaunches desktop; the switch reflects startup state.
 +// T3 Manager: the desktop app never runs a local environment, so the row is locked off
 +// (see PATCHING.md → Local environment).
  export function LocalEnvironmentSetting() {
+   const searchableSetting = useSearchableSetting();
+-  const gt = useGT();
 -  const setEnabled = window.desktopBridge?.setLocalEnvironmentEnabled;
 -  const [enabled] = useState(() => !isLocalEnvironmentDisabled());
 -  const [confirmOpen, setConfirmOpen] = useState(false);
@@ -39,7 +44,11 @@ index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb4
 -    try {
 -      await setEnabled(!enabled);
 -    } catch (cause) {
--      setError(cause instanceof Error ? cause.message : "Couldn't change this setting.");
+-      setError(
+-        cause instanceof Error
+-          ? (thrownErrorMessage(cause, m) ?? cause.message)
+-          : gt("Couldn't change this setting."),
+-      );
 -      setIsUpdating(false);
 -    }
 -  };
@@ -51,15 +60,17 @@ index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb4
 -        {...searchableSetting("local-environment")}
 -        description={
 -          enabled
--            ? "Run agents on this computer. Turn off to use T3 Code only with remote environments."
--            : "Turned off. Agents only run in remote environments."
+-            ? gt(
+-                "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
+-              )
+-            : gt("Turned off. Agents only run in remote environments.")
 -        }
 -        control={
 -          <Switch
 -            checked={enabled}
 -            disabled={isUpdating}
 -            onCheckedChange={() => setConfirmOpen(true)}
--            aria-label="Local environment"
+-            aria-label={gt("Local environment")}
 -          />
 -        }
 -      />
@@ -74,18 +85,20 @@ index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb4
 -        <AlertDialogPopup>
 -          <AlertDialogHeader>
 -            <AlertDialogTitle>
--              {enabled ? "Turn off local environment?" : "Turn on local environment?"}
+-              {enabled ? gt("Turn off local environment?") : gt("Turn on local environment?")}
 -            </AlertDialogTitle>
 -            <AlertDialogDescription>
 -              {enabled
--                ? "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected."
--                : "T3 Code will restart and start running a server on this computer again."}
+-                ? gt(
+-                    "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+-                  )
+-                : gt("T3 Code will restart and start running a server on this computer again.")}
 -            </AlertDialogDescription>
 -          </AlertDialogHeader>
 -          {error ? <p className="px-6 pb-4 text-sm text-destructive">{error}</p> : null}
 -          <AlertDialogFooter>
 -            <AlertDialogClose disabled={isUpdating} render={<Button variant="outline" />}>
--              Cancel
+-              <T>Cancel</T>
 -            </AlertDialogClose>
 -            <Button
 -              variant={enabled ? "destructive" : "default"}
@@ -95,12 +108,12 @@ index fa79df91129957c756dc3e1ab0ea8e935f1bdb74..11e7c725c87dc1a1646108a25872cfb4
 -              {isUpdating ? (
 -                <>
 -                  <Spinner size="sm" />
--                  Restarting…
+-                  <T>Restarting…</T>
 -                </>
 -              ) : enabled ? (
--                "Restart and turn off"
+-                gt("Restart and turn off")
 -              ) : (
--                "Restart and turn on"
+-                gt("Restart and turn on")
 -              )}
 -            </Button>
 -          </AlertDialogFooter>

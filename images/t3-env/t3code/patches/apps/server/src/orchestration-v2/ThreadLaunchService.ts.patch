@@ -1,6 +1,6 @@
 # Multi-repo projects: worktree launches provision one worktree per selected repository via AggregateWorktrees.
 diff --git a/apps/server/src/orchestration-v2/ThreadLaunchService.ts b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
-index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f664b5db66 100644
+index 593393cae48eb3e2b3c6e58683c529664f172244..eabca840c1aae7c9e9b4ee616470fd9260559734 100644
 --- a/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadLaunchService.ts
 @@ -6,6 +6,8 @@ import {
@@ -12,7 +12,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
    type ModelSelection,
    type OrchestrationV2Actor,
    type OrchestrationV2CreationSource,
-@@ -59,6 +61,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+@@ -61,6 +63,8 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
  import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
  import { DispatchModeLimit } from "./DispatchModeLimit.ts";
  import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -21,7 +21,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
  
  // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
  const BRANCH_NAME_TIMEOUT = "20 seconds";
-@@ -75,6 +79,9 @@ export type ThreadLaunchWorkspaceStrategy =
+@@ -77,6 +81,9 @@ export type ThreadLaunchWorkspaceStrategy =
        readonly baseRef: string;
        readonly branch?: string | undefined;
        readonly startFromOrigin?: boolean | undefined;
@@ -31,7 +31,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
      };
  
  export interface ThreadLaunchInitialMessage {
-@@ -253,6 +260,9 @@ const make = Effect.gen(function* () {
+@@ -271,6 +278,9 @@ const make = Effect.gen(function* () {
    const terminals = yield* TerminalManager.TerminalManager;
    const git = yield* GitWorkflow.GitWorkflowService;
    const checkpointStore = yield* CheckpointStore.CheckpointStore;
@@ -41,7 +41,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
    const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
    const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
    const serverSettings = yield* ServerSettings.ServerSettingsService;
-@@ -372,6 +382,8 @@ const make = Effect.gen(function* () {
+@@ -390,6 +400,8 @@ const make = Effect.gen(function* () {
      if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
      const project = Option.getOrUndefined(projectOption);
      if (project === undefined) return;
@@ -49,8 +49,8 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
 +    if (project.repositories !== undefined) return;
      const cwd = project.workspaceRoot;
      const { baseRef, branch } = strategy;
-     const checksBranch = branch !== undefined && !isTemporaryWorktreeBranch(branch);
-@@ -628,174 +640,256 @@ const make = Effect.gen(function* () {
+     // Errors keep their order below: missing repository, then base ref, then branch exists or conflicts.
+@@ -652,174 +664,256 @@ const make = Effect.gen(function* () {
              })
              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
          }
@@ -463,7 +463,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
        }
  
        // Do not rewrite reused worktrees; that could undo the original branch rename.
-@@ -1042,41 +1136,52 @@ const make = Effect.gen(function* () {
+@@ -1066,41 +1160,52 @@ const make = Effect.gen(function* () {
              if (branchRename !== null) yield* Fiber.interrupt(branchRename);
              const removedPath = createdWorktreePath;
              const removedBranch = createdBranch;
@@ -549,7 +549,7 @@ index eb452b883d76175042105ced1e238b6f3e0671a8..48bba3c267685fd4e0516f8c5fffd8f6
            }
          }),
        ),
-@@ -1202,6 +1307,25 @@ const make = Effect.gen(function* () {
+@@ -1268,6 +1373,25 @@ const make = Effect.gen(function* () {
            }),
          ),
        );

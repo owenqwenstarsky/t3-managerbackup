@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/proposedPlan.ts b/apps/web/src/proposedPlan.ts
-index cb8c8c267603dcc0e3d3abbcce067e93dfe92d9a..148224285fdd21244ff8d07b66c1ae397cbfb52e 100644
+index 14349ab37b09cdbe47ee16aeb69f656e6acf6858..786d2334f7aca9371567ca6d82d9c99c85260fcb 100644
 --- a/apps/web/src/proposedPlan.ts
 +++ b/apps/web/src/proposedPlan.ts
-@@ -53,6 +53,36 @@ function sanitizePlanFileSegment(input: string): string {
+@@ -57,6 +57,36 @@ function sanitizePlanFileSegment(input: string): string {
  
  export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
  

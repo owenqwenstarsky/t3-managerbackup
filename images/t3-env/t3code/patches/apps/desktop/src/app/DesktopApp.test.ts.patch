@@ -1,0 +1,29 @@
+# Local environment (see PATCHING.md → Local environment): with the local environment off, startup leaves an existing t3 launcher alone.
+diff --git a/apps/desktop/src/app/DesktopApp.test.ts b/apps/desktop/src/app/DesktopApp.test.ts
+index cc5fca3f42ab43cbecca59413a0c0283670da5d5..d10dcb134cbbe153783aac4c2c676a663c2849cc 100644
+--- a/apps/desktop/src/app/DesktopApp.test.ts
++++ b/apps/desktop/src/app/DesktopApp.test.ts
+@@ -329,7 +329,7 @@ it.effect.each([false, true])(
+ );
+ 
+ it.effect(
+-  "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
++  "leaves a stale t3 launcher alone and accepts t3 <dir> with Local environment off",
+   () =>
+     Effect.gen(function* () {
+       const fs = yield* FileSystem.FileSystem;
+@@ -373,12 +373,9 @@ it.effect(
+       yield* (yield* DesktopShutdown.DesktopShutdown).request;
+       yield* Fiber.join(app);
+ 
++      // T3 Manager: `t3` would start a local server, so startup never rewrites the launcher.
+       const content = yield* fs.readFileString(launcher);
+-      assert.include(
+-        content,
+-        `app='${updatedAppImage}'`,
+-        "startup left the t3 launcher pointing at the removed AppImage",
+-      );
++      assert.include(content, `app='${removedAppImage}'`, "startup rewrote the t3 launcher");
+       assert.isTrue(
+         yield* Deferred.isDone(activationStarted),
+         "startup left the t3 <dir> control socket closed",

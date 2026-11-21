@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
-index cea8f649cc1eb15b9722e1b72cab81ffb1c4f947..144d5dbd0fa5b193d16f7ce4a947e4915866de4b 100644
+index 330e3125d68554d942a18679d079b967437412c6..fda8aec596e5c026953d2041805499f6f576047e 100644
 --- a/apps/web/src/components/chat/useComposerMenuItems.ts
 +++ b/apps/web/src/components/chat/useComposerMenuItems.ts
-@@ -71,6 +71,7 @@ export function useComposerMenuItems({
+@@ -72,6 +72,7 @@ export function useComposerMenuItems({
    pullRequestProjectId,
    pullRequestRepository,
    threadPullRequests,
@@ -11,7 +11,7 @@ index cea8f649cc1eb15b9722e1b72cab81ffb1c4f947..144d5dbd0fa5b193d16f7ce4a947e491
    sideChatAvailable,
    sideChatDisabledReason,
    freshSessionAvailable,
-@@ -91,6 +92,7 @@ export function useComposerMenuItems({
+@@ -92,6 +93,7 @@ export function useComposerMenuItems({
    readonly pullRequestProjectId: ProjectId | null;
    readonly pullRequestRepository: string | null;
    readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -19,9 +19,9 @@ index cea8f649cc1eb15b9722e1b72cab81ffb1c4f947..144d5dbd0fa5b193d16f7ce4a947e491
    readonly sideChatAvailable: boolean;
    readonly sideChatDisabledReason: string | null;
    readonly freshSessionAvailable: boolean;
-@@ -247,6 +249,24 @@ export function useComposerMenuItems({
+@@ -259,6 +261,24 @@ export function useComposerMenuItems({
            label: "/model",
-           description: "Switch response model for this thread",
+           description: gt("Switch response model for this thread"),
          },
 +        ...(planModeUiEnabled
 +          ? ([

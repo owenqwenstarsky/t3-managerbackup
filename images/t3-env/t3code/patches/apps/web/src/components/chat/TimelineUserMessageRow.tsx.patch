@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
-index 3fee2134c3f58da59d8d53f9af6a0acabbe6a794..96b93f228144d4d44d1a5ab06264187ca572283f 100644
+index 6fc9ccc790e62dc27dd9ac5fd7dedc83e2cf4c3d..5442e0d7bb5fed107b7c628b7ca359ca65205e37 100644
 --- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 +++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
-@@ -856,6 +856,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
-           Sent by T3 Code
+@@ -913,6 +913,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
+           <T>Sent by T3 Code</T>
          </p>
        ) : null}
 +      {userMessage.sharedByName !== undefined ? (
@@ -18,25 +18,27 @@ index 3fee2134c3f58da59d8d53f9af6a0acabbe6a794..96b93f228144d4d44d1a5ab06264187c
        {/* The row's heading already names the guest for screen readers. */}
        {userMessage.guestName !== undefined ? (
          <div aria-hidden>
-@@ -873,7 +881,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
-       {mediaAboveText ? (
+@@ -931,7 +939,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
          <div className="flex max-w-[80%] justify-end">
            {/* The heading leads the media so screen readers reach it before the images. */}
--          <MessageAuthorHeading>You</MessageAuthorHeading>
-+          <MessageAuthorHeading>{userMessage.sharedByName ?? "You"}</MessageAuthorHeading>
+           <MessageAuthorHeading>
+-            {gt("You", { $context: "author of the user's own message" })}
++            {userMessage.sharedByName ??
++              gt("You", { $context: "author of the user's own message" })}
+           </MessageAuthorHeading>
            {mediaBlock}
          </div>
-       ) : null}
-@@ -896,9 +904,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
+@@ -955,9 +964,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
            <MessageAuthorHeading>
              {folded
                ? senderLabel
 -              : userMessage.guestName === undefined
--                ? "You"
--                : `${userMessage.guestName} (guest)`}
+-                ? gt("You", { $context: "author of the user's own message" })
+-                : gt("{name} (guest)", { name: userMessage.guestName })}
 +              : userMessage.guestName !== undefined
-+                ? `${userMessage.guestName} (guest)`
-+                : (userMessage.sharedByName ?? "You")}
++                ? gt("{name} (guest)", { name: userMessage.guestName })
++                : (userMessage.sharedByName ??
++                  gt("You", { $context: "author of the user's own message" }))}
            </MessageAuthorHeading>
          )}
          {folded ? (

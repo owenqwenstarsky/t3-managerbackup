@@ -1,9 +1,9 @@
 # Boards (see PATCHING.md → Boards): t3_thread_send interactionMode, including the ceiling check.
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-index f49bcc7c9412f95f0fdacf307311a748552c89c4..3ce16908892eed0952c5c4c6b49dd23f37578e5e 100644
+index 2dad1fe68ee6d788ffcd17145d5ff62b7a3ddef8..5613478c81251caffcfe59628a1a2b7ba7fe4e71 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-@@ -4611,6 +4611,137 @@ describe("OrchestratorMcpService thread lookup", () => {
+@@ -5178,6 +5178,137 @@ describe("OrchestratorMcpService thread lookup", () => {
      }),
    );
  

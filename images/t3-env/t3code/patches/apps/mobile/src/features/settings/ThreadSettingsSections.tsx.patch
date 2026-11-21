@@ -1,23 +1,23 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/settings/ThreadSettingsSections.tsx b/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
-index 41600619b3a47a8d64a1edc803aa29513fc8f7ce..ffc147e35445a31e143bd716b0d0632bfa058209 100644
+index 55c45eae31f01da7e73c49d6b9b91a4d6838110a..cf91641ca1cb3860a2d2bfa68be9068349cd5cf5 100644
 --- a/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
 +++ b/apps/mobile/src/features/settings/ThreadSettingsSections.tsx
-@@ -57,6 +57,7 @@ export function SettingsLabsRouteScreen() {
-           setting="fastWorktreeCheckout"
-           description="On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
+@@ -63,6 +63,7 @@ export function SettingsLabsRouteScreen() {
+             "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+           )}
          />
 +        <LegacySettingsSection />
        </ScrollView>
      </SettingsScreen>
    );
-@@ -299,3 +300,27 @@ function MachineBetaSection({
+@@ -329,3 +330,27 @@ function MachineBetaSection({
      </View>
    );
  }
 +
 +function LegacySettingsSection() {
-+  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
++  const savePreferences = useAtomCommand(saveMobilePreferences);
 +  const preferences = useAtomValue(mobilePreferencesAtom);
 +  const planModeEnabled =
 +    AsyncResult.isSuccess(preferences) && preferences.value.planModeEnabled === true;
@@ -29,7 +29,7 @@ index 41600619b3a47a8d64a1edc803aa29513fc8f7ce..ffc147e35445a31e143bd716b0d0632b
 +          icon="hammer"
 +          label="Plan Mode"
 +          value={planModeEnabled}
-+          onValueChange={(value) => savePreferences({ planModeEnabled: value })}
++          onValueChange={(value) => void savePreferences({ planModeEnabled: value })}
 +        />
 +      </SettingsSection>
 +      <Text className="px-2 text-sm text-foreground-muted">

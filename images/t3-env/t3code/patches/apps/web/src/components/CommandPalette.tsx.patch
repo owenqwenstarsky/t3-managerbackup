@@ -1,10 +1,10 @@
 # Multi-repo projects: "New multi-repo project…" in the add-project sources.
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b2d20abc9 100644
+index 3349902aeea05d2a098c9a9d6d9815a90a5722ec..febd1bf9dbdc2448cb0e2ff3477b3dc8c995d05d 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
-@@ -67,6 +67,7 @@ import {
+@@ -70,6 +70,7 @@ import {
    FolderGit2Icon,
    FolderIcon,
    FolderPlusIcon,
@@ -12,7 +12,7 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b
    MessageSquareDashedIcon,
    LinkIcon,
    MessageSquareIcon,
-@@ -260,8 +261,10 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+@@ -267,8 +268,10 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
  import { Checkbox } from "./ui/checkbox";
  import { ProjectFilePicker } from "./files/ProjectFilePicker";
  import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
@@ -25,7 +25,7 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b
  import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
  import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
  import { settingsForThisPlatform, SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
-@@ -498,9 +501,14 @@ function OpenCommandPaletteDialog(props: {
+@@ -516,9 +519,14 @@ function OpenCommandPaletteDialog(props: {
    const activeThreadServerConfig = useServerConfigs().get(
      activeThread?.environmentId ?? ("" as EnvironmentId),
    );
@@ -42,7 +42,7 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b
    const activeThreadReferenceCopyTarget =
      referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
        ? null
-@@ -1088,6 +1096,23 @@ function OpenCommandPaletteDialog(props: {
+@@ -1121,6 +1129,23 @@ function OpenCommandPaletteDialog(props: {
        });
      }
  
@@ -66,7 +66,7 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b
      const orderedSources: ReadonlyArray<AddProjectRemoteSource> = [
        "url",
        ...sortAddProjectProviderSources(readinessBySource, offeredProvidersFor(environmentId)),
-@@ -1484,16 +1509,16 @@ function OpenCommandPaletteDialog(props: {
+@@ -1534,16 +1559,16 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -77,7 +77,7 @@ index cd32eeb4a6468251a7f8b052ec93293558ef9615..0cbe334c0c1fa1e6c6cadfce2f1f396b
        kind: "action",
 -      value: "action:share-thread-with-guest",
 -      searchTerms: ["share", "guest", "invite", "link", "teammate"],
--      title: "Share with guest",
+-      title: gt("Share with guest"),
 +      value: "action:share-thread",
 +      searchTerms: ["share", "invite", "teammate", "people"],
 +      title: "Share thread…",

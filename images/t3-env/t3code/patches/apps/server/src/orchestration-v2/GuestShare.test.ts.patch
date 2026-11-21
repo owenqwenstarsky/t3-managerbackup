@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/server/src/orchestration-v2/GuestShare.test.ts b/apps/server/src/orchestration-v2/GuestShare.test.ts
-index d789b206016b69362be53c9b633683eeadc5f52b..64cff6d64881115cee55b2e9af13ccbf4e6da71b 100644
+index 7ea6f95a7a5159dc636b48f8aa020f543ec653a8..fb85dcf79b8e924646c8a83b143153b75f81f024 100644
 --- a/apps/server/src/orchestration-v2/GuestShare.test.ts
 +++ b/apps/server/src/orchestration-v2/GuestShare.test.ts
 @@ -19,6 +19,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -11,7 +11,7 @@ index d789b206016b69362be53c9b633683eeadc5f52b..64cff6d64881115cee55b2e9af13ccbf
  import * as ProjectionStore from "./ProjectionStore.ts";
  import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
  import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-@@ -172,7 +173,12 @@ it.effect("drops guest attribution that a client sends on its own message", () =
+@@ -185,7 +186,12 @@ it.effect("drops guest attribution that a client sends on its own message", () =
        threadId,
        messageId: MessageId.make("owner-message"),
        text: "Mine",
@@ -25,7 +25,7 @@ index d789b206016b69362be53c9b633683eeadc5f52b..64cff6d64881115cee55b2e9af13ccbf
        attachments: [],
        dispatchMode: { type: "defer_start" },
        createdBy: "user",
-@@ -183,6 +189,7 @@ it.effect("drops guest attribution that a client sends on its own message", () =
+@@ -196,6 +202,7 @@ it.effect("drops guest attribution that a client sends on its own message", () =
        (message) => message.id === MessageId.make("owner-message"),
      );
      assert.isUndefined(sent?.context?.guest);
@@ -33,7 +33,7 @@ index d789b206016b69362be53c9b633683eeadc5f52b..64cff6d64881115cee55b2e9af13ccbf
    }).pipe(Effect.provide(layerTest)),
  );
  
-@@ -341,3 +348,113 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
+@@ -354,3 +361,113 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
      assert.isNull(thread.settledAt);
    }).pipe(Effect.provide(layerTest)),
  );

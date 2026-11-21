@@ -1,9 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/composer.md b/docs/user/composer.md
-index 89a96f120d4d0eaa00ffd406d25b0c2a55300e4d..de8877416dc52f6df9ef8af12a6bfac22a4e59d7 100644
+index 9fc9b69ef22a62e3be7c39811c7de135b139e3b1..424eda7409563eb26dce2289605aee8da2c7ad1b 100644
 --- a/docs/user/composer.md
 +++ b/docs/user/composer.md
-@@ -288,7 +288,7 @@ session** in the command palette on web and desktop. The conversation continues,
+@@ -294,7 +294,7 @@ session** in the command palette on web and desktop. The conversation continues,
  and your next message starts the agent again with the new setup.
  
  Provider commands must start the message to run. T3 Code commands such as
@@ -12,7 +12,7 @@ index 89a96f120d4d0eaa00ffd406d25b0c2a55300e4d..de8877416dc52f6df9ef8af12a6bfac2
  
  Send `/compact` in an existing conversation to reduce context usage when the
  provider supports it.
-@@ -303,6 +303,17 @@ On web and desktop, turn on **Context window** in **Settings → Appearance →
+@@ -309,6 +309,17 @@ On web and desktop, turn on **Context window** in **Settings → Appearance →
  Thread details** to see context usage in the thread details card. It appears
  once the provider reports usage.
  

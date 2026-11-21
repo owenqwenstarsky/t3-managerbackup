@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): SHARE_RPC_POLICY classifies every RPC for share sessions (default deny).
 # Boards (see PATCHING.md → Boards): t3m.boards.call is denied to share sessions.
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..b4208fb8132d8e04c29cb212fccf437a1fd78813 100644
+index 859beb21d354a8e92776d0b94a17a316614c6934..3e3c0996085dcd1a357a133cfc8ca0c43a349626 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
 @@ -1,5 +1,7 @@
@@ -11,8 +11,8 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..b4208fb8132d8e04c29cb212fccf437a
 +  ThreadId,
    type DeviceListInput,
    clientRpcRequiredScopes,
-   authScopeRequiredResponse,
-@@ -30,6 +32,9 @@ import {
+   containsSecretReference,
+@@ -33,6 +35,9 @@ import {
    WS_METHODS,
    WsRpcGroup,
  } from "@t3tools/contracts";
@@ -22,7 +22,7 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..b4208fb8132d8e04c29cb212fccf437a
  import * as Effect from "effect/Effect";
  import * as Schema from "effect/Schema";
  import * as Layer from "effect/Layer";
-@@ -219,6 +224,249 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -232,6 +237,264 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
  } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
  
@@ -232,6 +232,21 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..b4208fb8132d8e04c29cb212fccf437a
 +  [WS_METHODS.pullRequestsRequestReviewers]: "deny",
 +  [WS_METHODS.pullRequestsSetLabels]: "deny",
 +  [WS_METHODS.pullRequestsGenerateReviewGuide]: "deny",
++  // Issues read and change the owner's trackers with the owner's sign-ins, like pull requests.
++  [WS_METHODS.issuesList]: "deny",
++  [WS_METHODS.issuesDetail]: "deny",
++  [WS_METHODS.issuesComments]: "deny",
++  [WS_METHODS.issuesTemplates]: "deny",
++  [WS_METHODS.issuesCandidates]: "deny",
++  [WS_METHODS.issuesLinkedThreads]: "deny",
++  [WS_METHODS.issuesCreate]: "deny",
++  [WS_METHODS.issuesComment]: "deny",
++  [WS_METHODS.issuesUpdate]: "deny",
++  [WS_METHODS.issuesSetState]: "deny",
++  [WS_METHODS.issuesReact]: "deny",
++  [WS_METHODS.issueTrackersList]: "deny",
++  [WS_METHODS.issueTrackersConnect]: "deny",
++  [WS_METHODS.issueTrackersBindProject]: "deny",
 +  [WS_METHODS.projectsCreateFromThread]: "deny",
 +  [WS_METHODS.sourceControlCloneRepository]: "deny",
 +  [WS_METHODS.sourceControlPublishRepository]: "deny",
@@ -272,8 +287,8 @@ index 7925fd869799f3ed95f43bc2da0cccba29c0f9f7..b4208fb8132d8e04c29cb212fccf437a
  export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
    if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
      throw new Error(`RPC method ${method} has no declared authorization scope.`);
-@@ -282,23 +530,229 @@ const requiredScopesForRpcCall = (
-   return [requiredScopeForRpcMethod(method)];
+@@ -332,23 +595,229 @@ const requiredScopesForRpcCall = (
+     : scopes;
  };
  
 +const SHARE_COMMANDS = new Set([

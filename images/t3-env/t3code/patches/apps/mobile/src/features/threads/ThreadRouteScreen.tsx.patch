@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-index 4d814d3a8a4f7d2c73b36f9c81d02817b6c15047..038e9b803dd85fc47c07b651e445308c1e1c5220 100644
+index 9d9cddd644e36720c816ab6915e539f1c97f6a14..f81965e9d2b97a5fdb768f863911f45132905f57 100644
 --- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-@@ -91,6 +91,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
+@@ -95,6 +95,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
  import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
  import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
  import { useThreadComposerState } from "../../state/use-thread-composer-state";
@@ -11,7 +11,7 @@ index 4d814d3a8a4f7d2c73b36f9c81d02817b6c15047..038e9b803dd85fc47c07b651e445308c
  import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
  import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
  import { threadEnvironment } from "../../state/threads";
-@@ -383,6 +384,7 @@ function ThreadRouteContent(
+@@ -398,6 +399,7 @@ function ThreadRouteContent(
    const { selectedThreadCwd } = useSelectedThreadWorktree();
    const startSideChat = useStartSideChat();
    const composer = useThreadComposerState({ startSideChat });
@@ -19,8 +19,8 @@ index 4d814d3a8a4f7d2c73b36f9c81d02817b6c15047..038e9b803dd85fc47c07b651e445308c
    const gitState = useSelectedThreadGitState();
    const gitActions = useSelectedThreadGitActions();
    const requests = useSelectedThreadRequests();
-@@ -1102,6 +1104,9 @@ function ThreadRouteContent(
-           offersSideChat={composer.sideChatUnavailableReason === null}
+@@ -1128,6 +1130,9 @@ function ThreadRouteContent(
+           onSendCommand={composer.onSendCommand}
            onReconnectEnvironment={handleReconnectEnvironment}
            canSwitchThreadProvider={composer.canSwitchThreadProvider}
 +          onUpdateThreadInteractionMode={

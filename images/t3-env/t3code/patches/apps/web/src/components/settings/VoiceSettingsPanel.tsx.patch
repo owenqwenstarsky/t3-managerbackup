@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/VoiceSettingsPanel.tsx b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..03c7560bc4eca316218fd762051372b300eef2fd 100644
+index 1b7b06bea9502fb229fa8ed701fcb31429185485..501d4896065cb92bed6a567427541626891adcfa 100644
 --- a/apps/web/src/components/settings/VoiceSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/VoiceSettingsPanel.tsx
-@@ -585,6 +585,7 @@ function CleanupModelRow() {
+@@ -643,6 +643,7 @@ function CleanupModelRow() {
                    model={selection.model}
                    modelOptions={selection.options ?? []}
                    allowPromptInjectedEffort={false}
@@ -11,75 +11,75 @@ index 91d73a0d07f1513f69518b4ffab5ee8eaf34f181..03c7560bc4eca316218fd762051372b3
                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                    onModelOptionsChange={(options) =>
                      setModel(createModelSelection(selection.instanceId, selection.model, options))
-@@ -740,6 +741,7 @@ function AdvancedSpeechSettings({
-       ]}
-     >
+@@ -803,6 +804,7 @@ function AdvancedSpeechSettings({
+   return (
+     <AdvancedSettings targetIds={[setting("speech-streaming").id, setting("speech-hardware").id]}>
        <SettingsRow
 +        clientSettingKeys={["speechStreaming"]}
-         {...searchableSetting("speech-streaming")}
-         title="Streaming transcription"
+         {...setting("speech-streaming")}
+         title={gt("Streaming transcription")}
          description={
-@@ -1344,6 +1346,7 @@ export function VoiceSettingsPanel() {
+@@ -1451,6 +1453,7 @@ export function VoiceSettingsPanel() {
            onMicrophoneAccess={() => void refreshMicrophones()}
          />
          <SettingsRow
 +          clientSettingKeys={["voiceShortcutMode"]}
-           {...searchableSetting("dictation-shortcut-mode")}
-           title="Dictation shortcut"
-           description={`${SHORTCUT_MODES[settings.voiceShortcutMode].hint}.`}
-@@ -1529,6 +1532,7 @@ export function VoiceSettingsPanel() {
+           {...setting("dictation-shortcut-mode")}
+           title={gt("Dictation shortcut")}
+           description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
+@@ -1645,6 +1648,7 @@ export function VoiceSettingsPanel() {
+         )}
          {(model || destination.cloudProvider) && (
            <SettingsRow
-             {...searchableSetting("speech-language")}
 +            clientSettingKeys={["speechLanguage"]}
-             title="Language"
+             {...setting("speech-language")}
+             title={gt("Language")}
              description={
-               destination.cloudProvider
-@@ -1546,6 +1550,7 @@ export function VoiceSettingsPanel() {
+@@ -1665,6 +1669,7 @@ export function VoiceSettingsPanel() {
          )}
          {model?.supportsTranslation ? (
            <SettingsRow
 +            clientSettingKeys={["speechTranslateToEnglish"]}
-             title="Translate to English"
-             description="Speak any language and get English text."
+             title={gt("Translate to English")}
+             description={gt("Speak any language and get English text.")}
              control={
-@@ -1560,6 +1565,7 @@ export function VoiceSettingsPanel() {
+@@ -1679,6 +1684,7 @@ export function VoiceSettingsPanel() {
            />
          ) : null}
          <SettingsRow
 +          clientSettingKeys={["speechSilenceFiltering"]}
-           {...searchableSetting("speech-silence-filtering")}
-           title="Silence filtering"
+           {...setting("speech-silence-filtering")}
+           title={gt("Silence filtering")}
            description={
-@@ -1579,6 +1585,7 @@ export function VoiceSettingsPanel() {
+@@ -1698,6 +1704,7 @@ export function VoiceSettingsPanel() {
            }
          />
          <SettingsRow
 +          clientSettingKeys={["speechRemoveFillerWords"]}
-           {...searchableSetting("remove-filler-words")}
-           title="Remove filler words"
-           description="Drop “um” and “uh” from transcripts."
-@@ -1609,6 +1616,7 @@ export function VoiceSettingsPanel() {
+           {...setting("remove-filler-words")}
+           title={gt("Remove filler words")}
+           description={gt("Drop “um” and “uh” from transcripts.")}
+@@ -1728,6 +1735,7 @@ export function VoiceSettingsPanel() {
  
-       <SettingsSection id="voice-dictionary" title="Dictionary">
+       <SettingsSection id="voice-dictionary" title={gt("Dictionary")}>
          <SettingsRow
 +          clientSettingKeys={["speechCustomWords"]}
-           {...searchableSetting("speech-dictionary")}
-           title="Your dictionary"
-           description="Names and terms to spell your way, saved on this device."
-@@ -1638,6 +1646,7 @@ export function VoiceSettingsPanel() {
+           {...setting("speech-dictionary")}
+           title={gt("Your dictionary")}
+           description={gt("Names and terms to spell your way, saved on this device.")}
+@@ -1759,6 +1767,7 @@ export function VoiceSettingsPanel() {
          />
          {cleanupEnabled ? (
            <SettingsRow
 +            clientSettingKeys={["speechPostProcessingPrompt"]}
-             title="Instructions"
+             title={gt("Instructions")}
              description={
                settings.speechPostProcessingPrompt.mode === "custom"
-@@ -1695,6 +1704,7 @@ export function VoiceSettingsPanel() {
+@@ -1822,6 +1831,7 @@ export function VoiceSettingsPanel() {
          {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
          {cleanupEnabled ? (
            <SettingsRow
 +            clientSettingKeys={["speechCorrectionWord"]}
-             {...searchableSetting("speech-correction-word")}
-             title="Correction cue"
-             description="The phrase you say to fix a mistake, like “scratch that”."
+             {...setting("speech-correction-word")}
+             title={gt("Correction cue")}
+             description={gt("The phrase you say to fix a mistake, like “scratch that”.")}

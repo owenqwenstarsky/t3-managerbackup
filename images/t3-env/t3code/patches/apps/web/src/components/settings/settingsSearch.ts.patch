@@ -3,10 +3,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): guest links are replaced by T3 Manager shares; their entry points are removed.
 # Local environment (see PATCHING.md → Local environment): its entry no longer offers to turn it on, and the t3 command entry is local-environment only.
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a75093c4aad52 100644
+index 51ac4d7e19add280a237d4f21d97ee6c4d39bdf4..289b3b67292d016b69a1b7de9672fb43e9f54e1e 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -36,6 +36,7 @@ export type SettingsPath =
+@@ -37,6 +37,7 @@ export type SettingsPath =
    | "/settings/connections"
    | "/settings/access"
    | "/settings/secrets"
@@ -14,7 +14,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
    | "/settings/maintenance"
    | "/settings/labs"
    | "/settings/about"
-@@ -111,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+@@ -112,6 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
    "/settings/connections": msg("Environments"),
    "/settings/access": msg("Sharing & access"),
    "/settings/secrets": msg("Secrets"),
@@ -22,7 +22,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
    "/settings/maintenance": msg("Maintenance"),
    "/settings/labs": msg("Labs"),
    "/settings/about": msg("About"),
-@@ -157,6 +159,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
+@@ -167,6 +169,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
        "/settings/connections",
        "/settings/access",
        ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
@@ -30,30 +30,30 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
      ],
    },
    {
-@@ -503,13 +506,6 @@ export const SETTINGS_SEARCH_ITEMS = [
-       "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
+@@ -531,13 +534,6 @@ export const SETTINGS_SEARCH_ITEMS = [
+       ),
      ],
    },
 -  {
 -    id: "guest-links",
--    title: "Guest links",
+-    title: msg("Guest links"),
 -    to: "/settings/labs",
 -    scope: "environment",
--    searchTerms: ["beta share guest invite link teammate watch t3 connect tunnel"],
+-    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
 -  },
    {
      id: "linked-environments-beta",
-     title: "Linked environments",
-@@ -892,6 +888,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Linked environments"),
+@@ -942,6 +938,7 @@ export const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/about",
-     searchTerms: ["cli terminal shell path install command line"],
+     searchTerms: [msg("cli terminal shell path install command line")],
      desktopOnly: true,
 +    localEnvironmentOnly: true,
    },
    {
      id: "mobile-app",
-@@ -931,6 +928,18 @@ export const SETTINGS_SEARCH_ITEMS = [
-     title: "Open source licenses",
+@@ -981,6 +978,18 @@ export const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Open source licenses"),
      to: "/settings/about",
    },
 +  {
@@ -70,19 +70,19 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
 +  },
    {
      id: "keybindings",
-     title: "Keybindings",
-@@ -1246,7 +1255,7 @@ export const SETTINGS_SEARCH_ITEMS = [
+     title: msg("Keybindings"),
+@@ -1317,7 +1326,7 @@ export const SETTINGS_SEARCH_ITEMS = [
      id: "local-environment",
-     title: "Local environment",
+     title: msg("Local environment"),
      to: "/settings/connections",
--    searchTerms: ["turn off on disable enable local server agents remote only restart"],
+-    searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
 +    searchTerms: ["local server agents remote only off"],
      desktopOnly: true,
    },
    {
-@@ -1332,6 +1341,13 @@ export const SETTINGS_SEARCH_ITEMS = [
+@@ -1418,6 +1427,13 @@ export const SETTINGS_SEARCH_ITEMS = [
      targetId: "linked-environments",
-     searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
+     searchTerms: [msg("link peer another machine vps agents work there handoff pairing code")],
    },
 +  {
 +    id: "t3-manager",
@@ -93,8 +93,8 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
 +  },
    {
      id: "remote-environments",
-     title: "Environments",
-@@ -1400,6 +1416,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
+     title: msg("Environments"),
+@@ -1488,6 +1504,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
    "/settings/connections": "connections",
    "/settings/access": "connections",
    "/settings/secrets": null,
@@ -102,7 +102,7 @@ index 937e37dd8ec38fd28d4e5972ea00e57ec2eb063f..90dc9b07bf9f6b9f23dd4d47356a7509
    "/settings/scheduled-tasks": null,
    "/settings/maintenance": null,
    "/settings/labs": null,
-@@ -1422,6 +1439,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+@@ -1510,6 +1527,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
  // Section anchors that moved but are not search results themselves.
  const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
    "authorized-clients": "/settings/access",

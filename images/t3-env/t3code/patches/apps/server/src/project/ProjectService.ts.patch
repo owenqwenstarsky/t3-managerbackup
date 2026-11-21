@@ -1,6 +1,6 @@
 # Multi-repo projects: project reads include repositories; create lays out aggregate folders; update adds/removes repositories; the folder cannot move.
 diff --git a/apps/server/src/project/ProjectService.ts b/apps/server/src/project/ProjectService.ts
-index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a63615badc 100644
+index 873760a820eaf51a17dfaaf57fa4b34998e9ae43..3cca83de39ffe6e48e7603ca2a8af26ae68002e0 100644
 --- a/apps/server/src/project/ProjectService.ts
 +++ b/apps/server/src/project/ProjectService.ts
 @@ -7,6 +7,8 @@ import {
@@ -10,9 +10,9 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
 +  MIN_PROJECT_REPOSITORIES,
 +  PROJECT_REPOSITORIES_MINIMUM_PROBLEM,
  } from "@t3tools/contracts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as KeyedLock from "@t3tools/shared/KeyedLock";
- import * as Context from "effect/Context";
-@@ -36,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
+@@ -38,6 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
  import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
  import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
  import * as ProcessRunner from "../processRunner.ts";
@@ -20,7 +20,7 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
  import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
  import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
  import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-@@ -190,6 +193,10 @@ export const make = Effect.gen(function* () {
+@@ -192,6 +195,10 @@ export const make = Effect.gen(function* () {
    );
    const projectLocks = yield* KeyedLock.make<ProjectId>();
    const workspaceLocks = yield* KeyedLock.make<string>();
@@ -31,7 +31,7 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
  
    const toProject = (
      row: ProjectStore.ProjectRow,
-@@ -199,6 +206,7 @@ export const make = Effect.gen(function* () {
+@@ -201,6 +208,7 @@ export const make = Effect.gen(function* () {
      title: row.title,
      workspaceRoot: row.workspaceRoot,
      repositoryIdentity: enrichment?.repositoryIdentity ?? null,
@@ -39,10 +39,10 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
      faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
      defaultModelSelection: row.defaultModelSelection,
      defaultThreadEnvMode: row.defaultThreadEnvMode,
-@@ -395,65 +403,202 @@ export const make = Effect.gen(function* () {
- 
+@@ -411,68 +419,205 @@ export const make = Effect.gen(function* () {
    const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
      function* (input) {
+       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
 +      // Before the folder is created or anything is linked or cloned into it.
 +      if (
 +        input.repositories !== undefined &&
@@ -171,6 +171,9 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
 +    row: ProjectStore.ProjectRow,
 +  ) {
 +    const previousRoot = row.workspaceRoot;
++    if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
++      yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
++    }
 +    const workspaceRoot =
 +      input.workspaceRoot === undefined
 +        ? previousRoot
@@ -225,6 +228,9 @@ index 1db031456f2d70bc2f5c23b1fa9dc275fc8a72fa..a81ab23b98bf45fecc4f212fa08cd2a6
          return yield* new ProjectNotFoundError({ projectId: input.projectId });
        }
 -      const previousRoot = existing.value.workspaceRoot;
+-      if (input.workspaceRoot !== undefined && input.workspaceRoot !== previousRoot) {
+-        yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+-      }
 -      const workspaceRoot =
 -        input.workspaceRoot === undefined
 -          ? previousRoot

@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/thread-outbox-model.ts b/apps/mobile/src/state/thread-outbox-model.ts
-index 64fe62d8a15f753e6e9d3e812eeb880c994d7f9e..a4414ce775526837668399a674ffb9a673cf2c62 100644
+index e0305b547d0118c485a1e5d6185ff1ff795a98ff..9da1bc95b1c2e1ea45c8ac14ec50b93af8140542 100644
 --- a/apps/mobile/src/state/thread-outbox-model.ts
 +++ b/apps/mobile/src/state/thread-outbox-model.ts
-@@ -7,7 +7,6 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
+@@ -9,7 +9,6 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
  import type { ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
  import {
    CommandId,
@@ -11,7 +11,7 @@ index 64fe62d8a15f753e6e9d3e812eeb880c994d7f9e..a4414ce775526837668399a674ffb9a6
    EnvironmentId,
    IsoDateTime,
    MessageId,
-@@ -31,6 +30,7 @@ import { withImplicitFastModeSelection } from "../lib/providerOptions";
+@@ -33,6 +32,7 @@ import { withImplicitFastModeSelection } from "../lib/providerOptions";
  import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
  import type { DraftComposerAttachment } from "../lib/composerImages";
  import { scopedThreadKey } from "../lib/scopedEntities";
@@ -19,7 +19,7 @@ index 64fe62d8a15f753e6e9d3e812eeb880c994d7f9e..a4414ce775526837668399a674ffb9a6
  
  // Keep current writes until a compatible native baseline includes the v4 reader.
  const THREAD_OUTBOX_SCHEMA_VERSION = 3;
-@@ -107,16 +107,6 @@ export interface ThreadSettingsSnapshot {
+@@ -111,16 +111,6 @@ export interface ThreadSettingsSnapshot {
    readonly interactionMode: ProviderInteractionModeType;
  }
  

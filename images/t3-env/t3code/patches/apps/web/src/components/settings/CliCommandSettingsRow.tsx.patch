@@ -1,16 +1,17 @@
 # Local environment (see PATCHING.md → Local environment): the t3 command runs a local server, so it isn't installed or offered while the local environment is off.
 diff --git a/apps/web/src/components/settings/CliCommandSettingsRow.tsx b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
-index ec38480d0f28e8cac537fd151a4925e00a77a366..c9c05f06f916f2e92ed8ed7a36219cec962d0d4e 100644
+index 5fcf1c82ba825ed03368c37bf06a338521bf7853..a04f39e2bcd5c3b256fd653f8a3ee3fc891ab07d 100644
 --- a/apps/web/src/components/settings/CliCommandSettingsRow.tsx
 +++ b/apps/web/src/components/settings/CliCommandSettingsRow.tsx
-@@ -1,5 +1,6 @@
+@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { msg, T, useMessages } from "gt-react";
  import { useState } from "react";
  
 +import { isLocalEnvironmentDisabled } from "~/localEnvironment";
  import {
    desktopCliCommandStateAtom,
    getDesktopCliCommandBridge,
-@@ -52,6 +53,21 @@ export function CliCommandSettingsRow() {
+@@ -60,6 +61,21 @@ export function CliCommandSettingsRow() {
  
    if (!state?.supported) return null;
    const installed = state.installedPath !== null;
@@ -30,5 +31,5 @@ index ec38480d0f28e8cac537fd151a4925e00a77a366..c9c05f06f916f2e92ed8ed7a36219cec
 +    );
 +  }
    const description = state.shadowedBy
-     ? `Another t3 at ${state.shadowedBy} runs first in a new terminal. Remove it to use T3 Code's.`
-     : !installed
+     ? resolve(
+         msg("Another t3 at {path} runs first in a new terminal. Remove it to use T3 Code's.", {

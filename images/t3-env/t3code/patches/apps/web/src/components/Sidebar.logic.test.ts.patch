@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
-index 2fa0d608b1f1db0ac21ea57769688f57532f9bf7..e6f5134ef5f84996469df58b4ebcc0963665a7f7 100644
+index 76f8c8c30c2d56366bffaadf46f1c5c5661cc5b7..8967fdf0cf97aca62c148aca124125c960b0ea16 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
 +++ b/apps/web/src/components/Sidebar.logic.test.ts
 @@ -33,6 +33,7 @@ import {
@@ -11,7 +11,7 @@ index 2fa0d608b1f1db0ac21ea57769688f57532f9bf7..e6f5134ef5f84996469df58b4ebcc096
    groupSidebarThreadsByProject,
    resolveSidebarFolderDot,
    sidebarFolderExpansionKeys,
-@@ -1121,6 +1122,8 @@ describe("Working shelf (beta)", () => {
+@@ -1143,6 +1144,8 @@ describe("Working shelf (beta)", () => {
        marker("pinned-divider"),
        row("a1", "active"),
        row("a2", "active"),
@@ -20,7 +20,7 @@ index 2fa0d608b1f1db0ac21ea57769688f57532f9bf7..e6f5134ef5f84996469df58b4ebcc096
        marker("working-header"),
        row("w1", "working"),
        marker("settled-header"),
-@@ -1137,6 +1140,26 @@ describe("Working shelf (beta)", () => {
+@@ -1159,6 +1162,26 @@ describe("Working shelf (beta)", () => {
        expect(resolveSidebarDropVerb("active", "working")).toBeNull();
      });
  
@@ -47,7 +47,7 @@ index 2fa0d608b1f1db0ac21ea57769688f57532f9bf7..e6f5134ef5f84996469df58b4ebcc096
      it.each([
        ["pinned", "p1"],
        ["active", "a2"],
-@@ -1682,3 +1705,41 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
+@@ -1704,3 +1727,41 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
      expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
    });
  });

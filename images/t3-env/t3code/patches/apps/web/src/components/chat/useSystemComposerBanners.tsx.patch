@@ -1,9 +1,9 @@
 # Build stamp: a dismissible composer notice when the server runs a newer T3 Manager build (e.g. an old desktop app missing multi-repo support).
 diff --git a/apps/web/src/components/chat/useSystemComposerBanners.tsx b/apps/web/src/components/chat/useSystemComposerBanners.tsx
-index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe8ca97e19 100644
+index 2bff0dc0a753bae9d86af8d38762c0890229f5dd..f0c1fff9a54b322243bc620fd483c8c8b457e73f 100644
 --- a/apps/web/src/components/chat/useSystemComposerBanners.tsx
 +++ b/apps/web/src/components/chat/useSystemComposerBanners.tsx
-@@ -8,7 +8,8 @@ import {
+@@ -11,7 +11,8 @@ import {
    isAtomCommandInterrupted,
    squashAtomCommandFailure,
  } from "@t3tools/client-runtime/state/runtime";
@@ -13,7 +13,7 @@ index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { environmentCatalog } from "../../connection/catalog";
  import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
-@@ -25,6 +26,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
+@@ -28,6 +29,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
  import { Button } from "../ui/button";
  import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
  import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
@@ -22,7 +22,7 @@ index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe
  import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
  import {
    dismissServerUpdateFailure,
-@@ -34,6 +37,9 @@ import {
+@@ -37,6 +40,9 @@ import {
    supportsDesktopAppUpdate,
  } from "../../versionSkew";
  
@@ -32,7 +32,7 @@ index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe
  export type EnvironmentUnavailableState = {
    readonly environmentId: EnvironmentId;
    readonly label: string;
-@@ -153,6 +159,15 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
+@@ -162,6 +168,15 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
    const serverUpdateFailureDismissed =
      serverUpdateState === dismissedServerUpdateState ||
      isServerUpdateFailureDismissed(serverUpdateState);
@@ -48,7 +48,7 @@ index aa9af280da2eefbf14fd05362d52dc0d375c64ce..405d72fc8e8c505285cb7a8b16c4e7fe
    return (() => {
      const items: ComposerBannerStackItem[] = [];
      const updateRunning = serverUpdateState.status === "running";
-@@ -266,6 +281,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
+@@ -292,6 +307,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
            : {}),
        });
      }

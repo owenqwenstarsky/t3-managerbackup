@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/web/src/components/chat/GuestShareControls.tsx b/apps/web/src/components/chat/GuestShareControls.tsx
-index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1ed37494f0 100644
+index e8b34d9c28310cd4bc10dd23b621424e61de3ea8..1449f4a6874723fc093642a856e5ff48ab55c7f5 100644
 --- a/apps/web/src/components/chat/GuestShareControls.tsx
 +++ b/apps/web/src/components/chat/GuestShareControls.tsx
 @@ -1,8 +1,3 @@
@@ -12,11 +12,13 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
  import {
    AuthOrchestrationOperateScope,
    type ChatAttachment,
-@@ -10,209 +5,24 @@ import {
+@@ -10,232 +5,25 @@ import {
    type ScopedThreadRef,
    type ThreadGuestShare,
  } from "@t3tools/contracts";
+-import { msg, T, useGT } from "gt-react";
 -import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
++import { T, useGT } from "gt-react";
  import { useState } from "react";
  
 -import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -76,6 +78,7 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -  readonly threadRef: ScopedThreadRef;
 -  readonly onClose: () => void;
 -}) {
+-  const gt = useGT();
 -  const activeShare = useThreadGuestShare(threadRef);
 -  const canCreate = useAtomValue(
 -    serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
@@ -83,7 +86,13 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -  const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
 -    reportFailure: false,
 -  });
--  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "guest link" });
+-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+-    target: {
+-      target: "guest link",
+-      unavailableMessage: msg("Clipboard API is unavailable while copying guest link."),
+-      failureMessage: msg("Failed to copy guest link to the clipboard."),
+-    },
+-  });
 -  const [state, setState] = useState<CreateState>({ status: "idle" });
 -
 -  const create = async () => {
@@ -103,7 +112,7 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -    const error = squashAtomCommandFailure(result);
 -    setState({
 -      status: "failed",
--      message: error instanceof Error ? error.message : "Could not create a guest link.",
+-      message: error instanceof Error ? error.message : gt("Could not create a guest link."),
 -    });
 -  };
 -
@@ -116,10 +125,14 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -    >
 -      <DialogPopup className="max-w-lg">
 -        <DialogHeader>
--          <DialogTitle>Share with guest</DialogTitle>
+-          <DialogTitle>
+-            <T>Share with guest</T>
+-          </DialogTitle>
 -          <DialogDescription>
--            The guest sees the thread as you do, including command output and the agent&apos;s
--            reasoning. Each message they send waits for you.
+-            <T>
+-              The guest sees the thread as you do, including command output and the agent&apos;s
+-              reasoning. Each message they send waits for you.
+-            </T>
 -          </DialogDescription>
 -        </DialogHeader>
 -        <DialogPanel>
@@ -127,20 +140,20 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -            <div className="flex items-center gap-2">
 -              <Input
 -                readOnly
--                aria-label="Guest link"
+-                aria-label={gt("Guest link")}
 -                value={state.url}
 -                onFocus={(event) => event.currentTarget.select()}
 -              />
 -              <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
 -                {isCopied ? <CheckIcon /> : <CopyIcon />}
--                {isCopied ? "Copied" : "Copy"}
+-                {isCopied ? gt("Copied") : gt("Copy", { $context: "verb, copy the link" })}
 -              </Button>
 -            </div>
 -          ) : (
 -            <p className="text-muted-foreground text-sm">
 -              {activeShare !== null
--                ? "A new link ends the current one."
--                : "The link works once and expires in 24 hours."}
+-                ? gt("A new link ends the current one.")
+-                : gt("The link works once and expires in 24 hours.")}
 -            </p>
 -          )}
 -          {state.status === "failed" ? (
@@ -152,7 +165,7 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -        <DialogFooter>
 -          {state.status === "created" ? (
 -            <Button size="sm" onClick={onClose}>
--              Done
+-              <T context="button that closes the dialog">Done</T>
 -            </Button>
 -          ) : (
 -            <>
@@ -162,14 +175,14 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -                onClick={onClose}
 -                disabled={state.status === "creating"}
 -              >
--                Cancel
+-                <T>Cancel</T>
 -              </Button>
 -              <Button
 -                size="sm"
 -                onClick={() => void create()}
 -                disabled={!canCreate || state.status === "creating"}
 -              >
--                {state.status === "creating" ? "Creating..." : "Create link"}
+-                {state.status === "creating" ? gt("Creating...") : gt("Create link")}
 -              </Button>
 -            </>
 -          )}
@@ -204,18 +217,29 @@ index 797cb0e5c52b9fdc84d8034b1a5b4ab272cb1e2a..ec6aa90896a0c6709672ad2936e14d1e
 -          setClosing(false);
 -        }}
 -      >
--        Stop sharing
+-        <T>Stop sharing</T>
 -      </Button>
 -    </div>
 -  );
 -}
 -
 -function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
+-  const gt = useGT();
 -  const nowMinute = useNowMinute();
 -  // The share stays on the thread after it expires, until the owner clears it.
--  if (share.expiresAt.slice(0, 16) <= nowMinute) return <span>Guest link expired</span>;
+-  if (share.expiresAt.slice(0, 16) <= nowMinute) {
+-    return (
+-      <span>
+-        <T>Guest link expired</T>
+-      </span>
+-    );
+-  }
 -  return (
--    <span>{share.guestName !== null ? `${share.guestName} is a guest` : "Guest link active"}</span>
+-    <span>
+-      {share.guestName !== null
+-        ? gt("{guestName} is a guest", { guestName: share.guestName })
+-        : gt("Guest link active")}
+-    </span>
 -  );
 -}
 -

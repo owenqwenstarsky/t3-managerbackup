@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): fixtures and shell filtering for share sessions.
 diff --git a/apps/server/src/ws.test.ts b/apps/server/src/ws.test.ts
-index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320702dabdc 100644
+index c96497c76a2c3f86de29ea35a31648ec896cc336..2d378f8590d62b9502836552879c34918f4a2a77 100644
 --- a/apps/server/src/ws.test.ts
 +++ b/apps/server/src/ws.test.ts
 @@ -1,3 +1,4 @@
@@ -8,7 +8,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
  import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
  import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
  import { WebSocket } from "@effect/platform-node/NodeWS";
-@@ -173,7 +174,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
+@@ -177,7 +178,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
  import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
  import * as ProjectService from "./project/ProjectService.ts";
  import {
@@ -17,7 +17,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
    resolveOpenDiscoveryForConfig,
    subscribeOrchestrationV2Shell,
    subscribeOrchestrationV2Thread,
-@@ -181,6 +182,9 @@ import {
+@@ -185,6 +186,9 @@ import {
    withLateConfigDiscovery,
  } from "./ws.ts";
  
@@ -27,7 +27,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
  const snapshotConfig = (fields: Partial<ServerConfig>) =>
    ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
  
-@@ -734,6 +738,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+@@ -738,6 +742,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on
        shell("remote-child-parent", "parent", null),
      ];
      const firstSnapshot = (input: {
@@ -35,7 +35,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
        readonly omitIdleSubagents?: boolean;
        readonly omitOlderSettled?: boolean;
      }) =>
-@@ -741,6 +746,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+@@ -745,6 +750,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on
          Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
          Effect.map(([item]) => (item?.kind === "snapshot" ? item.snapshot : null)),
          Effect.provideService(ThreadManagement.ThreadManagementService, {
@@ -47,7 +47,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
            listActiveShellIndex: () =>
              Effect.succeed(
                threads.map((thread) => ({
-@@ -804,6 +814,14 @@ it.effect("shell snapshots omit idle children and older settled threads only on
+@@ -808,6 +818,14 @@ it.effect("shell snapshots omit idle children and older settled threads only on
      assert.deepEqual(withoutOld?.olderSettled?.counts, [
        { projectId: ProjectId.make("project"), count: 2 },
      ]);
@@ -62,7 +62,7 @@ index f8ad4d3229bab2672f73506888fbb86a48b75338..6ec8182b1de917b1ecc2aa3e6422d320
    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
  );
  
-@@ -962,6 +980,7 @@ it.live.each([
+@@ -970,6 +988,7 @@ it.live.each([
        );
        const context = yield* Layer.build(
          HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): pure helpers for the board view: filters, ranks, sorting, plan view, activity text (new file).
 diff --git a/apps/web/src/t3manager/boards/boards.logic.ts b/apps/web/src/t3manager/boards/boards.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2e221671ccc6c811bdfc0ea24b645fba1abe6ed
+index 0000000000000000000000000000000000000000..15b8999335f1a1449e60f598b4fd00e56e2f2672
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/boards.logic.ts
-@@ -0,0 +1,514 @@
+@@ -0,0 +1,512 @@
 +import type { ModelCatalog, ThreadModel, ThreadModels } from "./api";
 +
 +/** The newest pull request on a card that isn't closed (links come oldest first). */
@@ -394,8 +394,6 @@ index 0000000000000000000000000000000000000000..a2e221671ccc6c811bdfc0ea24b645fb
 +    ),
 +  ];
 +}
-+
-+// --- model pickers (board start dialog, Implement, board settings) ---------------------------
 +
 +type Catalog = ModelCatalog;
 +type CatalogModel = Catalog["providers"][number]["models"][number];

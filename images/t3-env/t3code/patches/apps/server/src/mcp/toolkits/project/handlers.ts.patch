@@ -1,9 +1,9 @@
 # Multi-repo projects: a titled (git-initialised) project can't take repositories; repository fields pass through.
 diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
-index 7a2fb5381227eb42fb8b7a6ec81ead5fc4dc4543..ee02dc4dd3ae67e045511a916580a59fd2177544 100644
+index 08f372e2fcef200030752c65017d10e2dbde3819..998720a1052572759346ecebab796d769ffeb67c 100644
 --- a/apps/server/src/mcp/toolkits/project/handlers.ts
 +++ b/apps/server/src/mcp/toolkits/project/handlers.ts
-@@ -353,6 +353,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
+@@ -492,6 +492,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
        Effect.gen(function* () {
          const projects = yield* Project.ProjectService;
          if (workspaceRoot === undefined) {

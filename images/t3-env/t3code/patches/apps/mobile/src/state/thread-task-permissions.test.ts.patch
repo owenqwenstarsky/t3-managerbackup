@@ -1,25 +1,25 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/thread-task-permissions.test.ts b/apps/mobile/src/state/thread-task-permissions.test.ts
-index d037ac106a0253f4f2fc740c3205753adb56434d..ed0940f62a72dbed2849426367ed98d904cc9df5 100644
+index b2b83204b2f670b898ee8b2250f518f8fa04c750..294edb2371c87117790d1f06f0c35698088198a4 100644
 --- a/apps/mobile/src/state/thread-task-permissions.test.ts
 +++ b/apps/mobile/src/state/thread-task-permissions.test.ts
-@@ -10,6 +10,7 @@ import {
-   TurnItemId,
+@@ -13,6 +13,7 @@ import {
    type ModelSelection,
+   type OrchestrationMessageContext,
    type OrchestrationV2ThreadProjection,
 +  type ProviderInteractionMode,
    type RuntimeMode,
    type ServerConfig,
  } from "@t3tools/contracts";
-@@ -32,6 +33,7 @@ const state = vi.hoisted(() => ({
-     attachments: [] as DraftComposerImageAttachment[],
+@@ -39,6 +40,7 @@ const state = vi.hoisted(() => ({
+     context: undefined as OrchestrationMessageContext | undefined,
      modelSelection: undefined as ModelSelection | undefined,
      runtimeMode: undefined as RuntimeMode | undefined,
 +    interactionMode: undefined as ProviderInteractionMode | undefined,
    },
    serverConfig: null as ServerConfig | null,
    projection: null as OrchestrationV2ThreadProjection | null,
-@@ -193,11 +195,20 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
+@@ -244,12 +246,21 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
  vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
  
  import { Alert } from "react-native";
@@ -27,6 +27,7 @@ index d037ac106a0253f4f2fc740c3205753adb56434d..ed0940f62a72dbed2849426367ed98d9
 +import { mobilePreferencesAtom } from "./preferences";
  import { useThreadComposerState } from "./use-thread-composer-state";
  import { useSelectedThreadRequests } from "./use-selected-thread-requests";
+ import { questionAttachmentDraftKey } from "./question-attachments";
  
  const NO_SIDE_CHATS = { startSideChat: async () => false };
  
@@ -40,17 +41,17 @@ index d037ac106a0253f4f2fc740c3205753adb56434d..ed0940f62a72dbed2849426367ed98d9
  beforeEach(() => {
    state.grantedEnvironments = new Set(["primary"]);
    state.connectionState = "connected";
-@@ -206,7 +217,9 @@ beforeEach(() => {
-     attachments: [],
+@@ -259,7 +270,9 @@ beforeEach(() => {
+     context: undefined,
      modelSelection: undefined,
      runtimeMode: undefined,
 +    interactionMode: undefined,
    };
 +  setPlanModeEnabled(undefined);
    state.freshPending = false;
+   state.questionDrafts = {};
    state.compactModel = null;
-   state.compactDueAt = "";
-@@ -277,7 +290,29 @@ describe("mobile task permissions", () => {
+@@ -331,7 +344,29 @@ describe("mobile task permissions", () => {
      expect(state.enqueue).not.toHaveBeenCalled();
      expect(state.clearDraft).not.toHaveBeenCalled();
      composer.onChangeDraftMessage("Edited locally");

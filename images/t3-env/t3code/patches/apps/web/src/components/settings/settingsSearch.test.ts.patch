@@ -1,9 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/settingsSearch.test.ts b/apps/web/src/components/settings/settingsSearch.test.ts
-index bac40332a27702521a6c08c40aa13b6dc86ced91..28618680d688dff214bfcc69d02884ffba60b4d1 100644
+index 52dadd9c8fb2950a5b26dbd75bd645d29e70a247..561c4c3c172325942cd66a0dd2c03c748e5a57e4 100644
 --- a/apps/web/src/components/settings/settingsSearch.test.ts
 +++ b/apps/web/src/components/settings/settingsSearch.test.ts
-@@ -263,7 +263,12 @@ describe("settings search targets", () => {
+@@ -264,7 +264,12 @@ describe("settings search targets", () => {
      for (const scope of ["all", "environment", "project"] as const) {
        expect(isSettingsSearchScopeAvailable("project-defaults", scope)).toBe(true);
      }

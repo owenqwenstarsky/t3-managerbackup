@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): lock keys on font rows.
 diff --git a/apps/web/src/components/settings/TypographySettings.tsx b/apps/web/src/components/settings/TypographySettings.tsx
-index 0d65e5c4988e7e71922e63ce68bb2311aee4cf93..0c51064af311c1831b88e169a56d18c780806942 100644
+index 5487991aea6701b436820803198998e2a68cdb59..8c0f278e0ae0de9674fb9b0f7895077205f8d4b0 100644
 --- a/apps/web/src/components/settings/TypographySettings.tsx
 +++ b/apps/web/src/components/settings/TypographySettings.tsx
 @@ -1,3 +1,4 @@
@@ -8,55 +8,55 @@ index 0d65e5c4988e7e71922e63ce68bb2311aee4cf93..0c51064af311c1831b88e169a56d18c7
  import type { ReactNode } from "react";
  import { useEffect, useEffectEvent, useRef, useState } from "react";
  import {
-@@ -72,6 +73,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
+@@ -77,6 +78,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
    return (
      <FontFamilySettingsRow
        {...searchableSetting("interface-font")}
 +      clientSettingKeys={["fontFamilySans", "fontSizeInterface"]}
-       description="Everything outside code blocks and the terminal."
+       resetLabel={gt("Reset interface font to default")}
+       description={gt("Everything outside code blocks and the terminal.")}
        defaultFamily={defaults.sans}
-       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySans}
-@@ -103,6 +105,7 @@ function PromptFontRow() {
+@@ -111,6 +113,7 @@ function PromptFontRow() {
    return (
      <FontFamilySettingsRow
        {...searchableSetting("prompt-font")}
 +      clientSettingKeys={["fontFamilyComposer", "fontSizePrompt"]}
-       description="Only the box you write prompts in. Mono works well here."
+       resetLabel={gt("Reset prompt font to default")}
+       description={gt("Only the box you write prompts in. Mono works well here.")}
        defaultFamily={defaults.interfaceFamily}
-       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer}
-@@ -142,6 +145,7 @@ function CodeFontRow({
+@@ -155,6 +158,7 @@ function CodeFontRow({
    return (
      <FontFamilySettingsRow
        {...searchableSetting("code-font")}
 +      clientSettingKeys={["fontFamilyCode", "fontSizeCode"]}
        {...(title !== undefined ? { title } : {})}
-       description={description}
-       defaultFamily={defaults.code}
-@@ -175,6 +179,7 @@ function TerminalFontRow() {
+       resetLabel={resetLabel ?? gt("Reset code font to default")}
+       description={description ?? gt("Code blocks, diffs, and file previews.")}
+@@ -191,6 +195,7 @@ function TerminalFontRow() {
    return (
      <FontFamilySettingsRow
        {...searchableSetting("terminal-font")}
 +      clientSettingKeys={["fontFamilyTerminal", "fontSizeTerminal"]}
-       description="Terminal output, independent from code blocks and diffs."
+       resetLabel={gt("Reset terminal font to default")}
+       description={gt("Terminal output, independent from code blocks and diffs.")}
        defaultFamily={defaults.code}
-       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal}
-@@ -215,6 +220,7 @@ function FontSmoothingRow() {
+@@ -234,6 +239,7 @@ function FontSmoothingRow() {
    if (!isMacPlatform(navigator.platform)) return null;
    return (
      <SettingsRow
 +      clientSettingKeys={["fontSmoothing"]}
        {...searchableSetting("font-smoothing")}
-       description="Use thinner grayscale text smoothing instead of the macOS default."
+       description={gt("Use thinner grayscale text smoothing instead of the macOS default.")}
        resetAction={
-@@ -243,6 +249,7 @@ function WordWrapRow() {
+@@ -264,6 +270,7 @@ function WordWrapRow() {
    const updateSettings = useUpdateScopedSettings();
    return (
      <SettingsRow
 +      clientSettingKeys={["wordWrap"]}
        {...searchableSetting("word-wrap")}
-       description="Wrap long lines in code blocks, diffs, and file previews by default."
+       description={gt("Wrap long lines in code blocks, diffs, and file previews by default.")}
        resetAction={
-@@ -369,7 +376,9 @@ function FontFamilySettingsRow({
+@@ -399,7 +406,9 @@ function FontFamilySettingsRow({
    onReset,
    requireMonospace = false,
    size,
@@ -65,8 +65,8 @@ index 0d65e5c4988e7e71922e63ce68bb2311aee4cf93..0c51064af311c1831b88e169a56d18c7
 +  clientSettingKeys: readonly T3mClientLockKey[];
    id?: string;
    title: string;
-   description: string;
-@@ -532,6 +541,7 @@ function FontFamilySettingsRow({
+   resetLabel: string;
+@@ -564,6 +573,7 @@ function FontFamilySettingsRow({
    return (
      <SettingsRow
        {...(id !== undefined ? { id } : {})}

@@ -1,9 +1,17 @@
 # Local environment (see PATCHING.md → Local environment): the t3 command runs a local server, so it isn't installed or offered while the local environment is off.
 diff --git a/apps/desktop/src/app/DesktopApp.ts b/apps/desktop/src/app/DesktopApp.ts
-index f69bf965d0058e197e276e54ca40b4ae4fe202f9..76beacd2a8caaa4e3020f1d6e52eda8ae3fa499d 100644
+index 0ccce648bba61e7eda1dfd3ac09c1f1dc73aa088..e03983bf16c7deb641bc4e2f8756d8a30fdd24f1 100644
 --- a/apps/desktop/src/app/DesktopApp.ts
 +++ b/apps/desktop/src/app/DesktopApp.ts
-@@ -290,15 +290,18 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
+@@ -15,7 +15,6 @@ import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
+ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
+ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+ import * as DesktopClerk from "./DesktopClerk.ts";
+-import * as DesktopCliShim from "./DesktopCliShim.ts";
+ import * as DesktopCliCommand from "./DesktopCliCommand.ts";
+ import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
+ import * as DesktopWindow from "../window/DesktopWindow.ts";
+@@ -297,19 +296,21 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
    // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
    // no cached one. Without it, the command is left to Settings.
    const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
@@ -29,4 +37,9 @@ index f69bf965d0058e197e276e54ca40b4ae4fe202f9..76beacd2a8caaa4e3020f1d6e52eda8a
 +  }
  
    if (!settings.localEnvironmentEnabled) {
+-    // The backend config refreshes the launcher when the local environment runs; an update may move the app.
+-    yield* DesktopCliShim.install;
++    // T3 Manager: no launcher refresh; `t3` would start a local server (PATCHING.md → Local environment).
      if (!(yield* Ref.get(state.quitting))) {
+       yield* desktopWindow.createMainIfBackendReady;
+     }

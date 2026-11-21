@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): client commands for the share RPCs.
 # Boards (see PATCHING.md → Boards): the callBoards RPC command.
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index cbc4de0beac723b2e13ccaa5e9dc104016265737..248ecfac22069060d8bf248c2d1b021897df19a6 100644
+index 8cf0be6f31705ecf14b11f4d1f87fc46b5f23297..f7120e10aa7a8788e8d5c6ac956aff3aea2a7401 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1800,6 +1800,40 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1873,6 +1873,40 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:guest-share:create",
        tag: WS_METHODS.guestShareCreate,
      }),

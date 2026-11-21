@@ -1,9 +1,9 @@
 # Recognises gt commands: `gt pr checkout` pasted as a PR link, `gt pr merge/close` to sync, `gt pr create` to link the new PR.
 diff --git a/packages/source-control-forgejo/src/shared/definition.ts b/packages/source-control-forgejo/src/shared/definition.ts
-index 3c2b861bbbcce44c4037b5064640c4b8b402c793..925fa67e31333cf43be40701f7683462c9ca050d 100644
+index 73bd2caa8ae8f512cad5fec12bb490aef4ab7e46..f42f428e9492e207e98c7e429b10c268bb59d5b5 100644
 --- a/packages/source-control-forgejo/src/shared/definition.ts
 +++ b/packages/source-control-forgejo/src/shared/definition.ts
-@@ -16,7 +16,8 @@ import {
+@@ -17,7 +17,8 @@ import {
  } from "@t3tools/source-control-core/shared/definition";
  import { icon } from "./icon.ts";
  
@@ -13,7 +13,7 @@ index 3c2b861bbbcce44c4037b5064640c4b8b402c793..925fa67e31333cf43be40701f7683462
  const CHANGE_REQUEST_REFERENCE =
    /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
  
-@@ -63,7 +64,7 @@ export const definition = defineSourceControl({
+@@ -74,7 +75,7 @@ export const definition = defineSourceControl({
    label: "Forgejo",
    pickerLabel: "Forgejo / Gitea",
    icon,
@@ -22,7 +22,7 @@ index 3c2b861bbbcce44c4037b5064640c4b8b402c793..925fa67e31333cf43be40701f7683462
    changeRequest: {
      shortLabel: "PR",
      shortLabelWithArticle: "a PR",
-@@ -99,13 +100,15 @@ export const definition = defineSourceControl({
+@@ -112,13 +113,15 @@ export const definition = defineSourceControl({
      return repositoryUrl === null || known ? repositoryUrl : url.href;
    },
    changeRequestActions: new Set(["merge", "close", "reopen", "update-branch"] as const),

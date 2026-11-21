@@ -1,14 +1,14 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
 diff --git a/apps/server/src/auth/http.ts b/apps/server/src/auth/http.ts
-index b8b49a1d1b34730e8749dfdb929168589a23abf0..2e8836bc669654c58a5f182e51104380a031b293 100644
+index 86d7330887376a3f23bf7c65d2761d3b5a9f997a..af187f8674be5804ec911cf767753fe29bad26cd 100644
 --- a/apps/server/src/auth/http.ts
 +++ b/apps/server/src/auth/http.ts
 @@ -1,3 +1,4 @@
 +import * as Result from "effect/Result";
  import {
    authScopeRequiredResponse,
-   AuthAccessWriteScope,
-@@ -173,6 +174,11 @@ export const authenticateMediaRequest =
+   AuthAccessTokenType,
+@@ -174,6 +175,11 @@ export const authenticateMediaRequest =
        Effect.catch((error) =>
          Effect.gen(function* () {
            if (EnvironmentAuth.isServerAuthCredentialError(error)) {
@@ -20,7 +20,7 @@ index b8b49a1d1b34730e8749dfdb929168589a23abf0..2e8836bc669654c58a5f182e51104380
              return yield* failEnvironmentAuthInvalid(
                EnvironmentAuth.serverAuthCredentialReason(error),
                EnvironmentAuth.serverAuthDpopFailureReason(error),
-@@ -248,7 +254,14 @@ export const layerAuthenticatedAuth = Layer.effect(
+@@ -249,7 +255,14 @@ export const layerAuthenticatedAuth = Layer.effect(
        Effect.gen(function* () {
          const request = yield* HttpServerRequest.HttpServerRequest;
          const startTime = yield* Clock.currentTimeNanos;

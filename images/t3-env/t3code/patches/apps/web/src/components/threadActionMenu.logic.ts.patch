@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
-index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805dae6451f 100644
+index dc2d7687a2be6055d04e5a177170cf5127db31e4..433fc84ae131b1133e6ff5ab8e4bec913f2cfe63 100644
 --- a/apps/web/src/components/threadActionMenu.logic.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.ts
-@@ -20,7 +20,7 @@ export type ThreadActionMenuId =
+@@ -23,7 +23,7 @@ export type ThreadActionMenuId =
    | "rename"
    | "regenerate-title"
    | "mark-unread"
@@ -12,7 +12,7 @@ index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805
    | "copy"
    | "copy-path"
    | "copy-branch"
-@@ -91,8 +91,10 @@ export interface ThreadActionMenuState {
+@@ -119,8 +119,10 @@ export interface ThreadActionMenuState {
      readonly titleRegeneration: boolean;
    };
    readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -25,7 +25,7 @@ index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805
    /** A No project thread with its own folder, on a server that can promote it. */
    readonly canTurnIntoProject?: boolean;
  }
-@@ -104,7 +106,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
+@@ -132,7 +134,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
      "new-thread-on-branch",
      "project-settings",
      "mark-unread",
@@ -34,18 +34,18 @@ index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805
      "copy",
      "copy-path",
      "copy-branch",
-@@ -179,9 +181,7 @@ export function buildThreadActionMenuItems(
+@@ -220,9 +222,7 @@ export function buildThreadActionMenuItems(
          ]
        : []),
-     { id: "mark-unread", label: "Mark unread", icon: "mail-open" },
+     { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
 -    ...(state.canShareWithGuest
--      ? [{ id: "share-guest" as const, label: "Share with guest", icon: "user-plus" }]
+-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
 -      : []),
 +    ...(state.canShare ? [{ id: "share" as const, label: "Share…", icon: "user-plus" }] : []),
      ...(state.projectFilter
        ? [
            {
-@@ -253,6 +253,7 @@ export function buildThreadActionMenuItems(
+@@ -308,6 +308,7 @@ export function buildThreadActionMenuItems(
        icon: "trash",
      },
    ];
@@ -53,7 +53,7 @@ index 1e3eddd0b9389356d6d1c1ba16b8b6a3d9044ea9..086e7b0d5587cc1eb7cee83d5dc49805
    return state.canOperate
      ? items
      : items.map((item) =>
-@@ -267,3 +268,16 @@ export function buildThreadActionMenuItems(
+@@ -322,3 +323,16 @@ export function buildThreadActionMenuItems(
            : item,
        );
  }

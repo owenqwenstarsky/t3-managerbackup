@@ -1,9 +1,9 @@
 # Local environment (see PATCHING.md → Local environment): it defaults to off, so these upstream tests turn it on to exercise local-mode paths.
 diff --git a/apps/desktop/src/ipc/methods/window.test.ts b/apps/desktop/src/ipc/methods/window.test.ts
-index de202529c4113306abef6f2065658799d067230c..df86e143038dbb5543fbbf4e3cc54aeacb42bd5d 100644
+index b256025eff84481af27fbeaf4ccb91f8188c78f3..496c11945c36c677976db4f5e19721529328c620 100644
 --- a/apps/desktop/src/ipc/methods/window.test.ts
 +++ b/apps/desktop/src/ipc/methods/window.test.ts
-@@ -333,7 +333,10 @@ describe("readMedia", () => {
+@@ -362,7 +362,10 @@ describe("readMedia", () => {
  describe("pickProjectFavicon", () => {
    const pickerLayer = (
      pickFiles: () => Effect.Effect<Array<string>>,

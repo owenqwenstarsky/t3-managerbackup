@@ -1,7 +1,7 @@
 # Multi-repo projects: Git section uses the selected repository (vcsCwd).
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 4942080dbb2d24bffd4b986340e6fcc845bee755..1bc1e919fac6887ba6be6a13923e780c1035d1ba 100644
+index d91c0156e8ca32bb7bffc60c9b6696815f9f286f..cc5caeaf693e225d7c7c48dd5495751c0b207584 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 @@ -1,3 +1,4 @@
@@ -9,7 +9,7 @@ index 4942080dbb2d24bffd4b986340e6fcc845bee755..1bc1e919fac6887ba6be6a13923e780c
  import type {
    EditorId,
    EnvironmentId,
-@@ -68,6 +69,8 @@ interface ThreadDetailsPanelProps extends Pick<
+@@ -67,6 +68,8 @@ interface ThreadDetailsPanelProps extends Pick<
    openInShortcutEnabled: boolean;
    gitCwd: string | null;
    workspaceMutationId: string | null;

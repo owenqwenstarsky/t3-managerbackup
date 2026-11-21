@@ -1,11 +1,11 @@
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
-index bd9dfdcdcc4b6e41289ef61669c8fc24dc4015f0..faa06020b2fc8bc214dcf8035203b351c31b93d5 100644
+index 0c13e765131ccea86ef54aa5a2f9a787955d3e2b..c1b7a40cfa04d06eb6fd43dca143d8a1ae7208b5 100644
 --- a/apps/web/src/components/threadActionMenu.logic.test.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.test.ts
-@@ -74,4 +74,18 @@ describe("buildThreadActionMenuItems", () => {
-     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
-     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+@@ -79,4 +79,18 @@ describe("buildThreadActionMenuItems", () => {
+     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
+     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
    });
 +
 +  it("offers only reading and copying on a thread shared with this user", () => {

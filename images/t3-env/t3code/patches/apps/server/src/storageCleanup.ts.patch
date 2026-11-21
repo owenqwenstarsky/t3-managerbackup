@@ -1,9 +1,9 @@
 # Multi-repo projects: multi-repo worktree folders are kept with an explicit reason (no automatic cleanup yet).
 diff --git a/apps/server/src/storageCleanup.ts b/apps/server/src/storageCleanup.ts
-index 43ff8254daa6d6c1a41b317895f181c1769b4f17..356657dfb110f3fbc2bc791b85739d88200fc876 100644
+index cbb7574befe7dae21fefb1de18809080f180093b..772295dcb5300b57bbec0d28083777f1740137d2 100644
 --- a/apps/server/src/storageCleanup.ts
 +++ b/apps/server/src/storageCleanup.ts
-@@ -1084,6 +1084,12 @@ const make = Effect.gen(function* () {
+@@ -1135,6 +1135,12 @@ const make = Effect.gen(function* () {
          return "worktree is a symbolic link";
        if (!roots.some((root) => inside(root, realPath)))
          return "outside the managed worktree folder";

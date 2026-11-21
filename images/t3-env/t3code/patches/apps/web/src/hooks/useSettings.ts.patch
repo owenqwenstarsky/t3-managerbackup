@@ -1,17 +1,17 @@
 # Setting locks (see PATCHING.md → Setting locks): lays T3 Manager's device-setting locks over saved settings and never writes locked keys.
 diff --git a/apps/web/src/hooks/useSettings.ts b/apps/web/src/hooks/useSettings.ts
-index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1d49de0b5 100644
+index 9cb27b4cc261114b79e7cc8453a3bdc9430b1bff..63a0e50853d02dac5f3274f516423dce76f19c2f 100644
 --- a/apps/web/src/hooks/useSettings.ts
 +++ b/apps/web/src/hooks/useSettings.ts
-@@ -54,6 +54,7 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
- import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
- import { useAtomCommand } from "~/state/use-atom-command";
+@@ -57,6 +57,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
  import { useTheme } from "./useTheme";
+ import { msg } from "gt-react";
+ import { m } from "~/i18n/messages";
 +import { keepLockedKeys, withoutLockedKeys } from "~/state/t3mLocks.logic";
  import {
    environmentSession,
    environmentSessionStatesAtom,
-@@ -94,6 +95,36 @@ function getClientSettingsSnapshot(): ClientSettings {
+@@ -97,6 +98,36 @@ function getClientSettingsSnapshot(): ClientSettings {
    return clientSettingsSnapshot;
  }
  
@@ -48,7 +48,7 @@ index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1
  function replaceClientSettingsSnapshot(settings: ClientSettings): void {
    clientSettingsSnapshot = settings;
    emitClientSettingsChange();
-@@ -207,9 +238,10 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
+@@ -210,9 +241,10 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
  }
  
  export function persistClientSettingsPatch(
@@ -60,7 +60,7 @@ index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1
    // Patches queued before hydration must publish before newer optimistic patches.
    const deferPatch =
      clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
-@@ -255,7 +287,7 @@ export async function persistClientSettingsUpdate(
+@@ -258,7 +290,7 @@ export async function persistClientSettingsUpdate(
      }
      for (;;) {
        const current = getClientSettingsSnapshot();
@@ -69,7 +69,7 @@ index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1
        await persist(next);
        if (getClientSettingsSnapshot() === current) {
          replaceClientSettingsSnapshot(next);
-@@ -287,7 +319,7 @@ function splitPatch(patch: UnifiedSettingsPatch): {
+@@ -290,7 +322,7 @@ function splitPatch(patch: UnifiedSettingsPatch): {
  }
  
  export function getClientSettings(): ClientSettings {
@@ -78,7 +78,7 @@ index d5565f6a4fcc38e641bea128ce15f5db38434648..87fa532cd17d68839cda0c73e6ceeaa1
  }
  
  export function isClientSettingsHydrated(): boolean {
-@@ -324,7 +356,7 @@ export function useClientSettings<T = ClientSettings>(
+@@ -327,7 +359,7 @@ export function useClientSettings<T = ClientSettings>(
  ): T {
    return useSyncExternalStoreWithSelector(
      subscribeClientSettings,

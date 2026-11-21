@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b05f967ad 100644
+index 6bfd95eae1be5f882a9c2adc5810adacf2ed4e86..e25bc395917e28bdf9ec6fe96f058b676aa4912a 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -11699,11 +11699,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -12132,11 +12132,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        });
      }
      // The agent text and the shown text of a guest message must stay the guest's words.
@@ -20,7 +20,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b
        });
      }
      yield* ensureGoalCommandSupported(
-@@ -11719,6 +11722,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -12152,6 +12155,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      const emitEvent = emit(events, command);
      const editedAttachments =
        command.attachments === undefined ? {} : { attachments: command.attachments };
@@ -29,7 +29,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b
      yield* emitEvent({
        type: "message.updated",
        threadId: command.threadId,
-@@ -11726,13 +11731,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -12159,13 +12164,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
        providerInstanceId: queuedRun.providerInstanceId,
        occurredAt: now,
@@ -53,7 +53,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b
      });
      if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
        yield* emitEvent({
-@@ -11742,13 +11750,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -12175,13 +12183,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
          providerInstanceId: queuedRun.providerInstanceId,
          occurredAt: now,
@@ -77,7 +77,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b
        });
      }
      // Thread deletion only cleans files the thread still references.
-@@ -15111,7 +15122,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15630,7 +15641,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
          const dispatched =
            guestSend === undefined
@@ -86,7 +86,7 @@ index 2805935d38890eab6cf49bfbf6ff0ba161be6ec0..20a5990aeb2280eec43302fb1ec68f7b
              : {
                  ...command,
                  text: guestSend.text,
-@@ -15428,7 +15439,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15947,7 +15958,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
        const shell = yield* projectionStore
          .getThreadShell(threadId)
          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));

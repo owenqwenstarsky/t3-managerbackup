@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/new-task-flow-provider.tsx b/apps/mobile/src/features/threads/new-task-flow-provider.tsx
-index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5ff836422 100644
+index 44d306c0abdf326447f77fb3cffd4b73b8b666ca..79d72a7438dd0112b8f124e0ff0561c18bd2665a 100644
 --- a/apps/mobile/src/features/threads/new-task-flow-provider.tsx
 +++ b/apps/mobile/src/features/threads/new-task-flow-provider.tsx
-@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
+@@ -10,6 +10,7 @@ import React, { useRef, useState } from "react";
  import type {
    EnvironmentId,
    ModelSelection,
@@ -11,7 +11,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
    ProviderOptionSelection,
    RuntimeMode,
    ServerProvider,
-@@ -84,6 +85,11 @@ import {
+@@ -87,6 +88,11 @@ import {
    type HomeProjectScope,
  } from "../home/homeThreadList";
  import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -23,7 +23,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
  import {
    resolveNewTaskDraftWorkspace,
    resolveNewTaskBranchWorktreePath,
-@@ -155,6 +161,8 @@ type NewTaskFlowContextValue = {
+@@ -161,6 +167,8 @@ type NewTaskFlowContextValue = {
    readonly availableBranches: ReadonlyArray<VcsRef>;
    readonly currentCheckoutBranchName: string | null;
    readonly runtimeMode: RuntimeMode;
@@ -32,7 +32,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
    readonly expandedProvider: string | null;
    readonly environments: ReadonlyArray<{
      readonly environmentId: EnvironmentId;
-@@ -209,6 +217,7 @@ type NewTaskFlowContextValue = {
+@@ -215,6 +223,7 @@ type NewTaskFlowContextValue = {
    readonly setSubmitting: (value: boolean) => void;
    readonly loadBranches: () => void;
    readonly setRuntimeMode: (value: RuntimeMode) => void;
@@ -40,15 +40,15 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
    readonly setSelectedModelOptions: (
      value: ReadonlyArray<ProviderOptionSelection> | undefined,
    ) => void;
-@@ -229,6 +238,7 @@ export function NewTaskFlowProvider(
+@@ -236,6 +245,7 @@ export function NewTaskFlowProvider(
    const threads = useThreadShells();
    const { savedConnectionsById } = useSavedRemoteConnections();
    const groupingSettings = useMobileProjectGroupingSettings();
 +  const { enabled: legacyPlanModeEnabled } = useLegacyPlanModeState();
  
    const projectScopes = sortHomeProjectScopes({
-     scopes: buildHomeProjectScopes({
-@@ -488,6 +498,11 @@ export function NewTaskFlowProvider(
+     scopes: buildHomeProjectScopes(
+@@ -492,6 +502,11 @@ export function NewTaskFlowProvider(
      selectedEnvironmentServerConfig?.providers.find(
        (provider) => provider.instanceId === selectedModel?.instanceId,
      ) ?? null;
@@ -60,7 +60,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
    const setSelectedModelKey = (
      key: string | null,
      options?: ReadonlyArray<ProviderOptionSelection>,
-@@ -502,7 +517,15 @@ export function NewTaskFlowProvider(
+@@ -506,7 +521,15 @@ export function NewTaskFlowProvider(
      const selection = withRememberedModelOptions(
        options ? { ...option.selection, options } : option.selection,
      );
@@ -77,7 +77,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
      setStickyComposerModelSelection(selection);
    };
    const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
-@@ -729,6 +752,13 @@ export function NewTaskFlowProvider(
+@@ -732,6 +755,13 @@ export function NewTaskFlowProvider(
        updateComposerDraftSettings(selectedProjectDraftKey, { runtimeMode: value });
      }
    };
@@ -91,7 +91,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
  
    const buildPendingTaskMessage = (
      metadata: TurnCommandMetadata,
-@@ -774,7 +804,13 @@ export function NewTaskFlowProvider(
+@@ -777,7 +807,13 @@ export function NewTaskFlowProvider(
          defaultRuntimeMode,
          managedPolicy,
        ),
@@ -106,7 +106,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
        creation: {
          projectId: selectedProject.id,
          projectTitle: selectedProject.title,
-@@ -883,6 +919,8 @@ export function NewTaskFlowProvider(
+@@ -886,6 +922,8 @@ export function NewTaskFlowProvider(
      availableBranches,
      currentCheckoutBranchName,
      runtimeMode,
@@ -115,7 +115,7 @@ index 5852206095a8f908c07e45334eaa266a6cf46af7..b97ad9fe86d480a20237cccbd53422c5
      expandedProvider,
      environments,
      selectedProject,
-@@ -923,6 +961,7 @@ export function NewTaskFlowProvider(
+@@ -926,6 +964,7 @@ export function NewTaskFlowProvider(
      },
      loadBranches,
      setRuntimeMode,

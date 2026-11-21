@@ -1,9 +1,9 @@
 # Boards (see PATCHING.md → Boards): optional interactionMode and notification on t3_thread_send.
 diff --git a/packages/contracts/src/orchestratorMcp.ts b/packages/contracts/src/orchestratorMcp.ts
-index ed6a62bf1eb7f70ad6f3ab23c0d459abb3c78e4a..2a831568cbfefe5dd55b78faf04c42c09960f13d 100644
+index d7c607744d4a71d6ca517e49792009a853c12888..6174ee4b57292b4094f251c725db01d1ca9f49e9 100644
 --- a/packages/contracts/src/orchestratorMcp.ts
 +++ b/packages/contracts/src/orchestratorMcp.ts
-@@ -559,6 +559,21 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
+@@ -562,6 +562,21 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
      }),
    ),
    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

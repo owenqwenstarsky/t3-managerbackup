@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): "Sent by <name>" attribution from context.sharedBy.
 diff --git a/packages/client-runtime/src/userMessage.ts b/packages/client-runtime/src/userMessage.ts
-index a860c0188b9d28451fb3d9124fa0a5428bd08bf4..6acc4445c1242ce073d6db64c33ee5bb94658de1 100644
+index 4e206e08f8afafd658643a8ff862557f1c9ae085..81cb1a222bd8009ac9c4ff71131a312b214545f1 100644
 --- a/packages/client-runtime/src/userMessage.ts
 +++ b/packages/client-runtime/src/userMessage.ts
 @@ -8,6 +8,7 @@ import {
@@ -11,7 +11,7 @@ index a860c0188b9d28451fb3d9124fa0a5428bd08bf4..6acc4445c1242ce073d6db64c33ee5bb
  } from "@t3tools/contracts";
  import {
    isAttachmentOnlyBootstrapPrompt,
-@@ -65,13 +66,20 @@ export function resolveUserMessagePresentation(message: {
+@@ -66,13 +67,20 @@ export function resolveUserMessagePresentation(message: {
    readonly createdBy?: OrchestrationV2Actor;
    readonly creationSource?: OrchestrationV2CreationSource;
    readonly scheduledTaskId?: ScheduledTaskId | undefined;
@@ -34,7 +34,7 @@ index a860c0188b9d28451fb3d9124fa0a5428bd08bf4..6acc4445c1242ce073d6db64c33ee5bb
  } {
    if (message.role !== "user") {
      return { text: message.text, attribution: null, scheduledTaskId: undefined };
-@@ -86,6 +94,15 @@ export function resolveUserMessagePresentation(message: {
+@@ -87,6 +95,15 @@ export function resolveUserMessagePresentation(message: {
        guestName: guest.name,
      };
    }

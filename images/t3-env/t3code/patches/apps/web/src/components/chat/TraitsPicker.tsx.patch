@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
-index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b4d6adb8f 100644
+index 46da6b4caf925195db920248bf5abe0619293525..2afae4bd00ae7f0887d3b659161dd247eaed3113 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
 +++ b/apps/web/src/components/chat/TraitsPicker.tsx
 @@ -10,6 +10,7 @@ import {
@@ -11,7 +11,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
    type ProviderOptionDescriptor,
    type ProviderOptionSelection,
    type ScopedThreadRef,
-@@ -34,7 +35,12 @@ import {
+@@ -35,7 +36,12 @@ import {
    MenuTrigger,
  } from "../ui/menu";
  import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
@@ -22,15 +22,16 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
 +  keepsUnavailableModelOptions,
 +  planLinkedSelect,
 +} from "../../providerModels";
+ import { m, type MessageResolver } from "~/i18n/messages";
  import { cn } from "~/lib/utils";
  import { Badge } from "../ui/badge";
- import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-@@ -118,17 +124,17 @@ function getSelectedTraits(
+@@ -123,18 +129,18 @@ function getSelectedTraits(
    promptUltrathink: PromptUltrathink,
    modelOptions: ProviderOptions | null | undefined,
    allowPromptInjectedEffort: boolean,
 -  includePlanAgent: boolean | undefined,
 +  planModeEnabled: boolean,
+   resolve: MessageResolver = m,
  ) {
 -  const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
 +  const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
@@ -44,28 +45,28 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
            ? modelOptions
 -          : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
 +          : modelOptions?.filter((option) => !isPlanOptionSelection(option)),
+         resolve,
        )
      : getProviderOptionDescriptors({
-         caps,
-@@ -196,7 +202,7 @@ export function getTraitsSectionVisibility(input: {
+@@ -203,7 +209,7 @@ export function getTraitsSectionVisibility(input: {
    promptUltrathink?: PromptUltrathink | undefined;
    modelOptions?: ProviderOptions | null | undefined;
    allowPromptInjectedEffort?: boolean;
 -  includePlanAgent?: boolean | undefined;
 +  planModeEnabled: boolean;
+   resolve?: MessageResolver;
  }) {
    const selected = getSelectedTraits(
-     input.provider,
-@@ -205,7 +211,7 @@ export function getTraitsSectionVisibility(input: {
+@@ -213,7 +219,7 @@ export function getTraitsSectionVisibility(input: {
      input.promptUltrathink ?? "none",
      input.modelOptions,
      input.allowPromptInjectedEffort ?? true,
 -    input.includePlanAgent,
 +    input.planModeEnabled,
+     input.resolve,
    );
  
-   const showEffort = selected.primarySelectDescriptor !== null;
-@@ -244,7 +250,7 @@ export function getReasoningTraitStep(input: {
+@@ -253,7 +259,7 @@ export function getReasoningTraitStep(input: {
    modelOptions: ProviderOptions | undefined;
    reportedModelSelection: ModelSelection | null | undefined;
    prompt: string;
@@ -74,7 +75,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
    direction: 1 | -1;
  }) {
    const selected = getSelectedTraits(
-@@ -254,7 +260,7 @@ export function getReasoningTraitStep(input: {
+@@ -263,7 +269,7 @@ export function getReasoningTraitStep(input: {
      readPromptUltrathink(input.prompt),
      input.modelOptions,
      true,
@@ -83,7 +84,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
    );
    if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
    const descriptor = selected.selectDescriptors.find(isReasoningSelect);
-@@ -293,7 +299,10 @@ export interface TraitsMenuContentProps {
+@@ -302,7 +308,10 @@ export interface TraitsMenuContentProps {
    modelOptions?: ProviderOptions | null | undefined;
    reportedModelSelection?: ModelSelection | null | undefined;
    allowPromptInjectedEffort?: boolean;
@@ -95,7 +96,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
    triggerClassName?: string;
  }
  
-@@ -310,7 +319,9 @@ export function useTraitsSelection({
+@@ -319,7 +328,9 @@ export function useTraitsSelection({
    modelOptions,
    reportedModelSelection,
    allowPromptInjectedEffort = true,
@@ -106,12 +107,13 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b
    triggerClassName: _triggerClassName,
    ...persistence
  }: TraitsSelectionInput) {
-@@ -340,21 +351,46 @@ export function useTraitsSelection({
+@@ -350,22 +361,47 @@ export function useTraitsSelection({
      promptUltrathink,
      modelOptions,
      allowPromptInjectedEffort,
 -    includePlanAgent,
 +    planModeEnabled,
+     resolve,
    });
 +  const linkedInteractionMode =
 +    planModeEnabled && onInteractionModeChange ? interactionMode : undefined;

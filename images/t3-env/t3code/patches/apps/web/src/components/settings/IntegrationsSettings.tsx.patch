@@ -1,93 +1,93 @@
 # Setting locks (see PATCHING.md → Setting locks): lock keys on browser setting rows.
 diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
-index 08f96ed6437b28b2ccf35f2e44cbb3d1f21642d3..7c775d2ff88bded055068d41750749740107f557 100644
+index 197556552b4d8d7ba767ba90c48b604623a339fd..008600126d67e7689e25cb0717939603e3d899ef 100644
 --- a/apps/web/src/components/settings/IntegrationsSettings.tsx
 +++ b/apps/web/src/components/settings/IntegrationsSettings.tsx
-@@ -368,6 +368,7 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
+@@ -379,6 +379,7 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserDefaultViewport"]}
        {...searchableSetting("browser-default-viewport")}
        devicePreference
-       description="Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar."
-@@ -477,6 +478,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
+       description={gt(
+@@ -502,6 +503,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserDefaultZoomFactor"]}
        {...searchableSetting("browser-default-zoom")}
        devicePreference
-       description="Page zoom applied to new browser tabs."
-@@ -521,6 +523,7 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean })
+       description={gt("Page zoom applied to new browser tabs.")}
+@@ -553,6 +555,7 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean })
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserDefaultAppearance"]}
        {...searchableSetting("browser-default-appearance")}
        devicePreference
-       description="The color scheme pages are told to prefer. System follows your OS setting."
-@@ -569,6 +572,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
+       description={gt("The color scheme pages are told to prefer. System follows your OS setting.")}
+@@ -603,6 +606,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
    return (
      <>
        <SettingsRow
 +        clientSettingKeys={["browserRecordingShowKeyPresses"]}
          {...searchableSetting("browser-recording-key-presses")}
          devicePreference
-         description="Show pressed keys and shortcuts in new recordings. Password fields are excluded."
-@@ -584,6 +588,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
+         description={gt(
+@@ -620,6 +624,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
          }
        />
        <SettingsRow
 +        clientSettingKeys={["browserRecordingShowMousePresses"]}
          {...searchableSetting("browser-recording-mouse-presses")}
          devicePreference
-         description="Highlight mouse presses and held buttons in new recordings."
-@@ -608,6 +613,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
+         description={gt("Highlight mouse presses and held buttons in new recordings.")}
+@@ -646,6 +651,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserRecordingFrameRate"]}
        {...searchableSetting("browser-recording-frame-rate")}
        devicePreference
-       description="Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother."
-@@ -663,6 +669,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean })
+       description={gt("Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.")}
+@@ -704,6 +710,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean })
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserLinkTarget"]}
        {...searchableSetting("browser-link-target")}
        devicePreference
-       description="Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way."
-@@ -718,6 +725,7 @@ function BrowserSearchEngineSetting() {
+       description={gt(
+@@ -764,6 +771,7 @@ function BrowserSearchEngineSetting() {
    return (
      <>
        <SettingsRow
 +        clientSettingKeys={["browserCustomSearchUrl", "browserSearchEngine"]}
          {...searchableSetting("browser-search-engine")}
          devicePreference
-         description="What the address bar searches when you type something that isn't a URL."
-@@ -759,6 +767,7 @@ function BrowserSearchEngineSetting() {
+         description={gt("What the address bar searches when you type something that isn't a URL.")}
+@@ -805,6 +813,7 @@ function BrowserSearchEngineSetting() {
        />
        {engine === "custom" ? (
          <SettingsRow
 +          clientSettingKeys={["browserCustomSearchUrl"]}
-           title="Custom search URL"
+           title={gt("Custom search URL")}
            devicePreference
-           description="Use %s where the search terms go."
-@@ -793,6 +802,7 @@ export function PullRequestLinksOpenInAppSetting() {
+           description={gt("Use %s where the search terms go.")}
+@@ -841,6 +850,7 @@ export function PullRequestLinksOpenInAppSetting() {
  
    return (
      <SettingsRow
 +      clientSettingKeys={["pullRequestLinksOpenInApp"]}
        {...searchableSetting("pull-request-links-open-in-app")}
-       description="Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host."
-       resetAction={
-@@ -1088,6 +1098,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
+       description={gt(
+         "Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.",
+@@ -1149,6 +1159,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
  
    return (
      <SettingsRow
 +      clientSettingKeys={["browserAutoShowFloatingPreview"]}
        {...searchableSetting("browser-auto-show-floating-preview")}
        devicePreference
-       description="Show the floating preview when an agent opens a browser or device unless the agent says otherwise."
+       description={gt(

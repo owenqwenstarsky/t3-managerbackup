@@ -1,15 +1,15 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/session-logic.ts b/apps/web/src/session-logic.ts
-index e73b250d272172749c0d840c7b1d4ee731122000..bc2f5a24de18989b92c33b7ccafe4c4e3c632c17 100644
+index 482c927564485234252db35601e5bb14b5cc5694..03d3823ab3f29fc227b30a9327407b91c41693cc 100644
 --- a/apps/web/src/session-logic.ts
 +++ b/apps/web/src/session-logic.ts
 @@ -1,4 +1,4 @@
 -import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 +import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+ import { msg } from "gt-react";
  import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
  import {
-   type AssetResource,
-@@ -8,6 +8,7 @@ import {
+@@ -9,6 +9,7 @@ import {
    type OrchestrationV2ProjectedTurnItem,
    type OrchestrationV2RunAttempt,
    type OrchestrationV2TurnItem,
@@ -17,7 +17,7 @@ index e73b250d272172749c0d840c7b1d4ee731122000..bc2f5a24de18989b92c33b7ccafe4c4e
    type RunId,
    type ToolActivitySurface,
    type ToolActivityIcon,
-@@ -101,6 +102,15 @@ export interface WorkLogEntry {
+@@ -98,6 +99,15 @@ export interface WorkLogEntry {
  export type PendingApproval = ThreadPendingApproval;
  export type PendingUserInput = ThreadPendingUserInput;
  
@@ -33,7 +33,7 @@ index e73b250d272172749c0d840c7b1d4ee731122000..bc2f5a24de18989b92c33b7ccafe4c4e
  export type TimelineAttempt = Pick<
    OrchestrationV2RunAttempt,
    "id" | "runId" | "attemptOrdinal" | "rootNodeId" | "status" | "completedAt"
-@@ -240,6 +250,61 @@ export function derivePendingUserInputs(
+@@ -237,6 +247,61 @@ export function derivePendingUserInputs(
    return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
  }
  

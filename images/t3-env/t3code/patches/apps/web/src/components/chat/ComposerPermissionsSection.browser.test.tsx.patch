@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx b/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
-index bb03e19dd130b4368a4a13835c1f08376828e112..6df532afd074c3bae6139a2d959eae02a44b3712 100644
+index d16b3cdd45011ec3e5413b0319530972f3e838af..2605d97ee63d7c0efdc9483f8402036f5ad4094e 100644
 --- a/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
 +++ b/apps/web/src/components/chat/ComposerPermissionsSection.browser.test.tsx
 @@ -6,7 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
@@ -12,9 +12,9 @@ index bb03e19dd130b4368a4a13835c1f08376828e112..6df532afd074c3bae6139a2d959eae02
  import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
  import {
    focusRequestedPermission,
-@@ -19,8 +19,9 @@ import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
+@@ -19,8 +19,9 @@ import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfi
  
- const options = runtimeModeOptions.map((mode) => ({ mode, ...runtimeModeConfig[mode] }));
+ const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
  
 -// Mirrors the overflow menu, which holds the Permissions section.
 +// Mirrors the overflow menu: mode radio items first, then the Permissions section.

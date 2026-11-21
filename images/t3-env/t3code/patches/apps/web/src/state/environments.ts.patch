@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share-only environments stay out of lists; shared threads resolve their environment.
 diff --git a/apps/web/src/state/environments.ts b/apps/web/src/state/environments.ts
-index 832a00a01616e53558ab7fbc723d77e8e61a22e2..8b90545ae6c9f29094c40a841339135c65c4d214 100644
+index af231d58c77eea95e947f7f7670511068e31ec24..a2936ea1879c4d09272041933bd94f4c68cdc667 100644
 --- a/apps/web/src/state/environments.ts
 +++ b/apps/web/src/state/environments.ts
 @@ -10,6 +10,7 @@ import * as Option from "effect/Option";

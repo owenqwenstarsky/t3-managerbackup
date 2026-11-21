@@ -1,10 +1,10 @@
 # Multi-repo projects: a capability flag, so clients only offer multi-repo projects on servers that support them.
 # Build stamp: the server descriptor carries t3mBuild (patch digest and build time) so clients can tell they are older.
 diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
-index 603b6c6cc862dfd06cc998d3b3a9dc2e51c47141..05b6f00b94deef9410e5524f7b9c59c0e4508c65 100644
+index a7316a9f0482d9ca4bee71beac166341a2e416dd..5858f57a6b22e6ef45cc676225f47deacee38833 100644
 --- a/packages/contracts/src/environment.ts
 +++ b/packages/contracts/src/environment.ts
-@@ -104,6 +104,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+@@ -107,6 +107,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    threadSettlement: Schema.optionalKey(Schema.Boolean),
    threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
    storageCleanup: Schema.optionalKey(Schema.Boolean),
@@ -13,7 +13,7 @@ index 603b6c6cc862dfd06cc998d3b3a9dc2e51c47141..05b6f00b94deef9410e5524f7b9c59c0
    storageCleanupRun: Schema.optionalKey(Schema.Boolean),
    databaseStorage: Schema.optionalKey(Schema.Boolean),
    otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
-@@ -209,6 +211,13 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+@@ -217,6 +219,13 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
  });
  export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
  
@@ -27,7 +27,7 @@ index 603b6c6cc862dfd06cc998d3b3a9dc2e51c47141..05b6f00b94deef9410e5524f7b9c59c0
  export const ExecutionEnvironmentDescriptor = Schema.Struct({
    environmentId: EnvironmentId,
    label: TrimmedNonEmptyString,
-@@ -217,6 +226,8 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
+@@ -225,6 +234,8 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
    orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
    /** Highest migration this server's database holds; absent on older servers. */
    databaseMigration: Schema.optionalKey(Schema.Int),

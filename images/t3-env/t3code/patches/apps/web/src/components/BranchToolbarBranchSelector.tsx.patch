@@ -1,9 +1,9 @@
 # Multi-repo projects: branch listing and checkout run in the selected repository.
 diff --git a/apps/web/src/components/BranchToolbarBranchSelector.tsx b/apps/web/src/components/BranchToolbarBranchSelector.tsx
-index 92a6b87f689bfda94d69e9e09867de82bc085993..5e3c9a4e5490c7dad23ddab9e9fbb86fac99ef6c 100644
+index 591f7c5ab969f7769b79afe3c57e1823b9f3c562..d8be6988fe603753430c3fdd7b066471d07242cb 100644
 --- a/apps/web/src/components/BranchToolbarBranchSelector.tsx
 +++ b/apps/web/src/components/BranchToolbarBranchSelector.tsx
-@@ -1,7 +1,11 @@
+@@ -2,7 +2,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
  import { ComposerContextLabel } from "./ComposerContextLabel";
  import { useRightPanelStore } from "../rightPanelStore";
@@ -16,7 +16,7 @@ index 92a6b87f689bfda94d69e9e09867de82bc085993..5e3c9a4e5490c7dad23ddab9e9fbb86f
  import {
    isAtomCommandInterrupted,
    squashAtomCommandFailure,
-@@ -67,6 +71,7 @@ import {
+@@ -72,6 +76,7 @@ import {
    useThreadDisplayedPullRequest,
  } from "./ThreadStatusIndicators";
  
@@ -24,7 +24,7 @@ index 92a6b87f689bfda94d69e9e09867de82bc085993..5e3c9a4e5490c7dad23ddab9e9fbb86f
  import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
  import { ComposerControl } from "./chat/ComposerControl";
  import { MiddleTruncate } from "./ui/middle-truncate";
-@@ -166,8 +171,17 @@ export function BranchToolbarBranchSelector({
+@@ -173,8 +178,17 @@ export function BranchToolbarBranchSelector({
      : serverThread
        ? serverThread.worktreePath
        : (draftThread?.worktreePath ?? null);

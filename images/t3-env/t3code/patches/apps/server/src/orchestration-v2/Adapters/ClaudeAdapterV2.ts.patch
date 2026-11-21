@@ -1,9 +1,9 @@
 # Multi-repo projects: external repositories linked into the project folder become Claude additional directories.
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-index fa8d3684f0f235b16d865c9d4172c76931bd1be5..bc3d545f80f2fcc929e35e784cd42581f4752d8d 100644
+index 3d4b3fdbab981e3f8dc99a66fdd39c85fdb53276..8248be44ee7c9f71a983d1e8364dbbd769ed0cbd 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-@@ -2177,6 +2177,8 @@ export function makeClaudeQueryOptions(input: {
+@@ -2256,6 +2256,8 @@ export function makeClaudeQueryOptions(input: {
    readonly resumeSessionAt?: string;
    readonly cwd: string | null;
    readonly attachmentsDir?: string;
@@ -12,7 +12,7 @@ index fa8d3684f0f235b16d865c9d4172c76931bd1be5..bc3d545f80f2fcc929e35e784cd42581
    readonly settings?: ClaudeSettings;
    readonly promptSuggestions?: boolean;
    readonly sdkSettings?: string | ClaudeSdkSettings;
-@@ -2361,6 +2363,7 @@ export function makeClaudeQueryOptions(input: {
+@@ -2449,6 +2451,7 @@ export function makeClaudeQueryOptions(input: {
    const additionalDirectories = [
      ...(input.cwd === null ? [] : [input.cwd]),
      ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
@@ -20,7 +20,7 @@ index fa8d3684f0f235b16d865c9d4172c76931bd1be5..bc3d545f80f2fcc929e35e784cd42581
      ...claudeLaunchArgDirectories(input.settings?.launchArgs),
    ];
    const withDirectories =
-@@ -12765,6 +12768,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -13091,6 +13094,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
              ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
              cwd: turnInput.runtimePolicy.cwd,
              attachmentsDir,
