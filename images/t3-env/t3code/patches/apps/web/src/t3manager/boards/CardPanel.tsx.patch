@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the card side panel: properties, description, plan, links, activity (new file).
 diff --git a/apps/web/src/t3manager/boards/CardPanel.tsx b/apps/web/src/t3manager/boards/CardPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..924a8b57aa74f36529ef264e4b2fa8a0d77d2092
+index 0000000000000000000000000000000000000000..c98bc247b25d3bfc138ec0011ed244a6f70775af
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/CardPanel.tsx
-@@ -0,0 +1,877 @@
+@@ -0,0 +1,885 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -96,7 +96,9 @@ index 0000000000000000000000000000000000000000..924a8b57aa74f36529ef264e4b2fa8a0
 +  const [comment, setComment] = useState("");
 +  const [feedback, setFeedback] = useState<string | null>(null);
 +  const [transcript, setTranscript] = useState<BoardLink | null>(null);
-+  const [refining, setRefining] = useState(false);
++  // The description and version Refine started from: someone else's edit meanwhile neither
++  // restarts it nor gets overwritten (saving answers 409).
++  const [refining, setRefining] = useState<{ body: string; version: number } | null>(null);
 +  const canRefine = access.writable && board.refine === true;
 +  const confirm = useConfirm();
 +  const { copyToClipboard } = useCopyToClipboard({
@@ -340,7 +342,13 @@ index 0000000000000000000000000000000000000000..924a8b57aa74f36529ef264e4b2fa8a0
 +                  item.body.trim() && (
 +                    <div className="flex items-center gap-1">
 +                      {canRefine && (
-+                        <Button variant="ghost-muted" size="xs" onClick={() => setRefining(true)}>
++                        <Button
++                          variant="ghost-muted"
++                          size="xs"
++                          onClick={() =>
++                            setRefining({ body: item.body, version: item.contentVersion })
++                          }
++                        >
 +                          <WandIcon /> Refine
 +                        </Button>
 +                      )}
@@ -366,9 +374,9 @@ index 0000000000000000000000000000000000000000..924a8b57aa74f36529ef264e4b2fa8a0
 +                  <RefineDialog
 +                    environmentId={environmentId}
 +                    itemId={item.id}
-+                    text={item.body}
-+                    onReplace={(body) => edit({ body }, item.contentVersion)}
-+                    onClose={() => setRefining(false)}
++                    text={refining.body}
++                    onReplace={(body) => edit({ body }, refining.version)}
++                    onClose={() => setRefining(null)}
 +                  />
 +                )}
 +                {bodyEdit ? (
