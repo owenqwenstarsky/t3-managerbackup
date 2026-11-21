@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c843f8fa98cf749458571062e6fe2682e553df4a
+index 0000000000000000000000000000000000000000..9b2de0dbe6fb47296787cb6c19f1b9bc80a7c20d
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,705 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -270,6 +270,13 @@ index 0000000000000000000000000000000000000000..c843f8fa98cf749458571062e6fe2682
 +    // A card thread read-only, including one in someone else's environment.
 +    case "transcript":
 +      return { method: "GET", path: `${item()}/links/${seg("linkId")}/transcript` };
++    // The small model's tidier description (or the draft's); the dashboard saves nothing.
++    case "refine":
++      return {
++        method: "POST",
++        path: `${item()}/refine`,
++        body: typeof args.body === "string" ? { body: args.body } : {},
++      };
 +  }
 +  throw fail("That board change isn't supported.", "invalid");
 +}

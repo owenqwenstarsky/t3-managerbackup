@@ -46,3 +46,14 @@ it("merges new default prices into a saved table once, at startup", async () => 
   await import("../server/settings.js");
   expect(JSON.parse(readFileSync(settingsFile, "utf8")).pricing).toHaveLength(1);
 });
+
+it("loads the small model as off, and keeps a saved one", async () => {
+  const first = await import("../server/settings.js");
+  expect(first.settings.raw.smallModel).toEqual({ model: "" });
+  expect(first.settings.public().smallModel).toEqual({ model: "" });
+  first.settings.update({ smallModel: { model: "claude-haiku-5-5" } });
+  vi.resetModules();
+  const again = await import("../server/settings.js");
+  expect(again.settings.raw.smallModel).toEqual({ model: "claude-haiku-5-5" });
+  expect(again.settings.public().smallModel).toEqual({ model: "claude-haiku-5-5" });
+});

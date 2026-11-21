@@ -43,6 +43,9 @@ import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./w
 import { SkillsGitSync, validateSkillsGit } from "./skillsgit.js";
 import { setCodemapLookup } from "./boardprompts.js";
 import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
+import { createSmallModel, SMALL_MODEL_LIMITS } from "./smallmodel.js";
+import { modelKeys } from "./modelkeys.js";
+import { refineRoutes } from "./boards-refine.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
 import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
@@ -108,6 +111,8 @@ function refreshBlocks(): void {
 directory.onChange(refreshBlocks);
 // A new user API key has a proxy key that must be blocked if its user is over a limit.
 userKeys.onChange(refreshBlocks);
+// So is a person's first dashboard model key (the small model).
+modelKeys.onChange(refreshBlocks);
 
 app.onError((err, c) => {
   const code = (err as NodeJS.ErrnoException).code;
@@ -331,6 +336,21 @@ const proxyKeyRegistry = new ProxyKeyRegistry(async (key, label) => {
   await meter.pushBlocks({ force: true });
   await proxy.addKey(key, label, "");
 });
+/**
+ * The small model (smallmodel.ts): each call runs on the caller's own model key,
+ * registered with the proxy on first use, so it's charged to them and blocked
+ * while they're over a limit.
+ */
+const smallModel = createSmallModel({
+  model: () => settings.raw.smallModel.model,
+  proxyUrl: () => (config.proxyManagementKey ? config.proxyUrl : ""),
+  keyFor: async (userId) => {
+    const key = await modelKeys.forUser(userId);
+    await proxyKeyRegistry.ensure(key, `dashboard:${directory.user(userId)?.username ?? userId}`);
+    return key;
+  },
+  rejected: (key) => proxyKeyRegistry.forget(key),
+});
 /** Takes a revoked key's proxy client key out of the proxy (best effort: nobody else knows it). */
 function dropProxyKey(key: string | undefined): void {
   if (!key) return;
@@ -358,9 +378,12 @@ const adminOps = {
   /** Deletes a user, then their API keys' proxy keys (the rows cascade). */
   async removeUser(id: string, actor: string | null) {
     const keys = userKeys.of(id).map((k) => k.proxyKey);
+    const modelKey = modelKeys.of(id);
     await users.remove(id, actor);
     await userKeys.reload().catch(() => undefined);
+    await modelKeys.reload().catch(() => undefined);
     keys.forEach(dropProxyKey);
+    dropProxyKey(modelKey);
   },
   async resetUser(id: string, windows: UsageWindowKind[], actor: string | null) {
     await resetWindows(id, windows, actor);
@@ -545,7 +568,7 @@ app.route(
   "/api/desktop/v1",
   createDesktopApi(desktopDeps, [
     // Resolved per request: the review runner and the board extras are set up further down.
-    desktopBoardRoutes(undefined, undefined, [reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps)]),
+    desktopBoardRoutes(undefined, undefined, [reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps), refineRoutes(() => smallModel)]),
     desktopShareRoutes(),
     desktopLockRoutes(),
   ]),
@@ -754,6 +777,8 @@ const USER_ROUTES: [string, RegExp][] = [
   ["DELETE", /^\/api\/boards\/items\/[^/]+\/deps\/[^/]+$/],
   ["GET", /^\/api\/boards\/[A-Za-z][A-Za-z0-9]{1,9}\/archived$/],
   ["GET", /^\/api\/boards\/items\/[^/]+\/links\/[^/]+\/transcript$/],
+  // Refine a description with the small model (charged to the caller; nothing is saved).
+  ["POST", /^\/api\/boards\/items\/[^/]+\/refine$/],
   ["GET", /^\/api\/me\/inbox$/],
 ];
 api.use("*", async (c, next) => {
@@ -823,7 +848,7 @@ defaultBoardDeps.onItemChange = (item, actor, activity) => {
   reviewRunner.kick();
 };
 defaultBoardDeps.onThreadLinked = (env, threadId, info) => void boardWatcher.linked(env, threadId, info);
-const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps)]);
+const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps), refineRoutes(() => smallModel)]);
 
 /**
  * What's waiting for the signed-in person: their cards (assigned, or created
@@ -872,6 +897,34 @@ const reviewRunner = new ReviewRunner({
   shell: envShell,
   resolveEnv: (choice, key) => resolveEnv(choice, key, "the review bot", { workers: workerList, load: reviewLoad }),
   threads,
+});
+// --- the small model (smallmodel.ts) ---------------------------------------------
+api.get("/small-model", (c) => c.json({ smallModel: settings.raw.smallModel }));
+api.put("/small-model", async (c) => {
+  const input = await body(c, z.object({ model: z.string().trim().max(SMALL_MODEL_LIMITS.model).regex(/^[^\s]*$/, "Model ids have no spaces") }));
+  settings.update({ smallModel: { ...settings.raw.smallModel, model: input.model } });
+  return c.json({ smallModel: settings.raw.smallModel });
+});
+/** The pool's models, for the Small model picker: the proxy's /v1/models, asked with the admin's own model key. */
+api.get("/small-model/models", async (c) => {
+  if (!config.proxyManagementKey) throw new HttpError(503, "The model proxy isn't set up on this dashboard");
+  const user = c.get("user");
+  const key = await modelKeys.forUser(user.id);
+  await proxyKeyRegistry.ensure(key, `dashboard:${user.username}`);
+  let res: Response;
+  try {
+    res = await fetch(new URL("/v1/models", config.proxyUrl), { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    throw new HttpError(502, `The model proxy couldn't be reached: ${(e as Error).message}`);
+  }
+  if (res.status === 401) proxyKeyRegistry.forget(key);
+  if (!res.ok) throw new HttpError(502, `The model proxy couldn't list models (${res.status})`);
+  const data = (await res.json().catch(() => ({}))) as { data?: { id?: unknown; owned_by?: unknown }[] };
+  const models = (data.data ?? [])
+    .filter((m): m is { id: string; owned_by?: unknown } => typeof m?.id === "string" && m.id !== "")
+    .map((m) => ({ id: m.id, ownedBy: typeof m.owned_by === "string" ? m.owned_by : "" }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return c.json({ models });
 });
 api.get("/review-bot", (c) => c.json({ reviewBot: settings.raw.reviewBot }));
 api.put("/review-bot", async (c) => {
@@ -1997,7 +2050,11 @@ function start(): void {
     if (config.proxyManagementKey) meter.start();
     // User API keys: load now, then reload every minute (another dashboard may share the database),
     // with users and owners, which API keys are checked against.
-    const loadKeys = () => userKeys.reload().catch((e) => console.warn(`Could not load user API keys: ${(e as Error).message}`));
+    const loadKeys = () =>
+      Promise.all([
+        userKeys.reload().catch((e) => console.warn(`Could not load user API keys: ${(e as Error).message}`)),
+        modelKeys.reload().catch((e) => console.warn(`Could not load users' model keys: ${(e as Error).message}`)),
+      ]);
     void loadKeys();
     setInterval(() => {
       void loadKeys();

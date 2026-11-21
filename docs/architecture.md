@@ -976,6 +976,28 @@ there.
 - The review, dependency, archive and transcript routes are also on the
   desktop API (`/api/desktop/v1/boards/*`), with the person's own sign-in.
 
+### Refine a description and the small model (`smallmodel.ts`, `modelkeys.ts`, `boards-refine.ts`)
+
+- **Small model** (`settings.json` → `smallModel.model`, Settings → Small
+  model, `GET/PUT /api/small-model`, admin-only): one fast, cheap pool model
+  for quick jobs the dashboard does itself. Refining card descriptions is the
+  first. Calls go to the proxy's OpenAI-compatible `/v1/chat/completions`,
+  which serves Claude, GPT and Gemini models in one shape.
+  `GET /api/small-model/models` lists the pool's models for the picker.
+- **Charged to the person.** Each person gets their own proxy key for these
+  calls (`user_model_keys`, migration 17), made on first use and registered
+  through the same `ProxyKeyRegistry` as API keys. `apiClientKeys()` adds them
+  as `{ env: "dashboard" }`, so the meter charges the person and the block
+  list refuses the key while they're over a limit. `createSmallModel` also
+  limits one request at a time and 20 a minute per person.
+- **Refine** (`POST /api/boards/items/:id/refine {body?}`, open to every
+  user, also on the desktop API): sends the card's title and description (or
+  the draft being edited) with `REFINE_SYSTEM` from `boardprompts.ts` (keep the
+  meaning, add nothing, keep code and refs) and answers `{ body, model }`. It
+  never writes: the card panels show the current and refined text side by
+  side, the refined one editable, and Replace saves it through the normal
+  versioned PATCH. `BoardDetail.refine` tells the UIs whether to offer it.
+
 ## Setting locks (`apps/dashboard/server/locks.ts`, T3 Code `apps/server/src/t3m/SettingLocks.ts`)
 
 Admins can hard-set T3 Code settings for every environment. A locked

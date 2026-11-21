@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..38b5fb8eb090094958f4e90edb5eff9a0ddd18d5
+index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c0f16655f
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,582 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -208,6 +208,8 @@ index 0000000000000000000000000000000000000000..38b5fb8eb090094958f4e90edb5eff9a
 +  fields?: BoardField[];
 +  items: BoardItem[];
 +  users: BoardUser[];
++  /** A small model is set up, so descriptions can be refined. Missing from older dashboards. */
++  refine?: boolean;
 +}
 +export interface ThreadCard {
 +  itemId: string;
@@ -251,7 +253,9 @@ index 0000000000000000000000000000000000000000..38b5fb8eb090094958f4e90edb5eff9a
 +  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
 +  const result = await bridge.boards(op, args);
 +  if (!result.ok) throw new Error(result.error);
-+  if (op !== "projects" && op !== "targets" && op !== "models") refreshThreadCards(environmentId);
++  if (op !== "projects" && op !== "targets" && op !== "models" && op !== "refine") {
++    refreshThreadCards(environmentId);
++  }
 +  return result.value as T;
 +}
 +

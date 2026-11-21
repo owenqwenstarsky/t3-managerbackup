@@ -315,6 +315,8 @@ export interface Settings {
   mcpHubConfigured: boolean;
   /** Default container limits and the idle stop. */
   resources: { defaults: ResourceLimitsView; idleStopHours: number };
+  /** The small model for quick jobs like refining card descriptions ("" = off). */
+  smallModel: { model: string };
 }
 
 /** Container limits; 0 means no limit. */

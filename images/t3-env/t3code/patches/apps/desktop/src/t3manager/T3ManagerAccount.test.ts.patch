@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3c3d68274b1671a2b6cc899fb7220c22b7b0f54
+index 0000000000000000000000000000000000000000..dad88d8f1e3c2f545d53609c121c824f79d7af65
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,411 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -282,6 +282,16 @@ index 0000000000000000000000000000000000000000..e3c3d68274b1671a2b6cc899fb7220c2
 +      path: "/boards/items/i1/links/l1/transcript",
 +    });
 +    expect(() => boardsRequest("transcript", { id: "i1" })).toThrow("linkId is required");
++    expect(boardsRequest("refine", { id: "i1", body: "draft", path: "/x" })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/refine",
++      body: { body: "draft" },
++    });
++    expect(boardsRequest("refine", { id: "i1" })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/refine",
++      body: {},
++    });
 +    expect(boardsRequest("createBoard", { key: "OPS", title: "Ops", path: "/x" })).toEqual({
 +      method: "POST",
 +      path: "/boards",

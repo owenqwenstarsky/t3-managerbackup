@@ -362,6 +362,8 @@ export interface BoardDetail {
   users: BoardUser[];
   /** The review bot, when it audits this board's PRs. */
   reviewBot?: { name: string } | null;
+  /** A small model is set up, so cards' descriptions can be refined (POST /items/:id/refine). */
+  refine?: boolean;
   /** The stream's current sequence: pass it as Last-Event-ID to resume from here. */
   seq: number;
 }

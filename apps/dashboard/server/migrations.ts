@@ -451,4 +451,16 @@ CREATE TABLE board_thread_snapshots (
 CREATE INDEX board_thread_snapshots_item ON board_thread_snapshots (item_id);
 `,
   },
+  {
+    id: 17,
+    name: "user model keys",
+    sql: `
+-- Each person's proxy key for model calls the dashboard makes for them (the small model): charged to them.
+CREATE TABLE user_model_keys (
+  user_id uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+  proxy_key text NOT NULL UNIQUE,
+  created_at bigint NOT NULL
+);
+`,
+  },
 ];

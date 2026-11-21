@@ -1,0 +1,212 @@
+# Boards (see PATCHING.md → Boards): Refine a card's description with T3 Manager's small model, compared and editable before it replaces the text (new file).
+diff --git a/apps/web/src/t3manager/boards/RefineDialog.tsx b/apps/web/src/t3manager/boards/RefineDialog.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..746c60d58559918058ddbf7d8e001be3e496a0c3
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/RefineDialog.tsx
+@@ -0,0 +1,205 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++import { AlertCircleIcon, EyeIcon, PencilIcon, RotateCcwIcon, WandIcon } from "lucide-react";
++import { useEffect, useState } from "react";
++
++import ChatMarkdown from "../../components/ChatMarkdown";
++import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
++import { Button } from "../../components/ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../../components/ui/dialog";
++import { Skeleton } from "../../components/ui/skeleton";
++import { Spinner } from "../../components/ui/spinner";
++import { Textarea } from "../../components/ui/textarea";
++import { boardsErrorMessage, changeBoards } from "./api";
++import { BOARD_LIMITS } from "./boards.logic";
++
++/** What the dashboard's refine route answers. */
++interface RefineResult {
++  body: string;
++  /** The model that wrote it. */
++  model: string;
++}
++
++interface RefineProps {
++  environmentId: EnvironmentId;
++  itemId: string;
++  /** The description to refine (the saved one, or the draft being edited). */
++  text: string;
++  replaceLabel?: string;
++  /** True when it was used; the dialog closes then. */
++  onReplace: (body: string) => Promise<boolean> | boolean;
++  onClose: () => void;
++}
++
++/**
++ * Refine a description with T3 Manager's small model: the current text next to the refined
++ * one, which can be edited before it's used. Nothing is saved until Replace.
++ */
++export function RefineDialog(props: RefineProps) {
++  const [attempt, setAttempt] = useState(0);
++  return (
++    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
++      <DialogPopup className="sm:max-w-5xl">
++        <RefineAttempt key={attempt} {...props} onRetry={() => setAttempt(attempt + 1)} />
++      </DialogPopup>
++    </Dialog>
++  );
++}
++
++/** One request to the small model; Try again mounts a fresh one. */
++function RefineAttempt({
++  environmentId,
++  itemId,
++  text,
++  replaceLabel = "Replace description",
++  onReplace,
++  onClose,
++  onRetry,
++}: RefineProps & { onRetry: () => void }) {
++  const [result, setResult] = useState<RefineResult | null>(null);
++  const [draft, setDraft] = useState("");
++  const [error, setError] = useState<string | null>(null);
++  const [loading, setLoading] = useState(true);
++  const [editing, setEditing] = useState(false);
++  const [saving, setSaving] = useState(false);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one request to the dashboard per mount; a late answer after close is dropped
++  useEffect(() => {
++    let current = true;
++    changeBoards<RefineResult>(environmentId, "refine", { id: itemId, body: text }).then(
++      (r) => {
++        if (!current) return;
++        setResult(r);
++        setDraft(r.body);
++        setEditing(false);
++        setLoading(false);
++      },
++      (e: unknown) => {
++        if (!current) return;
++        setError(boardsErrorMessage(e));
++        setLoading(false);
++      },
++    );
++    return () => {
++      current = false;
++    };
++  }, [environmentId, itemId, text]);
++
++  const replace = async () => {
++    setSaving(true);
++    try {
++      if (await onReplace(draft)) onClose();
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  const changed = result !== null && draft.trim() !== "" && draft !== text;
++  return (
++    <>
++      <DialogHeader>
++        <DialogTitle>
++          <span className="inline-flex items-center gap-2">
++            <WandIcon className="size-4" /> Refine description
++          </span>
++        </DialogTitle>
++        <DialogDescription>
++          {result
++            ? `Written by ${result.model}. Check it before you use it: nothing changes until you replace the description.`
++            : "T3 Manager's small model tidies the wording and structure and keeps the meaning."}
++        </DialogDescription>
++      </DialogHeader>
++      <DialogPanel>
++        <div className="space-y-3">
++          {error && (
++            <Alert variant="error">
++              <AlertCircleIcon />
++              <AlertTitle>Couldn't refine the description</AlertTitle>
++              <AlertDescription>{error}</AlertDescription>
++            </Alert>
++          )}
++          <div className="grid gap-4 md:grid-cols-2">
++            <div className="min-w-0">
++              <h4 className="mb-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wide">
++                Current
++              </h4>
++              <div className="max-h-[55vh] overflow-y-auto rounded-lg border bg-card px-3 py-2 text-sm">
++                <ChatMarkdown text={text} cwd={undefined} environmentId={environmentId} />
++              </div>
++            </div>
++            <div className="min-w-0">
++              <div className="mb-1.5 flex items-center justify-between gap-2">
++                <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
++                  Refined
++                </h4>
++                {result && !loading && (
++                  <Button size="xs" variant="ghost-muted" onClick={() => setEditing(!editing)}>
++                    {editing ? (
++                      <>
++                        <EyeIcon /> Preview
++                      </>
++                    ) : (
++                      <>
++                        <PencilIcon /> Edit
++                      </>
++                    )}
++                  </Button>
++                )}
++              </div>
++              {loading ? (
++                <div
++                  className="space-y-2 rounded-lg border bg-card px-3 py-3"
++                  aria-busy="true"
++                  aria-label="Refining"
++                >
++                  <Skeleton className="h-4 w-3/4" />
++                  <Skeleton className="h-4" />
++                  <Skeleton className="h-4 w-5/6" />
++                  <Skeleton className="h-4 w-2/3" />
++                </div>
++              ) : result && editing ? (
++                <Textarea
++                  aria-label="Refined description (Markdown)"
++                  autoFocus
++                  rows={16}
++                  value={draft}
++                  maxLength={BOARD_LIMITS.body}
++                  onChange={(e) => setDraft(e.target.value)}
++                />
++              ) : result ? (
++                <div className="max-h-[55vh] overflow-y-auto rounded-lg border bg-card px-3 py-2 text-sm">
++                  <ChatMarkdown text={draft} cwd={undefined} environmentId={environmentId} />
++                </div>
++              ) : (
++                <p className="rounded-lg border border-dashed px-3 py-3 text-muted-foreground text-sm">
++                  No refined text yet.
++                </p>
++              )}
++            </div>
++          </div>
++        </div>
++      </DialogPanel>
++      <DialogFooter>
++        <Button variant="ghost" disabled={saving} onClick={onClose}>
++          Discard
++        </Button>
++        <Button variant="outline" disabled={loading || saving} onClick={onRetry}>
++          <RotateCcwIcon /> Try again
++        </Button>
++        <Button
++          disabled={!changed || loading || saving || draft.length > BOARD_LIMITS.body}
++          onClick={() => void replace()}
++        >
++          {saving && <Spinner />} {replaceLabel}
++        </Button>
++      </DialogFooter>
++    </>
++  );
++}
