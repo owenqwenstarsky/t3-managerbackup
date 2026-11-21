@@ -478,6 +478,18 @@ describe("developer API model endpoints", () => {
     expect((await req("/me", { key: null, headers: { "x-api-key": KEY_MODELS } })).status).toBe(401);
   });
 
+  it("forwards Gemini routes, taking the key from x-goog-api-key or ?key= and never passing it on", async () => {
+    const { req, seen } = withCpa();
+    const r = await req("/cpa/google/v1beta/models/gemini-3.8-flash:generateContent", { method: "POST", key: null, headers: { "x-goog-api-key": KEY_MODELS }, body: "{}" });
+    expect(r.status).toBe(200);
+    expect(seen[0].url).toBe("http://proxy:8317/v1beta/models/gemini-3.8-flash:generateContent");
+    expect(seen[0].headers["x-goog-api-key"]).toBe("t3m-api-mkey");
+    expect(seen[0].headers.authorization).toBe("Bearer t3m-api-mkey");
+    expect((await req(`/cpa/google/models?key=${KEY_MODELS}`, { key: null })).status).toBe(200);
+    expect(seen[1].url).toBe("http://proxy:8317/v1beta/models");
+    expect((await req(`/me?key=${KEY_MODELS}`, { key: null })).status).toBe(401);
+  });
+
   it("needs the models scope and an allowed route", async () => {
     const { req, seen } = withCpa();
     expect((await req("/cpa/openai/chat/completions", { method: "POST", key: KEY_DEV, body: "{}" })).status).toBe(403);
@@ -547,5 +559,82 @@ describe("developer API model endpoints", () => {
     const big = JSON.stringify({ model: "m", input: "x".repeat(3_000_000) });
     expect((await req("/cpa/openai/responses", { method: "POST", key: KEY_USER, body: big })).status).toBe(200);
     expect(seen[0].body.length).toBe(big.length);
+  });
+});
+
+describe("boards and code maps", () => {
+  function withBoards() {
+    const calls: { op: string; args: unknown[] }[] = [];
+    const board = {
+      key: "T3M",
+      statuses: [
+        { id: "s-todo", name: "Todo", category: "todo" },
+        { id: "s-review", name: "In review", category: "review" },
+      ],
+      items: [],
+    };
+    const t = setup({}, 5, {
+      boards: {
+        list: async () => [{ key: "T3M", title: "T3 Manager" }] as never,
+        get: async (key) => {
+          if (key !== "T3M") throw new HttpError(404, "No board");
+          return board as never;
+        },
+        idOf: async (ref) => {
+          if (ref.toUpperCase() !== "T3M-1") throw new HttpError(404, `No card ${ref}`);
+          return "item-1";
+        },
+        item: async (id) => ({ id, ref: "T3M-1", contentVersion: 4 }) as never,
+        create: async (...args) => (calls.push({ op: "create", args }), { id: "item-2", ref: "T3M-2" } as never),
+        update: async (...args) => (calls.push({ op: "update", args }), { id: "item-1" } as never),
+        comment: async (...args) => (calls.push({ op: "comment", args }), { id: "item-1" } as never),
+      },
+      codemaps: {
+        list: async () => [{ id: "core", title: "Core", cloneUrl: "https://g/core", status: "current" }],
+        get: async (id, part) => ({ repo: { id, title: "Core", cloneUrl: "https://g/core", status: "current" }, commit: "abc", revision: 3, parts: ["web"], text: part ? "# web" : "# Core" }),
+      },
+    });
+    return { ...t, boardCalls: calls };
+  }
+
+  it("lists boards and reads cards with boards:read", async () => {
+    const { req } = withBoards();
+    expect(await (await req("/boards", { key: KEY_USER })).json()).toEqual({ boards: [{ key: "T3M", title: "T3 Manager" }] });
+    expect((await req("/boards/t3m", { key: KEY_USER })).status).toBe(200);
+    expect(await (await req("/boards/items/t3m-1", { key: KEY_USER })).json()).toMatchObject({ ref: "T3M-1" });
+    expect((await req("/boards/items/T3M-99", { key: KEY_USER })).status).toBe(404);
+    expect((await req("/boards", { key: KEY_MODELS })).status).toBe(403);
+  });
+
+  it("creates, edits and comments on cards as the key's user, with boards:write", async () => {
+    const { req, boardCalls } = withBoards();
+    const created = await req("/boards/T3M/items", { method: "POST", key: KEY_USER, body: JSON.stringify({ title: "From CI", body: "Build broke", status: "todo", labels: ["ci"] }) });
+    expect(created.status).toBe(201);
+    expect(boardCalls[0]?.args).toEqual(["T3M", { title: "From CI", body: "Build broke", statusId: "s-todo", priority: undefined, labels: ["ci"], repo: undefined }, { kind: "user", userId: ALICE }]);
+    expect((await req("/boards/T3M/items", { method: "POST", key: KEY_USER, body: JSON.stringify({ title: "x", status: "Nope" }) })).status).toBe(400);
+
+    await req("/boards/items/T3M-1", { method: "PATCH", key: KEY_USER, body: JSON.stringify({ title: "Renamed", status: "In review" }) });
+    expect(boardCalls.at(-1)?.args).toEqual(["item-1", { contentVersion: 4, title: "Renamed", body: undefined, repo: undefined, statusId: "s-review", priority: undefined, labels: undefined }, { kind: "user", userId: ALICE }]);
+    await req("/boards/items/T3M-1", { method: "PATCH", key: KEY_USER, body: JSON.stringify({ status: "todo" }) });
+    expect(boardCalls.at(-1)?.args[1]).not.toHaveProperty("contentVersion");
+
+    expect((await req("/boards/items/T3M-1/comments", { method: "POST", key: KEY_ALL, body: JSON.stringify({ body: "Deployed." }) })).status).toBe(201);
+    // A management key acts as the admin who made it.
+    expect(boardCalls.at(-1)?.args).toEqual(["item-1", "Deployed.", { kind: "user", userId: "admin-1" }]);
+    // The monitoring preset reads but doesn't write.
+    expect((await req("/boards/items/T3M-1/comments", { method: "POST", key: KEY_READONLY_ADMIN, body: JSON.stringify({ body: "x" }) })).status).toBe(403);
+    expect((await req("/boards", { key: KEY_READONLY_ADMIN })).status).toBe(200);
+  });
+
+  it("reads code maps and their parts with codemaps:read", async () => {
+    const { req } = withBoards();
+    expect(await (await req("/codemaps", { key: KEY_USER })).json()).toMatchObject({ repos: [{ id: "core" }] });
+    expect(await (await req("/codemaps/core?part=web", { key: KEY_USER })).json()).toMatchObject({ commit: "abc", parts: ["web"], text: "# web" });
+    expect((await req("/codemaps", { key: KEY_MODELS })).status).toBe(403);
+  });
+
+  it("answers 503 when boards aren't wired in", async () => {
+    const { req } = setup();
+    expect((await req("/boards", { key: KEY_USER })).status).toBe(503);
   });
 });

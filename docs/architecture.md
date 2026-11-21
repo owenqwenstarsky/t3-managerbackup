@@ -244,6 +244,27 @@ at a time and read and pack the skills once for every environment, so the
 newest skills always land last. Running environments apply the change right
 away; ones on an older image are reported as needing a rebuild.
 
+
+**Scopes.** A skill whose `SKILL.md` frontmatter has `t3m-scope:` (tags
+`env:<name>`, `owner:<username>`, `role:person` or `role:worker`,
+`feature:ptero`, `feature:sandbox`, `feature:codemap`) goes only to
+environments with one of the tags. Each generation lists the scoped skills in
+`.scopes`; each environment gets its tags in `/etc/t3m-agent/scope` (written
+with the agent files, on hub syncs and when its owner changes), and
+`agent-guidance.sh` installs (or removes) a scoped skill by matching them.
+
+**From Git** (`skillsgit.ts`, Skills → Sync from Git). The skills can come
+from a repository folder instead of being edited on the page, so changes go
+through pull requests. The dashboard has no git or tokens, so an environment
+(or the worker pool) fetches it: a shallow fetch into `~/.cache/t3m`, then the
+folder comes back as a tar in the command's output (up to 8 MB). Every folder
+with a `SKILL.md` is imported, replacing a same-named skill; skills an earlier
+sync made that are gone from the repository are deleted; skills made on the
+page are kept. It checks the branch head every 10 minutes and syncs when it
+moved, on **Sync now**, and on a signed push webhook (`POST
+/api/hooks/skills`). Skills from Git are marked on the page; edits there are
+overwritten by the next sync.
+
 ## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`, `services/mcp-hub/src/modules/sandbox`)
 
 Environments have no Docker and share the host's CPU. Agents can run

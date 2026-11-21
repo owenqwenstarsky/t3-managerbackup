@@ -40,7 +40,7 @@ import {
   type GitVars,
 } from "./git.js";
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
-import { GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
+import { ENV_SCOPE_FILE, GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
 import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
 import { SANDBOX_CLEANUP, sandboxTombstoneFiles } from "./sandbox.js";
 import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
@@ -90,9 +90,34 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
   return checks;
 }
 
-/** Writes the global agent instructions file and skills into a container (running or stopped). */
-async function writeAgentFiles(containerId: string, skills: PackedSkills, running: boolean): Promise<void> {
+/**
+ * An environment's tags, which scoped skills are matched against (SKILL.md's
+ * t3m-scope): its name, owner, role, and the hub modules it may use.
+ */
+export function envTags(name: string): string[] {
+  const rec = settings.env(name);
+  const owner = directory.ownerOf(name)?.username;
+  return [
+    `env:${name}`,
+    `role:${rec?.role === "worker" ? "worker" : "person"}`,
+    ...(owner ? [`owner:${owner.toLowerCase()}`] : []),
+    ...hubModules(name).map((m) => `feature:${m}`),
+  ];
+}
+
+/** Writes /etc/t3m-agent/scope (the environment's tags) into a container (running or stopped). */
+async function writeScopeFile(containerId: string, name: string): Promise<void> {
+  const dir = ENV_SCOPE_FILE.replace(/^\//, "").replace(/\/[^/]+$/, "");
+  await putFiles(containerId, "/", [
+    { name: `${dir}/`, dir: true, mode: 0o755 },
+    { name: ENV_SCOPE_FILE.replace(/^\//, ""), content: `${envTags(name).join("\n")}\n`, mode: 0o644 },
+  ]);
+}
+
+/** Writes the global agent instructions file, the environment's tags and skills into a container (running or stopped). */
+async function writeAgentFiles(containerId: string, skills: PackedSkills, running: boolean, name: string): Promise<void> {
   await putFiles(containerId, "/", agentTarFiles(settings.raw.agentInstructions));
+  await writeScopeFile(containerId, name);
   await writeSkillFiles(containerId, skills, running);
 }
 
@@ -416,7 +441,7 @@ async function startEnvContainer(input: {
     await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
     // gt logs in at start (see the image's entrypoint).
     await writeGiteaFiles(container.id);
-    await withSkills((skills) => writeAgentFiles(container.id, skills, false));
+    await withSkills((skills) => writeAgentFiles(container.id, skills, false, input.name));
     // The MCP hub's modules (Pterodactyl, code maps, cloud sandboxes): only the URL and this
     // environment's token. The entrypoint registers them (configure-mcp.sh) at start.
     await writeHubFiles(container.id, input.name);
@@ -600,7 +625,7 @@ export const envs = {
     return withSkills(async (skills) => {
       const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
       result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-        await writeAgentFiles(c.Id, skills, inspect.State.Running);
+        await writeAgentFiles(c.Id, skills, inspect.State.Running, env);
         result.synced++;
         if (!inspect.State.Running) {
           result.unchecked.push(env);
@@ -626,6 +651,7 @@ export const envs = {
     return withSkills(async (skills) => {
       const result: AgentSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
       result.failed = await forEachEnvContainer(async (c, env, inspect) => {
+        await writeScopeFile(c.Id, env);
         await writeSkillFiles(c.Id, skills, inspect.State.Running);
         result.synced++;
         if (!inspect.State.Running) {
@@ -676,6 +702,8 @@ export const envs = {
     }
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
       await writeHubFiles(c.Id, env);
+      // The hub modules are part of the environment's tags (feature:…), and agent-guidance.sh runs below.
+      await writeScopeFile(c.Id, env);
       result.synced++;
       if (!inspect.State.Running) {
         result.unchecked.push(env);
@@ -728,6 +756,8 @@ export const envs = {
       if (userId && settings.env(name)?.role === "worker") throw new HttpError(400, `${name} is a worker environment, which belongs to no one`);
       await owners.set(name, userId, actor);
       void this.syncGit().catch(() => undefined);
+      // The owner is one of the tags scoped skills match (owner:<username>).
+      void this.syncSkills().catch(() => undefined);
       return this.get(name);
     });
   },

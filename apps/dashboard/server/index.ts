@@ -39,6 +39,7 @@ import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps 
 import { createBoardWatcher } from "./boardwatch.js";
 import { REVIEW_ROOT, ReviewRunner, reviewRoutes } from "./boardreview.js";
 import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./workers.js";
+import { SkillsGitSync, validateSkillsGit } from "./skillsgit.js";
 import { setCodemapLookup } from "./boardprompts.js";
 import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
@@ -479,6 +480,40 @@ app.route(
       update: (env) => envs.update(env),
     },
     threads,
+    // Resolved at request time: the board store and code map runner are set up further down.
+    boards: {
+      list: () => boards.store.list(),
+      get: (key) => boards.store.get(key),
+      idOf: async (ref) => {
+        const m = /^([A-Za-z][A-Za-z0-9]{1,9})-(\d{1,9})$/.exec(ref.trim());
+        const [row] = m
+          ? await db().query<{ id: string }>("SELECT i.id FROM board_items i JOIN boards b ON b.id = i.board_id WHERE b.key = $1 AND i.number = $2", [m[1]!.toUpperCase(), Number(m[2])])
+          : [];
+        if (!row) throw new HttpError(404, `No card ${ref}`);
+        return row.id;
+      },
+      item: (id) => boards.store.getItem(id),
+      create: (key, input, actor) => boards.store.createItem(key, input, actor),
+      update: (id, patch, actor) => boards.store.updateItem(id, patch, actor),
+      comment: (id, body, actor) => boards.store.comment(id, body, actor),
+    },
+    codemaps: {
+      list: async () => publicCodemaps(settings.raw.codemaps).repos.map((r) => ({ id: r.id, title: r.title, cloneUrl: r.cloneUrl, branch: r.branch, headSha: r.headSha, mappedSha: r.mappedSha, status: r.status })),
+      get: async (id, part) => {
+        const repo = publicCodemaps(settings.raw.codemaps).repos.find((r) => r.id === id);
+        if (!repo) throw new HttpError(404, `No tracked repository ${id}`);
+        const view = await mcpHub.route<CodemapView>("codemap", "get", { repo: id });
+        const parts = Object.keys(view.parts ?? {}).sort();
+        if (part && !parts.includes(part)) throw new HttpError(404, parts.length ? `No part ${part}. Parts: ${parts.join(", ")}` : "This map has no parts");
+        return {
+          repo: { id: repo.id, title: repo.title, cloneUrl: repo.cloneUrl, branch: repo.branch, headSha: repo.headSha, mappedSha: repo.mappedSha, status: repo.status },
+          commit: view.meta?.commit ?? null,
+          revision: view.meta?.revision ?? null,
+          parts,
+          text: part ? (view.parts?.[part] ?? null) : view.map,
+        };
+      },
+    },
     streams: new StreamRegistry(),
     cpa: { enabled: () => !!config.proxyManagementKey, proxyUrl: config.proxyUrl, upstreamKey, rejected: (key) => proxyKeyRegistry.forget(key) },
     usage: async (userId) => {
@@ -615,6 +650,17 @@ const codemapRunner = new CodemapRunner({
  * repo: the payload (and its commit) is ignored, so a forged body can't
  * choose what gets mapped. Signed with the webhook secret (Code maps page).
  */
+/** A push to the skills repository (Gitea webhook, signed with Skills → Sync from Git's secret): sync now. */
+app.post("/api/hooks/skills", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
+  const s = settings.raw.skillsGit;
+  const raw = Buffer.from(await c.req.arrayBuffer());
+  const sig = c.req.header("x-gitea-signature") ?? c.req.header("x-hub-signature-256");
+  if (!verifyWebhookSignature(s.webhookSecret, raw, sig)) return c.json({ error: "bad signature" }, 401);
+  if (!s.enabled) return c.json({ ok: true, ignored: "skill sync is off" }, 202);
+  void skillsGit.sync().catch(() => undefined);
+  return c.json({ ok: true }, 202);
+});
+
 app.post("/api/hooks/codemap/:repoId", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
   const s = settings.raw.codemaps;
   const raw = Buffer.from(await c.req.arrayBuffer());
@@ -1328,9 +1374,25 @@ async function syncSkills(): Promise<AgentSyncResult> {
     return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
   }
 }
+// Skills from a Git repository (Skills → Sync from Git).
+skillStore.gitManaged = () => (settings.raw.skillsGit.url ? settings.raw.skillsGit.managed : []);
+const skillsGit = new SkillsGitSync({
+  load: () => settings.raw.skillsGit,
+  save: (patch) => settings.update({ skillsGit: { ...settings.raw.skillsGit, ...patch } }),
+  shell: envShell,
+  resolveEnv: (choice) => resolveEnv(choice, "skills", "skills from Git", { workers: workerList, load: async () => new Map() }),
+  store: skillStore,
+  push: () => syncSkills(),
+  log: (msg) => console.log(msg),
+});
 const skillsState = () => {
   const skills = skillStore.list();
-  return { skills, usage: skillStore.usage(skills) };
+  const g = settings.raw.skillsGit;
+  return {
+    skills,
+    usage: skillStore.usage(skills),
+    git: { enabled: g.enabled, url: g.url, branch: g.branch, path: g.path, env: g.env, managed: g.managed, lastSha: g.lastSha, lastSyncAt: g.lastSyncAt, lastError: g.lastError, webhookSecret: g.webhookSecret },
+  };
 };
 /** After a change: the new state, and where it went. */
 const skillsReply = async (c: Context, extra: Record<string, unknown> = {}) => c.json({ ...skillsState(), ...extra, sync: await syncSkills() });
@@ -1347,6 +1409,38 @@ api.post("/skills", async (c) => {
   return skillsReply(c);
 });
 api.post("/skills/sync", (c) => skillsReply(c));
+api.put("/skills/git", async (c) => {
+  const input = await body(
+    c,
+    z.object({ enabled: z.boolean().optional(), url: z.string().trim().max(500).optional(), branch: z.string().trim().max(200).optional(), path: z.string().trim().max(200).optional(), env: z.string().trim().max(63).optional() }),
+  );
+  const cur = settings.raw.skillsGit;
+  const next = { ...cur, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
+  next.path = next.path.replace(/^\/+|\/+$/g, "");
+  checkOrThrow(validateSkillsGit(next));
+  if (next.env && next.env !== cur.env && !isPool(next.env) && !(await envs.list()).some((e) => e.name === next.env)) throw new HttpError(400, `No environment named ${next.env}`);
+  // A different repository or folder: what the old one synced is no longer Git's to delete.
+  const moved = next.url !== cur.url || next.path !== cur.path;
+  settings.update({ skillsGit: { ...next, ...(moved ? { managed: [], lastSha: undefined, lastError: undefined } : {}) } });
+  if (next.enabled) void skillsGit.sync(true).catch(() => undefined);
+  return c.json(skillsState());
+});
+/** Syncs now, even when the branch hasn't moved. */
+api.post("/skills/git/sync", async (c) => {
+  const s = settings.raw.skillsGit;
+  if (!s.url || !s.env) throw new HttpError(409, "Set up the repository and environment first");
+  let result: Awaited<ReturnType<typeof skillsGit.sync>> | undefined;
+  try {
+    result = await skillsGit.sync(true);
+  } catch (e) {
+    throw new HttpError(502, `Sync failed: ${(e as Error).message}`);
+  }
+  return c.json({ ...skillsState(), result });
+});
+api.post("/skills/git/webhook-secret", (c) => {
+  settings.update({ skillsGit: { ...settings.raw.skillsGit, webhookSecret: newWebhookSecret() } });
+  return c.json(skillsState());
+});
 api.post(
   "/skills/import",
   // Base64 grows the upload by a third.
@@ -1828,6 +1922,7 @@ function start(): void {
     });
     startGiteaSweep();
     reviewRunner.start();
+    skillsGit.start();
     setInterval(() => void workerCleanup(), GC_EVERY_MS).unref();
     directory
       .refresh()

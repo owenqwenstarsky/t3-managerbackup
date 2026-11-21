@@ -8,6 +8,7 @@ import type { GiteaServer } from "./gitea.js";
 import { mergePricingDefaults } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
 import { loadResources, type ResourceOverride, type ResourceSettings } from "./resources.js";
+import { loadSkillsGit, type SkillsGitSettings } from "./skillsgit.js";
 import type { ApiKeyRecord } from "./apikeys.js";
 import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
 import { loadReviewBot, type ReviewBotSettings } from "./reviewbot.js";
@@ -84,6 +85,8 @@ interface StoredSettings {
   reviewBot: ReviewBotSettings;
   /** Default container limits and the idle stop (resources.ts). */
   resources: ResourceSettings;
+  /** Global skills synced from a Git repository (skillsgit.ts). */
+  skillsGit: SkillsGitSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -133,6 +136,7 @@ function load(): StoredSettings {
     codemaps: loadCodemaps(stored.codemaps),
     reviewBot: loadReviewBot(stored.reviewBot),
     resources: loadResources(stored.resources),
+    skillsGit: loadSkillsGit(stored.skillsGit),
   };
 }
 

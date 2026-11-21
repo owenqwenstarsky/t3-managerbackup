@@ -22,6 +22,9 @@ export const SCOPES = [
   "limits:write",
   "proxy:read",
   "proxy:write",
+  "boards:read",
+  "boards:write",
+  "codemaps:read",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
@@ -30,7 +33,7 @@ export interface ScopeInfo {
   label: string;
   description: string;
   kinds: ApiKeyKind[];
-  group: "Environments" | "Threads" | "Models" | "Usage" | "Users" | "Limits" | "Model proxy";
+  group: "Environments" | "Threads" | "Models" | "Usage" | "Users" | "Limits" | "Model proxy" | "Boards" | "Code maps";
 }
 
 export const SCOPE_INFO: ScopeInfo[] = [
@@ -39,7 +42,7 @@ export const SCOPE_INFO: ScopeInfo[] = [
   { scope: "envs:admin", group: "Environments", label: "Manage environments", description: "Create (needs every environment) and delete environments, change owners and features.", kinds: ["management"] },
   { scope: "threads:read", group: "Threads", label: "Read threads", description: "Projects, threads, their timelines and live event streams.", kinds: ["user", "management"] },
   { scope: "threads:write", group: "Threads", label: "Run agents", description: "Start threads and send messages. Agents run with full access in the environment.", kinds: ["user", "management"] },
-  { scope: "models", group: "Models", label: "Call models", description: "The OpenAI- and Anthropic-compatible model endpoints (/cpa).", kinds: ["user", "management"] },
+  { scope: "models", group: "Models", label: "Call models", description: "The OpenAI-, Anthropic- and Gemini-compatible model endpoints (/cpa).", kinds: ["user", "management"] },
   { scope: "usage:read", group: "Usage", label: "Read my usage", description: "Your 5-hour and weekly usage windows.", kinds: ["user"] },
   { scope: "users:read", group: "Users", label: "Read users", description: "List users and their environments.", kinds: ["management"] },
   { scope: "users:write", group: "Users", label: "Manage users", description: "Create, update, disable and delete users, and reset passwords.", kinds: ["management"] },
@@ -47,6 +50,9 @@ export const SCOPE_INFO: ScopeInfo[] = [
   { scope: "limits:write", group: "Limits", label: "Manage usage limits", description: "Reset users' windows and change the limit policy.", kinds: ["management"] },
   { scope: "proxy:read", group: "Model proxy", label: "Read model proxy", description: "Pool accounts, subscription limits, routing and usage statistics.", kinds: ["management"] },
   { scope: "proxy:write", group: "Model proxy", label: "Manage model proxy", description: "Disable, refresh, verify and remove accounts, reset cooldowns, redeem resets, change routing.", kinds: ["management"] },
+  { scope: "boards:read", group: "Boards", label: "Read boards", description: "Boards, their cards and activity.", kinds: ["user", "management"] },
+  { scope: "boards:write", group: "Boards", label: "Edit cards", description: "Create cards, change them and comment, as on the Boards page.", kinds: ["user", "management"] },
+  { scope: "codemaps:read", group: "Code maps", label: "Read code maps", description: "The tracked repositories and their maps.", kinds: ["user", "management"] },
 ];
 
 /** Scopes that come with another one. */
@@ -57,6 +63,7 @@ export const IMPLIES: Partial<Record<Scope, Scope[]>> = {
   "users:write": ["users:read"],
   "limits:write": ["limits:read"],
   "proxy:write": ["proxy:read"],
+  "boards:write": ["boards:read"],
 };
 
 export function scopesFor(kind: ApiKeyKind): Scope[] {
@@ -99,15 +106,15 @@ const readScopes = (kind: ApiKeyKind) => scopesFor(kind).filter((s) => s.endsWit
 
 export const PRESETS: Record<ApiKeyKind, ScopePreset[]> = {
   user: [
-    { id: "full", label: "Full access", description: "Everything a user key can do: environments, agents, models and your usage.", scopes: scopesFor("user") },
+    { id: "full", label: "Full access", description: "Everything a user key can do: environments, agents, models, boards, code maps and your usage.", scopes: scopesFor("user") },
     { id: "agents", label: "Agents", description: "Start and follow threads in your environments.", scopes: normalizeScopes("user", ["envs:read", "threads:write"]) },
     { id: "models", label: "Models only", description: "Call models through the pool, and check your usage.", scopes: normalizeScopes("user", ["models", "usage:read"]) },
-    { id: "read", label: "Read only", description: "Read environments, threads and your usage. Changes nothing.", scopes: normalizeScopes("user", ["envs:read", "threads:read", "usage:read"]) },
+    { id: "read", label: "Read only", description: "Read environments, threads, boards, code maps and your usage. Changes nothing.", scopes: normalizeScopes("user", ["envs:read", "threads:read", "usage:read", "boards:read", "codemaps:read"]) },
   ],
   management: [
     { id: "admin", label: "Full admin", description: "Everything, including users, limits and the model proxy.", scopes: scopesFor("management") },
     { id: "ops", label: "Operations", description: "Create, control and delete environments, and run agents in them.", scopes: normalizeScopes("management", ["envs:admin", "envs:control", "threads:write"]) },
-    { id: "monitor", label: "Monitoring", description: "Read everything: environments, threads, users, limits and the proxy.", scopes: readScopes("management") },
+    { id: "monitor", label: "Monitoring", description: "Read everything: environments, threads, users, limits, the proxy, boards and code maps.", scopes: readScopes("management") },
     { id: "models", label: "Models only", description: "Call models through the pool. Counted in usage statistics, never limited.", scopes: ["models"] },
     { id: "threads", label: "Threads", description: "Start and follow threads in the key's environments.", scopes: normalizeScopes("management", ["envs:read", "threads:write"]) },
   ],

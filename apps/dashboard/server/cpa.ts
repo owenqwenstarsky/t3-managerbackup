@@ -1,7 +1,9 @@
 /**
  * The developer API's model endpoints: `/api/v1/cpa/openai/*` and
  * `/api/v1/cpa/anthropic/*` forward to the model proxy (CLIProxyAPI) under
- * `/v1/*`, with the calling API key's own proxy client key. The proxy then
+ * `/v1/*`, and `/api/v1/cpa/google/*` (the Gemini API, served by the pool's
+ * Antigravity accounts) under `/v1beta/*`, with the calling API key's own
+ * proxy client key. The proxy then
  * meters, limits and blocks it like any other client key (see meter.ts).
  *
  * Only model-serving routes are allowed through, and the caller's own
@@ -10,14 +12,14 @@
  */
 import { HttpError } from "./httperror.js";
 
-export const CPA_PROVIDERS = ["openai", "anthropic"] as const;
+export const CPA_PROVIDERS = ["openai", "anthropic", "google"] as const;
 export type CpaProvider = (typeof CPA_PROVIDERS)[number];
 
 /** Largest request body (images and long contexts). */
 export const CPA_MAX_BODY = 32 * 1024 * 1024;
 
 const MODEL_DETAIL = /^models\/[^/]+(\/[^/]+)*$/;
-const ROUTES: Record<CpaProvider, { GET: (RegExp | string)[]; POST: string[] }> = {
+const ROUTES: Record<CpaProvider, { GET: (RegExp | string)[]; POST: (RegExp | string)[] }> = {
   openai: {
     GET: ["models", MODEL_DETAIL],
     POST: ["chat/completions", "completions", "responses", "responses/compact", "images/generations", "images/edits", "audio/speech"],
@@ -26,7 +28,14 @@ const ROUTES: Record<CpaProvider, { GET: (RegExp | string)[]; POST: string[] }> 
     GET: ["models", MODEL_DETAIL],
     POST: ["messages", "messages/count_tokens"],
   },
+  google: {
+    GET: ["models", /^models\/[A-Za-z0-9._-]+$/],
+    POST: [/^models\/[A-Za-z0-9._-]+:(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)$/],
+  },
 };
+
+/** The proxy's API version prefix per provider. */
+const PREFIX: Record<CpaProvider, string> = { openai: "v1", anthropic: "v1", google: "v1beta" };
 
 /**
  * The proxy path for a request under `/cpa/<provider>/<rest>`, or null when
@@ -36,13 +45,14 @@ export function cpaUpstreamPath(provider: string, rest: string, method: string):
   if (!(CPA_PROVIDERS as readonly string[]).includes(provider)) return null;
   // Encoded separators and dot segments could escape the allowlist after decoding upstream.
   if (/%2f|%5c|%2e|\\|(^|\/)\.\.?(\/|$)|\/\//i.test(rest)) return null;
+  const prefix = PREFIX[provider as CpaProvider];
   let path = rest.replace(/^\/+/, "").replace(/\/+$/, "");
-  if (path === "v1") path = "";
-  else if (path.startsWith("v1/")) path = path.slice(3);
+  if (path === prefix) path = "";
+  else if (path.startsWith(`${prefix}/`)) path = path.slice(prefix.length + 1);
   const routes = ROUTES[provider as CpaProvider];
   const allowed = method === "GET" ? routes.GET : method === "POST" ? routes.POST : [];
   const ok = allowed.some((r) => (typeof r === "string" ? r === path : r.test(path)));
-  return ok ? `/v1/${path}` : null;
+  return ok ? `/${prefix}/${path}` : null;
 }
 
 /** Request headers that never go upstream. */
@@ -75,6 +85,8 @@ export function upstreamHeaders(incoming: Headers, proxyKey: string, provider: C
     if (!DROP_REQUEST.has(name.toLowerCase())) out.set(name, value);
   });
   out.set("authorization", `Bearer ${proxyKey}`);
+  // Gemini clients send their key this way; the proxy reads either.
+  if (provider === "google") out.set("x-goog-api-key", proxyKey);
   // CPA answers /v1/models in Claude's shape only when it sees this header.
   if (provider === "anthropic" && upstreamPath.startsWith("/v1/models") && !out.has("anthropic-version")) out.set("anthropic-version", "2023-06-01");
   return out;

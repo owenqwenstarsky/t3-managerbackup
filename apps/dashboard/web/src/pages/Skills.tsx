@@ -9,9 +9,11 @@ import {
   FileImage,
   FilePlus,
   FileText,
+  Filter,
   FolderClosed,
   FolderOpen,
   FolderUp,
+  GitBranch,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -40,6 +42,7 @@ import type { AgentSyncResult, SkillFileInfo, SkillSummary, SkillsUsage } from "
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { AgentSyncNotice } from "../components/SyncNotice";
 import { Button, Card, EmptyState, Field, IconButton, Menu, Modal, Notice, PageHeader, RelativeTime, Segmented, Skeleton, Spinner, cx, inputClass, type MenuItem } from "../components/ui";
+import { SkillsGitCard, type SkillsGitView } from "../components/SkillsGit";
 import { ApiError, api, qs } from "../lib/api";
 import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/hooks";
 
@@ -47,7 +50,7 @@ import { useDocumentTitle, useHashParams, useUnsavedChangesGuard } from "../lib/
 const MarkdownEditor = lazy(() => import("../components/MarkdownEditor").then((m) => ({ default: m.MarkdownEditor })));
 const CodeEditor = lazy(() => import("../components/CodeEditor").then((m) => ({ default: m.CodeEditor })));
 
-type SkillsState = { skills: SkillSummary[]; usage: SkillsUsage };
+type SkillsState = { skills: SkillSummary[]; usage: SkillsUsage; git?: SkillsGitView };
 type SkillsReply = SkillsState & { sync: AgentSyncResult; path?: string; imported?: { skills: string[]; files: number; skipped: string[] } };
 type FileData = { path: string; size: number; encoding: "utf8" | "base64"; content: string };
 type Upload = { path: string; file: File };
@@ -188,7 +191,7 @@ export function SkillsPage() {
    */
   const apply = useCallback(
     (r: SkillsReply, success?: string, opts: { saved?: boolean } = {}) => {
-      qc.setQueryData<SkillsState>(["skills"], { skills: r.skills, usage: r.usage });
+      qc.setQueryData<SkillsState>(["skills"], (old) => ({ ...old, skills: r.skills, usage: r.usage }));
       qc.removeQueries({ queryKey: ["skill-file"], type: "inactive" });
       if (!opts.saved) void qc.invalidateQueries({ queryKey: ["skill-file"], type: "active" });
       const s = r.sync;
@@ -425,6 +428,7 @@ export function SkillsPage() {
     <div className="space-y-5 relative" onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
       {header}
       {inputs}
+      {q.data.git && <SkillsGitCard git={q.data.git} onState={(r) => qc.setQueryData<SkillsState>(["skills"], r as SkillsState)} />}
       {lastSync && (
         <div className="relative">
           <AgentSyncNotice sync={lastSync} what="the skills" />
@@ -630,11 +634,23 @@ function SkillTree({
                   label={<span className="font-medium">{s.name}</span>}
                   title={s.description}
                   badge={
-                    s.issues.length > 0 && (
-                      <span title={s.issues.join("\n")} aria-label={`${s.issues.length} problem${s.issues.length === 1 ? "" : "s"}`}>
-                        <AlertTriangle className="size-3.5" style={{ color: "var(--warning)" }} />
-                      </span>
-                    )
+                    <span className="inline-flex items-center gap-1">
+                      {s.source === "git" && (
+                        <span title="Synced from Git: changes made here are overwritten by the next sync" aria-label="From Git">
+                          <GitBranch className="size-3.5 text-ink-3" />
+                        </span>
+                      )}
+                      {s.scope && (
+                        <span title={`Only for environments tagged ${s.scope.join(" or ")}`} aria-label={`Scoped: ${s.scope.join(", ")}`}>
+                          <Filter className="size-3.5 text-ink-3" />
+                        </span>
+                      )}
+                      {s.issues.length > 0 && (
+                        <span title={s.issues.join("\n")} aria-label={`${s.issues.length} problem${s.issues.length === 1 ? "" : "s"}`}>
+                          <AlertTriangle className="size-3.5" style={{ color: "var(--warning)" }} />
+                        </span>
+                      )}
+                    </span>
                   }
                   menu={[
                     { label: "New file…", icon: <FilePlus className="size-4" />, onClick: () => actions.newFile(s.name) },

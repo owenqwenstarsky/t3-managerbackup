@@ -17,7 +17,9 @@
 # every agent, and removes it again when ptero is turned off.
 # It also installs the global skills edited in the dashboard (Skills), which
 # the dashboard writes to /etc/t3m-agent/skills/<generation>/, and removes the
-# ones that were deleted there.
+# ones that were deleted there. A skill whose SKILL.md has t3m-scope tags
+# (listed in <generation>/.scopes) is installed only where this environment
+# has one of them (/etc/t3m-agent/scope: env:, owner:, role:, feature:).
 # Runs as dev on every start, and again when the dashboard saves new
 # instructions. Anything outside the markers is the user's and is kept.
 set -euo pipefail
@@ -162,6 +164,20 @@ if [ -r "$global_root/current" ]; then
   gen="$(tr -dc 'a-zA-Z0-9' <"$global_root/current")"
   [ -n "$gen" ] && [ -d "$global_root/$gen" ] && global_src="$global_root/$gen"
 fi
+scope_file="${T3M_SCOPE_FILE:-/etc/t3m-agent/scope}"
+env_tags=
+[ -r "$scope_file" ] && env_tags="$(tr -d '\r' <"$scope_file")"
+wanted() { # name: is this skill for this environment?
+  local line tags tag
+  [ -n "$global_src" ] && [ -r "$global_src/.scopes" ] || return 0
+  line="$(awk -F '\t' -v n="$1" '$1 == n { print $2; exit }' "$global_src/.scopes")"
+  [ -n "$line" ] || return 0
+  IFS=, read -r -a tags <<<"$line"
+  for tag in "${tags[@]}"; do
+    [ -n "$tag" ] && printf '%s\n' "$env_tags" | grep -Fxq -- "$tag" && return 0
+  done
+  return 1
+}
 is_global() { # dir: installed here as a global skill?
   local first=
   [ -f "$1/.t3m-managed" ] || return 1
@@ -175,7 +191,7 @@ for root in "${skill_roots[@]}"; do
       dest="${dest%/}"
       is_global "$dest" || continue
       name="$(basename "$dest")"
-      if [ -z "$global_src" ] || [ ! -s "$global_src/$name/SKILL.md" ]; then
+      if [ -z "$global_src" ] || [ ! -s "$global_src/$name/SKILL.md" ] || ! wanted "$name"; then
         rm -rf "$dest"
       fi
     done
@@ -184,6 +200,7 @@ for root in "${skill_roots[@]}"; do
   for src in "$global_src"/*/; do
     [ -s "${src}SKILL.md" ] || continue
     name="$(basename "$src")"
+    wanted "$name" || continue
     dest="$root/$name"
     if [ -e "$dest" ] && ! is_global "$dest"; then
       echo "t3-env: $dest exists and isn't a global skill from T3 Manager; leaving it as it is"

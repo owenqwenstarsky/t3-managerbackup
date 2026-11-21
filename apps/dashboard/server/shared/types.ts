@@ -401,6 +401,10 @@ export interface SkillSummary {
   updatedAt: number;
   /** Problems agents would have with it (missing SKILL.md, name, description…). */
   issues: string[];
+  /** SKILL.md's t3m-scope tags; undefined: every environment. */
+  scope?: string[];
+  /** Synced from a Git repository (Skills → Sync from Git): edits here are overwritten. */
+  source?: "git";
 }
 
 export interface SkillsUsage {
@@ -745,6 +749,17 @@ export interface CodemapsReply {
   /** The hub couldn't be asked for the maps' details. */
   hubError?: string;
   sync?: McpHubSyncResult;
+}
+
+/** A tracked repository as the developer API returns it. */
+export interface ApiCodemapRepo {
+  id: string;
+  title: string;
+  cloneUrl: string;
+  branch?: string;
+  headSha?: string;
+  mappedSha?: string;
+  status: string;
 }
 
 export interface CodemapView {

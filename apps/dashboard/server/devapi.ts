@@ -18,7 +18,9 @@ import { hasScope } from "./shared/scopes.js";
 import { ProxyError } from "./proxy.js";
 import { StreamLimitError, type OutEvent, type StreamRegistry } from "./threadstream.js";
 import type { CreateThreadInput, ListThreadsInput } from "./threads.js";
-import type { ApiEnv, ApiMe, ApiProject, ApiThread, ApiThreadPage, EnvSummary, UserUsage } from "./shared/types.js";
+import type { ApiCodemapRepo, ApiEnv, ApiMe, ApiProject, ApiThread, ApiThreadPage, EnvSummary, UserUsage } from "./shared/types.js";
+import type { ActorInput, itemCreateSchema } from "./boards.js";
+import { BOARD_LIMITS, PRIORITIES, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardSummary, type ItemPatch } from "./shared/boards.js";
 
 export interface DevApiDeps {
   /** The key behind a token: a principal, a refusal with a reason, or nothing (unknown key). */
@@ -38,6 +40,22 @@ export interface DevApiDeps {
     logs(env: string, tail: number): Promise<string>;
     action(env: string, action: "start" | "stop" | "restart"): Promise<void>;
     update(env: string): Promise<EnvSummary>;
+  };
+  /** Boards (boards:read, boards:write): the same store and rules as the Boards page. */
+  boards?: {
+    list(): Promise<BoardSummary[]>;
+    get(key: string): Promise<BoardDetail>;
+    /** The item id for a ref like "T3M-12" (404 when there's none). */
+    idOf(ref: string): Promise<string>;
+    item(id: string): Promise<BoardItemDetail>;
+    create(key: string, input: z.infer<typeof itemCreateSchema>, actor: ActorInput): Promise<BoardItem>;
+    update(id: string, patch: ItemPatch, actor: ActorInput): Promise<BoardItem>;
+    comment(id: string, body: string, actor: ActorInput): Promise<BoardItem>;
+  };
+  /** Code maps (codemaps:read). */
+  codemaps?: {
+    list(): Promise<ApiCodemapRepo[]>;
+    get(id: string, part?: string): Promise<{ repo: ApiCodemapRepo; commit: string | null; revision: number | null; parts: string[]; text: string | null }>;
   };
   threads: {
     projects(env: string): Promise<ApiProject[]>;
@@ -117,8 +135,12 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
   api.notFound((c) => c.json({ error: "Not found" }, 404));
 
   api.use("*", async (c, next) => {
-    // The Anthropic SDK and Claude Code send their key as x-api-key: accepted on the model endpoints.
-    const token = bearerToken(c.req.header("authorization")) ?? (isCpaPath(c) ? c.req.header("x-api-key")?.trim() || undefined : undefined);
+    // The Anthropic SDK and Claude Code send their key as x-api-key, Gemini clients as x-goog-api-key
+    // or ?key=: accepted on the model endpoints only (cpa.ts drops all of them before forwarding).
+    const cpa = isCpaPath(c);
+    const token =
+      bearerToken(c.req.header("authorization")) ??
+      (cpa ? c.req.header("x-api-key")?.trim() || c.req.header("x-goog-api-key")?.trim() || c.req.query("key")?.trim() || undefined : undefined);
     const result = token ? deps.authenticate(token) : undefined;
     if (!result || !result.ok) {
       c.header("WWW-Authenticate", 'Bearer realm="t3-manager"');
@@ -324,8 +346,96 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
     return c.json(await deps.usage(key.userId));
   });
 
+  // --- boards ------------------------------------------------------------------
+  const boards = () => {
+    if (!deps.boards) throw new HttpError(503, "Boards aren't available on this dashboard");
+    return deps.boards;
+  };
+  /** Who a key's card changes are recorded as: its user, or (management keys) the admin who made it. */
+  const actorOf = (k: ApiPrincipal): ActorInput => {
+    const userId = k.userId ?? k.createdBy;
+    return userId ? { kind: "user", userId } : { kind: "system" };
+  };
+  const statusIdOf = (board: BoardDetail, name: string | undefined): string | undefined => {
+    if (name === undefined) return undefined;
+    const want = name.trim().toLowerCase();
+    const s = board.statuses.find((x) => x.name.toLowerCase() === want) ?? board.statuses.find((x) => x.category === want);
+    if (!s) throw new HttpError(400, `No status "${name}" on ${board.key}. Statuses: ${board.statuses.map((x) => x.name).join(", ")}`);
+    return s.id;
+  };
+  const cardInput = z.object({
+    title: z.string().trim().min(1).max(BOARD_LIMITS.title),
+    body: z.string().max(BOARD_LIMITS.body).optional(),
+    status: z.string().max(100).optional().describe("A status name or category (todo, in_progress, review, done)"),
+    priority: z.enum(PRIORITIES).optional(),
+    labels: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+    repo: z.string().trim().max(200).optional(),
+  });
+  api.get("/boards", async (c) => {
+    need(c, "boards:read");
+    return c.json({ boards: await boards().list() });
+  });
+  api.get("/boards/:key", async (c) => {
+    need(c, "boards:read");
+    return c.json(await boards().get(c.req.param("key").toUpperCase()));
+  });
+  api.get("/boards/items/:ref", async (c) => {
+    need(c, "boards:read");
+    return c.json(await boards().item(await boards().idOf(c.req.param("ref"))));
+  });
+  api.post("/boards/:key/items", async (c) => {
+    const key = need(c, "boards:write");
+    const input = await body(c, cardInput);
+    const b = await boards().get(c.req.param("key").toUpperCase());
+    const item = await boards().create(b.key, { title: input.title, body: input.body, statusId: statusIdOf(b, input.status), priority: input.priority, labels: input.labels, repo: input.repo }, actorOf(key));
+    return c.json(item, 201);
+  });
+  api.patch("/boards/items/:ref", async (c) => {
+    const key = need(c, "boards:write");
+    const input = await body(c, cardInput.partial().extend({ contentVersion: z.number().int().nonnegative().optional() }));
+    const id = await boards().idOf(c.req.param("ref"));
+    const current = await boards().item(id);
+    const b = await boards().get(current.ref.split("-")[0]!);
+    const content = input.title !== undefined || input.body !== undefined || input.repo !== undefined;
+    const item = await boards().update(
+      id,
+      {
+        // Without contentVersion, a content edit applies on top of the card as it is now.
+        ...(content ? { contentVersion: input.contentVersion ?? current.contentVersion } : {}),
+        title: input.title,
+        body: input.body,
+        repo: input.repo,
+        statusId: statusIdOf(b, input.status),
+        priority: input.priority,
+        labels: input.labels,
+      },
+      actorOf(key),
+    );
+    return c.json(item);
+  });
+  api.post("/boards/items/:ref/comments", async (c) => {
+    const key = need(c, "boards:write");
+    const input = await body(c, z.object({ body: z.string().trim().min(1).max(BOARD_LIMITS.body) }));
+    return c.json(await boards().comment(await boards().idOf(c.req.param("ref")), input.body, actorOf(key)), 201);
+  });
+
+  // --- code maps ---------------------------------------------------------------
+  const codemaps = () => {
+    if (!deps.codemaps) throw new HttpError(503, "Code maps aren't available on this dashboard");
+    return deps.codemaps;
+  };
+  api.get("/codemaps", async (c) => {
+    need(c, "codemaps:read");
+    return c.json({ repos: await codemaps().list() });
+  });
+  api.get("/codemaps/:id", async (c) => {
+    need(c, "codemaps:read");
+    const part = c.req.query("part");
+    return c.json(await codemaps().get(c.req.param("id"), part || undefined));
+  });
+
   // --- models (CLIProxyAPI) ---------------------------------------------------
-  api.all("/cpa/:provider{openai|anthropic}/*", async (c) => {
+  api.all("/cpa/:provider{openai|anthropic|google}/*", async (c) => {
     const key = need(c, "models");
     const cpa = deps.cpa;
     if (!cpa || !cpa.enabled()) throw new HttpError(503, "The model proxy isn't set up on this dashboard");
