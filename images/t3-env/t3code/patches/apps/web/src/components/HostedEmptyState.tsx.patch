@@ -1,28 +1,19 @@
 # Local environment (see PATCHING.md → Local environment): the T3 Manager desktop app never runs a local server and it can't be turned on.
 diff --git a/apps/web/src/components/HostedEmptyState.tsx b/apps/web/src/components/HostedEmptyState.tsx
-index 3c4f2a3024990d90af9cb51ceb82d4425ac2ca92..67db7663d360582b86c3d370208cd959e1e2dafa 100644
+index 3c4f2a3024990d90af9cb51ceb82d4425ac2ca92..d8732935101d3571f89c940e3009bae6d618dbeb 100644
 --- a/apps/web/src/components/HostedEmptyState.tsx
 +++ b/apps/web/src/components/HostedEmptyState.tsx
-@@ -38,16 +38,14 @@ export function HostedEmptyState() {
+@@ -38,11 +38,11 @@ export function HostedEmptyState() {
          <Empty className="flex-1">
            <EmptyHeader>
              <EmptyTitle>
 -              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
-+              {localEnvironmentOff ? "No environment connected" : "No computer connected"}
++              {localEnvironmentOff ? "No environment connected" : <T>No computer connected</T>}
              </EmptyTitle>
              <EmptyDescription>
--              {localEnvironmentOff ? (
+               {localEnvironmentOff ? (
 -                <T>Turn it back on, or connect a different computer.</T>
--              ) : cloudEnabled ? (
--                <T>Your agents run on your computer.</T>
--              ) : (
--                <T>Your agents run on your computer. Start T3 Code there first.</T>
--              )}
-+              {localEnvironmentOff
-+                ? "Agents run in remote environments. Sign in to T3 Manager or connect one."
-+                : cloudEnabled
-+                  ? "Your agents run on your computer."
-+                  : "Your agents run on your computer. Start T3 Code there first."}
-             </EmptyDescription>
-           </EmptyHeader>
-           <EmptyContent>
++                "Agents run in remote environments. Sign in to T3 Manager or connect one."
+               ) : cloudEnabled ? (
+                 <T>Your agents run on your computer.</T>
+               ) : (

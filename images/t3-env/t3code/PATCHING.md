@@ -290,6 +290,7 @@ Thread sharing). Keep these when merging upstream:
 | `apps/server/src/auth/EnvironmentAuth.ts`, `ws.ts`, `orchestration-v2/http.ts`, `assets/` | The HTTP allowlist, filtered shell and thread routes, redacted server config, `sharedBy` stamping and the mode ceiling |
 | `apps/web/src/t3manager/share*.ts`, `ThreadShareCoordinator.tsx` (new) | Incoming shares (desktop sign-in only; a browser gets a toast to use the desktop app) and the connections to owners' environments |
 | `apps/web/src/components/chat/ThreadShareDialog.tsx` (new), `Sidebar*.tsx`, `ChatView.tsx`, `ChatHeader.tsx` | The Share dialog, the Shared section and the per-thread gating |
+| `ws.ts`, web `CommandPalette.tsx`, `threadActionMenu.logic.ts`, `LabsSettingsPanel.tsx`, mobile `useCanShareWithGuest.ts` | Upstream's guest links are off: `guestShareCreate` always fails, and neither web nor mobile offers "Share with guest" |
 
 When upstream adds an RPC a thread view calls on connect, check a shared
 thread still loads: a denial there shows up as a disabled composer or an

@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
-index 48e7fc02b5b32b883d02a161ea51b915561ab3fe..b2343162661e6c4c27798d9ff2757018ba8f085c 100644
+index 48e7fc02b5b32b883d02a161ea51b915561ab3fe..2c895cb8c8d04dc95a2f8d2c20a603ff5669f1b5 100644
 --- a/apps/mobile/src/state/use-thread-composer-state.ts
 +++ b/apps/mobile/src/state/use-thread-composer-state.ts
 @@ -29,11 +29,11 @@ import { useEffect, useRef, useState } from "react";
@@ -82,19 +82,22 @@ index 48e7fc02b5b32b883d02a161ea51b915561ab3fe..b2343162661e6c4c27798d9ff2757018
        ...(compactBeforeSend
          ? { compactBeforeSend, dispatchMode: "queue" as const }
          : followUpDispatchMode === null
-@@ -1017,7 +1042,10 @@ export function useThreadComposerState(input: {
+@@ -1017,7 +1042,13 @@ export function useThreadComposerState(input: {
        attachments: [],
        modelSelection,
        runtimeMode: thread.runtimeMode,
 -      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
 +      interactionMode: resolvePendingTaskInteractionMode({
 +        planModeEnabled,
++        provider: serverConfig?.providers.find(
++          (candidate) => candidate.instanceId === modelSelection.instanceId,
++        ),
 +        draftInteractionMode: thread.interactionMode,
 +      }),
        createdAt: metadata.createdAt,
      });
      return messageId;
-@@ -1047,6 +1075,20 @@ export function useThreadComposerState(input: {
+@@ -1047,6 +1078,20 @@ export function useThreadComposerState(input: {
      removeComposerDraftAttachment(threadKey, imageId);
    };
  
@@ -115,7 +118,7 @@ index 48e7fc02b5b32b883d02a161ea51b915561ab3fe..b2343162661e6c4c27798d9ff2757018
    return {
      feedbackSubmissions,
      dismissFeedback,
-@@ -1097,6 +1139,7 @@ export function useThreadComposerState(input: {
+@@ -1097,6 +1142,7 @@ export function useThreadComposerState(input: {
      onRemoveDraftImage,
      onSendMessage,
      onSendCommand,

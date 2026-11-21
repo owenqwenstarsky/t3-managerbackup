@@ -1,6 +1,6 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8297bc2ac 100644
+index e0a12417848fa097a20dd7309b5e3c8467a95bf5..f9e89a270e169f0eb0f1dbad8cc48b2d9036e478 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -582,6 +582,12 @@ export function useSettingsRestore(onRestored?: () => void) {
@@ -81,7 +81,15 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("delete-confirmation")}
            description={<T>Ask before deleting a thread and its chat history.</T>}
            resetAction={
-@@ -1117,6 +1132,7 @@ export function GeneralSettingsPanel() {
+@@ -1046,6 +1061,7 @@ export function GeneralSettingsPanel() {
+           }
+         />
+         <SettingsRow
++          clientSettingKeys={["confirmTerminalClose"]}
+           {...setting("terminal-close-confirmation")}
+           description={<T>Ask before closing terminals and stopping their running processes.</T>}
+           resetAction={
+@@ -1117,6 +1133,7 @@ export function GeneralSettingsPanel() {
  
        <SettingsSection id="display" title={gt("Display")}>
          <SettingsRow
@@ -89,7 +97,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("language")}
            description={<T>System default follows your browser or OS language.</T>}
            resetAction={
-@@ -1161,6 +1177,7 @@ export function GeneralSettingsPanel() {
+@@ -1161,6 +1178,7 @@ export function GeneralSettingsPanel() {
            }
          />
          <SettingsRow
@@ -97,7 +105,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("time-format")}
            description={<T>System default follows your browser or OS clock preference.</T>}
            resetAction={
-@@ -1229,6 +1246,7 @@ export function ChatSettingsPanel() {
+@@ -1229,6 +1247,7 @@ export function ChatSettingsPanel() {
      <SettingsPageContainer>
        <SettingsSection id="composer" title={gt("Composer")}>
          <SettingsRow
@@ -105,7 +113,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("composer-rich-text")}
            description={gt("Show formatted Markdown as you type.")}
            resetAction={
-@@ -1255,6 +1273,7 @@ export function ChatSettingsPanel() {
+@@ -1255,6 +1274,7 @@ export function ChatSettingsPanel() {
            }
          />
          <SettingsRow
@@ -113,7 +121,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("send-shortcut")}
            description={gt("Choose when Enter sends a prompt or inserts a new line")}
            resetAction={
-@@ -1302,6 +1321,7 @@ export function ChatSettingsPanel() {
+@@ -1302,6 +1322,7 @@ export function ChatSettingsPanel() {
          />
          <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
            <SettingsRow
@@ -121,7 +129,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
              {...setting("skills-in-slash-menu")}
              description={gt(
                "Also include skills in the / command menu. Skills always appear when you type $.",
-@@ -1333,6 +1353,7 @@ export function ChatSettingsPanel() {
+@@ -1333,6 +1354,7 @@ export function ChatSettingsPanel() {
  
        <SettingsSection id="follow-ups" title={gt("Follow-ups")}>
          <SettingsRow
@@ -129,7 +137,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("follow-up-behavior")}
            description={
              settings.sendShortcut === "mod-enter-multiline"
-@@ -1422,6 +1443,7 @@ function ToolCallVisibilityRow() {
+@@ -1422,6 +1444,7 @@ function ToolCallVisibilityRow() {
    const updateSettings = useUpdateScopedSettings();
    return (
      <SettingsRow
@@ -137,7 +145,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
        {...setting("tool-call-visibility")}
        description={gt(
          "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-@@ -1477,6 +1499,7 @@ function ScreenReaderAnnouncementsRow() {
+@@ -1477,6 +1500,7 @@ function ScreenReaderAnnouncementsRow() {
    const updateSettings = useUpdateScopedSettings();
    return (
      <SettingsRow
@@ -145,7 +153,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
        {...setting("screen-reader-announcements")}
        description={gt(
          "What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step.",
-@@ -1532,6 +1555,7 @@ function ScreenReaderWindowTitleRow() {
+@@ -1532,6 +1556,7 @@ function ScreenReaderWindowTitleRow() {
    const updateSettings = useUpdateScopedSettings();
    return (
      <SettingsRow
@@ -153,7 +161,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
        {...setting("screen-reader-window-title")}
        description={gt(
          "Start the window title with the thread's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens, and time trackers see it too.",
-@@ -1566,6 +1590,7 @@ function DiffColorsSettingsRow() {
+@@ -1566,6 +1591,7 @@ function DiffColorsSettingsRow() {
    const updateSettings = useUpdateScopedSettings();
    return (
      <SettingsRow
@@ -161,7 +169,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
        {...setting("diff-color-scheme")}
        description={gt("Choose colors for additions and deletions, including change counts.")}
        resetAction={
-@@ -1631,6 +1656,7 @@ export function DiffsSettingsPanel() {
+@@ -1631,6 +1657,7 @@ export function DiffsSettingsPanel() {
      <SettingsPageContainer>
        <SettingsSection id="diffs" title={gt("Diffs")}>
          <SettingsRow
@@ -169,7 +177,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("diff-layout")}
            description={gt(
              "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.",
-@@ -1667,6 +1693,7 @@ export function DiffsSettingsPanel() {
+@@ -1667,6 +1694,7 @@ export function DiffsSettingsPanel() {
            }
          />
          <SettingsRow
@@ -177,7 +185,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("hide-whitespace-changes")}
            description={gt("Set whether the diff panel ignores whitespace-only edits by default.")}
            resetAction={
-@@ -1692,6 +1719,7 @@ export function DiffsSettingsPanel() {
+@@ -1692,6 +1720,7 @@ export function DiffsSettingsPanel() {
            }
          />
          <SettingsRow
@@ -185,7 +193,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("default-diff-file-state")}
            description={gt(
              "Start with files expanded or collapsed when opening diffs or a pull request's Code tab.",
-@@ -1742,6 +1770,7 @@ export function DiffsSettingsPanel() {
+@@ -1742,6 +1771,7 @@ export function DiffsSettingsPanel() {
  
        <SettingsSection id="pull-requests" title={gt("Pull requests")}>
          <SettingsRow
@@ -193,7 +201,7 @@ index e0a12417848fa097a20dd7309b5e3c8467a95bf5..3e51aac7f04cd5d309f3655a677d58f8
            {...setting("proactive-panels")}
            description={gt(
              "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-@@ -2214,7 +2243,9 @@ export function ThreadsSettingsPanel() {
+@@ -2214,7 +2244,9 @@ export function ThreadsSettingsPanel() {
                      model={textGenModel}
                      modelOptions={textGenModelOptions}
                      allowPromptInjectedEffort={false}
