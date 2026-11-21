@@ -241,3 +241,19 @@ jobs:
       - run: bash images/t3-env/test/php-select.sh
       # The agent config writers (configure-agents, configure-mcp, agent-guidance), offline.
       - run: bash images/t3-env/test/agent-config.sh
+
+  docker-guard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/docker-guard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/docker-guard/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: CGO_ENABLED=0 go build -o /dev/null .
