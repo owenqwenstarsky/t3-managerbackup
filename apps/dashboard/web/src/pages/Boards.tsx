@@ -62,7 +62,7 @@ function BoardList({ onOpen }: { onOpen: (key: string) => void }) {
           ))}
         </div>
       ) : boards.data?.length ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {boards.data.map((b) => (
             <a
               key={b.id}
@@ -76,7 +76,7 @@ function BoardList({ onOpen }: { onOpen: (key: string) => void }) {
             >
               <div className="flex items-center gap-2">
                 <span className="rounded-md bg-accent-wash px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent">{b.key}</span>
-                <span className="truncate font-semibold text-ink">{b.title}</span>
+                <span className="min-w-0 truncate font-semibold text-ink">{b.title}</span>
               </div>
               {b.description && <p className="mt-1.5 line-clamp-2 text-[13px] text-ink-3">{b.description}</p>}
               <div className="mt-3 text-xs text-ink-3 tabular">

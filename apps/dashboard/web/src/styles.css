@@ -121,3 +121,4 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 }
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
+@keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }

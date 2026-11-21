@@ -493,7 +493,7 @@ export function SkillsPage() {
         </div>
       )}
       {drag.depth > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4 lg:left-(--sidebar-w)">
           <div className="card flex items-center gap-2 px-4 py-2.5 text-sm shadow-xl">
             <Upload className="size-4 text-accent" />
             {drag.target ? (
@@ -597,7 +597,7 @@ function SkillTree({
   const pct = Math.min(100, (usage.bytes / usage.limits.maxTotalBytes) * 100);
 
   return (
-    <Card className={cx("flex flex-col overflow-hidden lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)]", className)}>
+    <Card className={cx("flex flex-col overflow-hidden lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)]", className)}>
       <div className="border-b border-line p-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />

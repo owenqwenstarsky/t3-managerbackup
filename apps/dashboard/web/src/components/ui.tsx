@@ -9,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { copyText } from "../lib/clipboard";
 import { ago } from "../lib/format";
@@ -76,8 +77,8 @@ export function Tooltip({
 }: {
   content: ReactNode;
   children: ReactNode;
-  side?: "top" | "bottom";
-  align?: "center" | "end";
+  side?: "top" | "bottom" | "right";
+  align?: "start" | "center" | "end";
   hidden?: boolean;
   className?: string;
 }) {
@@ -92,8 +93,9 @@ export function Tooltip({
           className={cx(
             "pointer-events-none absolute z-50 hidden w-max max-w-[min(18rem,calc(100vw-2rem))] rounded-md bg-ink px-2 py-1 text-[11px] font-medium leading-snug text-page shadow-lg",
             "group-hover/tip:block group-has-[:focus-visible]/tip:block",
-            align === "end" ? "right-0" : "left-1/2 -translate-x-1/2",
-            side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+            side === "right"
+              ? "left-full top-1/2 ml-2 -translate-y-1/2"
+              : cx(align === "end" ? "right-0" : align === "start" ? "left-0" : "left-1/2 -translate-x-1/2", side === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5"),
           )}
         >
           {content}
@@ -200,25 +202,14 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
 /** Open modals, innermost last: only the top one reacts to Escape and traps focus. */
 const modalStack: string[] = [];
 
-export function Modal({
-  open,
-  onClose,
-  title,
-  subtitle,
-  children,
-  footer,
-  width = "max-w-lg",
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: ReactNode;
-  subtitle?: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-  width?: string;
-}) {
+/**
+ * What every dialog does while open: locks page scroll, moves focus in (to an
+ * `[autofocus]`/`[data-autofocus]` element, else the dialog), closes on Escape,
+ * keeps Tab inside, and gives focus back on close. Nested dialogs leave this to
+ * the innermost one.
+ */
+export function useDialog(open: boolean, ref: RefObject<HTMLElement | null>, onClose: () => void) {
   const id = useId();
-  const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -265,7 +256,29 @@ export function Modal({
       if (modalStack.length === 0) document.body.style.overflow = overflow;
       if (previous && document.contains(previous)) previous.focus({ preventScroll: true });
     };
-  }, [open, id]);
+  }, [open, id, ref]);
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  footer,
+  width = "max-w-lg",
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  width?: string;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  useDialog(open, ref, onClose);
 
   if (!open) return null;
   return (
@@ -508,8 +521,24 @@ function useTick(ms: number) {
 
 export type MenuItem = { label: string; icon?: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; hint?: string };
 
-/** Dropdown menu behind an icon button. Keyboard: Enter/Space/↓ open, ↑↓ Home End move, Escape closes. */
-export function Menu({ label, icon, items }: { label: string; icon: ReactNode; items: (MenuItem | null | false | undefined)[] }) {
+/**
+ * Dropdown menu behind an icon button. Keyboard: Enter/Space/↓ open, ↑↓ Home End move, Escape closes.
+ * `side="top"` opens it upwards, for a trigger near the bottom of the screen; `align="start"`
+ * lines it up with the trigger's left edge instead of its right, for a trigger near the left edge.
+ */
+export function Menu({
+  label,
+  icon,
+  items,
+  side = "bottom",
+  align = "end",
+}: {
+  label: string;
+  icon: ReactNode;
+  items: (MenuItem | null | false | undefined)[];
+  side?: "top" | "bottom";
+  align?: "start" | "end";
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -559,7 +588,7 @@ export function Menu({ label, icon, items }: { label: string; icon: ReactNode; i
 
   return (
     <div className="relative" ref={ref}>
-      <Tooltip content={label} hidden={open} align="end">
+      <Tooltip content={label} hidden={open} align={align} side={side}>
         <Button
           ref={triggerRef}
           size="sm"
@@ -579,7 +608,7 @@ export function Menu({ label, icon, items }: { label: string; icon: ReactNode; i
         />
       </Tooltip>
       {open && (
-        <div ref={listRef} id={menuId} role="menu" aria-label={label} onKeyDown={onListKey} className="absolute right-0 z-30 mt-1 min-w-48 card p-1 shadow-xl">
+        <div ref={listRef} id={menuId} role="menu" aria-label={label} onKeyDown={onListKey} className={cx("absolute z-30 min-w-48 card p-1 shadow-xl", align === "start" ? "left-0" : "right-0", side === "top" ? "bottom-full mb-1" : "mt-1")}>
           {visible.map((item, i) => (
             <button
               key={`${i}-${item.label}`}

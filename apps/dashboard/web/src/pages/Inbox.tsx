@@ -27,6 +27,19 @@ interface Inbox {
   mentions: { id: string; ref: string; title: string; excerpt: string; at: string }[];
 }
 
+/**
+ * The signed-in person's inbox. The page and the sidebar badge share one query,
+ * so the count next to "Inbox" always matches what the page shows.
+ */
+export function useInbox(refetchInterval: number) {
+  return useQuery({ queryKey: ["inbox"], queryFn: () => api<Inbox>("/me/inbox"), refetchInterval });
+}
+
+/** Cards waiting on this person to act: plans to approve and reviews that stopped for a person. */
+export function inboxActionCount(inbox: Inbox | undefined): number {
+  return inbox ? inbox.planReady.length + inbox.needsHuman.length : 0;
+}
+
 const cardHref = (ref: string, id: string) => `#/boards?b=${encodeURIComponent(ref.slice(0, ref.lastIndexOf("-")))}&item=${encodeURIComponent(id)}`;
 
 function Group({ title, icon, children, count }: { title: string; icon: ReactNode; children: ReactNode; count: number }) {
@@ -59,7 +72,7 @@ function Row({ c }: { c: InboxCard }) {
 
 export function InboxPage() {
   useDocumentTitle("Inbox");
-  const q = useQuery({ queryKey: ["inbox"], queryFn: () => api<Inbox>("/me/inbox"), refetchInterval: 30_000 });
+  const q = useInbox(30_000);
   const d = q.data;
   const empty = d && !d.planReady.length && !d.needsHuman.length && !d.mine.length && !d.mentions.length;
   return (

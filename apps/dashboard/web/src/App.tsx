@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KanbanSquare, Map as MapIcon, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff, Inbox as InboxIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { PublicUser, SessionInfo } from "../../server/shared/types";
+import { RefreshCw, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
-import { Button, Card, IconButton, Menu, Modal, Skeleton, Spinner, cx } from "./components/ui";
+import { AppShell } from "./components/Sidebar";
+import { Button, Card, Modal, Skeleton, Spinner } from "./components/ui";
 import { api } from "./lib/api";
-import { buildHash, pendingNavigationBlock, splitHash, useDocumentTitle, useHashParams } from "./lib/hooks";
+import { buildHash, pendingNavigationBlock, useDocumentTitle, useHashParams } from "./lib/hooks";
+import { AUTHORIZE_DESKTOP, navFor, readRoute, type Page, type Route } from "./lib/nav";
 import { MeContext } from "./lib/session";
 import { AccountPage } from "./pages/Account";
 import { AccountsPage } from "./pages/Accounts";
-import { AUTHORIZE_DESKTOP, AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
+import { AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
 import { BoardsPage } from "./pages/Boards";
 import { CodeMapsPage } from "./pages/CodeMaps";
 import { EnvironmentsPage } from "./pages/Environments";
@@ -22,40 +24,12 @@ import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
 import { InboxPage } from "./pages/Inbox";
 
-type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
-const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
-  { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
-  { id: "boards", label: "Boards", short: "Boards", icon: <KanbanSquare className="size-4" /> },
-  { id: "inbox", label: "Inbox", short: "Inbox", icon: <InboxIcon className="size-4" /> },
-  // Admins see everyone's limits on the Users page.
-  { id: "my-usage", label: "My usage", short: "Usage", icon: <Gauge className="size-4" />, userOnly: true },
-  { id: "account", label: "Account", short: "Account", icon: <CircleUserRound className="size-4" /> },
-  { id: "accounts", label: "Accounts", short: "Accounts", icon: <KeyRound className="size-4" />, admin: true },
-  { id: "usage", label: "Usage", short: "Usage", icon: <BarChart3 className="size-4" />, admin: true },
-  { id: "skills", label: "Skills", short: "Skills", icon: <Sparkles className="size-4" />, admin: true },
-  { id: "codemaps", label: "Code maps", short: "Maps", icon: <MapIcon className="size-4" />, admin: true },
-  { id: "users", label: "Users", short: "Users", icon: <UsersIcon className="size-4" />, admin: true },
-  { id: "settings", label: "Settings", short: "Settings", icon: <SettingsIcon className="size-4" />, admin: true },
-];
-
 function userIdOf(s: SessionInfo | undefined): string | null | undefined {
   if (!s) return undefined;
   return s.state === "signed-in" ? s.user.id : null;
 }
 
-function navFor(user: PublicUser) {
-  const admin = user.role === "admin";
-  return NAV.filter((n) => (n.admin ? admin : n.userOnly ? !admin : true));
-}
-
-/** A NAV page, or the desktop app's sign-in prompt (shown on its own, without the app chrome). */
-type Route = Page | typeof AUTHORIZE_DESKTOP;
-
-function readHash(): Route {
-  const h = splitHash(window.location.hash).path.replace(/^\//, "");
-  if (h === AUTHORIZE_DESKTOP) return AUTHORIZE_DESKTOP;
-  return NAV.some((n) => n.id === h) ? (h as Page) : "envs";
-}
+const readHash = (): Route => readRoute(window.location.hash);
 
 function useTheme() {
   const [theme, setTheme] = useState<"light" | "dark" | null>(() => {
@@ -188,74 +162,20 @@ export function App() {
   if (me.mustChangePassword) return <ChangePasswordScreen user={me} onDone={adopt} onSignOut={signOut} />;
   // After every gate above, so a signed-out person signs in first and lands back here (the hash is left alone).
   if (page === AUTHORIZE_DESKTOP) return <AuthorizeDesktopPage key={me.id} me={me} />;
-  const nav = navFor(me);
-  const current: Page = nav.find((n) => n.id === page)?.id ?? "envs";
+  const current: Page = navFor(me).find((n) => n.id === page)?.id ?? "envs";
 
   return (
     // Keyed by user, so nothing open (a pairing token, a form) carries over to someone else.
-    <div className="min-h-screen" key={me.id}>
-      <a
-        href="#main"
-        onClick={(e) => {
-          // The hash is the router, so move focus instead of navigating.
-          e.preventDefault();
-          document.getElementById("main")?.focus();
-        }}
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-lg">
-        Skip to content
-      </a>
-      <header className="sticky top-0 z-40 border-b border-line bg-surface/85 backdrop-blur">
-        <div className="mx-auto max-w-[1440px] px-3 sm:px-6 h-14 flex items-center gap-2 sm:gap-6">
-          <div className="flex shrink-0 items-center gap-2 font-semibold">
-            <img src="/favicon.svg" alt="" className="size-6" />
-            <span className="hidden md:inline">T3 Manager</span>
-          </div>
-          <nav aria-label="Main" className="flex min-w-0 flex-1 sm:flex-none gap-0.5 sm:gap-1 overflow-x-auto scrollbar-none">
-            {nav.map((n) => {
-              const active = current === n.id;
-              return (
-                <a
-                  key={n.id}
-                  href={buildHash(n.id)}
-                  aria-current={active ? "page" : undefined}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                    e.preventDefault();
-                    void go(n.id);
-                  }}
-                  className={cx(
-                    "inline-flex flex-1 sm:flex-none flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 rounded-lg px-2 sm:px-3 h-11 sm:h-8 font-medium transition whitespace-nowrap",
-                    active ? "bg-surface-2 text-ink" : "text-ink-3 hover:text-ink",
-                  )}
-                >
-                  {n.icon}
-                  <span className="text-[10.5px] leading-none sm:hidden">{n.short}</span>
-                  <span className="hidden sm:inline text-sm">{n.label}</span>
-                </a>
-              );
-            })}
-          </nav>
-          <div className="hidden sm:block flex-1" />
-          <IconButton
-            label={theme.isDark ? "Switch to light theme" : "Switch to dark theme"}
-            icon={theme.isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            onClick={theme.toggle}
-          />
-          <div className="flex items-center gap-1">
-            <span className="hidden lg:block max-w-40 truncate text-[13px] text-ink-3" title={`${me.displayName} (${me.username})`}>
-              {me.displayName}
-            </span>
-            <Menu
-              label={`Signed in as ${me.displayName}`}
-              icon={signingOut ? <Spinner className="size-4" /> : <UserRound className="size-4" />}
-              items={[
-                { label: "Change password…", icon: <KeyRound className="size-4" />, onClick: () => setChangingPassword(true), hint: `${me.username}${me.role === "admin" ? " · admin" : ""}` },
-                { label: "Sign out", icon: <LogOut className="size-4" />, onClick: () => void signOut() },
-              ]}
-            />
-          </div>
-        </div>
-      </header>
+    <AppShell
+      key={me.id}
+      me={me}
+      current={current}
+      go={(p) => void go(p)}
+      theme={theme}
+      onChangePassword={() => setChangingPassword(true)}
+      onSignOut={() => void signOut()}
+      signingOut={signingOut}
+    >
       {changingPassword && (
         <Modal open onClose={() => setChangingPassword(false)} title="Change your password" subtitle="Your other signed-in browsers are signed out.">
           <PasswordForm
@@ -269,22 +189,20 @@ export function App() {
           />
         </Modal>
       )}
-      <main id="main" tabIndex={-1} className="outline-none mx-auto max-w-[1440px] px-4 sm:px-6 py-6">
-        <MeContext.Provider value={me}>
-          {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
-          {current === "boards" && <BoardsPage />}
-          {current === "inbox" && <InboxPage />}
-          {current === "my-usage" && <MyUsagePage />}
-          {current === "account" && <AccountPage />}
-          {current === "accounts" && <AccountsPage />}
-          {current === "usage" && <UsageWithEnv />}
-          {current === "skills" && <SkillsPage />}
-          {current === "codemaps" && <CodeMapsPage />}
-          {current === "users" && <UsersPage />}
-          {current === "settings" && <SettingsPage />}
-        </MeContext.Provider>
-      </main>
-    </div>
+      <MeContext.Provider value={me}>
+        {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
+        {current === "boards" && <BoardsPage />}
+        {current === "inbox" && <InboxPage />}
+        {current === "my-usage" && <MyUsagePage />}
+        {current === "account" && <AccountPage />}
+        {current === "accounts" && <AccountsPage />}
+        {current === "usage" && <UsageWithEnv />}
+        {current === "skills" && <SkillsPage />}
+        {current === "codemaps" && <CodeMapsPage />}
+        {current === "users" && <UsersPage />}
+        {current === "settings" && <SettingsPage />}
+      </MeContext.Provider>
+    </AppShell>
   );
 }
 
