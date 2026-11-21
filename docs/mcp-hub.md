@@ -1,7 +1,7 @@
-# MCP hub: Pterodactyl, code maps and cloud sandboxes
+# MCP hub and environment gateway
 
 The MCP hub (`services/mcp-hub`) is one internal service that serves the
-agents' tools that need credentials or shared data. It has three modules:
+agents' tools that need credentials or shared data. It has four modules:
 
 - **ptero**: tools for diagnosing and managing game servers on a Pterodactyl
   panel.
@@ -12,6 +12,8 @@ agents' tools that need credentials or shared data. It has three modules:
   server stays a stdio process in the environment (it packs repositories and
   writes downloads locally) and calls the hub for everything else (see
   [Sandbox module](#sandbox-module)).
+- **git**: streaming Git and Gitea brokers with repository scopes and protected
+  branch rules (see [Git and Gitea broker](#git-and-gitea-broker)).
 
 ```
 env container ──HTTP, Bearer <env token>──▶ mcp-hub:8318 /mcp/<module>   ──▶ panel /api/client
@@ -49,8 +51,9 @@ environment's sandboxes, so:
 
 - It is a standalone npm package bundled into `dist/server.mjs`, with an image
   built from its `Dockerfile`.
-- The compose service `mcp-hub` runs it on `t3-net`, with no published ports.
-  It also joins the tailnet, outbound only (see [Network](#network)).
+- The compose service `mcp-hub` joins the control and egress networks and each
+  environment network, with no published ports. It also joins the tailnet,
+  outbound only (see [Network](#network)).
 
 **Ports and endpoints**
 
@@ -59,10 +62,10 @@ environment's sandboxes, so:
     built per request for the environment the token belongs to. Responses are
     SSE, so progress notifications reach the client during long waits.
   - `/transfer/<id>`: one-time transfer links.
-  - `/healthz`.
-- **Admin port 8319:** every call needs `MCP_HUB_MANAGEMENT_PASSWORD`.
-  Environments are on the same network, so the secret is what protects it,
-  not the port.
+  - `/healthz` and `/readyz` (also on the admin port).
+- **Admin port 8319:** management calls need `MCP_HUB_MANAGEMENT_PASSWORD`.
+  The management port stays on the control network; credentials still protect every
+  admin route. `/healthz` and `/readyz` are public on both ports.
   - `PUT /admin/state`
   - `GET /admin/health`
   - `POST /admin/modules/<id>/test`
@@ -172,7 +175,7 @@ and the Wings nodes can be on the tailnet, on the internet, or both:
   Without one, its log shows a login URL; log in, then restart the hub. Its
   node state lives in the `mcp-hub-tailscale` volume.
 - It runs with `--shields-up`, so nothing on the tailnet can connect to it.
-  Environments still reach it only on `t3-net`.
+  Environments reach it through their own environment network.
 - The auth key's tag (`tag:t3` in the README's setup) needs an ACL grant to
   the panel and Wings ports, for example
   `{ "src": ["tag:t3"], "dst": ["tag:ptero"], "ip": ["tcp:443", "tcp:8080"] }`.
@@ -403,6 +406,12 @@ and `terminate {id}` (the kill switch, audited).
    - `registerTools(server, ctx)` for MCP tools (with `instructions`), where
      `ctx` holds the environment's name, its config (scope applied),
      `transfers` and `log`; and/or `agentApi` for a helper in the image;
+   - `agentRaw: [{prefix, handle(ctx, req, res, subpath)}]` for streaming HTTP
+     routes. Prefixes start with `/` and match that path or a child path.
+     Dispatch runs before JSON parsing and method restrictions: handlers own
+     method validation and body streaming. `ctx` contains `env`, scoped `config`,
+     `log` and `audit`, just like `agentApi`. Authentication and module access
+     use the same checks as the other agent routes;
    - optionally `applyScope`, `background` (started with the hub; returns a
      stop function), `audit: false`, `test`, `adminRoutes`, `describeError`
      and `shutdown`.
@@ -431,3 +440,117 @@ Tests use a local fake panel and Wings (`test/fake-panel.ts`: HTTP routes,
 signed URLs, and a websocket console with origin check, auth, history,
 commands, power state changes and token refresh). `test/hub.test.ts` drives
 the real hub with the SDK's Streamable HTTP client.
+
+
+## Readiness
+
+`/healthz` returns 200 while the process serves requests. `/readyz` on both
+8318 and 8319 returns `{ready:true,reasons:[]}` once a valid persisted state
+has loaded or a valid state has been pushed, including an intentionally empty
+state. It returns 503 with `{ready:false,reasons:[...]}` before that, for an
+invalid configured module, or as soon as shutdown begins. Unconfigured modules
+and unknown modules from a newer dashboard do not block readiness. The check
+validates local configuration; upstream availability is checked by requests,
+so a panel outage does not take unrelated modules offline.
+
+## Git and Gitea broker
+
+The `git` module keeps upstream Git and Gitea credentials in the hub. It has
+raw HTTP routes rather than MCP tools. Each environment receives only its hub
+token: HTTP Basic password (any username), `Authorization: Bearer <token>`, or
+`Authorization: token <token>`. The admin API continues to require its own
+Bearer management secret.
+
+The dashboard pushes this config under `state.modules.git`:
+
+```ts
+{
+  hosts: [{host, scheme: "https" | "http", auth:
+    {kind: "token", username?: string, token: string} |
+    {kind: "github-app", appId: string, installationId: string,
+      privateKey: string, apiUrl?: string}}],
+  gitea: [{id: string, url: string, token: string}],
+  protectedBranches: ["master", "main"],
+  defaultAllow: ["*"]
+}
+```
+
+Hosts are lowercase `host` or `host:port`; the dashboard permits HTTP only
+when the credential has `allowHttp`. Gitea URLs are normalized without trailing
+slashes, and their IDs are the first 12 hex characters of SHA-256 of that URL.
+An environment's `scopes.git = {repos:["owner/repo", "owner/*"]}` replaces the
+repo allowlist. No scope uses `defaultAllow`; an invalid scope permits no repos.
+Repo names are matched case-insensitively and `*` permits all repos.
+
+- `/git/<host>/<path>/info/refs?service=git-upload-pack|git-receive-pack`
+  (GET) and `/git/<host>/<path>/git-upload-pack|git-receive-pack` (POST)
+  stream smart HTTP to the configured origin, preserving the query and Git
+  headers. The last two repo path components determine `owner/repo`, with
+  `.git` removed. Unknown hosts get 404; disallowed repos get 403.
+- Static credentials become upstream Basic auth, using `x-access-token` when
+  no username was configured. GitHub App credentials mint installation tokens
+  with an RS256 JWT via `apiUrl` (default `https://api.github.com`). Tokens are
+  cached until ten minutes before expiry, at most fifty minutes. Redirects
+  are never followed with credentials.
+- Receive-pack buffers only its command pkt-lines (at most 1 MiB), through
+  the flush packet. Gzip bodies are decoded as streams and forwarded decoded,
+  with content encoding and length headers removed. The pack remains streamed.
+  Updates, creations and deletions of `master`, `main`, configured protected
+  branches and a known Gitea default branch are refused before contacting the
+  Git upstream. A mixed push refuses every ref. Git gets a report-status
+  response, including side-band channel 1 when requested, so it prints
+  `[remote rejected] ... (blocked by T3 Manager: push to a branch and open a pull request)`.
+- `/gitea/<id>/api/v1/...` swaps the environment token for the server's
+  `Authorization: token ...`. Repo routes use the same allowlist. Merge,
+  admin, branch protection, repository deletion/transfer, token, SSH/GPG key,
+  repo hook and collaborator routes are denied as specified by the broker
+  policy. Contents writes to protected branches are refused; an omitted branch
+  uses the default branch. If that lookup fails and no branch was specified,
+  the write is refused. Only contents-write JSON is buffered, up to 1 MiB;
+  other request and response bodies stream.
+
+Gitea default branches are looked up with server credentials and cached for
+five minutes. A failed Git default-branch lookup leaves `master`, `main` and
+explicit protected branches guarded. Audits use module `git`: `git.push`
+contains `{refs:[{ref,old,new,result:"ok"|"blocked"|"error"}]}`;
+`git.denied` and `gitea.denied` record refusals. Every non-GET Gitea call,
+including refusals, records `gitea.<METHOD>` and `{status}`. Forwarded push
+outcomes use upstream HTTP status, rather than parsing individual ref reports.
+The dashboard imports these as `hub.*` with the environment owner's actor.
+
+## Environment gateway
+
+Two additional listeners let environments reach model APIs and their dashboard
+API without access to the control services. They stream requests and responses,
+strip hop-by-hop headers (including headers named by `Connection`), and replace
+`X-Forwarded-For` with the immediate peer's IP. Upstreams check their own proxy
+keys; these listeners add no authentication. Ambiguous encoded paths are refused.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GATEWAY_PROXY_PORT` | `8317` | Model gateway; `0` disables |
+| `GATEWAY_PROXY_UPSTREAM` | `http://proxy-control:8317` | Control-network model proxy |
+| `GATEWAY_DASHBOARD_PORT` | `8080` | Environment API gateway; `0` disables |
+| `GATEWAY_DASHBOARD_UPSTREAM` | `http://dashboard-control:8081` | Control-network environment API |
+
+The proxy listener forwards only paths starting `/v1/`, `/v1beta/`,
+`/backend-api/codex/` or `/openai/v1/`, including `/v1/models` and
+`/v1beta/models`. WebSocket upgrades pass through on those paths. All other
+paths, including `/v0/management`, `/t3/v1/usage/feed` and `/management.html`,
+get 403 `{error:"not available from environments"}`. The dashboard listener
+forwards only `/api/env/...`, returning 404 for everything else. Both listeners
+close on shutdown, including upgraded WebSocket connections.
+
+Compose attaches the hub to each environment's network with aliases
+`t3m-gateway`, `proxy`, `dashboard` and `mcp-hub`. Environment defaults are
+`http://t3m-gateway:8317` (model proxy), `http://t3m-gateway:8080` (environment
+API) and `http://t3m-gateway:8318` (hub and brokers). Older images' aliases reach
+the same listeners. The dashboard and proxy control listeners stay on the
+control network.
+
+The broker tests use temporary local bare repos and a real `git http-backend`
+with credential checks; they need the Git CLI. Other tests use fake local Gitea
+and GitHub APIs, generated RSA keys, and streaming HTTP/WebSocket upstreams.
+The Docker build stage includes Git for these tests; the runtime image only
+needs Node. `scripts/handshake.sh` disables the two gateway ports to avoid
+binding their shared development ports.

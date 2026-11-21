@@ -12,9 +12,13 @@ export function bearer(header: string | string[] | undefined): string | undefine
   return m?.[1];
 }
 
-/** The environment a request's bearer token belongs to, if any. */
+/** Environment auth accepts Bearer, Gitea's token scheme, or a Git Basic password. */
 export function authenticate(state: HubState, header: string | string[] | undefined): EnvEntry | undefined {
-  const token = bearer(header);
+  const h = Array.isArray(header) ? header[0] : header;
+  const basic = /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(h ?? "");
+  const decoded = basic ? Buffer.from(basic[1]!, "base64").toString("utf8") : "";
+  const token = bearer(header) ?? /^token\s+(\S+)\s*$/i.exec(h ?? "")?.[1] ??
+    (decoded.includes(":") ? decoded.slice(decoded.indexOf(":") + 1) : undefined);
   if (!token) return undefined;
   const hash = Buffer.from(hashToken(token), "hex");
   for (const env of state.envs) {
