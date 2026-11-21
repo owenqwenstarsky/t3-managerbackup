@@ -243,8 +243,23 @@ function SidebarBody({
           align={collapsed ? "start" : "end"}
           icon={signingOut ? <Spinner className="size-4" /> : <MoreHorizontal className="size-4" />}
           items={[
-            { label: "Change password…", icon: <KeyRound className="size-4" />, onClick: onChangePassword },
-            { label: "Sign out", icon: <LogOut className="size-4" />, onClick: onSignOut },
+            // In the drawer, close it first so the password dialog isn't stacked on top of it.
+            {
+              label: "Change password…",
+              icon: <KeyRound className="size-4" />,
+              onClick: () => {
+                onClose?.();
+                onChangePassword();
+              },
+            },
+            {
+              label: "Sign out",
+              icon: <LogOut className="size-4" />,
+              onClick: () => {
+                onClose?.();
+                onSignOut();
+              },
+            },
           ]}
         />
       </div>
