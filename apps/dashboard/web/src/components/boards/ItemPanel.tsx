@@ -29,7 +29,9 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
   const item = detail.data;
   const panelRef = useRef<HTMLDivElement>(null);
   const [editingBody, setEditingBody] = useState(false);
-  const [refining, setRefining] = useState(false);
+  // The description and version Refine started from: kept while the dialog is open, so someone
+  // else's edit meanwhile neither restarts it nor gets overwritten (saving answers 409).
+  const [refining, setRefining] = useState<{ body: string; version: number } | null>(null);
   // Whatever had focus when the card opened (its card on the board, a table row): focus returns there.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
 
@@ -160,7 +162,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
                   !editingBody && (
                     <div className="flex items-center gap-1">
                       {board.refine && item.body.trim() && (
-                        <Button size="sm" variant="ghost" icon={<Wand className="size-3.5" />} onClick={() => setRefining(true)} title="Tidy the wording and structure with the small model; you check it before it's used">
+                        <Button size="sm" variant="ghost" icon={<Wand className="size-3.5" />} onClick={() => setRefining({ body: item.body, version: item.contentVersion })} title="Tidy the wording and structure with the small model; you check it before it's used">
                           Refine
                         </Button>
                       )}
@@ -174,10 +176,9 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
                 {refining && !editingBody && (
                   <RefineDialog
                     itemId={item.id}
-                    text={item.body}
-                    // The version the refined text was based on: someone else's edit meanwhile answers 409.
-                    onReplace={(body) => edit({ body }, item.contentVersion)}
-                    onClose={() => setRefining(false)}
+                    text={refining.body}
+                    onReplace={(body) => edit({ body }, refining.version)}
+                    onClose={() => setRefining(null)}
                   />
                 )}
                 {editingBody ? (
