@@ -51,12 +51,12 @@ async function admin(method: string, path: string, body?: unknown, secret = SECR
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 }
 
-async function pushState(modules: string[] = ["ptero"], config = pteroConfig()) {
+async function pushState(modules: string[] = ["ptero"], config = pteroConfig(), scopes?: Record<string, unknown>) {
   const r = await admin("PUT", "/admin/state", {
     publicUrl: agentUrl,
     modules: { ptero: config },
     envs: [
-      { name: "alice", tokenHash: hashToken(TOKEN), modules },
+      { name: "alice", tokenHash: hashToken(TOKEN), modules, ...(scopes ? { scopes } : {}) },
       { name: "bob", tokenHash: hashToken("env-token-bob"), modules: [] },
     ],
   });
@@ -470,5 +470,45 @@ describe("ptero tools", () => {
     } finally {
       await pushState();
     }
+  });
+});
+
+describe("per-environment access and the audit log", () => {
+  it("applies the environment's own server access", async () => {
+    try {
+      // Read-only everywhere, except full on Survival; Lobby hidden.
+      await pushState(["ptero"], pteroConfig(), { ptero: { base: "read-only", servers: { [LOBBY]: "hidden", [SURVIVAL]: "full" } } });
+      const c = await connect();
+      const r = (await c.callTool({ name: "ptero_list_servers", arguments: {} })) as { content: { text: string }[] };
+      const text = r.content.map((x) => x.text).join("\n");
+      expect(text).toContain("Survival");
+      expect(text).not.toContain("Lobby");
+      const status = (await c.callTool({ name: "ptero_server_status", arguments: { server: "Lobby" } })) as { isError?: boolean; content: { text: string }[] };
+      expect(status.isError).toBe(true);
+      expect(status.content[0]!.text).toMatch(/No server "Lobby" is available/);
+      const write = (await c.callTool({ name: "ptero_write_file", arguments: { server: "Survival", path: "/scoped.txt", content: "x" } })) as { isError?: boolean };
+      expect(write.isError).not.toBe(true);
+      // A broken scope makes the module unavailable rather than falling back to everything.
+      await pushState(["ptero"], pteroConfig(), { ptero: { base: "everything" } });
+      await expect(connect()).rejects.toThrow();
+    } finally {
+      await pushState();
+    }
+  });
+
+  it("records tool calls that change things, not reads, without file contents", async () => {
+    const before = ((await admin("GET", "/admin/audit")).json.head as number) ?? 0;
+    await call("ptero_read_file", { server: "Lobby", path: "/server.properties" });
+    await call("ptero_write_file", { server: "Lobby", path: "/audit-me.txt", content: "secret contents" });
+    await call("ptero_write_file", { server: "Survival", path: "/nope.txt", content: "x" });
+    const r = await admin("GET", `/admin/audit?after=${before}`);
+    const entries = r.json.entries as { env: string; module: string; action: string; target?: string; outcome: string; detail?: Record<string, unknown>; error?: string }[];
+    expect(entries.map((e) => [e.env, e.module, e.action, e.target, e.outcome])).toEqual([
+      ["alice", "ptero", "ptero_write_file", "Lobby", "ok"],
+      ["alice", "ptero", "ptero_write_file", "Survival", "error"],
+    ]);
+    expect(entries[0]!.detail).toMatchObject({ path: "/audit-me.txt", content: "[15 chars]" });
+    expect(entries[1]!.error).toMatch(/read-only/);
+    expect(JSON.stringify(entries)).not.toContain("secret contents");
   });
 });

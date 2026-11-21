@@ -3,13 +3,10 @@
  * so the requests the SDK sends (paths, query, headers, bodies) are checked
  * without a real account. The live contract test covers the real API.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ProviderError, SdkClient } from "../src/provider.js";
+import { ProviderError, SdkClient } from "../src/modules/sandbox/provider.js";
 
 interface Seen {
   method: string;
@@ -148,17 +145,19 @@ describe("SdkClient requests", () => {
     expect(last("DELETE", "/sandboxes/bx_23456789/commands/42")).toBeDefined();
   });
 
-  it("uploads and downloads through signed URLs", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "t3m-prov-"));
-    writeFileSync(path.join(dir, "in"), "payload");
+  it("hands out signed URLs for uploads and downloads", async () => {
     const c = client();
-    await c.upload("bx_23456789", path.join(dir, "in"), "/tmp/t3m-upload-x.bundle");
-    expect(uploaded).toBe("payload");
-    expect(JSON.parse(last("POST", "/sandboxes/bx_23456789/files/upload-url").body)).toMatchObject({ path: "/tmp/t3m-upload-x.bundle" });
+    expect(await c.uploadUrl("bx_23456789", "/tmp/t3m-upload-x.bundle", 600)).toEqual({ url: `${base}/signed/up`, method: "PUT" });
+    expect(JSON.parse(last("POST", "/sandboxes/bx_23456789/files/upload-url").body)).toMatchObject({ path: "/tmp/t3m-upload-x.bundle", ttlSeconds: 600 });
     expect(await c.fileInfo("bx_23456789", "/tmp/x")).toEqual({ size: 5, isDir: false });
     expect(last("GET", "/sandboxes/bx_23456789/files/info").url.searchParams.get("path")).toBe("/tmp/x");
-    await c.download("bx_23456789", "/tmp/x", path.join(dir, "out"));
-    expect(readFileSync(path.join(dir, "out"), "utf8")).toBe("bytes");
+    expect(await c.downloadUrl("bx_23456789", "/tmp/x", 600)).toEqual({ url: `${base}/signed/down`, method: "GET" });
+  });
+
+  it("checks the key by listing one sandbox", async () => {
+    await client().check();
+    expect(last("GET", "/sandboxes").url.searchParams.get("limit")).toBe("1");
+    await expect(new SdkClient({ apiKey: "nope", apiUrl: `${base}/api/v1` }).check()).rejects.toMatchObject({ status: 401 });
   });
 
   it("turns error responses into ProviderError with the API's code and message", async () => {

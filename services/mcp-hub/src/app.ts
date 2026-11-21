@@ -11,14 +11,16 @@ import { isDeepStrictEqual } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { AuditLog, type AuditInput, summarizeArgs } from "./audit.js";
 import { authenticate, checkSecret } from "./auth.js";
 import { ToolError } from "./errors.js";
 import type { HubModule } from "./modules/types.js";
-import { hubStateSchema, InvalidStateError, StateStore, type HubState } from "./state.js";
+import { type EnvEntry, hubStateSchema, InvalidStateError, StateStore, type HubState } from "./state.js";
 import { sendJson, TransferService } from "./transfers.js";
 import { VERSION } from "./version.js";
 
 export const MAX_MCP_BODY = 16 * 1024 * 1024;
+const MAX_API_BODY = 1024 * 1024;
 const MAX_ADMIN_BODY = 4 * 1024 * 1024;
 
 export interface HubOptions {
@@ -36,6 +38,7 @@ export interface HubOptions {
 export interface Hub {
   store: StateStore;
   transfers: TransferService;
+  audit: AuditLog;
   agent(req: IncomingMessage, res: ServerResponse): Promise<void>;
   admin(req: IncomingMessage, res: ServerResponse): Promise<void>;
   close(): Promise<void>;
@@ -89,6 +92,45 @@ export function calledTools(body: unknown): string[] {
   return out;
 }
 
+type ToolCallback = (...args: unknown[]) => unknown;
+
+/**
+ * Makes every tool the module registers on `server` write an audit entry when
+ * called, unless it is annotated readOnlyHint (or the module opted out).
+ */
+function auditTools(server: McpServer, record: (tool: string, args: unknown, result: unknown, thrown?: unknown) => void): void {
+  const register = server.registerTool.bind(server) as (name: string, config: { annotations?: { readOnlyHint?: boolean } }, cb: ToolCallback) => unknown;
+  (server as unknown as { registerTool: typeof register }).registerTool = (name, config, cb) => {
+    if (config?.annotations?.readOnlyHint === true) return register(name, config, cb);
+    return register(name, config, async (...a: unknown[]) => {
+      // With an input schema the callback gets (args, extra); without one, just (extra).
+      const args = a.length > 1 ? a[0] : {};
+      try {
+        const result = await cb(...a);
+        record(name, args, result);
+        return result;
+      } catch (e) {
+        record(name, args, undefined, e);
+        throw e;
+      }
+    });
+  };
+}
+
+function resultError(result: unknown): string | undefined {
+  const r = result as { isError?: boolean; content?: { type?: string; text?: string }[] } | undefined;
+  if (!r?.isError) return undefined;
+  return (r.content ?? []).map((c) => c.text ?? "").join("\n") || "error";
+}
+
+/** The thing a tool acted on, from its usual argument names. */
+function targetOf(args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const a = args as Record<string, unknown>;
+  for (const k of ["server", "sandboxId", "repo", "id"]) if (typeof a[k] === "string") return (a[k] as string).slice(0, 200);
+  return undefined;
+}
+
 export function createHub(opts: HubOptions): Hub {
   const log = opts.log ?? ((msg: string) => process.stderr.write(`[mcp-hub] ${msg}\n`));
   const store = new StateStore(opts.dataDir);
@@ -98,6 +140,7 @@ export function createHub(opts: HubOptions): Hub {
     now: opts.now,
     log,
   });
+  const audit = new AuditLog(opts.dataDir, opts.now, log);
   const modules = new Map(opts.modules.map((m) => [m.id, m]));
   const describeForAdmin = (m: HubModule<unknown>, e: unknown) =>
     m.describeError ? m.describeError(e, "admin") : e instanceof Error ? e.message : String(e);
@@ -109,39 +152,110 @@ export function createHub(opts: HubOptions): Hub {
     return parsed.success ? parsed.data : undefined;
   }
 
+  /** The config one environment sees (its scope applied). undefined: none, or the scope can't apply. */
+  function envConfig(m: HubModule<unknown>, state: HubState, env: EnvEntry): unknown {
+    const config = configFor(m, state);
+    if (config === undefined || !m.applyScope) return config;
+    try {
+      return m.applyScope(config, env.scopes?.[m.id]);
+    } catch (e) {
+      log(`[${m.id}] [${env.name}] invalid scope, module unavailable: ${(e as Error).message}`);
+      return undefined;
+    }
+  }
+
+  const recordAudit = (entry: AuditInput) => {
+    try {
+      audit.record(entry);
+    } catch (e) {
+      log(`audit entry not recorded: ${(e as Error).message}`);
+    }
+  };
+
+  type Reply = (status: number, message: string) => void;
+
+  /**
+   * Checks the environment's token and its access to the module. Sends the
+   * error and returns undefined when it may not use it.
+   */
+  function authorize(req: IncomingMessage, m: HubModule<unknown>, reply: Reply): { env: EnvEntry; state: HubState; config: unknown } | undefined {
+    const state = store.get();
+    const env = authenticate(state, req.headers.authorization);
+    if (!env) {
+      req.resume();
+      reply(401, "This environment's MCP hub token isn't valid. An admin should re-sync the environment in the T3 Manager dashboard; then restart the agent session.");
+      return undefined;
+    }
+    if (!env.modules.includes(m.id)) {
+      req.resume();
+      reply(403, `This environment isn't allowed to use the ${m.title} tools. An admin can turn them on for "${env.name}" in the T3 Manager dashboard (Settings → ${m.title}).`);
+      return undefined;
+    }
+    const config = envConfig(m, state, env);
+    if (config === undefined) {
+      req.resume();
+      reply(503, `The ${m.title} tools aren't configured. An admin sets them up in the T3 Manager dashboard under Settings → ${m.title}.`);
+      return undefined;
+    }
+    return { env, state, config };
+  }
+
+  /** POST /api/<module>/<route>: a module's JSON API for the helper shipped in environments. */
+  async function api(req: IncomingMessage, res: ServerResponse, m: HubModule<unknown>, route: string): Promise<void> {
+    const reply: Reply = (status, error) => sendJson(res, status, { error });
+    const handler = m.agentApi && Object.hasOwn(m.agentApi, route) ? m.agentApi[route] : undefined;
+    if (!handler) {
+      req.resume();
+      return reply(404, `${m.title} has no route "${route}"`);
+    }
+    const auth = authorize(req, m, reply);
+    if (!auth) return;
+    if (req.method !== "POST") {
+      req.resume();
+      res.setHeader("Allow", "POST");
+      return reply(405, "use POST");
+    }
+    const body = (await readBody(req, MAX_API_BODY)) ?? {};
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return reply(400, "body must be a JSON object");
+    const env = auth.env.name;
+    try {
+      const out = await handler(
+        {
+          env,
+          config: auth.config,
+          log: (msg) => log(`[${m.id}] [${env}] ${msg}`),
+          audit: (entry) => recordAudit({ ...entry, env, module: m.id }),
+        },
+        body as Record<string, unknown>,
+      );
+      return sendJson(res, 200, out ?? {});
+    } catch (e) {
+      const text = m.describeError ? m.describeError(e, "agent") : e instanceof Error ? e.message : String(e);
+      return reply(e instanceof ToolError ? 400 : 502, text);
+    }
+  }
+
   async function agent(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const pathname = requestPath(req);
       const parts = pathname.split("/").filter(Boolean);
       if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
       if (parts[0] === "transfer" && parts.length === 2 && parts[1]) return await transfers.serve(req, res, parts[1]);
+      if (parts[0] === "api" && parts.length === 3 && parts[1] && parts[2]) {
+        const m = modules.get(parts[1]);
+        if (!m) return sendJson(res, 404, { error: `no module "${parts[1]}" on this hub` });
+        return await api(req, res, m, parts[2]);
+      }
       if (parts[0] !== "mcp" || parts.length !== 2 || !parts[1]) return sendJson(res, 404, { error: "not found" });
 
       const m = modules.get(parts[1]);
-      if (!m) return rpcError(res, 404, `No MCP endpoint "${parts[1]}" on this hub. Available: ${[...modules.keys()].join(", ")}.`);
-      const state = store.get();
-      const env = authenticate(state, req.headers.authorization);
-      if (!env) {
-        req.resume();
-        return rpcError(
-          res,
-          401,
-          "This environment's MCP hub token isn't valid. An admin should re-sync the environment in the T3 Manager dashboard; then restart the agent session.",
-        );
+      if (!m?.registerTools) {
+        const mcpModules = [...modules.values()].filter((x) => x.registerTools).map((x) => x.id);
+        return rpcError(res, 404, `No MCP endpoint "${parts[1]}" on this hub. Available: ${mcpModules.join(", ")}.`);
       }
-      if (!env.modules.includes(m.id)) {
-        req.resume();
-        return rpcError(
-          res,
-          403,
-          `This environment isn't allowed to use the ${m.title} tools. An admin can turn them on for "${env.name}" in the T3 Manager dashboard (Settings → ${m.title}).`,
-        );
-      }
-      const config = configFor(m, state);
-      if (config === undefined) {
-        req.resume();
-        return rpcError(res, 503, `The ${m.title} tools aren't configured. An admin sets them up in the T3 Manager dashboard under Settings → ${m.title}.`);
-      }
+      const auth = authorize(req, m, (status, message) => rpcError(res, status, message));
+      if (!auth) return;
+      const { env, state, config } = auth;
 
       // Stateless: no standalone SSE stream (GET) and no sessions to end (DELETE).
       if (req.method !== "POST") {
@@ -150,12 +264,18 @@ export function createHub(opts: HubOptions): Hub {
         return rpcError(res, 405, "This endpoint is stateless: send requests with POST.");
       }
       const body = await readBody(req, MAX_MCP_BODY);
-      const server = new McpServer({ name: `t3m-${m.id}`, version: VERSION }, { instructions: m.instructions });
+      const server = new McpServer({ name: `t3m-${m.id}`, version: VERSION }, m.instructions ? { instructions: m.instructions } : undefined);
+      if (m.audit !== false) {
+        auditTools(server, (tool, args, result, thrown) => {
+          const error = thrown !== undefined ? (thrown instanceof Error ? thrown.message : String(thrown)) : resultError(result);
+          recordAudit({ env: env.name, module: m.id, action: tool, target: targetOf(args), detail: summarizeArgs(args), outcome: error ? "error" : "ok", error });
+        });
+      }
       const scopedTransfers = transfers.scope(env.name, m.id, () => {
         const current = store.get();
         const entry = current.envs.find((e) => e.name === env.name);
         return entry?.tokenHash === env.tokenHash && entry.modules.includes(m.id) &&
-          isDeepStrictEqual(state.modules[m.id], current.modules[m.id]);
+          isDeepStrictEqual(state.modules[m.id], current.modules[m.id]) && isDeepStrictEqual(env.scopes?.[m.id], entry.scopes?.[m.id]);
       });
       m.registerTools(server, {
         env: env.name,
@@ -212,6 +332,13 @@ export function createHub(opts: HubOptions): Hub {
         });
       }
 
+      if (method === "GET" && parts[1] === "audit" && parts.length === 2) {
+        const q = new URL(req.url ?? "/", "http://hub").searchParams;
+        const after = Number(q.get("after") ?? "0");
+        const limit = Number(q.get("limit") ?? "500");
+        return sendJson(res, 200, audit.since(Number.isFinite(after) ? after : 0, Number.isFinite(limit) ? limit : 500));
+      }
+
       if (method === "PUT" && parts[1] === "state" && parts.length === 2) {
         const parsed = hubStateSchema.safeParse(await readBody(req, MAX_ADMIN_BODY));
         if (!parsed.success) throw new HttpError(400, `invalid state: ${z.prettifyError(parsed.error)}`);
@@ -232,7 +359,9 @@ export function createHub(opts: HubOptions): Hub {
         const nextEnvs = new Map(s.envs.map((env) => [env.name, env]));
         transfers.revoke((name, id) => {
           const env = nextEnvs.get(name);
-          return changedModules.has(id) || !env?.modules.includes(id) || env.tokenHash !== previousEnvs.get(name)?.tokenHash;
+          const before = previousEnvs.get(name);
+          return changedModules.has(id) || !env?.modules.includes(id) || env.tokenHash !== before?.tokenHash ||
+            !isDeepStrictEqual(env.scopes?.[id], before?.scopes?.[id]);
         });
         log(`state updated: ${s.envs.length} environment(s), modules: ${Object.keys(s.modules).join(", ") || "none"}`);
         return sendJson(res, 200, { ok: true, envs: s.envs.length, updatedAt: s.updatedAt });
@@ -247,7 +376,10 @@ export function createHub(opts: HubOptions): Hub {
         if (rawConfig === undefined) throw new HttpError(409, `${m.title} has no saved config`);
         const parsed = m.configSchema.safeParse(rawConfig);
         if (!parsed.success) throw new HttpError(400, `invalid ${m.title} config: ${z.prettifyError(parsed.error)}`);
-        const actx = { log: (msg: string) => log(`[${m.id}] ${msg}`) };
+        const actx = {
+          log: (msg: string) => log(`[${m.id}] ${msg}`),
+          audit: (entry: Omit<AuditInput, "module">) => recordAudit({ by: "admin", ...entry, module: m.id }),
+        };
         try {
           if (parts[3] === "test") {
             if (!m.test) throw new HttpError(404, `${m.title} has no test`);
@@ -273,12 +405,28 @@ export function createHub(opts: HubOptions): Hub {
     }
   }
 
+  const stops: (() => void)[] = [];
+  for (const m of opts.modules) {
+    if (!m.background) continue;
+    stops.push(
+      m.background({
+        config: () => configFor(m, store.get()),
+        envs: () => store.get().envs.filter((e) => e.modules.includes(m.id)).map((e) => e.name),
+        hasState: () => store.pushed,
+        log: (msg) => log(`[${m.id}] ${msg}`),
+        audit: (entry) => recordAudit({ ...entry, module: m.id }),
+      }),
+    );
+  }
+
   return {
     store,
     transfers,
+    audit,
     agent,
     admin,
     async close() {
+      for (const stop of stops) stop();
       await Promise.allSettled(opts.modules.map((m) => m.shutdown?.()));
     },
   };

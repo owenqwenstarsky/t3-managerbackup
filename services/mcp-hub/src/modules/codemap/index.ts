@@ -57,6 +57,8 @@ export function createCodemapModule(opts: CodemapModuleOptions) {
     title: "Code maps",
     configSchema: codemapConfigSchema,
     instructions: INSTRUCTIONS,
+    // Map reads and a mapping run's own edits aren't worth an audit entry each.
+    audit: false,
     registerTools(server, ctx) {
       // A tools/call needs the writer tools only when it calls one; anything else (tools/list) asks the store,
       // which reads every repo's run, so read-tool calls skip that.
