@@ -114,7 +114,7 @@ boat.dev key, and rebuild the image so environments get the new server.
 | No `sandbox_*` tools | Cloud sandboxes must be on with a key. Restart the agent session. In a T3 terminal, `claude mcp list` should show `sandbox … Connected` and `codex mcp list` should show it enabled. If `/opt/t3m/sandbox-mcp/server.mjs` is missing, the image is older: rebuild and **Update** |
 | "Cloud sandboxes aren't set up for this environment" | Turned off, no key, the environment isn't picked (access "Only the environments picked below"), or it hasn't received the settings yet: **Settings → Cloud sandboxes → Apply to environments** |
 | "This environment isn't allowed to use the Cloud sandboxes tools" | The hub doesn't list it for sandboxes: pick it, or **Apply to environments** |
-| "Couldn't reach the T3 Manager MCP hub" | The `mcp-hub` container is down or not on `t3-net`: `docker compose ps mcp-hub` |
+| "Couldn't reach the T3 Manager MCP hub" | The `mcp-hub` container is down or not yet attached to the environment's network (the dashboard reattaches it within 30 s): `docker compose ps mcp-hub` |
 | "Can't read /etc/t3m-mcp/hub.json (permission denied)" | **Apply to environments** fixes the ownership in running environments |
 | Saving reports "image whose sandbox tools predate the MCP hub" | Rebuild the image (`docker compose build t3-env-image`) and **Update** those environments |
 | "The sandbox provider rejected the API key" | The key was revoked or mistyped. **Test connection** after pasting a new one |
