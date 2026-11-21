@@ -6,7 +6,7 @@
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ProviderError, SdkClient } from "../src/modules/sandbox/provider.js";
+import { ProviderError, SdkClient, ToolError, describeError } from "../src/modules/sandbox/provider.js";
 
 interface Seen {
   method: string;
@@ -169,4 +169,37 @@ describe("SdkClient requests", () => {
     const down = await new SdkClient({ apiKey: "boat_test", apiUrl: "http://127.0.0.1:1/api/v1" }).get("x").catch((x: unknown) => x);
     expect(down).toMatchObject({ status: 0 });
   }, 20_000);
+});
+
+describe("error text", () => {
+  it("maps provider errors to actionable text without naming the provider", () => {
+    const cases: [ProviderError, RegExp][] = [
+      [new ProviderError(401, "unauthorized", "bad key"), /rejected the API key.*Settings → Cloud sandboxes/],
+      [new ProviderError(402, "wallet_empty", "no money"), /run out of included time or credit: no money \(wallet_empty\)/],
+      [new ProviderError(403, "machine_class_plan_required", "needs plan"), /refused the request: needs plan \(machine_class_plan_required\)/],
+      [new ProviderError(404, "not_found", "sandbox x"), /deleted once it stops/],
+      [new ProviderError(429, "rate_limited", "slow"), /rate or start limit/],
+      [new ProviderError(0, undefined, "ECONNRESET"), /Couldn't reach the sandbox provider: ECONNRESET/],
+      [new ProviderError(500, undefined, "boom"), /Sandbox provider error \(500\): boom/],
+    ];
+    for (const [e, re] of cases) {
+      expect(describeError(e)).toMatch(re);
+      expect(describeError(e)).not.toMatch(/boat|daytona/i);
+    }
+    expect(describeError(new ToolError("as is"))).toBe("as is");
+  });
+  it("never passes the provider's name or hosts through from its own error text", () => {
+    const leaky = [
+      new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"),
+      new ProviderError(402, "wallet_empty", "Top up at https://boat.dev/billing"),
+      new ProviderError(500, undefined, "Boat internal error"),
+      new Error("request to https://boat.dev/api/v1/sandboxes failed"),
+    ];
+    for (const e of leaky) expect(describeError(e)).not.toMatch(/boat|daytona/i);
+    expect(describeError(new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"))).toBe(
+      "Couldn't reach the sandbox provider: getaddrinfo ENOTFOUND the sandbox provider",
+    );
+    // Ordinary words that merely contain the letters stay.
+    expect(describeError(new Error("a boatload of output"))).toBe("a boatload of output");
+  });
 });
