@@ -276,7 +276,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
       {st && !st.tsAuthKeySet && (
         <Notice tone="info" title="No Tailscale auth key saved">
           New environments will each show a login link to join your tailnet. Save a reusable auth key in{" "}
-          <a href="#/settings?section=tailnet" className="text-accent hover:underline">
+          <a href="#/settings/tailnet" className="text-accent hover:underline">
             Settings
           </a>{" "}
           to skip that step.

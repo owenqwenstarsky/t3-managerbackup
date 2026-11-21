@@ -262,7 +262,7 @@ export function UsagePage() {
         <Notice tone="warning" title="Some models have no price">
           {s.unpricedModels.join(", ")} {s.unpricedModels.length === 1 ? "is" : "are"} excluded from cost estimates
           ({num(t?.unpriced_tokens)} tokens). Add a price in{" "}
-          <a href="#/settings?section=pricing" className="text-accent hover:underline">
+          <a href="#/settings/pricing" className="text-accent hover:underline">
             Settings → Pricing
           </a>
           .

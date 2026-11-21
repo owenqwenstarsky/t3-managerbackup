@@ -1,35 +1,66 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, WifiOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
 import { AppShell } from "./components/Sidebar";
 import { Button, Card, Modal, Skeleton, Spinner } from "./components/ui";
 import { api } from "./lib/api";
 import { buildHash, pendingNavigationBlock, useDocumentTitle, useHashParams } from "./lib/hooks";
-import { AUTHORIZE_DESKTOP, navFor, readRoute, type Page, type Route } from "./lib/nav";
+import { AUTHORIZE_DESKTOP, navFor, parseRoute, type Page, type Route } from "./lib/nav";
 import { MeContext } from "./lib/session";
-import { AccountPage } from "./pages/Account";
-import { AccountsPage } from "./pages/Accounts";
-import { AuthorizeDesktopPage } from "./pages/AuthorizeDesktop";
-import { BoardsPage } from "./pages/Boards";
-import { CodeMapsPage } from "./pages/CodeMaps";
-import { EnvironmentsPage } from "./pages/Environments";
-import { MyUsagePage } from "./pages/MyUsage";
-import { SettingsPage } from "./pages/Settings";
-import { SetupWizard } from "./pages/Setup";
+// Sign-in screens stay in the main bundle: they're the first thing a signed-out visitor sees.
 import { ChangePasswordScreen, DatabaseUnavailable, Login, PasswordForm } from "./pages/SignIn";
-import { SkillsPage } from "./pages/Skills";
-import { UsagePage } from "./pages/Usage";
-import { UsersPage } from "./pages/Users";
-import { InboxPage } from "./pages/Inbox";
+
+// Every page loads on first visit, so opening the dashboard doesn't download all of them.
+const AccountPage = lazy(() => import("./pages/Account").then((m) => ({ default: m.AccountPage })));
+const AccountsPage = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.AccountsPage })));
+const AuthorizeDesktopPage = lazy(() => import("./pages/AuthorizeDesktop").then((m) => ({ default: m.AuthorizeDesktopPage })));
+const BoardsPage = lazy(() => import("./pages/Boards").then((m) => ({ default: m.BoardsPage })));
+const CodeMapsPage = lazy(() => import("./pages/CodeMaps").then((m) => ({ default: m.CodeMapsPage })));
+const EnvironmentsPage = lazy(() => import("./pages/Environments").then((m) => ({ default: m.EnvironmentsPage })));
+const InboxPage = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.InboxPage })));
+const MyUsagePage = lazy(() => import("./pages/MyUsage").then((m) => ({ default: m.MyUsagePage })));
+const SettingsPage = lazy(() => import("./pages/settings/SettingsLayout").then((m) => ({ default: m.SettingsPage })));
+const SetupWizard = lazy(() => import("./pages/Setup").then((m) => ({ default: m.SetupWizard })));
+const SkillsPage = lazy(() => import("./pages/skills/SkillsPage").then((m) => ({ default: m.SkillsPage })));
+const UsagePage = lazy(() => import("./pages/Usage").then((m) => ({ default: m.UsagePage })));
+const UsersPage = lazy(() => import("./pages/Users").then((m) => ({ default: m.UsersPage })));
 
 function userIdOf(s: SessionInfo | undefined): string | null | undefined {
   if (!s) return undefined;
   return s.state === "signed-in" ? s.user.id : null;
 }
 
-const readHash = (): Route => readRoute(window.location.hash);
+/** The route in the address bar. Old-style links (`#/settings?section=git`) are swapped for their new form first. */
+function readHash(): Route {
+  const r = parseRoute(window.location.hash);
+  if (r.redirect) window.history.replaceState(window.history.state, "", r.redirect);
+  return r.route;
+}
+
+/** While a page's code loads: the same full-screen spinner as the session check. */
+function ScreenFallback() {
+  return (
+    <div className="min-h-screen grid place-items-center">
+      <Spinner label="Loading T3 Manager" />
+    </div>
+  );
+}
+
+/** While a page's code loads inside the app shell: the page skeleton the pages show while their data loads. */
+function PageFallback() {
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="h-4 w-80 max-w-full" />
+      </div>
+      <Skeleton className="h-48 rounded-[14px]" />
+      <Skeleton className="h-48 rounded-[14px]" />
+    </div>
+  );
+}
 
 function useTheme() {
   const [theme, setTheme] = useState<"light" | "dark" | null>(() => {
@@ -120,11 +151,7 @@ export function App() {
   }
 
   if (session.isLoading) {
-    return (
-      <div className="min-h-screen grid place-items-center">
-        <Spinner label="Loading T3 Manager" />
-      </div>
-    );
+    return <ScreenFallback />;
   }
   if (session.error && !session.data) {
     return (
@@ -145,14 +172,16 @@ export function App() {
   const setupSession = finishedSetup ?? (s.state === "setup" ? s : null);
   if (setupSession) {
     return (
-      <SetupWizard
-        session={setupSession}
-        onFinished={() => setFinishedSetup(setupSession)}
-        onDone={(next) => {
-          setFinishedSetup(null);
-          adopt(next);
-        }}
-      />
+      <Suspense fallback={<ScreenFallback />}>
+        <SetupWizard
+          session={setupSession}
+          onFinished={() => setFinishedSetup(setupSession)}
+          onDone={(next) => {
+            setFinishedSetup(null);
+            adopt(next);
+          }}
+        />
+      </Suspense>
     );
   }
   if (s.state === "db-unavailable") return <DatabaseUnavailable error={s.error} retrying={session.isFetching} onRetry={() => session.refetch()} />;
@@ -161,7 +190,13 @@ export function App() {
   const me = s.user;
   if (me.mustChangePassword) return <ChangePasswordScreen user={me} onDone={adopt} onSignOut={signOut} />;
   // After every gate above, so a signed-out person signs in first and lands back here (the hash is left alone).
-  if (page === AUTHORIZE_DESKTOP) return <AuthorizeDesktopPage key={me.id} me={me} />;
+  if (page === AUTHORIZE_DESKTOP) {
+    return (
+      <Suspense fallback={<ScreenFallback />}>
+        <AuthorizeDesktopPage key={me.id} me={me} />
+      </Suspense>
+    );
+  }
   const current: Page = navFor(me).find((n) => n.id === page)?.id ?? "envs";
 
   return (
@@ -190,17 +225,19 @@ export function App() {
         </Modal>
       )}
       <MeContext.Provider value={me}>
-        {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
-        {current === "boards" && <BoardsPage />}
-        {current === "inbox" && <InboxPage />}
-        {current === "my-usage" && <MyUsagePage />}
-        {current === "account" && <AccountPage />}
-        {current === "accounts" && <AccountsPage />}
-        {current === "usage" && <UsageWithEnv />}
-        {current === "skills" && <SkillsPage />}
-        {current === "codemaps" && <CodeMapsPage />}
-        {current === "users" && <UsersPage />}
-        {current === "settings" && <SettingsPage />}
+        <Suspense fallback={<PageFallback />}>
+          {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
+          {current === "boards" && <BoardsPage />}
+          {current === "inbox" && <InboxPage />}
+          {current === "my-usage" && <MyUsagePage />}
+          {current === "account" && <AccountPage />}
+          {current === "accounts" && <AccountsPage />}
+          {current === "usage" && <UsageWithEnv />}
+          {current === "skills" && <SkillsPage />}
+          {current === "codemaps" && <CodeMapsPage />}
+          {current === "users" && <UsersPage />}
+          {current === "settings" && <SettingsPage />}
+        </Suspense>
       </MeContext.Provider>
     </AppShell>
   );
