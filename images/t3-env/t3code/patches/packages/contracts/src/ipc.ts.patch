@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25339cb3216bcc415654da8025f4cda4c7092ca7..a0191653405d38e69f930bb37b2b00bd28eef6d0 100644
+index 25339cb3216bcc415654da8025f4cda4c7092ca7..d2721622f5369077e18b656d848247c0aa582927 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1191,6 +1191,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..a0191653405d38e69f930bb37b2b00bd
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1379,3 +1381,134 @@ export interface LocalApi {
+@@ -1379,3 +1381,141 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -98,7 +98,14 @@ index 25339cb3216bcc415654da8025f4cda4c7092ca7..a0191653405d38e69f930bb37b2b00bd
 +  | "updateBoard"
 +  | "deleteBoard"
 +  | "setStatuses"
-+  | "setFields";
++  | "setFields"
++  | "review"
++  | "stopReview"
++  | "addDep"
++  | "removeDep"
++  | "archive"
++  | "unarchive"
++  | "transcript";
 +
 +/**
 + * Sharing as the signed-in person (T3 Manager's /api/desktop/v1/shares): the people to share

@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): Plan / Implement / Request changes, the Done summary and the start dialog (new file).
 diff --git a/apps/web/src/t3manager/boards/PlanSection.tsx b/apps/web/src/t3manager/boards/PlanSection.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c2a8b89b9c14163cf343d7329414837cd36be97
+index 0000000000000000000000000000000000000000..0602387b5a886132adee13b32489bc24468d4f48
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/PlanSection.tsx
-@@ -0,0 +1,828 @@
+@@ -0,0 +1,843 @@
 +import {
 +  AlertTriangleIcon,
 +  CheckCircle2Icon,
@@ -609,6 +609,8 @@ index 0000000000000000000000000000000000000000..2c2a8b89b9c14163cf343d7329414837
 +    setModels({ ...shownModels, [side]: v });
 +  const modelsProblem =
 +    modelProblem(kind === "plan" ? shownModels.plan : null) ?? modelProblem(shownModels.implement);
++  // Shown here, so starting anyway is a choice the person made (the dashboard refuses otherwise).
++  const blockers = item.deps?.blockedBy.filter((d) => !d.done) ?? [];
 +  const canStart =
 +    !!chosenEnv && !!chosenProject && !busy && !modelsProblem && (!prompts || !!shownPrompt.trim());
 +
@@ -626,6 +628,7 @@ index 0000000000000000000000000000000000000000..2c2a8b89b9c14163cf343d7329414837
 +        runtimeMode: mode,
 +        ...sendPrompt,
 +        ...(models ? { models: kind === "plan" ? models : { implement: models.implement } } : {}),
++        ...(blockers.length ? { force: true } : {}),
 +      },
 +      "Couldn't start the thread",
 +    );
@@ -670,6 +673,18 @@ index 0000000000000000000000000000000000000000..2c2a8b89b9c14163cf343d7329414837
 +            </Alert>
 +          ) : (
 +            <>
++              {blockers.length > 0 && (
++                <Alert variant="warning">
++                  <TriangleAlertIcon />
++                  <AlertTitle>
++                    {item.ref} waits for {blockers.map((d) => d.ref).join(", ")}
++                  </AlertTitle>
++                  <AlertDescription>
++                    {blockers.length === 1 ? "That card isn't" : "Those cards aren't"} done yet. You
++                    can start anyway.
++                  </AlertDescription>
++                </Alert>
++              )}
 +              <div className="grid gap-4 sm:grid-cols-2">
 +                <div className="grid min-w-0 gap-1.5">
 +                  <Label>Environment</Label>

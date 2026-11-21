@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a22069d1d6a654bc3675b7a4a404b6cc8b9a6bf
+index 0000000000000000000000000000000000000000..38b5fb8eb090094958f4e90edb5eff9a0ddd18d5
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,578 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -90,6 +90,8 @@ index 0000000000000000000000000000000000000000..5a22069d1d6a654bc3675b7a4a404b6c
 +  watching?: boolean;
 +  /** Thread links started from the board: the models chosen for planning and implementing. */
 +  models?: ThreadModels;
++  /** The review bot's thread on the card's PR. */
++  role?: "reviewer";
 +}
 +export interface BoardItem {
 +  id: string;
@@ -112,6 +114,9 @@ index 0000000000000000000000000000000000000000..5a22069d1d6a654bc3675b7a4a404b6c
 +  plan: { state: PlanState; version: number; stale: boolean; updatedAt?: string | null };
 +  links: BoardLink[];
 +  warnings: string[];
++  /** Unfinished cards this one waits for, by ref. */
++  blockedBy?: string[];
++  archivedAt?: string;
 +}
 +export interface BoardActor {
 +  kind: "user" | "agent" | "system" | string;
@@ -132,6 +137,36 @@ index 0000000000000000000000000000000000000000..5a22069d1d6a654bc3675b7a4a404b6c
 +  body: string;
 +  planMd: string | null;
 +  activity: BoardActivity[];
++  /** Older dashboards don't send these. */
++  review?: BoardReview | null;
++  deps?: { blockedBy: BoardDep[]; blocks: BoardDep[] };
++}
++export interface BoardDep {
++  id: string;
++  ref: string;
++  title: string;
++  done: boolean;
++}
++export type ReviewVerdictKind = "approved" | "fixed" | "changes-requested" | "needs-human";
++export interface BoardReview {
++  bot: string;
++  state: "auditing" | "idle" | "ending" | "settled" | "closed" | "stopped" | "failed";
++  prUrl: string;
++  env: string;
++  rounds: number;
++  canPush: boolean;
++  lastError: string | null;
++  updatedAt: string;
++  verdict: { kind: ReviewVerdictKind; summary: string; at: string; sha: string | null } | null;
++}
++/** A card thread, read-only and with secrets masked; a copy once the thread is gone. */
++export interface BoardTranscript {
++  title: string;
++  status: string;
++  live: boolean;
++  entries: { type: string; title: string | null; text: string; at: string }[];
++  truncated: boolean;
++  takenAt?: string;
 +}
 +
 +/** An activity's actor, as a person reads it: an agent is never shown as its environment's owner. */

@@ -1,15 +1,16 @@
 # Boards (see PATCHING.md → Boards): the Kanban view: drag, move menu, keyboard moves, quick add (new file).
 diff --git a/apps/web/src/t3manager/boards/Kanban.tsx b/apps/web/src/t3manager/boards/Kanban.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..91c9ac022194dd5af8019b1f490de16ea2f5d252
+index 0000000000000000000000000000000000000000..698e33606da45b74892e1fbe0faf3b22862ccc97
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/Kanban.tsx
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,440 @@
 +import {
 +  ArrowDownIcon,
 +  ArrowLeftIcon,
 +  ArrowRightIcon,
 +  ArrowUpIcon,
++  LockIcon,
 +  MoreHorizontalIcon,
 +  PlusIcon,
 +} from "lucide-react";
@@ -289,6 +290,13 @@ index 0000000000000000000000000000000000000000..91c9ac022194dd5af8019b1f490de16e
 +    >
 +      <div className="flex min-h-4 items-center gap-2 pr-6">
 +        <span className="font-mono text-2xs leading-4 text-muted-foreground">{item.ref}</span>
++        {item.blockedBy?.length ? (
++          <span className="flex min-w-0 items-center gap-1 truncate text-2xs leading-4 text-warning-foreground">
++            <LockIcon className="size-3 shrink-0" />
++            <span className="sr-only">Waits for</span>
++            <span className="truncate">{item.blockedBy.join(", ")}</span>
++          </span>
++        ) : null}
 +      </div>
 +      {writable && (
 +        <CardMoveMenu
