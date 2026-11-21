@@ -186,7 +186,7 @@ func TestContainerCreate(t *testing.T) {
 		{"host net", `{"NetworkMode":"host"}`, false}, {"other net", `{"NetworkMode":"bridge"}`, false}, {"none net", `{"NetworkMode":"none"}`, true}, {"caps", `{"CapAdd":["SYS_ADMIN"]}`, false},
 		{"devices", `{"Devices":[{"PathOnHost":"/dev/kvm"}]}`, false}, {"requests", `{"DeviceRequests":[{}]}`, false}, {"rules", `{"DeviceCgroupRules":["a"]}`, false},
 		{"pid", `{"PidMode":"host"}`, false}, {"ipc", `{"IpcMode":"container:abc"}`, false}, {"uts", `{"UTSMode":"host"}`, false}, {"userns", `{"UsernsMode":"host"}`, false}, {"cgroupns", `{"CgroupnsMode":"host"}`, false},
-		{"seccomp", `{"SecurityOpt":["seccomp=unconfined"]}`, false}, {"selinux", `{"SecurityOpt":["label:disable"]}`, false}, {"systempaths", `{"SecurityOpt":["systempaths=unconfined"]}`, false},
+		{"seccomp", `{"SecurityOpt":["seccomp=unconfined"]}`, false}, {"selinux", `{"SecurityOpt":["label:disable"]}`, false}, {"systempaths", `{"SecurityOpt":["systempaths=unconfined"]}`, false}, {"seccomp profile", `{"SecurityOpt":["seccomp={\"defaultAction\":\"SCMP_ACT_ALLOW\"}"]}`, false}, {"apparmor profile", `{"SecurityOpt":["apparmor=lenient-host-profile"]}`, false},
 		{"sysctl", `{"Sysctls":{"net.ipv4.ip_forward":"1"}}`, false}, {"volumesfrom", `{"VolumesFrom":["foreign"]}`, false}, {"links", `{"Links":["db"]}`, false}, {"runtime", `{"Runtime":"runc"}`, false}, {"ports", `{"PortBindings":{"80/tcp":[{"HostPort":"80"}]}}`, false}, {"publishall", `{"PublishAllPorts":true}`, false}, {"extra hosts", `{"ExtraHosts":["example:1.2.3.4"]}`, true},
 	}
 	for _, tc := range cases {

@@ -9,6 +9,9 @@ import (
 
 // Keep update deliberately limited: Docker adds new HostConfig options over time.
 const resourceFields = "CpuShares Memory BlkioWeight BlkioWeightDevice BlkioDeviceReadBps BlkioDeviceWriteBps BlkioDeviceReadIOps BlkioDeviceWriteIOps CpuPeriod CpuQuota CpuRealtimePeriod CpuRealtimeRuntime CpusetCpus CpusetMems MemoryReservation MemorySwap MemorySwappiness NanoCpus OomKillDisable PidsLimit Ulimits CpuCount CpuPercent IOMaximumIOps IOMaximumBandwidth"
+
+var allowedSecurityOpts = map[string]bool{"seccomp=builtin": true, "apparmor=docker-default": true, "no-new-privileges": true, "no-new-privileges=true": true}
+
 const caps = "CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE AUDIT_WRITE"
 
 func validateCreate(o object) error {
@@ -78,9 +81,10 @@ func validateCreate(o object) error {
 	if err != nil {
 		return err
 	}
+	// Allowlist, not denylist: "seccomp=<profile JSON>" or "apparmor=<other host profile>"
+	// would otherwise replace the default confinement without saying "unconfined".
 	for _, opt := range opts {
-		value := strings.ToLower(strings.ReplaceAll(opt, ":", "="))
-		if strings.Contains(value, "unconfined") || strings.Contains(value, "label=disable") {
+		if !allowedSecurityOpts[strings.ReplaceAll(opt, ":", "=")] {
 			return errors.New("security option is not allowed")
 		}
 	}
