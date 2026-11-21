@@ -4,6 +4,7 @@ export interface WorkerStats {
   errors: number;
   lastOk?: number;
   lastError?: string;
+  lastRunOk?: boolean;
   durationMs: number;
   running: boolean;
 }
@@ -33,8 +34,8 @@ export class RuntimeSupervisor {
     stat.runs++;
     const started = Date.now();
     const work = (async () => {
-      try { await run(this.signal); stat.lastOk = Date.now(); }
-      catch (error) { stat.errors++; stat.lastError = error instanceof Error ? error.message : String(error); console.warn(`[${name}] ${stat.lastError}`); }
+      try { await run(this.signal); stat.lastOk = Date.now(); stat.lastRunOk = true; }
+      catch (error) { stat.lastRunOk = false; stat.errors++; stat.lastError = error instanceof Error ? error.message : String(error); console.warn(`[${name}] ${stat.lastError}`); }
       finally { stat.durationMs = Date.now() - started; stat.running = false; }
     })();
     await this.track(work);

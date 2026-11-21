@@ -61,6 +61,10 @@ export function createApp(deps: AppDeps = {}) {
     readiness.addReadinessCheck("database", () => dbState().state === "ready");
     readiness.addReadinessCheck("settings", () => settings.readiness());
     readiness.addReadinessCheck("docker", cachedCheck(() => docker.ping().then(() => true)));
+    readiness.addReadinessCheck("env-networks", () => {
+      const worker = supervisor.stats().find((s) => s.name === "env-networks");
+      return !worker || worker.lastRunOk === true;
+    });
   }
   const metrics = deps.metrics ?? new Metrics({
     workers: () => supervisor.stats(),

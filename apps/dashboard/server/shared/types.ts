@@ -301,7 +301,7 @@ export interface Settings {
   proxyUrl: string;
   authRequired: boolean;
   /** Configured git servers. Tokens and usernames are never sent to the browser. */
-  gitCredentials: { host: string; customUsername: boolean; allowHttp: boolean; updatedAt: number }[];
+  gitCredentials: { kind?: "token" | "github-app"; appId?: string; installationId?: string; hint?: string; host: string; customUsername: boolean; allowHttp: boolean; updatedAt: number }[];
   gitAuthor: { enabled: boolean; name: string; email: string };
   /** Gitea servers gt (the Gitea CLI) is logged in to. Tokens are never sent to the browser. */
   giteaServers: { url: string; isDefault: boolean; updatedAt: number }[];
@@ -883,3 +883,24 @@ export interface AuditEntry {
 export interface AuditPage { entries: AuditEntry[]; next: number | null }
 /** GET/PUT /api/audit/settings. `retentionDays` 0..3650; 0 keeps entries forever. */
 export interface AuditSettings { retentionDays: number }
+
+/** Admin repository policy; empty arrays deny every repository. */
+export interface GitAccess { defaultAllow: string[]; users: Record<string, string[]> }
+export interface GitAccessResponse extends GitAccess { /** Saved, but the hub could not be updated. */ hubError?: string }
+export type GitCredentialInput = { host: string; allowHttp?: boolean } & (
+  | { kind?: "token"; token: string; username?: string }
+  | { kind: "github-app"; appId: string; installationId: string; privateKey: string; apiUrl?: string }
+);
+
+/** PUT /api/git/credentials/:host; omitted fields keep the stored value. */
+export interface GitCredentialUpdate {
+  kind?: "token" | "github-app";
+  token?: string;
+  username?: string;
+  allowHttp?: boolean;
+  appId?: string;
+  installationId?: string;
+  privateKey?: string;
+  /** Empty resets the GitHub API URL to its default. */
+  apiUrl?: string;
+}

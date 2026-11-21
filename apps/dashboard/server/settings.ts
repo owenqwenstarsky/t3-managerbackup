@@ -1,3 +1,4 @@
+import { DEFAULT_GIT_ACCESS, type GitAccess } from "./git.js";
 import { isDeepStrictEqual } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
@@ -73,6 +74,7 @@ export interface StoredSettings {
   /** Tokens never leave the server: public() only exposes hosts. */
   gitCredentials: GitCredential[];
   gitAuthor: GitAuthorSettings;
+  gitAccess: GitAccess;
   /** Gitea servers gt is logged in to. Tokens never leave the server either. */
   giteaServers: GiteaServer[];
   /** Global agent instructions (markdown) pushed into every environment. */
@@ -115,6 +117,7 @@ function defaults(stored: Partial<StoredSettings> & { daytona?: unknown } = {}):
     sessionSecret: stored.sessionSecret ?? randomBytes(32).toString("hex"),
     envs: stored.envs ?? {},
     gitCredentials: stored.gitCredentials ?? [],
+    gitAccess: stored.gitAccess ?? structuredClone(DEFAULT_GIT_ACCESS),
     gitAuthor: { ...DEFAULT_GIT_AUTHOR, ...stored.gitAuthor },
     giteaServers: stored.giteaServers ?? [],
     agentInstructions: stored.agentInstructions ?? "",
@@ -143,13 +146,13 @@ let connection: Db | undefined;
 let writes: Promise<unknown> = Promise.resolve();
 const domains = {
   core: ["tsAuthKey", "hostnamePrefix", "sessionSecret"], image: ["image"], pricing: ["pricing", "pricingMerges"],
-  git: ["gitCredentials", "gitAuthor"], gitea: ["giteaServers"], agents: ["agentInstructions"],
+  gitAccess: ["gitAccess"], git: ["gitCredentials", "gitAuthor"], gitea: ["giteaServers"], agents: ["agentInstructions"],
   sandbox: ["sandbox"], ptero: ["ptero"], locks: ["settingLocks", "lockOrganization", "lockCatalog"],
   codemaps: ["codemaps"], reviewBot: ["reviewBot"], smallModel: ["smallModel"], resources: ["resources"],
   skillsGit: ["skillsGit"], audit: ["audit"],
 } as const;
 export type SettingsDomain = keyof typeof domains;
-const unwrapped = new Set<SettingsDomain>(["sandbox","ptero","codemaps","reviewBot","smallModel","resources","skillsGit","audit"]);
+const unwrapped = new Set<SettingsDomain>(["sandbox","ptero","codemaps","reviewBot","smallModel","resources","skillsGit","audit","gitAccess"]);
 export interface WriteOptions { expectVersion?: number; actor?: string | null }
 export const settingsWriteContext = new AsyncLocalStorage<WriteOptions>();
 type Patch = Partial<Omit<StoredSettings, "envs" | "sessionSecret">>;
@@ -465,7 +468,7 @@ export const settings = {
       proxyUrl: config.proxyUrl,
       authRequired: true,
       gitCredentials: current.gitCredentials
-        .map((g) => ({ host: g.host, customUsername: !!g.username, allowHttp: !!g.allowHttp, updatedAt: g.updatedAt }))
+        .map((g) => ({ host: g.host, kind: g.kind ?? "token", ...(g.kind === "github-app" ? {appId: g.appId, installationId: g.installationId, hint: "RSA private key set"} : {}), customUsername: !!g.username, allowHttp: !!g.allowHttp, updatedAt: g.updatedAt }))
         .sort((a, b) => a.host.localeCompare(b.host)),
       gitAuthor: current.gitAuthor,
       giteaServers: current.giteaServers

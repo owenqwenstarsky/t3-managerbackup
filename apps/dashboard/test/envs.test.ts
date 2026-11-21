@@ -94,12 +94,15 @@ function fakeContainer(env: string, id: string, running = false) {
 beforeEach(() => {
   containers = new Map();
   vi.spyOn(docker, "listContainers").mockImplementation(async (opts) => {
+    if ((opts?.filters as {label: string[]}).label.includes("t3m.role=gateway")) return [{Id:"gateway"} as Docker.ContainerInfo];
     const label = (opts?.filters as { label: string[] }).label.find((entry) => entry.startsWith("t3m.name="));
     return [...containers.values()].filter((c) => !label || label === `t3m.name=${c.Labels["t3m.name"]}`);
   });
   vi.spyOn(docker, "getImage").mockReturnValue({ inspect: async () => ({ Id: "image-id" }) } as Docker.Image);
   vi.spyOn(docker, "createVolume").mockResolvedValue({} as Docker.Volume);
-  vi.spyOn(docker, "listNetworks").mockResolvedValue([{ Name: "t3-net" } as Docker.NetworkInspectInfo]);
+  vi.spyOn(docker, "listNetworks").mockImplementation(async () => [...containers.values()].map((c) => ({Name:`t3env-${c.Labels["t3m.name"]}-net`}) as Docker.NetworkInspectInfo));
+  vi.spyOn(docker, "createNetwork").mockResolvedValue({} as Docker.Network);
+  vi.spyOn(docker, "getNetwork").mockReturnValue({ inspect: async () => ({ Containers: {gateway:{}} }), connect: async () => undefined, remove: async () => undefined } as unknown as Docker.Network);
 });
 
 afterEach(() => vi.restoreAllMocks());

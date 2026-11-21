@@ -87,3 +87,17 @@ it("uses METRICS_TOKEN from the environment and exports worker, meter, container
   expect(text).toContain('t3m_sse_connections 2');
   vi.unstubAllEnvs();
 });
+
+it("reports network reconciliation failure through readiness and clears it on recovery", async () => {
+  const { RuntimeSupervisor } = await import("../server/runtime/supervisor.js");
+  const supervisor = new RuntimeSupervisor();
+  const warn = vi.spyOn(console,"warn").mockImplementation(()=>undefined);
+  const { app } = createApp({supervisor});
+  await supervisor.run("env-networks",async()=>{throw new Error("gateway missing");});
+  expect(supervisor.stats()[0]).toMatchObject({errors:1,lastRunOk:false,lastError:"gateway missing"});
+  expect((await (await app.request("/readyz")).json()).reasons).toContain("env-networks");
+  await supervisor.run("env-networks",async()=>undefined);
+  expect(supervisor.stats()[0]).toMatchObject({errors:1,lastRunOk:true});
+  expect((await (await app.request("/readyz")).json()).reasons).not.toContain("env-networks");
+  await supervisor.stop(); warn.mockRestore();
+});

@@ -6,7 +6,7 @@
  * dashboard writes the server list to /etc and a script that asks gt itself
  * to log in to each one (see envs.syncGitea and the image's entrypoint). gt
  * writes its own files, logins added by hand with `gt auth login` are kept,
- * and every sync checks each token against its server.
+ * and every sync checks the environment token against the gateway.
  *
  * Files written into each container:
  *   /etc/t3m-gitea/servers   url<TAB>token<TAB>default|-, root:dev 0640
@@ -64,19 +64,17 @@ export function normalizeGiteaUrl(input: string): { url: string } | { error: str
 
 export const validateGiteaToken = validateGitToken;
 
-export function renderGiteaServers(servers: GiteaServer[]): string {
-  return servers
-    .slice()
-    .sort((a, b) => a.url.localeCompare(b.url))
-    .map((s) => `${s.url}\t${s.token}\t${s.isDefault ? "default" : "-"}\n`)
-    .join("");
+export function renderGiteaServers(servers: GiteaServer[], token = "", gatewayUrls: Record<string, string> = {}): string {
+  if (!token) return "";
+  return servers.slice().sort((a,b) => a.url.localeCompare(b.url))
+    .filter((s) => gatewayUrls[s.url]).map((s) => `${gatewayUrls[s.url]}\t${token}\t${s.isDefault ? "default" : "-"}\n`).join("");
 }
 
 /**
  * Runs as dev (also at every container start, from the image's entrypoint).
  * Prints one line per event, never a token:
  *   ok URL | fail URL detail | removed URL | warn detail | skip detail
- * A failed login keeps whatever login gt already had for that server.
+ * Previous managed logins are removed before replacement. Failed logouts retry.
  */
 export const GITEA_SYNC_SCRIPT = `#!/bin/sh
 # Managed by T3 Manager: logs gt (the Gitea CLI) in to the Gitea servers set in
@@ -98,6 +96,19 @@ if command -v flock >/dev/null 2>&1; then
   flock -w 90 9 || { echo "skip another gt sync is still running"; exit 0; }
 fi
 tab=$(printf '\\t')
+# Revoke every managed login before replacing it, including old direct URLs.
+: > "$marker.tmp" || exit 1
+if [ -r "$marker" ]; then
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    if gt auth logout --host "$old" --yes --no-input </dev/null >/dev/null 2>&1; then
+      echo "removed $old"
+    else
+      echo "warn couldn't log out of $old (exit status $?)"
+      printf '%s\\n' "$old" >> "$marker.tmp" || exit 1
+    fi
+  done < "$marker"
+fi
 default=
 while IFS="$tab" read -r url token def; do
   [ -n "$url" ] || continue
@@ -105,25 +116,10 @@ while IFS="$tab" read -r url token def; do
   if printf '%s\\n' "$token" | gt auth login --host "$url" --with-token --credential-store file --yes --no-input >/dev/null 2>&1; then
     echo "ok $url"
   else
-    # The CLI or remote server can echo the credential in an error.
     echo "fail $url gt auth login failed (exit status $?)"
   fi
+  printf '%s\\n' "$url" >> "$marker.tmp" || exit 1
 done < "$servers"
-# Log out of servers this script logged in to that are no longer in the list.
-cut -f1 "$servers" > "$marker.tmp" || exit 1
-if [ -r "$marker" ]; then
-  while IFS= read -r old; do
-    [ -n "$old" ] || continue
-    if ! grep -qxF "$old" "$marker.tmp"; then
-      if gt auth logout --host "$old" --yes --no-input </dev/null >/dev/null 2>&1; then
-        echo "removed $old"
-      else
-        echo "warn couldn't log out of $old (exit status $?)"
-        printf '%s\\n' "$old" >> "$marker.tmp" || exit 1
-      fi
-    fi
-  done < "$marker"
-fi
 mv "$marker.tmp" "$marker" || exit 1
 if [ -n "$default" ]; then
   gt config set default_host "$default" --no-input </dev/null >/dev/null 2>&1 ||
@@ -133,7 +129,7 @@ exit 0
 `;
 
 /** The managed files for one environment, relative to / for a tar archive. */
-export function giteaTarFiles(s: { giteaServers: GiteaServer[] }): {
+export function giteaTarFiles(s: { giteaServers: GiteaServer[] }, token = "", gatewayUrls: Record<string, string> = {}): {
   name: string;
   content?: string;
   mode: number;
@@ -145,7 +141,7 @@ export function giteaTarFiles(s: { giteaServers: GiteaServer[] }): {
     { name: `${dir}/`, dir: true, mode: 0o755 },
     { name: `${dir}/sync`, content: GITEA_SYNC_SCRIPT, mode: 0o755 },
     // The token file: root and the dev group only.
-    { name: `${dir}/servers`, content: renderGiteaServers(s.giteaServers), mode: 0o640, gid: DEV_GID },
+    { name: `${dir}/servers`, content: renderGiteaServers(s.giteaServers, token, gatewayUrls), mode: 0o640, gid: DEV_GID },
   ];
 }
 

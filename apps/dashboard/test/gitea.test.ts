@@ -1,3 +1,4 @@
+import { giteaGatewayUrl } from "../server/mcphub.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,13 +37,11 @@ describe("normalizeGiteaUrl", () => {
 });
 
 describe("renderGiteaServers", () => {
-  it("sorts by URL and marks the default", () => {
-    expect(
-      renderGiteaServers([
-        { url: "https://z.example.com", token: "t2", updatedAt: 0 },
-        { url: "http://10.0.0.5:3000", token: "t1", isDefault: true, updatedAt: 0 },
-      ]),
-    ).toBe("http://10.0.0.5:3000\tt1\tdefault\nhttps://z.example.com\tt2\t-\n");
+  it("writes gateway URLs and only the environment token", () => {
+    const servers = [{url:"https://z.example.com",token:"org2",updatedAt:0},{url:"http://10.0.0.5:3000",token:"org1",isDefault:true,updatedAt:0}];
+    const urls = Object.fromEntries(servers.map((s)=>[s.url,giteaGatewayUrl(s.url)]));
+    expect(renderGiteaServers(servers,"t3mh_env",urls)).toBe(`${urls[servers[1]!.url]}\tt3mh_env\tdefault\n${urls[servers[0]!.url]}\tt3mh_env\t-\n`);
+    expect(renderGiteaServers(servers)).toBe("");
   });
   it("keeps the token file private to root and dev", () => {
     const f = giteaTarFiles({ giteaServers: [] }).find((x) => x.name === "etc/t3m-gitea/servers")!;
@@ -106,59 +105,48 @@ esac
   );
   writeFileSync(script, GITEA_SYNC_SCRIPT.replaceAll(GITEA_SERVERS_FILE, serversFile), { mode: 0o755 });
   const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: "", GITEA_CLI_CONFIG_DIR: "" };
-  const run = (servers: GiteaServer[], failLogout = "") => {
-    writeFileSync(serversFile, renderGiteaServers(servers));
+  const run = (servers: GiteaServer[], failLogout = "", token = "t3mh_env") => {
+    writeFileSync(serversFile, renderGiteaServers(servers, token, Object.fromEntries(servers.map((s)=>[s.url,giteaGatewayUrl(s.url)]))));
     writeFileSync(log, "");
     const out = execFileSync("sh", [script], { env: { ...env, FAIL_LOGOUT: failLogout }, encoding: "utf8" });
     return { out, calls: readFileSync(log, "utf8").trim().split("\n").filter(Boolean), logins: readFileSync(path.join(home, "logins"), "utf8").trim().split("\n") };
   };
 
-  it("logs in to every server, reports failures and sets the default, without printing tokens", () => {
-    const r = run([
-      { url: "https://a.example.com", token: "tokA", updatedAt: 0 },
-      { url: "http://10.0.0.5:3000", token: "badTok", isDefault: true, updatedAt: 0 },
-    ]);
-    expect(r.calls).toEqual(["login http://10.0.0.5:3000 badTok", "login https://a.example.com tokA", "default http://10.0.0.5:3000"]);
-    expect(r.out).not.toContain("tokA");
-    expect(r.out).not.toContain("badTok");
-    expect(parseGiteaSync(r.out).checks).toEqual([
-      { url: "http://10.0.0.5:3000", ok: false, detail: "gt auth login failed (exit status 4)" },
-      { url: "https://a.example.com", ok: true },
-    ]);
-    expect(readFileSync(path.join(home, ".config/gitea-cli/.t3m-managed"), "utf8")).toBe("http://10.0.0.5:3000\nhttps://a.example.com\n");
+  it("logs out of old direct URLs, keeps personal logins and logs into the gateway", () => {
+    const cfg = path.join(home,".config/gitea-cli"); mkdirSync(cfg,{recursive:true});
+    writeFileSync(path.join(cfg,".t3m-managed"),"https://old.example.com\n");
+    writeFileSync(path.join(home,"logins"),"https://old.example.com\nhttps://mine.example.com\n");
+    const server = {url:"https://a.example.com",token:"org-secret",isDefault:true,updatedAt:0};
+    const gateway = giteaGatewayUrl(server.url);
+    const r = run([server]);
+    expect(r.calls).toEqual(["logout https://old.example.com",`login ${gateway} t3mh_env`,`default ${gateway}`]);
+    expect(r.logins.sort()).toEqual([gateway,"https://mine.example.com"].sort());
+    expect(r.out).not.toContain("t3mh_env"); expect(r.out).not.toContain("org-secret");
+    expect(parseGiteaSync(r.out).checks).toEqual([{url:gateway,ok:true}]);
   });
-
-  it("logs out of removed servers and keeps logins added by hand", () => {
-    // Someone ran `gt auth login` for their own server.
-    writeFileSync(path.join(home, "logins"), `${readFileSync(path.join(home, "logins"), "utf8")}https://mine.example.com\n`);
-    const r = run([{ url: "https://b.example.com", token: "tokB", updatedAt: 0 }]);
-    expect(r.calls).toEqual(["login https://b.example.com tokB", "logout http://10.0.0.5:3000", "logout https://a.example.com"]);
-    expect(r.out).toContain("removed https://a.example.com");
-    expect(r.logins.sort()).toEqual(["https://b.example.com", "https://mine.example.com"]);
+  it("logs out every previously managed gateway before replacing its token", () => {
+    const server = {url:"https://a.example.com",token:"org-secret",updatedAt:0};
+    const url = giteaGatewayUrl(server.url);
+    expect(run([server],"","t3mh_new").calls).toEqual([`logout ${url}`,`login ${url} t3mh_new`]);
   });
-
-  it("replaces a login gt already has for a listed server (a new token, or a rerun)", () => {
-    const servers = [{ url: "https://b.example.com", token: "tokB2", updatedAt: 0 }];
-    const r = run(servers);
-    expect(r.calls).toEqual(["login https://b.example.com tokB2"]);
-    expect(parseGiteaSync(r.out).checks).toEqual([{ url: "https://b.example.com", ok: true }]);
-    expect(parseGiteaSync(run(servers).out).checks).toEqual([{ url: "https://b.example.com", ok: true }]);
+  it("reports a failed login without echoing the environment token", () => {
+    const server = {url:"https://a.example.com",token:"org-secret",updatedAt:0};
+    const r = run([server],"","bad-token");
+    expect(parseGiteaSync(r.out).checks).toEqual([{url:giteaGatewayUrl(server.url),ok:false,detail:"gt auth login failed (exit status 4)"}]);
+    expect(r.out).not.toContain("bad-token");
   });
-
-  it("retries failed logouts and clears the marker when the last server is removed", () => {
-    const url = "https://b.example.com";
-    const marker = path.join(home, ".config/gitea-cli/.t3m-managed");
-    run([{ url, token: "tokB", updatedAt: 0 }]);
-    const failed = run([], url);
+  it("retries failed logouts and clears the marker when the final server is removed", () => {
+    const server = {url:"https://b.example.com",token:"org-secret",updatedAt:0};
+    const url = giteaGatewayUrl(server.url);
+    const marker = path.join(home,".config/gitea-cli/.t3m-managed");
+    run([server]);
+    const failed = run([],url);
     expect(failed.out).toContain(`warn couldn't log out of ${url}`);
-    expect(failed.logins).toContain(url);
-    expect(readFileSync(marker, "utf8")).toBe(`${url}\n`);
-
+    expect(readFileSync(marker,"utf8")).toBe(`${url}\n`);
     expect(run([]).out).toContain(`removed ${url}`);
-    expect(readFileSync(marker, "utf8")).toBe("");
+    expect(readFileSync(marker,"utf8")).toBe("");
     expect(run([]).calls).toEqual([]);
   });
-
   it("does nothing and says why when gt isn't installed", () => {
     const out = execFileSync("sh", [script], { env: { ...env, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
     expect(parseGiteaSync(out).skipped).toContain("gt isn't installed");

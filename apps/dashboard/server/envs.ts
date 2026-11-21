@@ -46,7 +46,7 @@ import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
 import { ENV_SCOPE_FILE, GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
 import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
 import { SANDBOX_CLEANUP, sandboxTombstoneFiles } from "./sandbox.js";
-import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
+import { buildHubState, mcpHub, modulesFor, newMcpToken, giteaGatewayUrl } from "./mcphub.js";
 import { hubApplyScript, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { HttpError } from "./httperror.js";
@@ -66,7 +66,12 @@ function ownerName(env: string, label?: string): string | undefined {
  * token file is readable by root and the dev group only.
  */
 async function writeGitFiles(containerId: string, vars: GitVars): Promise<void> {
-  await putFiles(containerId, "/", gitTarFiles(settings.raw, vars));
+  const gitCredentials = [...settings.raw.gitCredentials];
+  for (const server of settings.raw.giteaServers) {
+    const url = new URL(server.url);
+    if (!gitCredentials.some((c) => c.host === url.host)) gitCredentials.push({host: url.host, token: server.token, allowHttp: url.protocol === "http:", updatedAt: server.updatedAt});
+  }
+  await putFiles(containerId, "/", gitTarFiles({ ...settings.raw, gitCredentials }, vars, config.mcpHubUrlForEnvs));
 }
 
 /**
@@ -80,7 +85,7 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
   if (!creds.length) return [];
   const res = await exec(containerId, ["sh", "-c", GIT_CHECK_SCRIPT], {
     user: "dev",
-    env: ["HOME=/home/dev", `T3M_CHECKS=${gitCheckInput(creds)}`],
+    env: ["HOME=/home/dev", `T3M_CHECKS=${gitCheckInput(creds)}`, `T3M_GATEWAY=${new URL(config.mcpHubUrlForEnvs).protocol.slice(0,-1)} ${new URL(config.mcpHubUrlForEnvs).host}`],
     timeoutMs: 20_000,
   });
   const checks = parseGitCheck(res.stdout);
@@ -166,7 +171,7 @@ async function writeSandboxTombstone(containerId: string): Promise<void> {
 
 /** The MCP hub modules an environment may use right now. */
 function hubModules(envName: string): string[] {
-  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps, settings.raw.sandbox);
+  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps, settings.raw.sandbox, settings.raw);
 }
 
 function hubState() {
@@ -176,6 +181,8 @@ function hubState() {
     codemaps: settings.raw.codemaps,
     sandbox: settings.raw.sandbox,
     publicUrl: config.mcpHubUrlForEnvs,
+    gitCredentials: settings.raw.gitCredentials, giteaServers: settings.raw.giteaServers, gitAccess: settings.raw.gitAccess,
+    owners: Object.fromEntries(Object.keys(settings.raw.envs).flatMap((name) => { const id = directory.ownerOf(name)?.id; return id ? [[name, id]] : []; })),
   });
 }
 
@@ -205,11 +212,13 @@ const queueHubPush = serialQueue();
 /** Sends snapshots in order so an older push cannot undo a later change. */
 function pushHubState(): Promise<void> {
   return queueHubPush(async () => {
+    // Ownership must be loaded before the first boot-time policy push.
+    await directory.refresh();
     for (const [name, rec] of Object.entries(settings.raw.envs)) {
       if (!rec.mcpToken && hubModules(name).length) await settings.patchEnv(name, { mcpToken: newMcpToken() });
     }
     if (!mcpHub.configured) {
-      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled) {
+      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled || settings.raw.gitCredentials.length || settings.raw.giteaServers.length) {
         throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
       }
       return;
@@ -219,8 +228,8 @@ function pushHubState(): Promise<void> {
 }
 
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */
-async function writeGiteaFiles(containerId: string): Promise<void> {
-  await putFiles(containerId, "/", giteaTarFiles(settings.raw));
+async function writeGiteaFiles(containerId: string, name: string): Promise<void> {
+  await putFiles(containerId, "/", giteaTarFiles(settings.raw, settings.env(name)?.mcpToken, Object.fromEntries(settings.raw.giteaServers.map((s) => [s.url, giteaGatewayUrl(s.url)]))));
 }
 
 /**
@@ -240,8 +249,8 @@ async function loginGitea(containerId: string): Promise<GiteaSyncOutput> {
   if (!out.skipped) {
     // A server missing from the output means the script itself broke.
     for (const s of servers) {
-      if (!out.checks.some((k) => k.url === s.url)) {
-        out.checks.push({ url: s.url, ok: false, detail: (res.stderr || res.stdout).trim().slice(0, 300) || "no result" });
+      if (!out.checks.some((k) => k.url === giteaGatewayUrl(s.url))) {
+        out.checks.push({ url: giteaGatewayUrl(s.url), ok: false, detail: (res.stderr || res.stdout).trim().slice(0, 300) || "no result" });
       }
     }
   }
@@ -444,7 +453,7 @@ async function startEnvContainer(input: {
     if (files.length) await putFiles(container.id, "/etc/t3m", files);
     await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
     // gt logs in at start (see the image's entrypoint).
-    await writeGiteaFiles(container.id);
+    await writeGiteaFiles(container.id, input.name);
     await withSkills((skills) => writeAgentFiles(container.id, skills, false, input.name));
     // The MCP hub's modules (Pterodactyl, code maps, cloud sandboxes): only the URL and this
     // environment's token. The entrypoint registers them (configure-mcp.sh) at start.
@@ -584,7 +593,8 @@ export const envs = {
 
   /** Pushes the current git credentials and author into every environment. */
   async syncGit(): Promise<GitSyncResult> {
-    const result: GitSyncResult = { synced: 0, failed: [], checks: [], unchecked: [] };
+    const hub = await this.syncHub();
+    const result: GitSyncResult = { synced: 0, failed: [], checks: [], unchecked: [], ...(hub.hubError ? { error: `Saved, but the Git gateway wasn't updated: ${hub.hubError}` } : {}) };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
       await writeGitFiles(c.Id, {
         env,
@@ -608,9 +618,10 @@ export const envs = {
    * has gt log in to them. Stopped ones log in when they next start.
    */
   async syncGitea(): Promise<GiteaSyncResult> {
-    const result: GiteaSyncResult = { synced: 0, failed: [], checks: [], skipped: [], warnings: [], unchecked: [] };
+    const hub = await this.syncHub();
+    const result: GiteaSyncResult = { synced: 0, failed: [], checks: [], skipped: [], warnings: [], unchecked: [], ...(hub.hubError ? { error: `Saved, but the Gitea gateway wasn't updated: ${hub.hubError}` } : {}) };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeGiteaFiles(c.Id);
+      await writeGiteaFiles(c.Id, env);
       result.synced++;
       if (!inspect.State.Running) {
         result.unchecked.push(env);
@@ -765,6 +776,7 @@ export const envs = {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
       if (userId && settings.env(name)?.role === "worker") throw new HttpError(400, `${name} is a worker environment, which belongs to no one`);
       await owners.set(name, userId, actor);
+      await pushHubState();
       void this.syncGit().catch(() => undefined);
       // The owner is one of the tags scoped skills match (owner:<username>).
       void this.syncSkills().catch(() => undefined);

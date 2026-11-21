@@ -15,6 +15,7 @@ const sample = {
 
 it("skips missing volumes on a purge retry and surfaces other volume errors", async () => {
   const containers = vi.spyOn(docker, "listContainers").mockResolvedValue([]);
+  const networks = vi.spyOn(docker, "listNetworks").mockResolvedValue([]);
   const remove = vi.fn()
     .mockRejectedValueOnce(Object.assign(new Error("missing volume"), { statusCode: 404 }))
     .mockRejectedValueOnce(Object.assign(new Error("volume is in use"), { statusCode: 409 }));
@@ -24,6 +25,7 @@ it("skips missing volumes on a purge retry and surfaces other volume errors", as
     expect(remove).toHaveBeenCalledTimes(2);
   } finally {
     containers.mockRestore();
+    networks.mockRestore();
     volume.mockRestore();
   }
 });

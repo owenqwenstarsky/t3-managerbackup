@@ -33,20 +33,22 @@ export const config = {
   databaseUrl: databaseUrl(),
   /** Before multi-user setup: the old shared password. It only unlocks the setup wizard now. */
   adminPassword: env("ADMIN_PASSWORD"),
+  dockerHost: env("DOCKER_HOST"),
+  envSubnetPool: env("ENV_SUBNET_POOL", "10.231.0.0/16"),
   dockerSocket: env("DOCKER_SOCKET", "/var/run/docker.sock"),
-  /** Docker network shared by the proxy and every environment. */
+  /** Legacy network, visible only for migration. */
   dockerNetwork: env("DOCKER_NETWORK", "t3-net"),
   /** URL the dashboard uses to reach the proxy. */
   proxyUrl: env("PROXY_URL", "http://proxy:8317"),
   /** URL environments use to reach the proxy (same network by default). */
-  proxyUrlForEnvs: env("PROXY_URL_FOR_ENVS", env("PROXY_URL", "http://proxy:8317")),
+  proxyUrlForEnvs: env("PROXY_URL_FOR_ENVS", "http://t3m-gateway:8317"),
   /** URL environments use to reach this dashboard (T3 Code reads pool limits from it). */
-  dashboardUrlForEnvs: env("DASHBOARD_URL_FOR_ENVS", "http://dashboard:8080"),
+  dashboardUrlForEnvs: env("DASHBOARD_URL_FOR_ENVS", "http://t3m-gateway:8080"),
   proxyManagementKey: env("PROXY_MANAGEMENT_PASSWORD"),
   /** The MCP hub's management API (admin port; dashboard only). */
   mcpHubUrl: env("MCP_HUB_URL", "http://mcp-hub:8319"),
   /** The MCP hub's agent port, as environments reach it. */
-  mcpHubUrlForEnvs: env("MCP_HUB_URL_FOR_ENVS", "http://mcp-hub:8318"),
+  mcpHubUrlForEnvs: env("MCP_HUB_URL_FOR_ENVS", "http://t3m-gateway:8318"),
   mcpHubManagementKey: env("MCP_HUB_MANAGEMENT_PASSWORD"),
   defaultImage: env("T3_IMAGE", "t3-env:latest"),
   seedTsAuthKey: env("TS_AUTHKEY"),

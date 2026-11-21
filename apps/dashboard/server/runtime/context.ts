@@ -140,6 +140,7 @@ export function createRuntime(supervisor = new RuntimeSupervisor()) {
       const keys = userKeys.of(id).map((k) => k.proxyKey);
       const modelKey = modelKeys.of(id);
       await users.remove(id, actor);
+      await envs.pushHubState().catch((error) => console.warn(`Git access not refreshed after user removal: ${(error as Error).message}`));
       await userKeys.reload().catch(() => undefined);
       await modelKeys.reload().catch(() => undefined);
       keys.forEach(dropProxyKey);

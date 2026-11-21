@@ -22,7 +22,10 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     }
   }
 
-  const giteaReply = async (c: Context) => c.json({ settings: settings.public(), sync: await syncGitea() });
+  const giteaReply = async (c: Context) => {
+    await deps.syncGit();
+    return c.json({ settings: settings.public(), sync: await syncGitea() });
+  };
   /** At most one default; with servers saved, there is always one. */
 
   function withOneDefault(servers: GiteaServer[], preferred?: string): GiteaServer[] {
