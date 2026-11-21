@@ -387,6 +387,25 @@ describe("plan → implement", () => {
     expect(await category(item.id)).toBe("todo");
   });
 
+  it("treats the plan of a thread that made its card after Implement as approved", async () => {
+    // TM-13: the thread planned, Implement ran in T3 Code, then the thread created its card and linked itself.
+    const item = await newItem();
+    await B.createBoardStore(deps).attachThread(item.id, "alice-env", "thread-1", "Thread", { kind: "user", userId: alice.id });
+    await sync(snap({ mode: "default", state: "running", plan: { id: "p", markdown: "# P" } }));
+    const d = await detail(item.id);
+    expect(d.plan).toMatchObject({ state: "approved", version: 1 });
+    expect(d.activity.some((a) => a.kind === "implement")).toBe(true);
+    // A card already stuck on "ready" with its thread implementing is put right by the next snapshot.
+    await deps.db().query("UPDATE board_items SET plan_state = 'ready' WHERE id = $1", [item.id]);
+    await sync(snap({ mode: "default", state: "running", plan: { id: "p", markdown: "# P" } }));
+    expect((await detail(item.id)).plan.state).toBe("approved");
+    // A plan finished in plan mode still waits for a person.
+    const other = await newItem("Other");
+    await B.createBoardStore(deps).attachThread(other.id, "alice-env", "thread-2", "Thread", { kind: "user", userId: alice.id });
+    await sync(snap({ threadId: "thread-2", mode: "plan", plan: { id: "q", markdown: "# Q" } }));
+    expect((await detail(other.id)).plan.state).toBe("ready");
+  });
+
   it("moves through review to done with the thread's PR, and warns about a second one", async () => {
     const item = await planned();
     await sync(snap({ plan: { id: "p", markdown: "# P" } }));
