@@ -57,6 +57,8 @@ export interface EnvSummary {
     /** The dashboard stopped it for being idle (ms). */
     idleStoppedAt?: number;
   };
+  /** "worker": belongs to no one, runs the review bot and code maps. */
+  role?: "worker";
 }
 
 /** Live usage of the host and each running environment (Settings → Environment resources, Environments page). */

@@ -351,6 +351,7 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     features: { ptero: !!record?.features?.ptero, sandbox: !!record?.features?.sandbox },
     pteroAccess: record?.pteroAccess,
     resources: resourceSummary(name, inspect.HostConfig),
+    ...(record?.role === "worker" ? { role: "worker" as const } : {}),
   };
 }
 
@@ -440,7 +441,8 @@ export const envs = {
     return summarize(c, await imageId(settings.raw.image));
   },
 
-  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean; sandbox?: boolean }; actor?: string }): Promise<EnvSummary> {
+  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean; sandbox?: boolean }; worker?: boolean; actor?: string }): Promise<EnvSummary> {
+    if (input.worker && input.ownerId) throw new HttpError(400, "A worker environment belongs to no one: leave the owner empty");
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
@@ -467,7 +469,7 @@ export const envs = {
       // Every environment gets a hub token: code maps are for all of them.
       const picked = { ...(input.features?.ptero ? { ptero: true } : {}), ...(input.features?.sandbox ? { sandbox: true } : {}) };
       const features = Object.keys(picked).length ? picked : undefined;
-      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken() });
+      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken(), ...(input.worker ? { role: "worker" as const } : {}) });
       const usesHub = hubModules(name).length > 0;
       try {
         // Owners come before the proxy key is used, so the first request is metered to them.
@@ -723,6 +725,7 @@ export const envs = {
   async setOwner(name: string, userId: string | null, actor: string | null): Promise<EnvSummary> {
     return mutateEnv(name, async () => {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
+      if (userId && settings.env(name)?.role === "worker") throw new HttpError(400, `${name} is a worker environment, which belongs to no one`);
       await owners.set(name, userId, actor);
       void this.syncGit().catch(() => undefined);
       return this.get(name);

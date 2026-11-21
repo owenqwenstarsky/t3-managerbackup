@@ -29,6 +29,7 @@ import type { BoardRoutes, BoardStore, ReviewRow } from "./boards.js";
 import { threadGone } from "./boardwatch.js";
 import { BRANCH_NAME, normalizeRemote, validateCloneUrl } from "./codemaps.js";
 import type { Queryable } from "./db.js";
+import { reviewBranch } from "./workers.js";
 import type { GiteaServer } from "./gitea.js";
 import { HttpError } from "./httperror.js";
 import { modelOptions } from "./reviewbot.js";
@@ -56,6 +57,12 @@ export interface ReviewDeps {
   fetcher?: Fetcher;
   /** Runs a script as dev in an environment (git uses the tokens from Settings → Git). */
   shell(env: string, script: string, vars: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  /**
+   * The environment for a new review: `choice` (the settings' env) itself, or
+   * a worker from the pool (workers.ts). `key` keeps a repository on the same
+   * worker when it can. Without it, `choice` is used as is.
+   */
+  resolveEnv?(choice: string, key: string): Promise<string>;
   threads: {
     projects(env: string): Promise<ApiProject[]>;
     createProject(env: string, input: { title: string; workspaceRoot: string }): Promise<ApiProject>;
@@ -276,20 +283,22 @@ export class ReviewRunner {
     const now = this.now();
     const id = existing?.id ?? randomUUID();
     const rounds = 1;
+    // The worker pool picks one environment for the whole review; follow-ups use the row's env.
+    const env = this.d.resolveEnv ? await this.d.resolveEnv(s.env, `${parsed.owner}/${parsed.repo}`) : s.env;
     // Claim the review first, so a second tick or click never starts a second thread.
     if (existing) {
       const claimed = await this.d.db().query(
         `UPDATE board_reviews SET state = 'auditing', env = $2, thread_id = NULL, thread_url = NULL, link_id = NULL, end_reason = NULL, audited_sha = NULL,
            seen_sha = NULL, seen_at = NULL, rounds = $3, turn_started_at = $4, ending_since = NULL, last_error = NULL, updated_at = $4
          WHERE id = $1 AND state = $5 RETURNING id`,
-        [id, s.env, rounds, now, existing.state],
+        [id, env, rounds, now, existing.state],
       );
       if (!claimed.length) return;
     } else {
       try {
         await this.d.db().query(
           `INSERT INTO board_reviews (id, item_id, pr_url, env, state, rounds, turn_started_at, created_at, updated_at) VALUES ($1,$2,$3,$4,'auditing',$5,$6,$6,$6)`,
-          [id, itemId, prUrl, s.env, rounds, now],
+          [id, itemId, prUrl, env, rounds, now],
         );
       } catch (e) {
         if ((e as { code?: string }).code === "23505") return; // started meanwhile
@@ -303,19 +312,21 @@ export class ReviewRunner {
       const checked = validateCloneUrl(pr.cloneUrl);
       if ("error" in checked) throw new Error(`Can't clone ${pr.cloneUrl}: ${checked.error}`);
       const dir = reviewDir(normalizeRemote(checked.url) ?? checked.remote);
-      const prep = await this.d.shell(s.env, REVIEW_PREPARE_SCRIPT, { T3M_DIR: dir, T3M_URL: checked.url, T3M_PR: String(parsed.number), T3M_SHA: pr.headSha }, 15 * 60_000);
-      if (prep.exitCode !== 0) throw new Error(`Couldn't fetch the pull request in ${s.env}: ${(prep.stderr || prep.stdout).trim().slice(-400)}`);
-      const projectId = await this.projectFor(s.env, dir, `${parsed.owner}/${parsed.repo}`);
+      const prep = await this.d.shell(env, REVIEW_PREPARE_SCRIPT, { T3M_DIR: dir, T3M_URL: checked.url, T3M_PR: String(parsed.number), T3M_SHA: pr.headSha }, 15 * 60_000);
+      if (prep.exitCode !== 0) throw new Error(`Couldn't fetch the pull request in ${env}: ${(prep.stderr || prep.stdout).trim().slice(-400)}`);
+      const projectId = await this.projectFor(env, dir, `${parsed.owner}/${parsed.repo}`);
       const baseRef = pr.sameRepo && pr.headRef ? `origin/${pr.headRef}` : `origin/pr/${parsed.number}`;
       const input = this.promptInput(item, s, pr, prUrl);
-      const thread = await this.d.threads.create(s.env, {
+      const branch = reviewBranch(item.ref, pr.headSha, this.now());
+      await this.d.db().query("UPDATE board_reviews SET branch = $2 WHERE id = $1", [id, branch]);
+      const thread = await this.d.threads.create(env, {
         projectId,
         title: `${s.name || "Review bot"}: ${item.ref} PR #${parsed.number}`.slice(0, 200),
         message: reviewPrompt(input),
         model: { provider: s.model.provider, model: s.model.model, options: modelOptions(s.model) },
         runtimeMode: "full-access",
         interactionMode: "default",
-        worktree: { baseRef, branch: `review/${item.ref.toLowerCase()}-${pr.headSha.slice(0, 7)}-${this.now().toString(36)}`, startFromOrigin: true },
+        worktree: { baseRef, branch, startFromOrigin: true },
         clientRequestId: `review-${id}-${now}`,
       });
       threadId = thread.threadId;
@@ -325,7 +336,7 @@ export class ReviewRunner {
         await q.query(
           `INSERT INTO board_item_links (id, item_id, kind, is_primary, watching, role, env, thread_id, url, title, state, mode, created_at, updated_at)
            VALUES ($1,$2,'thread',false,false,'reviewer',$3,$4,$5,$6,'running','default',$7,$7)`,
-          [linkId, itemId, s.env, thread.threadId, thread.url ?? null, `${bot}: ${item.ref}`.slice(0, 500), this.now()],
+          [linkId, itemId, env, thread.threadId, thread.url ?? null, `${bot}: ${item.ref}`.slice(0, 500), this.now()],
         );
         await q.query(
           `UPDATE board_reviews SET thread_id = $2, thread_url = $3, link_id = $4, head_ref = $5, base_ref = $6, can_push = $7, audited_sha = $8, turn_started_at = $9, updated_at = $9 WHERE id = $1`,
@@ -343,7 +354,7 @@ export class ReviewRunner {
           ],
         };
       });
-      this.log(`${item.ref}: auditing ${prUrl} at ${short(pr.headSha)} in ${s.env}`);
+      this.log(`${item.ref}: auditing ${prUrl} at ${short(pr.headSha)} in ${env}`);
     } catch (e) {
       const detail = errText(e);
       await this.d.db().query("UPDATE board_reviews SET state = 'failed', thread_id = COALESCE(thread_id, $3), last_error = $2, updated_at = $4 WHERE id = $1", [id, detail, threadId, this.now()]);

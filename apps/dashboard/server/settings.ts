@@ -30,6 +30,8 @@ export interface EnvRecord {
   keepAwake?: boolean;
   /** Set when the dashboard stopped it for being idle (ms); cleared when it starts. */
   idleStoppedAt?: number;
+  /** "worker": no owner, for the review bot and code maps (workers.ts). */
+  role?: "worker";
   /** The developer API's MCP client session in this environment's T3 Code. */
   apiSession?: ApiSessionRecord;
 }

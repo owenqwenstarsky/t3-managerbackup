@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpCircle,
   BarChart3,
+  Bot,
   Boxes,
   ExternalLink,
   FileText,
@@ -482,9 +483,10 @@ function EnvCard({
             {env.features.ptero && <StatusBadge tone="info" label="Pterodactyl" icon={<Server className="size-3.5" style={{ color: "var(--accent)" }} />} />}
             {!running && env.resources.idleStoppedAt && <StatusBadge tone="info" label="Asleep" icon={<Moon className="size-3.5" style={{ color: "var(--accent)" }} />} />}
             {env.resources.keepAwake && <StatusBadge tone="info" label="Kept awake" icon={<Sun className="size-3.5" style={{ color: "var(--accent)" }} />} />}
+            {env.role === "worker" && <StatusBadge tone="info" label="Worker" icon={<Bot className="size-3.5" style={{ color: "var(--accent)" }} />} />}
           </div>
           <div className="text-xs text-ink-3 mt-1 truncate">
-            {env.owner ? `${env.owner} · ` : showUsage ? "Unassigned · " : ""}
+            {env.role === "worker" ? "Review bot and code maps · " : env.owner ? `${env.owner} · ` : showUsage ? "Unassigned · " : ""}
             <RelativeTime value={env.createdAt} prefix="created" />
           </div>
           {env.gitAuthor && (
@@ -509,7 +511,7 @@ function EnvCard({
               ? { label: env.features.ptero ? "Turn off Pterodactyl tools…" : "Turn on Pterodactyl tools…", icon: <Server className="size-4" />, onClick: onTogglePtero }
               : null,
             onResources ? { label: "Resources…", icon: <Gauge className="size-4" />, onClick: onResources } : null,
-            onChangeOwner ? { label: env.ownerId ? "Change owner…" : "Assign to a user…", icon: <UserRound className="size-4" />, onClick: onChangeOwner } : null,
+            onChangeOwner && env.role !== "worker" ? { label: env.ownerId ? "Change owner…" : "Assign to a user…", icon: <UserRound className="size-4" />, onClick: onChangeOwner } : null,
             onDelete ? { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true } : null,
           ]}
         />
@@ -581,9 +583,18 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
   const [authKey, setAuthKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [ptero, setPtero] = useState(false);
+  const [worker, setWorker] = useState(false);
   const create = useMutation({
     mutationFn: () =>
-      api<EnvSummary>("/envs", { body: { name, ownerId: ownerId || undefined, tsAuthKey: authKey || undefined, ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}) } }),
+      api<EnvSummary>("/envs", {
+        body: {
+          name,
+          ownerId: worker ? undefined : ownerId || undefined,
+          tsAuthKey: authKey || undefined,
+          ...(worker ? { worker: true } : {}),
+          ...(pteroEnabled && ptero ? { features: { ptero: true } } : {}),
+        },
+      }),
     onSuccess: (env) => {
       qc.invalidateQueries({ queryKey: ["envs"] });
       // Your own environments (session.user.envs) may have changed.
@@ -618,9 +629,21 @@ function CreateModal({ onClose, status, pteroEnabled }: { onClose: () => void; s
         <Field label="Name" hint={slug ? <>Tailnet address: <span className="font-mono">t3-{slug}.your-tailnet.ts.net</span></> : "Lowercase letters, digits and dashes."}>
           <input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} placeholder="alice" maxLength={32} />
         </Field>
-        <Field label="Who is it for?" hint="They see it on their Environments page, and its usage counts toward their limits.">
-          <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
-        </Field>
+        <label className="flex items-start gap-2 text-[13px]">
+          <input type="checkbox" className="mt-0.5" checked={worker} onChange={(e) => setWorker(e.target.checked)} />
+          <span>
+            Worker for the review bot and code maps
+            <span className="block text-xs text-ink-3 mt-0.5">
+              Belongs to no one. Pick it (or the worker pool) as the review bot's or code maps' environment, so their threads, clones and model use stay out of
+              people's environments and limits. Its usage shows under its own name in Usage.
+            </span>
+          </span>
+        </label>
+        {!worker && (
+          <Field label="Who is it for?" hint="They see it on their Environments page, and its usage counts toward their limits.">
+            <OwnerSelect users={usersQ.data} value={ownerId} onChange={setOwnerId} />
+          </Field>
+        )}
         {pteroEnabled && (
           <label className="flex items-start gap-2 text-[13px]">
             <input type="checkbox" className="mt-0.5" checked={ptero} onChange={(e) => setPtero(e.target.checked)} />

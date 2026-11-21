@@ -405,4 +405,13 @@ CREATE TABLE hub_audit_cursor (
 CREATE INDEX audit_log_hub ON audit_log (id) WHERE action LIKE 'hub.%';
 `,
   },
+  {
+    // 14 is the hub audit cursor (TM-11 part 1); ids only need to be unique.
+    id: 15,
+    name: "review branch",
+    sql: `
+-- The branch a review thread works on, so the worker cleanup keeps the worktrees of reviews still running.
+ALTER TABLE board_reviews ADD COLUMN branch text;
+`,
+  },
 ];

@@ -1,3 +1,4 @@
+import { WORKER_POOL, WORKER_POOL_LABEL } from "../../../../server/shared/workers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { BoardSummary, ReviewBotSettings as Settings } from "../../../../server/shared/boards";
@@ -78,7 +79,12 @@ function Form({ saved, onClose, closeRef }: { saved: Settings; onClose: () => vo
     onError: (e) => toast.error("Couldn't save", errorMessage(e)),
   });
 
-  const envOptions = [{ value: "", label: "Pick an environment…" }, ...(envsQ.data ?? []).map((e) => ({ value: e.name, label: `${e.name}${e.dockerState === "running" ? "" : ` (${e.dockerState})`}` }))];
+  const workers = (envsQ.data ?? []).filter((e) => e.role === "worker");
+  const envOptions = [
+    { value: "", label: "Pick an environment…" },
+    { value: WORKER_POOL, label: `${WORKER_POOL_LABEL}${workers.length ? `: ${workers.length}` : ": none yet"}` },
+    ...(envsQ.data ?? []).map((e) => ({ value: e.name, label: `${e.name}${e.role === "worker" ? " (worker)" : ""}${e.dockerState === "running" ? "" : ` (${e.dockerState})`}` })),
+  ];
   if (d.env && !envOptions.some((o) => o.value === d.env)) envOptions.push({ value: d.env, label: `${d.env} (missing)` });
   const effortSupported = d.model.provider === "claudeAgent" || d.model.provider === "codex";
   const allBoards = d.boards.length === 0;
@@ -103,7 +109,10 @@ function Form({ saved, onClose, closeRef }: { saved: Settings; onClose: () => vo
         <Field label="Name" hint="Shown on cards and in the implementing thread's updates.">
           <input className={inputClass} value={d.name} maxLength={60} onChange={(e) => set("name", e.target.value)} />
         </Field>
-        <Field label="Reviewer environment" hint="Review threads run here; repositories are cloned to /home/dev/reviews. Its git tokens must be able to push to PR branches.">
+        <Field
+          label="Reviewer environment"
+          hint="Review threads run here; repositories are cloned to /home/dev/reviews and cleaned up when reviews end. Its git tokens must be able to push to PR branches. A worker environment (or the worker pool) keeps reviews out of people's environments and their usage limits."
+        >
           <Select value={d.env} onChange={(v) => set("env", v)} options={envOptions} className="w-full" label="Reviewer environment" />
         </Field>
         <div className="grid grid-cols-[1fr_1.4fr] gap-2">

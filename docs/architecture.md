@@ -1178,9 +1178,37 @@ and each environment can have its own (**Resources…** in its menu):
   those goes through, starts such an environment again and waits up to two
   minutes for its T3 Code to answer; concurrent callers share one wake. An
   environment someone stopped on purpose isn't woken. The code map mapper,
-  the review bot's environment and environments set to **Keep awake** are
-  never stopped. A desktop app can't wake an environment by itself (its
+  the review bot's environment, worker environments (the worker pool only
+  picks running ones) and environments set to **Keep awake** are never
+  stopped. A desktop app can't wake an environment by itself (its
   tailnet node is down), so people start theirs from the Environments page.
+
+## Worker environments (`apps/dashboard/server/workers.ts`)
+
+The review bot and code maps used to run in one person's environment: their
+threads filled that person's sidebar, their clones sat in that person's home,
+their model use counted toward that person's limits, and restarting that
+environment stopped both. A **worker** is an environment created with
+"Worker" ticked (`EnvRecord.role = "worker"`): it has no owner (it can't be
+given one), so its model use, on its own proxy key, shows under its name in
+Usage and is never charged to a person.
+
+- **The worker pool.** The review bot's environment and the code maps'
+  mapper environment can be one environment or `@workers`. With the pool,
+  each new review or mapping run goes to the running worker with the fewest
+  reviews (or runs) in flight; ties go to the same worker for the same
+  repository (rendezvous hashing), so its clone and T3 project are reused.
+  A review stays in the worker it started in (`board_reviews.env`); a mapping
+  run records its env, which the hub checks writes against. With no worker
+  running, the review fails with a message saying so, and code maps show a
+  poll error.
+- **Cleanup.** Every hour the dashboard runs a script in each environment
+  the bots use. It removes the T3 worktrees and branches of reviews that are
+  over (any `review/*` branch not stored on a running review in
+  `board_reviews.branch`, untouched for an hour), review clones with nothing
+  left in them and no fetch for 14 days, and, in mapper environments, code
+  map clones of repositories no longer tracked. It does nothing to review
+  worktrees while the database is unavailable.
 
 ## Proxy fork policy
 
