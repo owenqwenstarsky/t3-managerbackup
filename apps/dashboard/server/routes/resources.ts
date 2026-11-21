@@ -55,7 +55,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const cur = settings.raw.resources;
     const next: ResourceSettings = { defaults: { ...cur.defaults, ...input.defaults }, idleStopHours: input.idleStopHours ?? cur.idleStopHours };
     checkOrThrow(validateResources(next));
-    settings.update({ resources: next });
+    await settings.update({ resources: next });
     let apply: Awaited<ReturnType<typeof envs.applyResources>> | { error: string };
     try {
       apply = await envs.applyResources();

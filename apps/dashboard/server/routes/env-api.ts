@@ -18,7 +18,7 @@ export function registerRoutes(envApp: Hono<AuthEnv>, deps: AppRuntime) {
   envApp.route(
     "/api/env/cliproxy",
     createEnvLimitsApi({
-      envKeys: () => Object.entries(settings.raw.envs).flatMap(([env, r]) => (r.proxyKey ? [{ env, key: r.proxyKey }] : [])),
+      envKeys: () => settings.envKeys(),
       limits: () => proxy.limits(),
       accounts: () => proxy.accounts(),
       consumeResetCredit: (id) => proxy.consumeResetCredit(id),

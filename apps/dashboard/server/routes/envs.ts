@@ -65,7 +65,10 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     return c.json({ ok: true });
   });
 
-  r.post("/envs/:name/update", allowEnvOwner(), async (c) => c.json(await envs.update(envParam(c))));
+  r.post("/envs/:name/update", allowEnvOwner(), async (c) => {
+    const result=await envs.update(envParam(c));
+    return c.json(result);
+  });
 
   r.delete("/envs/:name", allow("admin"), async (c) => {
     await adminOps.removeEnv(c.req.param("name"), c.req.query("purge") === "1");

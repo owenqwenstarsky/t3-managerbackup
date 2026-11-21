@@ -16,7 +16,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
 
   r.put("/small-model", allow("admin"), async (c) => {
     const input = await body(c, z.object({ model: z.string().trim().max(SMALL_MODEL_LIMITS.model).regex(/^[^\s]*$/, "Model ids have no spaces") }));
-    settings.update({ smallModel: { ...settings.raw.smallModel, model: input.model } });
+    await settings.update({ smallModel: { ...settings.raw.smallModel, model: input.model } });
     return c.json({ smallModel: settings.raw.smallModel });
   });
   /** The pool's models, for the Small model picker: the proxy's /v1/models, asked with the admin's own model key. */

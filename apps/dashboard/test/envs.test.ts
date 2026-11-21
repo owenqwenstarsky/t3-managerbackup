@@ -15,6 +15,7 @@ let envs: typeof envService;
 let mcpHub: typeof hubClient;
 let proxy: typeof proxyClient;
 let settings: typeof store;
+let testSettings: Awaited<ReturnType<typeof import("./helpers/settings.js")["settingsDatabase"]>>;
 let containers: Map<string, Docker.ContainerInfo>;
 
 beforeAll(async () => {
@@ -26,6 +27,7 @@ beforeAll(async () => {
   ({ mcpHub } = await import("../server/mcphub.js"));
   ({ proxy } = await import("../server/proxy.js"));
   ({ settings } = await import("../server/settings.js"));
+  testSettings = await (await import("./helpers/settings.js")).settingsDatabase();
 });
 
 it("waits for an earlier hub push before sending a credential change", async () => {
@@ -39,11 +41,11 @@ it("waits for an earlier hub push before sending a credential change", async () 
     })
     .mockResolvedValue({ ok: true, envs: 0 });
   const original = settings.raw.ptero;
-  settings.update({ ptero: { ...original, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
+  await settings.update({ ptero: { ...original, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
   try {
     const enable = envs.pushHubState();
     await sent.promise;
-    settings.update({ ptero: { ...original, enabled: false } });
+    await settings.update({ ptero: { ...original, enabled: false } });
     const disable = envs.pushHubState();
     await Promise.resolve();
     expect(push).toHaveBeenCalledOnce();
@@ -52,11 +54,12 @@ it("waits for an earlier hub push before sending a credential change", async () 
     expect(push.mock.calls.map(([state]) => Object.keys(state.modules))).toEqual([["ptero"], []]);
   } finally {
     first.resolve({ ok: true, envs: 0 });
-    settings.update({ ptero: original });
+    await settings.update({ ptero: original });
   }
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await testSettings.close();
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
 });
@@ -82,6 +85,7 @@ function fakeContainer(env: string, id: string, running = false) {
     rename: vi.fn(async ({ name }: { name: string }) => { info.Names = [`/${name}`]; }),
     stop: vi.fn(async () => { info.State = "exited"; }),
     start: vi.fn(async () => { info.State = "running"; }),
+    restart: vi.fn(async () => { info.State = "running"; }),
     remove: vi.fn(async () => { containers.delete(id); }),
     putArchive: vi.fn(async () => undefined),
   };
@@ -101,14 +105,33 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("environment mutations", () => {
+  it("audits creation after the new container starts", async()=>{
+    let fresh:ReturnType<typeof fakeContainer>;
+    vi.spyOn(docker,"createContainer").mockImplementation(async()=>{
+      fresh=fakeContainer("created","new-id");
+      return fresh as unknown as Docker.Container;
+    });
+    vi.spyOn(docker,"getContainer").mockImplementation(()=>fresh as unknown as Docker.Container);
+    await expect(envs.create({name:"created"})).resolves.toMatchObject({containerId:"new-id"});
+    expect(await testSettings.db.query("SELECT action FROM audit_log WHERE target='created' AND action='env.create'")).toHaveLength(1);
+  });
+
+  it("audits successful power actions", async()=>{
+    const container=fakeContainer("power","power-id");
+    vi.spyOn(docker,"getContainer").mockReturnValue(container as unknown as Docker.Container);
+    for (const action of ["start","stop","restart"] as const) await envs.action("power",action);
+    const rows=await testSettings.db.query<{action:string}>("SELECT action FROM audit_log WHERE target='power' ORDER BY id");
+    expect(rows.map((r)=>r.action)).toEqual(["env.start","env.stop","env.restart"]);
+  });
+
   it("retains a failed hub revocation for the next delete attempt", async () => {
     const original = fakeContainer("alpha", "old");
     vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
     vi.spyOn(mcpHub, "configured", "get").mockReturnValue(true);
     const push = vi.spyOn(mcpHub, "pushState").mockRejectedValueOnce(new Error("hub unavailable")).mockResolvedValue({ ok: true, envs: 0 });
     const ptero = settings.raw.ptero;
-    settings.update({ ptero: { ...ptero, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
-    settings.setEnv("alpha", { createdAt: 0, mcpToken: "test-token", features: { ptero: true } });
+    await settings.update({ ptero: { ...ptero, enabled: true, apiKey: "test-key", panelUrl: "https://panel.example" } });
+    await settings.setEnv("alpha", { createdAt: 0, mcpToken: "test-token", features: { ptero: true } });
     try {
       await expect(envs.remove("alpha", false)).rejects.toThrow("hub unavailable");
       expect(original.remove).not.toHaveBeenCalled();
@@ -117,8 +140,8 @@ describe("environment mutations", () => {
       expect(push.mock.calls.map(([state]) => state.envs)).toEqual([[], []]);
       expect(original.remove).toHaveBeenCalledOnce();
     } finally {
-      settings.deleteEnv("alpha");
-      settings.update({ ptero });
+      await settings.deleteEnv("alpha");
+      await settings.update({ ptero });
     }
   });
 
@@ -126,7 +149,7 @@ describe("environment mutations", () => {
     const original = fakeContainer("alpha", "old");
     vi.spyOn(docker, "getContainer").mockReturnValue(original as unknown as Docker.Container);
     const revoke = vi.spyOn(proxy, "removeKey").mockRejectedValueOnce(new Error("proxy unavailable")).mockResolvedValue(undefined);
-    settings.setEnv("alpha", { createdAt: 0, proxyKey: "test-key" });
+    await settings.setEnv("alpha", { createdAt: 0, proxyKey: "test-key" });
     try {
       await expect(envs.remove("alpha", false)).rejects.toThrow("proxy unavailable");
       expect(original.remove).not.toHaveBeenCalled();
@@ -135,8 +158,9 @@ describe("environment mutations", () => {
       expect(revoke).toHaveBeenCalledTimes(2);
       expect(original.remove).toHaveBeenCalledOnce();
       expect(settings.env("alpha")).toBeUndefined();
+      expect(await testSettings.db.query("SELECT action FROM audit_log WHERE action='env.delete' AND target='alpha'")).not.toHaveLength(0);
     } finally {
-      settings.deleteEnv("alpha");
+      await settings.deleteEnv("alpha");
     }
   });
 
@@ -158,6 +182,7 @@ describe("environment mutations", () => {
     expect(lookup).not.toHaveBeenCalledWith("t3-env-alpha-previous");
     expect(neighbor.remove).not.toHaveBeenCalled();
     expect(original.remove).toHaveBeenCalledOnce();
+    expect(await testSettings.db.query("SELECT action FROM audit_log WHERE action='env.update' AND target='alpha'")).toHaveLength(1);
   });
 
   it("restores the original when reading the replacement fails", async () => {

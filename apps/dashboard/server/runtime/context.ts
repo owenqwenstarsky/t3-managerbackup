@@ -6,7 +6,7 @@ import { userKeys } from "../apikeys.js";
 import { assertEnvAccess, LoginThrottle, type AuthEnv } from "../auth.js";
 import { config } from "../config.js";
 import { db, dbState } from "../db.js";
-import { directory, selfUser, users, onGrantsRevoked } from "../users.js";
+import { audit, directory, selfUser, users, onGrantsRevoked } from "../users.js";
 import { apiClientKeys, envKeys, resetWindows, setPolicy, usageFor } from "../limits.js";
 import { Meter } from "../meter.js";
 import { createDesktopAuth, forgetDesktopEnvPrefs, sweepAfterStart, sweepDesktopSessions, type DesktopApiDeps } from "../desktopauth.js";
@@ -267,6 +267,8 @@ export function createRuntime(supervisor = new RuntimeSupervisor()) {
   const codemapRunner = new CodemapRunner({
     load: () => settings.raw.codemaps,
     save: (next) => settings.update({ codemaps: next }),
+    patchRepo: (id,fn) => settings.patchCodemapRepo(id,fn),
+    patchState: (patch) => settings.patchCodemapState(patch),
     shell: envShell,
     resolveEnv: (choice, key) => resolveEnv(choice, key, "code maps", { workers: workerList, load: mappingLoad }),
     hub: (route, args) => mcpHub.route("codemap", route, args),
@@ -409,7 +411,7 @@ export function createRuntime(supervisor = new RuntimeSupervisor()) {
 
   const skillsGit = new SkillsGitSync({
     load: () => settings.raw.skillsGit,
-    save: (patch) => settings.update({ skillsGit: { ...settings.raw.skillsGit, ...patch } }),
+    save: (patch) => settings.update("skillsGit", patch),
     shell: envShell,
     resolveEnv: (choice) => resolveEnv(choice, "skills", "skills from Git", { workers: workerList, load: async () => new Map() }),
     store: skillStore,

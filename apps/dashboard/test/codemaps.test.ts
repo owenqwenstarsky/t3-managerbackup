@@ -26,7 +26,7 @@ import { buildHubState, modulesFor, newMcpToken, tokenHash } from "../server/mcp
 import { DEFAULT_PTERO, hubApplyScript, renderHubConfig } from "../server/ptero";
 import type { ApiThread, ApiThreadPage } from "../server/shared/types";
 
-// index.ts (imported for the webhook) writes settings.json on import.
+// Keep the webhook test runtime data outside the checkout.
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-codemaps-"));
 
 const SHA1 = "1".repeat(40);
@@ -410,7 +410,7 @@ describe("CodemapRunner", () => {
 
     // A failed run: its thread stays active.
     h.remote.sha = SHA2;
-    h.runner.mapNow("a-b", false);
+    await h.runner.mapNow("a-b", false);
     await h.runner.tick();
     h.setThread({ status: "idle", activeRunId: null });
     h.advance(120_000);
@@ -487,7 +487,7 @@ describe("CodemapRunner", () => {
     await h.runner.tick();
     h.remote.sha = SHA2;
     h.setBaseOk(false);
-    h.runner.mapNow("a-b", false);
+    await h.runner.mapNow("a-b", false);
     await h.runner.tick();
     expect(h.ops("hub:start-run")[1]?.args).toMatchObject({ targetSha: SHA2, rebuild: true });
     expect(h.ops("hub:start-run")[1]?.args).not.toHaveProperty("baseSha");
@@ -495,7 +495,7 @@ describe("CodemapRunner", () => {
     h.publish("run2", SHA2);
     await h.runner.tick();
     h.setBaseOk(true);
-    h.runner.mapNow("a-b", true);
+    await h.runner.mapNow("a-b", true);
     await h.runner.tick();
     expect(h.ops("hub:start-run")[2]?.args).toMatchObject({ targetSha: SHA2, rebuild: true });
     expect(h.repo.rebuildRequested).toBe(false);
@@ -577,7 +577,7 @@ describe("CodemapRunner", () => {
     h.advance(10 * 60_000);
     await h.runner.tick();
     expect(h.ops("hub:start-run")).toHaveLength(1);
-    h.runner.mapNow("a-b", false);
+    await h.runner.mapNow("a-b", false);
     await h.runner.tick();
     expect(h.ops("hub:start-run")).toHaveLength(2);
   });
@@ -606,7 +606,7 @@ describe("CodemapRunner", () => {
     await h.runner.tick();
     h.publish("run1", SHA1);
     await h.runner.tick();
-    h.runner.mapNow("a-b", false);
+    await h.runner.mapNow("a-b", false);
     await h.runner.tick();
     expect(h.ops("hub:start-run")).toHaveLength(1);
     expect(h.repo.forceNext).toBe(false);
@@ -624,11 +624,12 @@ describe("webhook route", () => {
   let app: import("hono").Hono;
   let S: typeof import("../server/settings");
   beforeAll(async () => {
+    await (await import("./helpers/settings.js")).settingsDatabase();
     S = await import("../server/settings");
     app = (await import("../server/index")).app as unknown as import("hono").Hono;
   });
-  beforeEach(() => {
-    S.settings.update({
+  beforeEach(async () => {
+    await S.settings.update({
       codemaps: loadCodemaps({
         enabled: false,
         webhookSecret: "hook-secret",
@@ -652,8 +653,8 @@ describe("webhook route", () => {
   });
 
   it("is not behind the dashboard's session auth, and the admin routes are", async () => {
-    // No session (and no database in this test): refused either way.
-    expect([401, 503]).toContain((await app.request("/api/codemaps")).status);
+    // No session; a fresh database may require setup before sign-in.
+    expect([401, 409, 503]).toContain((await app.request("/api/codemaps")).status);
   });
 });
 

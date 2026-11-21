@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import { application } from "./app.js";
+import { loadSettings, settings } from "./settings.js";
 import { config } from "./config.js";
 import { connectDb, db, dbState } from "./db.js";
 import { envOperations } from "./envs.js";
@@ -20,11 +21,12 @@ export async function start(): Promise<void> {
   });
   process.once("SIGTERM", () => { void shutdown(); });
   process.once("SIGINT", () => { void shutdown(); });
-  // connectDb completes only after migrations. Later phases load the keyring/settings here.
+  // Serve only after migrations, encryption keys and the settings snapshot have loaded.
   await supervisor.track(connectDb(config.databaseUrl, console, supervisor.signal));
   if (supervisor.signal.aborted) return;
   if (dbState().state === "ready") {
-    startRuntime(runtime, supervisor);
+    await supervisor.track(loadSettings(db()));
+    if (settings.readiness() === true) startRuntime(runtime, supervisor);
   }
   servers.push(serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
     console.log(`T3 Manager dashboard on http://${info.address}:${info.port}`);

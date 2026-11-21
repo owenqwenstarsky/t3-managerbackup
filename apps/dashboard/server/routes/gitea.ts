@@ -3,6 +3,8 @@ import { z } from "zod";
 import { type AuthEnv } from "../auth.js";
 import { envs, HttpError } from "../envs.js";
 import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "../gitea.js";
+import { audit } from "../users.js";
+import { db } from "../db.js";
 import { settings } from "../settings.js";
 import { type GiteaSyncResult } from "../shared/types.js";
 import { allow, defineRoutes } from "../http/policy.js";
@@ -47,7 +49,8 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
       throw new HttpError(409, `${parsed.url} is already set up. Change its token instead.`);
     }
     const servers = [...settings.raw.giteaServers, { url: parsed.url, token, updatedAt: Date.now() }];
-    settings.update({ giteaServers: withOneDefault(servers, input.isDefault ? parsed.url : undefined) });
+    await settings.update({ giteaServers: withOneDefault(servers, input.isDefault ? parsed.url : undefined) });
+    await audit(db(),c.get("user").id,"gitea.server.set",parsed.url,null);
     return giteaReply(c);
   });
   // The URL travels in the body: it contains slashes.
@@ -62,13 +65,15 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const others = servers.filter((g) => g.url !== existing.url);
     // Turning the default off hands it to another server, if there is one.
     const preferred = input.isDefault === true ? existing.url : input.isDefault === false && existing.isDefault ? others[0]?.url : undefined;
-    settings.update({ giteaServers: withOneDefault(servers, preferred) });
+    await settings.update({ giteaServers: withOneDefault(servers, preferred) });
+    await audit(db(),c.get("user").id,"gitea.server.set",existing.url,null);
     return giteaReply(c);
   });
 
   r.delete("/gitea/servers", allow("admin"), async (c) => {
     const existing = findGitea(c.req.query("url") ?? "");
-    settings.update({ giteaServers: withOneDefault(settings.raw.giteaServers.filter((g) => g.url !== existing.url)) });
+    await settings.update({ giteaServers: withOneDefault(settings.raw.giteaServers.filter((g) => g.url !== existing.url)) });
+    await audit(db(),c.get("user").id,"gitea.server.remove",existing.url,null);
     return giteaReply(c);
   });
 

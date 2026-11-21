@@ -1,3 +1,4 @@
+import { db } from "./db.js";
 import { envOperations } from "./runtime/operations.js";
 export { envOperations } from "./runtime/operations.js";
 import { randomBytes } from "node:crypto";
@@ -50,9 +51,9 @@ import { hubApplyScript, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
-import { settings, type PteroAccess } from "./settings.js";
+import { settings, settingsWriteContext, type PteroAccess } from "./settings.js";
 import { currentLimits, effectiveLimits, hostConfigFor, liveUpdate, type ResourceLimits, type ResourceOverride } from "./resources.js";
-import { directory, owners } from "./users.js";
+import { audit, directory, owners } from "./users.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
 /** Who an environment is for: its owner's display name, else the old free-text owner. */
@@ -205,7 +206,7 @@ const queueHubPush = serialQueue();
 function pushHubState(): Promise<void> {
   return queueHubPush(async () => {
     for (const [name, rec] of Object.entries(settings.raw.envs)) {
-      if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
+      if (!rec.mcpToken && hubModules(name).length) await settings.patchEnv(name, { mcpToken: newMcpToken() });
     }
     if (!mcpHub.configured) {
       if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled) {
@@ -399,8 +400,9 @@ async function wakeOnce(name: string): Promise<void> {
     if (c.State !== "running") {
       console.log(`Waking ${name} (stopped while idle) for work`);
       await docker.getContainer(c.Id).start();
+      await audit(db(),null,"env.start",name,{reason:"work"});
     }
-    settings.patchEnv(name, { idleStoppedAt: undefined });
+    await settings.patchEnv(name, { idleStoppedAt: undefined });
     return c.Id;
   });
   const inspect = await docker.getContainer(id).inspect();
@@ -497,7 +499,7 @@ export const envs = {
       // Every environment gets a hub token: code maps are for all of them.
       const picked = { ...(input.features?.ptero ? { ptero: true } : {}), ...(input.features?.sandbox ? { sandbox: true } : {}) };
       const features = Object.keys(picked).length ? picked : undefined;
-      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken(), ...(input.worker ? { role: "worker" as const } : {}) });
+      await settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken(), ...(input.worker ? { role: "worker" as const } : {}) });
       const usesHub = hubModules(name).length > 0;
       try {
         // Owners come before the proxy key is used, so the first request is metered to them.
@@ -506,11 +508,12 @@ export const envs = {
         await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
       } catch (e) {
         if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
-        settings.deleteEnv(name);
+        await settings.deleteEnv(name);
         if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
         if (usesHub) await pushHubState().catch(() => undefined);
         throw e;
       }
+      await audit(db(),input.actor ?? null,"env.create",name,null);
       return this.get(name);
     });
     });
@@ -573,6 +576,7 @@ export const envs = {
         throw new HttpError(500, `Could not update ${name}: ${(e as Error).message}`);
       }
       await old.remove({ force: true }).catch((e) => console.warn(`Could not remove backup container ${c.Id}: ${e.message}`));
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,"env.update",name,null);
       return summary;
     });
     });
@@ -775,7 +779,7 @@ export const envs = {
       if (!c) throw new HttpError(404, `No environment named ${name}`);
       const rec = settings.env(name);
       const next = { ...rec?.features, ...features };
-      settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+      await settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
       const sync = await this.syncHub(name);
       return { env: await this.get(name), sync };
     });
@@ -789,7 +793,7 @@ export const envs = {
   async setPteroAccess(name: string, access: PteroAccess | undefined): Promise<{ env: EnvSummary; hubError?: string }> {
     return mutateEnv(name, async () => {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
-      settings.patchEnv(name, { pteroAccess: access });
+      await settings.patchEnv(name, { pteroAccess: access });
       let hubError: string | undefined;
       await pushHubState().catch((e) => {
         hubError = (e as Error).message;
@@ -809,7 +813,8 @@ export const envs = {
       if (action === "stop") await container.stop({ t: 15 });
       if (action === "restart") await container.restart({ t: 15 });
       // Started (or stopped) by someone on purpose: no longer "stopped while idle".
-      if (settings.env(name)?.idleStoppedAt) settings.patchEnv(name, { idleStoppedAt: undefined });
+      if (settings.env(name)?.idleStoppedAt) await settings.patchEnv(name, { idleStoppedAt: undefined });
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,`env.${action}`,name,null);
     });
     });
   },
@@ -821,7 +826,8 @@ export const envs = {
       if (!c || c.State !== "running") return;
       tsCache.delete(c.Id);
       await docker.getContainer(c.Id).stop({ t: 30 });
-      settings.patchEnv(name, { idleStoppedAt: Date.now() });
+      await settings.patchEnv(name, { idleStoppedAt: Date.now() });
+      await audit(db(),null,"env.stop",name,{reason:"idle"});
       console.log(`Stopped ${name}: idle since ${new Date(idleSince).toISOString()}`);
     });
   },
@@ -836,7 +842,7 @@ export const envs = {
       const c = await findEnvContainer(name);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
       const rec = settings.env(name);
-      settings.patchEnv(name, {
+      await settings.patchEnv(name, {
         ...(input.override !== undefined ? { resources: input.override && Object.keys(input.override).length ? input.override : undefined } : {}),
         ...(input.keepAwake !== undefined ? { keepAwake: input.keepAwake || undefined } : {}),
         ...(!rec ? { createdAt: Date.now() } : {}),
@@ -864,15 +870,16 @@ export const envs = {
       const record = settings.env(name);
       // Take the Pterodactyl tools away before anything else (they can change game servers).
       if (record?.mcpToken && record.features?.ptero) {
-        settings.patchEnv(name, { features: { ...record.features, ptero: false } });
+        await settings.patchEnv(name, { features: { ...record.features, ptero: false } });
         await pushHubState();
       }
       if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
       if (directory.ownerOf(name)) await owners.set(name, null, null);
-      settings.deleteEnv(name);
+      await settings.deleteEnv(name);
       // Other modules (code maps) were still on for it until the record went.
       if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,"env.delete",name,{purge});
     });
     });
   },

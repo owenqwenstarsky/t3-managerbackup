@@ -61,7 +61,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     if (env && env !== cur.env && !isPool(env) && !(await envs.list()).some((e) => e.name === env)) throw new HttpError(400, `No environment named ${env}`);
     const enabled = input.enabled ?? cur.enabled;
     if (enabled && !env) throw new HttpError(400, "Pick the environment review threads run in first");
-    settings.update({
+    await settings.update({
       reviewBot: {
         ...cur,
         ...input,

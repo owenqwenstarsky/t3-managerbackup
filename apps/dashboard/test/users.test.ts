@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../server/db";
 
-// settings.ts writes settings.json on import: keep it out of the repo.
+// Keep disk-backed skills and other test data outside the checkout.
 const dataDir = mkdtempSync(path.join(tmpdir(), "t3m-users-"));
 process.env.DATA_DIR = dataDir;
 process.env.ADMIN_PASSWORD = "old-shared-password";
@@ -19,7 +19,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   S = await import("../server/setup");
   A = await import("../server/auth");
@@ -30,7 +30,7 @@ afterAll(async () => {
   await db.close();
 });
 beforeEach(async () => {
-  await db.exec("DELETE FROM sessions; DELETE FROM env_owners; DELETE FROM audit_log; DELETE FROM users;");
+  await db.exec("DELETE FROM sessions; DELETE FROM environments; DELETE FROM audit_log; DELETE FROM users;");
   await U.directory.refresh();
 });
 
@@ -262,9 +262,9 @@ describe("setup", () => {
 
     // Environments come from container labels when Docker is reachable; here, from a record.
     const { settings } = await import("../server/settings");
-    settings.setEnv("alpha", { owner: "Dana", createdAt: 1 });
-    settings.setEnv("beta", { owner: "Dana", createdAt: 2 });
-    settings.setEnv("gamma", { createdAt: 3 });
+    await settings.setEnv("alpha", { owner: "Dana", createdAt: 1 });
+    await settings.setEnv("beta", { owner: "Dana", createdAt: 2 });
+    await settings.setEnv("gamma", { createdAt: 3 });
 
     // A bad new user rolls everything back, including the admin.
     res = await req("POST", "/api/setup/complete", {

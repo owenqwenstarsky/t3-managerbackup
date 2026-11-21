@@ -11,7 +11,7 @@ import { type AdminDeps } from "../devapi-admin.js";
 import { envs, HttpError } from "../envs.js";
 import { mcpHub } from "../mcphub.js";
 import { proxy } from "../proxy.js";
-import { settings } from "../settings.js";
+import { settings, settingsWriteContext } from "../settings.js";
 import { threads } from "../threads.js";
 import { DIMS, events, summary, timeseries, windows } from "../usage.js";
 import { type CodemapView, type UsageDim } from "../shared/types.js";
@@ -94,7 +94,7 @@ export function registerRoutes(app: Hono<AuthEnv>, deps: AppRuntime) {
 
   async function upstreamKey(p: ApiPrincipal): Promise<string> {
     if (p.kind === "management") {
-      const key = apiKeys.proxyKey(p.id);
+      const key = await apiKeys.proxyKey(p.id);
       if (!key) throw new HttpError(401, "The API key was revoked");
       await proxyKeyRegistry.ensure(key, `Management key · ${p.name}`);
       return key;
@@ -107,6 +107,12 @@ export function registerRoutes(app: Hono<AuthEnv>, deps: AppRuntime) {
   }
   // Mounted before the dashboard's /api so its requests never reach requireAuth.
 
+  app.use("/api/v1/*", async(c,next)=>{
+    const token=/^Bearer\s+(\S+)/i.exec(c.req.header("authorization") ?? "")?.[1];
+    const result=token ? authenticateApiKey(token,userState) : undefined;
+    const actor=result?.ok ? result.principal.userId ?? result.principal.createdBy ?? null : null;
+    await settingsWriteContext.run({actor},next);
+  });
   app.route(
     "/api/v1",
     createDevApi({

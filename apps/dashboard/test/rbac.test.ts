@@ -29,7 +29,7 @@ const formerUserRoutes: [string, string[]][] = [
   ["GET", ["/boards/items/missing/links/missing/transcript"]], ["POST", ["/boards/items/missing/refine"]], ["GET", ["/me/inbox"]],
 ];
 beforeAll(async () => {
-  const d = await import("../server/db"); database = await d.pgliteDb(); await d.migrate(database); d.useDb(database);
+  const d = await import("../server/db"); database = await d.pgliteDb(); await d.migrate(database); d.useDb(database); await (await import("./helpers/settings.js")).initializeSettings(database);
   const { users, owners, sessions } = await import("../server/users");
   const admin = await users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
   const user = await users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);

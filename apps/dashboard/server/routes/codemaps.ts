@@ -33,8 +33,8 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     return r;
   }
 
-  function saveCodemaps(patch: Partial<CodemapSettings>): void {
-    settings.update({ codemaps: { ...settings.raw.codemaps, ...patch, updatedAt: Date.now() } });
+  async function saveCodemaps(patch: Partial<CodemapSettings>): Promise<void> {
+    await settings.update({ codemaps: { ...settings.raw.codemaps, ...patch, updatedAt: Date.now() } });
   }
 
   const intIn = ([lo, hi]: readonly [number, number]) => z.number().int().min(lo).max(hi);
@@ -62,7 +62,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const enabled = input.enabled ?? cur.enabled;
     if (enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
     if (enabled && !mapperEnv) throw new HttpError(400, "Pick the environment mapping runs happen in first");
-    saveCodemaps({
+    await saveCodemaps({
       enabled,
       mapperEnv,
       model: input.model ?? cur.model,
@@ -77,8 +77,8 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     return codemapsReply(c, sync);
   });
 
-  r.post("/codemaps/webhook-secret", allow("admin"), (c) => {
-    saveCodemaps({ webhookSecret: newWebhookSecret() });
+  r.post("/codemaps/webhook-secret", allow("admin"), async (c) => {
+    await saveCodemaps({ webhookSecret: newWebhookSecret() });
     return codemapsReply(c);
   });
 
@@ -94,7 +94,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const id = repoIdFor(checked.remote, new Set(cur.repos.map((r) => r.id)));
     // The hub refuses titles over 200 characters (and with them the whole state push).
     const title = (input.title?.trim() || checked.remote.split("/").slice(-1)[0] || id).slice(0, 200);
-    saveCodemaps({
+    await saveCodemaps({
       repos: [
         ...cur.repos,
         // forceNext: the first map starts right after the first poll, without the debounce.
@@ -112,7 +112,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const input = await body(c, z.object({ title: z.string().trim().min(1).max(200).optional(), defaultBranch: z.string().max(200).optional() }));
     const branch = input.defaultBranch?.trim();
     if (branch && !BRANCH_NAME.test(branch)) throw new HttpError(400, "That isn't a valid branch name");
-    saveCodemaps({
+    await saveCodemaps({
       repos: settings.raw.codemaps.repos.map((x) =>
         x.id !== r.id ? x : { ...x, ...(input.title ? { title: input.title } : {}), ...(branch !== undefined ? { defaultBranch: branch || undefined, branch: branch || undefined } : {}) },
       ),
@@ -129,7 +129,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     if (mcpHub.configured) {
       await mcpHub.route("codemap", "delete", { repo: r.id }).catch((e) => console.warn(`Code map for ${r.id} not deleted from the hub: ${(e as Error).message}`));
     }
-    saveCodemaps({ repos: settings.raw.codemaps.repos.filter((x) => x.id !== r.id) });
+    await saveCodemaps({ repos: settings.raw.codemaps.repos.filter((x) => x.id !== r.id) });
     await envs.pushHubState().catch(() => undefined);
     return codemapsReply(c);
   });
@@ -139,7 +139,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const input = await body(c, z.object({ rebuild: z.boolean().optional() }));
     if (!settings.raw.codemaps.enabled) throw new HttpError(409, "Turn code maps on first");
     if (r.run) throw new HttpError(409, "A mapping run is already going for this repository");
-    codemapRunner.mapNow(r.id, input.rebuild === true);
+    await codemapRunner.mapNow(r.id, input.rebuild === true);
     return codemapsReply(c);
   });
 
@@ -161,7 +161,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     const { revision } = await body(c, z.object({ revision: z.number().int().min(1) }));
     if (r.run) throw new HttpError(409, "Cancel the running map first");
     const res = await mcpHub.route<{ meta: { commit: string } }>("codemap", "rollback", { repo: r.id, revision });
-    saveCodemaps({ repos: settings.raw.codemaps.repos.map((x) => (x.id === r.id ? { ...x, mappedSha: res.meta.commit } : x)) });
+    await saveCodemaps({ repos: settings.raw.codemaps.repos.map((x) => (x.id === r.id ? { ...x, mappedSha: res.meta.commit } : x)) });
     await envs.pushHubState().catch(() => undefined);
     return codemapsReply(c);
   });

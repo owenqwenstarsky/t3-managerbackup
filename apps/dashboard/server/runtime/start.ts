@@ -1,3 +1,5 @@
+import { pruneAudit } from "../audit.js";
+import { settings } from "../settings.js";
 import { config } from "../config.js";
 import { db } from "../db.js";
 import { userKeys } from "../apikeys.js";
@@ -21,6 +23,7 @@ import type { RuntimeSupervisor } from "./supervisor.js";
 /** Called after migrations and settings are ready. Every background worker has one owner. */
 export function startRuntime(r: AppRuntime, supervisor: RuntimeSupervisor): void {
   superviseDesktopCleanup(supervisor);
+  supervisor.loop({name:"audit-retention",everyMs:3600_000,run:()=>pruneAudit(db(),settings.raw.audit.retentionDays,Date.now(),supervisor.signal).then(()=>undefined)});
   if (config.proxyManagementKey) supervisor.loop({ name: "meter", everyMs: 10_000, initialDelayMs: 1000, run: () => r.meter.tick() });
   supervisor.loop({ name: "key-refresh", everyMs: 60_000, initialDelayMs: 0, run: async () => {
     const results = await Promise.allSettled([userKeys.reload(), modelKeys.reload(), userKeys.prune(), directory.refresh()]);

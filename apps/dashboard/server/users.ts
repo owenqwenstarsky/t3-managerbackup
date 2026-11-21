@@ -427,11 +427,11 @@ export const owners = {
         shareSessions = await endShares(q, "owner_env = $1", [env], "owner-changed", Date.now(), actor);
       }
       if (userId === null) {
-        await q.query("DELETE FROM env_owners WHERE env_name = $1", [env]);
+        await q.query("UPDATE environments SET owner_id=NULL,version=version+1 WHERE name = $1", [env]);
       } else {
         const [u] = await q.query("SELECT 1 FROM users WHERE id = $1", [userId]);
         if (!u) throw new HttpError(400, "No such user");
-        await q.query("INSERT INTO env_owners (env_name, user_id) VALUES ($1, $2) ON CONFLICT (env_name) DO UPDATE SET user_id = EXCLUDED.user_id", [env, userId]);
+        await q.query("INSERT INTO environments (name, owner_id, created_at) VALUES ($1, $2, 0) ON CONFLICT (name) DO UPDATE SET owner_id = EXCLUDED.owner_id,version=environments.version+1", [env, userId]);
       }
       await audit(q, actor, "env.owner", env, { userId });
     });

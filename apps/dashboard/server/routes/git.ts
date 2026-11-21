@@ -3,6 +3,8 @@ import { z } from "zod";
 import { type AuthEnv } from "../auth.js";
 import { HttpError } from "../envs.js";
 import { normalizeGitHost, validateGitToken, validateGitUsername } from "../git.js";
+import { audit } from "../users.js";
+import { db } from "../db.js";
 import { settings } from "../settings.js";
 import { allow, defineRoutes } from "../http/policy.js";
 import { type AppRuntime } from "../runtime/context.js";
@@ -33,7 +35,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     if (settings.raw.gitCredentials.some((g) => g.host === parsed.host)) {
       throw new HttpError(409, `${parsed.host} already has a token. Change it instead.`);
     }
-    settings.update({
+    await settings.update({
       gitCredentials: [
         ...settings.raw.gitCredentials,
         {
@@ -46,6 +48,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
         },
       ],
     });
+    await audit(db(),c.get("user").id,"git.credential.set",parsed.host,null);
     return gitReply(c);
   });
 
@@ -63,18 +66,20 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     checkOrThrow(validateGitToken(token));
     const username = input.username === undefined ? existing.username : input.username.trim() || undefined;
     checkOrThrow(validateGitUsername(username ?? ""));
-    settings.update({
+    await settings.update({
       gitCredentials: settings.raw.gitCredentials.map((g) =>
         g.host === host ? { host, token, username, allowHttp: input.allowHttp ?? g.allowHttp, updatedAt: Date.now() } : g,
       ),
     });
+    await audit(db(),c.get("user").id,"git.credential.set",host,null);
     return gitReply(c);
   });
 
   r.delete("/git/credentials/:host", allow("admin"), async (c) => {
     const host = c.req.param("host").toLowerCase();
     if (!settings.raw.gitCredentials.some((g) => g.host === host)) throw new HttpError(404, `No token is set for ${host}`);
-    settings.update({ gitCredentials: settings.raw.gitCredentials.filter((g) => g.host !== host) });
+    await settings.update({ gitCredentials: settings.raw.gitCredentials.filter((g) => g.host !== host) });
+    await audit(db(),c.get("user").id,"git.credential.remove",host,null);
     return gitReply(c);
   });
 
@@ -83,7 +88,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
       c,
       z.object({ enabled: z.boolean(), name: authorTemplate, email: authorTemplate.refine((v) => !/[<>\s]/.test(v), "No spaces or angle brackets") }),
     );
-    settings.update({ gitAuthor: input });
+    await settings.update({ gitAuthor: input });
     return gitReply(c);
   });
 

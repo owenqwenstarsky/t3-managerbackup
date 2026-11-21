@@ -57,7 +57,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     if (next.env && next.env !== cur.env && !isPool(next.env) && !(await envs.list()).some((e) => e.name === next.env)) throw new HttpError(400, `No environment named ${next.env}`);
     // A different repository or folder: what the old one synced is no longer Git's to delete.
     const moved = next.url !== cur.url || next.path !== cur.path;
-    settings.update({ skillsGit: { ...next, ...(moved ? { managed: [], lastSha: undefined, lastError: undefined } : {}) } });
+    await settings.update({ skillsGit: { ...next, ...(moved ? { managed: [], lastSha: undefined, lastError: undefined } : {}) } });
     if (next.enabled) void skillsGit.sync(true).catch(() => undefined);
     return c.json(skillsState());
   });
@@ -75,8 +75,8 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     return c.json({ ...skillsState(), result });
   });
 
-  r.post("/skills/git/webhook-secret", allow("admin"), (c) => {
-    settings.update({ skillsGit: { ...settings.raw.skillsGit, webhookSecret: newWebhookSecret() } });
+  r.post("/skills/git/webhook-secret", allow("admin"), async (c) => {
+    await settings.update({ skillsGit: { ...settings.raw.skillsGit, webhookSecret: newWebhookSecret() } });
     return c.json(skillsState());
   });
 

@@ -463,4 +463,47 @@ CREATE TABLE user_model_keys (
 );
 `,
   },
+  {
+    id: 18,
+    name: "settings and encrypted secrets",
+    sql: `
+CREATE TABLE secrets (
+  ref text PRIMARY KEY, key_version integer NOT NULL, wrapped_dek text NOT NULL,
+  dek_nonce text NOT NULL, dek_tag text NOT NULL, nonce text NOT NULL,
+  ciphertext text NOT NULL, auth_tag text NOT NULL, updated_at bigint NOT NULL
+);
+CREATE TABLE environments (
+  name text PRIMARY KEY, owner_id uuid REFERENCES users(id) ON DELETE RESTRICT,
+  role text, created_at bigint NOT NULL, proxy_key_hash text UNIQUE,
+  features jsonb, ptero_access jsonb, resources jsonb, keep_awake boolean NOT NULL DEFAULT false,
+  idle_stopped_at bigint, record jsonb NOT NULL DEFAULT '{}', version integer NOT NULL DEFAULT 1
+);
+CREATE INDEX environments_owner ON environments(owner_id);
+INSERT INTO environments (name, owner_id, created_at) SELECT env_name,user_id,0 FROM env_owners;
+DROP TABLE env_owners;
+-- UNION makes this compatibility view read-only; all writes use environments.
+CREATE VIEW env_owners AS SELECT name AS env_name,owner_id AS user_id FROM environments WHERE owner_id IS NOT NULL
+  UNION ALL SELECT name,owner_id FROM environments WHERE false;
+CREATE TABLE app_settings (
+  domain text PRIMARY KEY, value jsonb NOT NULL, version integer NOT NULL DEFAULT 1,
+  updated_at bigint NOT NULL, updated_by uuid
+);
+CREATE TABLE management_api_keys (
+  id text PRIMARY KEY, hash text NOT NULL UNIQUE, name text NOT NULL, hint text NOT NULL,
+  envs jsonb NOT NULL, scopes jsonb, proxy_key_ref text, created_by uuid,
+  created_at bigint NOT NULL, last_used_at bigint
+);
+CREATE TABLE codemap_repos (id text PRIMARY KEY, value jsonb NOT NULL, version integer NOT NULL DEFAULT 1);
+CREATE TABLE codemap_runs (repo_id text NOT NULL REFERENCES codemap_repos(id) ON DELETE CASCADE, position integer NOT NULL, value jsonb NOT NULL, PRIMARY KEY(repo_id,position));
+CREATE TABLE skills_git_runs (id integer PRIMARY KEY CHECK(id=1), value jsonb NOT NULL);
+CREATE TABLE codemap_state (id integer PRIMARY KEY CHECK(id=1), value jsonb NOT NULL);
+CREATE TABLE lock_catalog (id integer PRIMARY KEY CHECK(id=1), value jsonb NOT NULL);
+ALTER TABLE api_keys ADD COLUMN proxy_key_ref text;
+ALTER TABLE api_keys ALTER COLUMN proxy_key DROP NOT NULL;
+ALTER TABLE user_model_keys ADD COLUMN proxy_key_ref text;
+ALTER TABLE user_model_keys ALTER COLUMN proxy_key DROP NOT NULL;
+CREATE INDEX audit_log_action_id ON audit_log(action,id);
+CREATE INDEX audit_log_actor_id ON audit_log(actor,id);
+`,
+  },
 ];

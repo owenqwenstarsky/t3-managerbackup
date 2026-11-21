@@ -7,7 +7,7 @@ import { currentUser, requireAuth, type AuthEnv } from "./auth.js";
 import { config } from "./config.js";
 import { dbState } from "./db.js";
 import { docker } from "./docker.js";
-import { settings } from "./settings.js";
+import { settings, settingsWriteContext } from "./settings.js";
 import { createAdminLocksApi } from "./locks.js";
 import { createRuntime, type AppRuntime } from "./runtime/context.js";
 import { assertRoutePolicies, defineRoutes } from "./http/policy.js";
@@ -15,6 +15,7 @@ import { Readiness, cachedCheck } from "./runtime/readiness.js";
 import { RuntimeSupervisor } from "./runtime/supervisor.js";
 import { Metrics } from "./runtime/metrics.js";
 import { sseClosers } from "./runtime/shutdown.js";
+import { registerRoutes as auditRoutes } from "./routes/audit.js";
 import { registerRoutes as settingsRoutes } from "./routes/settings.js";
 import { registerRoutes as activityRoutes } from "./routes/activity.js";
 import { registerRoutes as envsRoutes } from "./routes/envs.js";
@@ -58,7 +59,7 @@ export function createApp(deps: AppDeps = {}) {
   const readiness = deps.readiness ?? new Readiness();
   if (!deps.readiness) {
     readiness.addReadinessCheck("database", () => dbState().state === "ready");
-    readiness.addReadinessCheck("settings", () => !!settings.raw);
+    readiness.addReadinessCheck("settings", () => settings.readiness());
     readiness.addReadinessCheck("docker", cachedCheck(() => docker.ping().then(() => true)));
   }
   const metrics = deps.metrics ?? new Metrics({
@@ -102,10 +103,17 @@ export function createApp(deps: AppDeps = {}) {
   app.all("/api/env/*", (c) => c.json({ error: "Not found" }, 404));
   const api = new Hono<AuthEnv>();
   defineRoutes(api).use("*", requireAuth);
+  defineRoutes(api).use("*", async (c,next) => {
+    const match=c.req.header("if-match");
+    const expectVersion=match === undefined ? undefined : Number(match.replaceAll('"',""));
+    if (expectVersion !== undefined && (!Number.isInteger(expectVersion) || expectVersion < 0)) return c.json({error:"Invalid If-Match settings version"},400);
+    await settingsWriteContext.run({actor:c.get("user").id,expectVersion},next);
+  });
   api.route("/desktop", runtime.desktopAuth.cookieApi);
   api.route("/boards", runtime.boards.api);
   api.route("/settings", createAdminLocksApi());
   settingsRoutes(api, runtime);
+  auditRoutes(api, runtime);
   activityRoutes(api, runtime);
   envsRoutes(api, runtime);
   apikeysRoutes(api, runtime);

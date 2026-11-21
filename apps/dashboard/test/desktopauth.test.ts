@@ -38,7 +38,7 @@ beforeAll(async () => {
   const database = await import("../server/db");
   db = await database.pgliteDb();
   await database.migrate(db);
-  database.useDb(db);
+  database.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   A = await import("../server/auth");
   D = await import("../server/desktopauth");
@@ -52,7 +52,7 @@ beforeAll(async () => {
 afterAll(async () => { unsubscribe?.(); vi.restoreAllMocks(); await db.close(); });
 
 beforeEach(async () => {
-  await db.exec("DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log; DELETE FROM desktop_session_cleanup;");
+  await db.exec("DELETE FROM environments; DELETE FROM users; DELETE FROM audit_log; DELETE FROM desktop_session_cleanup;");
   now = Date.now();
   sessionsByEnv = new Map();
   admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);

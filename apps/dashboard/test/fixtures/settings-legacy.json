@@ -1,0 +1,613 @@
+{
+  "tsAuthKey": "secret-ts",
+  "hostnamePrefix": "legacy-",
+  "image": "legacy-image",
+  "pricing": [
+    {
+      "match": "claude-fable-5-2*",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.2,
+      "cacheWrite": 10
+    },
+    {
+      "match": "claude-mythos-5-2*",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.2,
+      "cacheWrite": 10
+    },
+    {
+      "match": "claude-fable-5-1*",
+      "input": 10,
+      "output": 50,
+      "cacheRead": 0.25,
+      "cacheWrite": 12.5
+    },
+    {
+      "match": "claude-mythos-5-1*",
+      "input": 10,
+      "output": 50,
+      "cacheRead": 0.25,
+      "cacheWrite": 12.5
+    },
+    {
+      "match": "claude-fable-5*",
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5
+    },
+    {
+      "match": "claude-mythos*",
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5
+    },
+    {
+      "match": "claude-opus-5-5*",
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 5
+    },
+    {
+      "match": "claude-opus-5*",
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    },
+    {
+      "match": "claude-opus-4-1*",
+      "input": 15,
+      "output": 75,
+      "cacheRead": 1.5,
+      "cacheWrite": 18.75
+    },
+    {
+      "match": "claude-opus-4-2025*",
+      "input": 15,
+      "output": 75,
+      "cacheRead": 1.5,
+      "cacheWrite": 18.75
+    },
+    {
+      "match": "claude-opus-4*",
+      "input": 5,
+      "output": 25,
+      "cacheRead": 0.5,
+      "cacheWrite": 6.25
+    },
+    {
+      "match": "claude-sonnet-5-5*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "claude-sonnet-5*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "claude-sonnet-4*",
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.3,
+      "cacheWrite": 3.75
+    },
+    {
+      "match": "claude-haiku-5*",
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125
+    },
+    {
+      "match": "claude-haiku-4*",
+      "input": 1,
+      "output": 5,
+      "cacheRead": 0.1,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gpt-6.2-astra*",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite": 10
+    },
+    {
+      "match": "gpt-6.2-sol*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "gpt-6-astra*",
+      "input": 10,
+      "output": 50,
+      "cacheRead": 1,
+      "cacheWrite": 12.5
+    },
+    {
+      "match": "gpt-6-sol*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "gpt-6-luna*",
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125
+    },
+    {
+      "match": "gpt-6.1-sol*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "gpt-6.1-terra*",
+      "input": 1,
+      "output": 5,
+      "cacheRead": 0.05,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gpt-5.6-sol*",
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.4,
+      "cacheWrite": 5
+    },
+    {
+      "match": "gpt-5.6-terra*",
+      "input": 2,
+      "output": 12,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "gpt-5.6-luna*",
+      "input": 0.2,
+      "output": 1.2,
+      "cacheRead": 0.02,
+      "cacheWrite": 0.25
+    },
+    {
+      "match": "gpt-5.5-pro*",
+      "input": 30,
+      "output": 180,
+      "cacheRead": 30,
+      "cacheWrite": 30
+    },
+    {
+      "match": "gpt-5.5*",
+      "input": 5,
+      "output": 30,
+      "cacheRead": 0.5,
+      "cacheWrite": 5
+    },
+    {
+      "match": "gpt-5.4-pro*",
+      "input": 30,
+      "output": 180,
+      "cacheRead": 30,
+      "cacheWrite": 30
+    },
+    {
+      "match": "gpt-5.4-mini*",
+      "input": 0.75,
+      "output": 4.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 0.75
+    },
+    {
+      "match": "gpt-5.4-nano*",
+      "input": 0.2,
+      "output": 1.25,
+      "cacheRead": 0.02,
+      "cacheWrite": 0.2
+    },
+    {
+      "match": "gpt-5.4*",
+      "input": 2.5,
+      "output": 15,
+      "cacheRead": 0.25,
+      "cacheWrite": 2.5
+    },
+    {
+      "match": "gpt-5.3-codex*",
+      "input": 1.75,
+      "output": 14,
+      "cacheRead": 0.175,
+      "cacheWrite": 1.75
+    },
+    {
+      "match": "gpt-5.2-pro*",
+      "input": 21,
+      "output": 168,
+      "cacheRead": 21,
+      "cacheWrite": 21
+    },
+    {
+      "match": "gpt-5.2*",
+      "input": 1.75,
+      "output": 14,
+      "cacheRead": 0.175,
+      "cacheWrite": 1.75
+    },
+    {
+      "match": "gpt-5.1*",
+      "input": 1.25,
+      "output": 10,
+      "cacheRead": 0.125,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gpt-5-pro*",
+      "input": 15,
+      "output": 120,
+      "cacheRead": 15,
+      "cacheWrite": 15
+    },
+    {
+      "match": "gpt-5-mini*",
+      "input": 0.25,
+      "output": 2,
+      "cacheRead": 0.025,
+      "cacheWrite": 0.25
+    },
+    {
+      "match": "gpt-5-nano*",
+      "input": 0.05,
+      "output": 0.4,
+      "cacheRead": 0.005,
+      "cacheWrite": 0.05
+    },
+    {
+      "match": "gpt-5",
+      "input": 1.25,
+      "output": 10,
+      "cacheRead": 0.125,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gpt-5-20*",
+      "input": 1.25,
+      "output": 10,
+      "cacheRead": 0.125,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gemini-4-carbon*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2
+    },
+    {
+      "match": "gemini-4-argon*",
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2
+    },
+    {
+      "match": "gemini-4-neon*",
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0.15,
+      "cacheWrite": 3
+    },
+    {
+      "match": "gemini-4-hydrogen*",
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075,
+      "cacheWrite": 1.5
+    },
+    {
+      "match": "gemini-3.8-flash*",
+      "input": 0.75,
+      "output": 3.75,
+      "cacheRead": 0.075,
+      "cacheWrite": 0.75
+    },
+    {
+      "match": "gemini-3.6-flash*",
+      "input": 0.75,
+      "output": 3.75,
+      "cacheRead": 0.075,
+      "cacheWrite": 0.75
+    },
+    {
+      "match": "gemini-3.5-flash-lite*",
+      "input": 0.3,
+      "output": 2.5,
+      "cacheRead": 0.03,
+      "cacheWrite": 0.3
+    },
+    {
+      "match": "gemini-3.1-flash-lite*",
+      "input": 0.25,
+      "output": 1.5,
+      "cacheRead": 0.025,
+      "cacheWrite": 0.25
+    },
+    {
+      "match": "gemini-3.1-flash-image*",
+      "input": 0.5,
+      "output": 3,
+      "cacheRead": 0.5,
+      "cacheWrite": 0.5
+    },
+    {
+      "match": "gemini-3.1-pro*",
+      "input": 2,
+      "output": 12,
+      "cacheRead": 0.2,
+      "cacheWrite": 2
+    },
+    {
+      "match": "gemini-3-pro-image*",
+      "input": 2,
+      "output": 12,
+      "cacheRead": 2,
+      "cacheWrite": 2
+    },
+    {
+      "match": "gemini-3-flash*",
+      "input": 0.5,
+      "output": 3,
+      "cacheRead": 0.05,
+      "cacheWrite": 0.5
+    },
+    {
+      "match": "gemini-2.5-pro*",
+      "input": 1.25,
+      "output": 10,
+      "cacheRead": 0.125,
+      "cacheWrite": 1.25
+    },
+    {
+      "match": "gemini-2.5-flash-lite*",
+      "input": 0.1,
+      "output": 0.4,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.1
+    },
+    {
+      "match": "gemini-2.5-flash*",
+      "input": 0.3,
+      "output": 2.5,
+      "cacheRead": 0.03,
+      "cacheWrite": 0.3
+    }
+  ],
+  "pricingMerges": [
+    "gemini-2026-11"
+  ],
+  "sessionSecret": "secret-session",
+  "envs": {
+    "dev": {
+      "owner": "Legacy admin",
+      "createdAt": 123,
+      "proxyKey": "secret-proxy",
+      "mcpToken": "secret-mcp",
+      "apiSession": {
+        "token": "secret-api",
+        "expiresAt": 9999,
+        "issuedAt": 100
+      },
+      "features": {
+        "ptero": true,
+        "sandbox": true
+      },
+      "pteroAccess": {
+        "base": "read-only",
+        "servers": {
+          "abcd1234": "full"
+        }
+      },
+      "resources": {
+        "memoryGb": 2,
+        "cpus": 1,
+        "pids": 512
+      },
+      "keepAwake": true,
+      "idleStoppedAt": 99
+    }
+  },
+  "gitCredentials": [
+    {
+      "host": "git.example.com",
+      "token": "secret-git",
+      "username": "legacy",
+      "allowHttp": false,
+      "updatedAt": 1
+    }
+  ],
+  "gitAuthor": {
+    "enabled": true,
+    "name": "Legacy admin",
+    "email": "legacy@example.com"
+  },
+  "giteaServers": [
+    {
+      "url": "https://git.example.com",
+      "token": "secret-gitea",
+      "isDefault": true,
+      "updatedAt": 1
+    }
+  ],
+  "agentInstructions": "Legacy instructions",
+  "sandbox": {
+    "enabled": false,
+    "access": "all",
+    "apiKey": "secret-sandbox",
+    "apiUrl": "",
+    "maxSandboxes": 3,
+    "autoStopMinutes": 15,
+    "maxCommandTimeoutSec": 1800,
+    "defaultSize": "default",
+    "maxSize": "large",
+    "defaultSnapshot": "",
+    "providerEnvironment": ""
+  },
+  "ptero": {
+    "enabled": false,
+    "apiKey": "secret-ptero",
+    "panelUrl": "https://panel.example.com",
+    "servers": [
+      {
+        "id": "abcd1234",
+        "name": "Legacy server",
+        "mode": "read-only"
+      }
+    ]
+  },
+  "apiKeys": [
+    {
+      "id": "legacy",
+      "name": "Legacy",
+      "hash": "legacyhash",
+      "hint": "abcd",
+      "envs": "*",
+      "scopes": [
+        "models"
+      ],
+      "proxyKey": "secret-mgmt",
+      "createdAt": 1,
+      "lastUsedAt": 2
+    }
+  ],
+  "settingLocks": [
+    {
+      "scope": "client",
+      "key": "chatWidth",
+      "value": 800,
+      "lockedBy": "Legacy admin",
+      "lockedAt": 1
+    }
+  ],
+  "lockOrganization": "Legacy organization",
+  "lockCatalog": {
+    "t3codeVersion": "1.0.0",
+    "reportedAt": 1,
+    "fromAdmin": true,
+    "entries": [
+      {
+        "scope": "client",
+        "key": "chatWidth",
+        "jsonSchema": {
+          "type": "number"
+        },
+        "label": "Chat width"
+      }
+    ]
+  },
+  "codemaps": {
+    "enabled": false,
+    "mapperEnv": "",
+    "model": {
+      "provider": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "fastMode": true
+    },
+    "pollMinutes": 5,
+    "debounceSeconds": 120,
+    "runTimeoutMinutes": 45,
+    "webhookSecret": "secret-codemap",
+    "repos": [
+      {
+        "id": "a-b",
+        "title": "A",
+        "cloneUrl": "https://git.example.com/a/b",
+        "remote": "git.example.com/a/b",
+        "defaultBranch": "main",
+        "failures": 0,
+        "addedAt": 1,
+        "run": {
+          "runId": "legacy-run",
+          "threadId": "legacy-thread",
+          "env": "dev",
+          "targetSha": "abc",
+          "rebuild": false,
+          "startedAt": 5
+        },
+        "runs": [
+          {
+            "targetSha": "abc",
+            "env": "dev",
+            "result": "published",
+            "at": 2
+          }
+        ]
+      }
+    ],
+    "lastPollAt": 11,
+    "pollError": "old error",
+    "updatedAt": 10
+  },
+  "reviewBot": {
+    "enabled": false,
+    "env": "",
+    "name": "Review bot",
+    "model": {
+      "provider": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "fastMode": false
+    },
+    "instructions": "Legacy reviewer guidance",
+    "boards": [],
+    "maxRounds": 20,
+    "debounceSeconds": 120,
+    "turnTimeoutMinutes": 90,
+    "stopAfterRejections": 3,
+    "waitForCi": false,
+    "postPrReview": false,
+    "profiles": {},
+    "webhookSecret": "secret-review"
+  },
+  "smallModel": {
+    "model": "test-model"
+  },
+  "resources": {
+    "defaults": {
+      "memoryGb": 4,
+      "cpus": 2,
+      "pids": 1024
+    },
+    "idleStopHours": 24
+  },
+  "skillsGit": {
+    "enabled": false,
+    "url": "https://git.example.com/legacy/skills",
+    "branch": "main",
+    "path": "skills",
+    "env": "dev",
+    "managed": [
+      "legacy-skill"
+    ],
+    "webhookSecret": "secret-skills",
+    "lastSha": "abc",
+    "lastSyncAt": 42,
+    "lastError": "old error"
+  },
+  "audit": {
+    "retentionDays": 365
+  }
+}

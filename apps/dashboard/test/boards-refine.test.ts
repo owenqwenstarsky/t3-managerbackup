@@ -41,7 +41,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
 }, 60_000);
 afterAll(async () => {

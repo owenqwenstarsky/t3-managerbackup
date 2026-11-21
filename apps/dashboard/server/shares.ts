@@ -28,7 +28,7 @@ export interface Deps extends EnvKeyDeps {
 export const defaultShareDeps: Deps = {
   db,
   directory,
-  envKeys: () => Object.entries(settings.raw.envs).flatMap(([env, r]) => r.proxyKey ? [{ env, key: r.proxyKey }] : []),
+  envKeys: () => settings.envKeys(),
   baseUrlFor: async (name) => {
     const e = (await envs.list()).find((e) => e.name === name);
     const dns = e?.tailnet?.dnsName?.replace(/\.$/, "");

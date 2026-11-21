@@ -23,7 +23,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   L = await import("../server/limits");
   M = await import("../server/meter");
@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await db.exec(
-    "DELETE FROM usage_charges; DELETE FROM usage_windows; DELETE FROM meter_state; DELETE FROM env_owners; DELETE FROM sessions; DELETE FROM audit_log; DELETE FROM users; UPDATE limit_policy SET enabled = false, limit_5h_micros = NULL, limit_week_micros = NULL;",
+    "DELETE FROM usage_charges; DELETE FROM usage_windows; DELETE FROM meter_state; DELETE FROM environments; DELETE FROM sessions; DELETE FROM audit_log; DELETE FROM users; UPDATE limit_policy SET enabled = false, limit_5h_micros = NULL, limit_week_micros = NULL;",
   );
   await U.directory.refresh();
 });

@@ -23,7 +23,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
   r.get("/api-keys", allow("admin"), (c) => c.json(apiKeys.list()));
 
   r.post("/api-keys", allow("admin"), async (c) => {
-    const created = apiKeys.create(await body(c, keyInput), c.get("user").id);
+    const created = await apiKeys.create(await body(c, keyInput), c.get("user").id);
     if (typeof created === "string") throw new HttpError(400, created);
     return c.json(created, 201);
   });
@@ -39,19 +39,19 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
   );
 
   r.delete("/api-keys/users/:id", allow("admin"), async (c) => {
-    const gone = await userKeys.revoke(c.req.param("id"), null);
+    const gone = await userKeys.revoke(c.req.param("id"), null, Date.now(), c.get("user").id);
     dropProxyKey(gone.proxyKey);
     return c.json({ ok: true });
   });
 
   r.patch("/api-keys/:id", allow("admin"), async (c) => {
-    const updated = apiKeys.update(c.req.param("id"), await body(c, keyPatch));
+    const updated = await apiKeys.update(c.req.param("id"), await body(c, keyPatch));
     if (typeof updated === "string") throw new HttpError(updated === "No such key" ? 404 : 400, updated);
     return c.json(updated);
   });
 
-  r.delete("/api-keys/:id", allow("admin"), (c) => {
-    const gone = apiKeys.revoke(c.req.param("id"));
+  r.delete("/api-keys/:id", allow("admin"), async (c) => {
+    const gone = await apiKeys.revoke(c.req.param("id"), c.get("user").id);
     if (!gone) throw new HttpError(404, "No such key");
     dropProxyKey(gone.proxyKey);
     return c.json({ ok: true });

@@ -7,6 +7,9 @@
  * (creating the account if it doesn't exist), then prints the password. Their
  * sessions end; they choose a new password at the next sign-in.
  */
+import { loadSettings, settings } from "./settings.js";
+import { keyring } from "./secrets/store.js";
+import { rotateSecrets } from "./secrets/envelope.js";
 import { config } from "./config.js";
 import { migrate, openDb, useDb } from "./db.js";
 import { directory, normalizeUsername, temporaryPassword, users, validateUsername } from "./users.js";
@@ -43,8 +46,22 @@ async function resetAdmin(rawName: string | undefined): Promise<number> {
   }
 }
 
+async function rotate(): Promise<number> {
+  if (!config.databaseUrl) throw new Error("DATABASE_URL is not set");
+  const d=await openDb(config.databaseUrl);
+  try {
+    await migrate(d); useDb(d); await loadSettings(d);
+    if (settings.readiness() !== true) throw new Error(String(settings.readiness()));
+    const count=await d.tx(async(q)=>{
+      await q.query("SELECT pg_advisory_xact_lock(731401)");
+      return rotateSecrets(q,keyring());
+    });
+    console.log(`Re-wrapped ${count} secrets with master key ${keyring().currentId}. Keep old keys until all database backups have expired; restart dashboards to load the new keyring.`);
+    return 0;
+  } finally { await d.close(); }
+}
 const [command, ...args] = process.argv.slice(2);
-const run = command === "reset-admin" ? resetAdmin(args[0]) : Promise.resolve((console.error("Commands: reset-admin <username>"), 2));
+const run = command === "rotate-secrets" ? rotate() : command === "reset-admin" ? resetAdmin(args[0]) : Promise.resolve((console.error("Commands: reset-admin <username>, rotate-secrets"), 2));
 run.then(
   (code) => process.exit(code),
   (e) => {

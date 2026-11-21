@@ -28,7 +28,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   B = await import("../server/boards");
   realApp = (await import("../server/index")).app as unknown as Hono;
@@ -39,7 +39,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.exec("DELETE FROM boards; DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log;");
+  await db.exec("DELETE FROM boards; DELETE FROM environments; DELETE FROM users; DELETE FROM audit_log;");
   now = 1_800_000_000_000;
   admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
   alice = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);

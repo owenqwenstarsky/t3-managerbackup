@@ -18,7 +18,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
   });
 
   const r = defineRoutes(api);
-  r.get("/settings", allow("admin"), (c) => c.json({ ...settings.public(), defaultPricing: DEFAULT_PRICING }));
+  r.get("/settings", allow("admin"), (c) => c.json({ ...settings.public(), versions: settings.versions(), defaultPricing: DEFAULT_PRICING }));
 
   r.put("/settings", allow("admin"), async (c) => {
     const patch = await body(
@@ -30,7 +30,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
         pricing: z.array(priceRule).max(300).optional(),
       }),
     );
-    settings.update(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+    await settings.update(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
     return c.json(settings.public());
   });
 

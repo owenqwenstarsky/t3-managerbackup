@@ -60,13 +60,13 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     };
     checkOrThrow(validatePtero(next));
     if (next.enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
-    settings.update({ ptero: next });
+    await settings.update({ ptero: next });
     return pteroReply(c);
   });
   /** Removes the key, which also turns the Pterodactyl tools off. */
 
   r.delete("/ptero/key", allow("admin"), async (c) => {
-    settings.update({ ptero: { ...settings.raw.ptero, apiKey: "", enabled: false, updatedAt: Date.now() } });
+    await settings.update({ ptero: { ...settings.raw.ptero, apiKey: "", enabled: false, updatedAt: Date.now() } });
     return pteroReply(c);
   });
 

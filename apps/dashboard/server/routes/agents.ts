@@ -26,7 +26,7 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
   r.put("/agents/instructions", allow("admin"), async (c) => {
     const input = await body(c, z.object({ instructions: z.string().max(MAX_AGENT_INSTRUCTIONS) }));
     checkOrThrow(validateInstructions(input.instructions));
-    settings.update({ agentInstructions: input.instructions.replace(/\r\n?/g, "\n") });
+    await settings.update({ agentInstructions: input.instructions.replace(/\r\n?/g, "\n") });
     return agentsReply(c);
   });
 

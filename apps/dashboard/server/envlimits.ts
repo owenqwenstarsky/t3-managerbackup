@@ -21,14 +21,12 @@
  *   "T3 Manager plan", shows their own 5-hour and weekly use, in the same
  *   shape as a Claude account's usage.
  */
-import { envKeyAuth } from "./envauth.js";
+import { envKeyAuth, type EnvKeyDeps } from "./envauth.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Account, AccountLimits, LimitWindow, LimitsResponse, UserUsage } from "./shared/types.js";
 
-export interface EnvLimitsDeps {
-  /** Every environment's proxy client key. */
-  envKeys(): { env: string; key: string }[];
+export interface EnvLimitsDeps extends EnvKeyDeps {
   limits(): Promise<LimitsResponse>;
   accounts(): Promise<Account[]>;
   consumeResetCredit(authId: string): Promise<AccountLimits>;

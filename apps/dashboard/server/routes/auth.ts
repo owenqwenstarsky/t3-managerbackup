@@ -1,9 +1,9 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { clearSessionCookie, currentUser, csrfCheck, clientIp, sessionToken, setSessionCookie, type AuthEnv } from "../auth.js";
-import { dbState } from "../db.js";
+import { db, dbState } from "../db.js";
 import { needsSetup, setupKind, setupVerified } from "../setup.js";
-import { directory, selfUser, sessions, users } from "../users.js";
+import { audit, directory, selfUser, sessions, users } from "../users.js";
 import { HttpError } from "../envs.js";
 import { type SessionInfo } from "../shared/types.js";
 import { allow, defineRoutes } from "../http/policy.js";
@@ -53,11 +53,13 @@ export function registerRoutes(app: Hono<AuthEnv>, deps: AppRuntime) {
       const user = await users.authenticate(username, password);
       if (!user) {
         throttle.fail(keys);
+        await audit(db(), null, "auth.login_failed", null, { username: keys.user, ip: keys.ip });
         await new Promise((r) => setTimeout(r, 600));
         return c.json({ error: "Wrong username or password" }, 401);
       }
       throttle.succeed(keys);
       const { token } = await sessions.create(user.id, c.req.header("user-agent"), user.password_hash);
+      await audit(db(), user.id, "auth.login", user.id, { username: user.username, ip: keys.ip });
       setSessionCookie(c, token);
       return c.json(await sessionInfoFor(user.id));
     } finally {

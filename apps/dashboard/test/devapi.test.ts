@@ -9,7 +9,7 @@ import type { AdminDeps } from "../server/devapi-admin";
 import type { ApiPrincipal } from "../server/apikeys";
 import { PRESETS, scopesFor, type Scope } from "../server/shared/scopes";
 
-// devapi imports envs → settings, which writes settings.json on import.
+// Keep developer API runtime data outside the checkout.
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "t3m-devapi-"));
 let createDevApi: typeof import("../server/devapi").createDevApi;
 let HttpError: typeof import("../server/envs").HttpError;

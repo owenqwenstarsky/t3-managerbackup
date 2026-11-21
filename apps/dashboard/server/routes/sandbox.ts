@@ -60,13 +60,13 @@ export function registerRoutes(api: Hono<AuthEnv>, deps: AppRuntime) {
     checkOrThrow(validateSandbox(next));
     // The key lives in the MCP hub, which serves the sandboxes.
     if (next.enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
-    settings.update({ sandbox: next });
+    await settings.update({ sandbox: next });
     return sandboxReply(c);
   });
   /** Removes the key, which also turns cloud sandboxes off. */
 
   r.delete("/sandbox/key", allow("admin"), async (c) => {
-    settings.update({ sandbox: { ...settings.raw.sandbox, apiKey: "", enabled: false, updatedAt: Date.now() } });
+    await settings.update({ sandbox: { ...settings.raw.sandbox, apiKey: "", enabled: false, updatedAt: Date.now() } });
     return sandboxReply(c);
   });
 
