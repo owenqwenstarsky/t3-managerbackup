@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the card side panel: properties, description, plan, links, activity (new file).
 diff --git a/apps/web/src/t3manager/boards/CardPanel.tsx b/apps/web/src/t3manager/boards/CardPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c98bc247b25d3bfc138ec0011ed244a6f70775af
+index 0000000000000000000000000000000000000000..5f989a3bf7a4fd7f482c9f1ecd078768ca68e52c
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/CardPanel.tsx
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,887 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -98,7 +98,9 @@ index 0000000000000000000000000000000000000000..c98bc247b25d3bfc138ec0011ed244a6
 +  const [transcript, setTranscript] = useState<BoardLink | null>(null);
 +  // The description and version Refine started from: someone else's edit meanwhile neither
 +  // restarts it nor gets overwritten (saving answers 409).
-+  const [refining, setRefining] = useState<{ body: string; version: number } | null>(null);
++  const [refining, setRefining] = useState<{ body: string; version: number | undefined } | null>(
++    null,
++  );
 +  const canRefine = access.writable && board.refine === true;
 +  const confirm = useConfirm();
 +  const { copyToClipboard } = useCopyToClipboard({
@@ -375,7 +377,7 @@ index 0000000000000000000000000000000000000000..c98bc247b25d3bfc138ec0011ed244a6
 +                    environmentId={environmentId}
 +                    itemId={item.id}
 +                    text={refining.body}
-+                    onReplace={(body) => edit({ body }, refining.version)}
++                    onReplace={(body) => edit({ body }, refining.version ?? true)}
 +                    onClose={() => setRefining(null)}
 +                  />
 +                )}
