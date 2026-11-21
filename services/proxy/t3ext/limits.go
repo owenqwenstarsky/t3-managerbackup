@@ -230,15 +230,12 @@ func parseClaudeResetGrants(raw json.RawMessage, now time.Time) *ResetCredits {
 		if ends != nil && !ends.After(now) {
 			continue
 		}
-		left := 1
-		if count := strings.Trim(strings.TrimSpace(string(g.ResetsLeft)), `"`); count != "" && count != "null" {
-			n, err := strconv.ParseFloat(count, 64)
-			if err != nil || math.IsNaN(n) || n < 1 {
-				continue
-			}
-			left = int(math.Min(n, claudeMaxGrantResets))
+		// A grant without a usable count adds nothing: its balance is unknown.
+		n, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(string(g.ResetsLeft)), `"`), 64)
+		if err != nil || math.IsNaN(n) || n < 1 {
+			continue
 		}
-		out.Available += left
+		out.Available += int(math.Min(n, claudeMaxGrantResets))
 		// One entry per grant: the dashboard only reads the expiries.
 		out.Credits = append(out.Credits, ResetCredit{GrantedAt: flexTime(g.StartsAt), ExpiresAt: ends})
 	}

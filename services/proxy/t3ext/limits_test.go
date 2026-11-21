@@ -83,7 +83,7 @@ func TestParseClaudeResetGrants(t *testing.T) {
 		t.Fatalf("windows = %+v", l.Windows)
 	}
 
-	huge, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[{"resets_left":1e18},{"resets_left":-2},{"resets_left":"x"}]}}`), now)
+	huge, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[{"resets_left":1e18},{"resets_left":-2},{"resets_left":"x"},{"resets_left":null},{}]}}`), now)
 	if huge.ResetCredits == nil || huge.ResetCredits.Available != claudeMaxGrantResets || len(huge.ResetCredits.Credits) != 1 {
 		t.Fatalf("bogus counts = %+v", huge.ResetCredits)
 	}
