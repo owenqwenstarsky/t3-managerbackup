@@ -1,14 +1,16 @@
 # Boards (see PATCHING.md → Boards): the card side panel: properties, description, plan, links, activity (new file).
 diff --git a/apps/web/src/t3manager/boards/CardPanel.tsx b/apps/web/src/t3manager/boards/CardPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee732c7627
+index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d290ff9cb
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/CardPanel.tsx
-@@ -0,0 +1,784 @@
+@@ -0,0 +1,829 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
 +  AlertCircleIcon,
++  ArchiveIcon,
++  ArchiveRestoreIcon,
 +  ExternalLinkIcon,
 +  EyeIcon,
 +  LinkIcon,
@@ -23,6 +25,7 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +
 +import ChatMarkdown from "../../components/ChatMarkdown";
 +import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../components/ui/alert";
++import { Badge } from "../../components/ui/badge";
 +import { Button } from "../../components/ui/button";
 +import {
 +  Menu,
@@ -56,6 +59,7 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +  editVersion,
 +  type EditStart,
 +} from "./boards.logic";
++import { DependenciesSection, ReviewSection, TranscriptDialog } from "./CardExtras";
 +import { CardLinks } from "./CardLinks";
 +import { PlanSection } from "./PlanSection";
 +import { toastSuccess, write, type BoardScope } from "./shared";
@@ -89,6 +93,7 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +  const [bodyEdit, setBodyEdit] = useState<BodyEdit | null>(null);
 +  const [comment, setComment] = useState("");
 +  const [feedback, setFeedback] = useState<string | null>(null);
++  const [transcript, setTranscript] = useState<BoardLink | null>(null);
 +  const confirm = useConfirm();
 +  const { copyToClipboard } = useCopyToClipboard({
 +    onCopy: () => toastSuccess("Link copied"),
@@ -157,10 +162,26 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +    onClose();
 +  };
 +
-+  // The card's thread may be in someone else's environment; it opens here only if it's here.
++  const archive = async (archived: boolean) => {
++    if (!item) return;
++    const done = await write(
++      environmentId,
++      archived ? "archive" : "unarchive",
++      { id: item.id },
++      archived ? "Couldn't archive the card" : "Couldn't restore the card",
++    );
++    if (!done) return;
++    toastSuccess(archived ? `${item.ref} archived` : `${item.ref} is back on the board`);
++    await refreshAll();
++  };
++
++  // A thread here opens; one in someone else's environment, or one that's gone, opens read-only.
 +  const openThread = (link: BoardLink) => {
 +    const threadId = link.threadId;
-+    if (!item || !threadId || link.env !== item.viewerEnv || link.state === "deleted") return null;
++    if (!item || !threadId) return null;
++    if (link.env !== item.viewerEnv || link.state === "deleted") {
++      return access.writable ? () => setTranscript(link) : null;
++    }
 +    return () =>
 +      void navigate({
 +        to: "/$environmentId/$threadId",
@@ -208,6 +229,7 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +      >
 +        <header className="flex h-12 shrink-0 items-center gap-1 border-b pr-2 pl-5">
 +          <span className="font-mono text-xs text-muted-foreground">{item?.ref ?? "…"}</span>
++          {item?.archivedAt && <Badge variant="secondary">Archived</Badge>}
 +          <span className="flex-1" />
 +          {link && (
 +            <Button
@@ -231,7 +253,20 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +                    <ExternalLinkIcon /> Open in T3 Manager
 +                  </MenuItem>
 +                )}
-+                {link && access.writable && <MenuSeparator />}
++                {access.writable && (
++                  <MenuItem onClick={() => void archive(!item.archivedAt)}>
++                    {item.archivedAt ? (
++                      <>
++                        <ArchiveRestoreIcon /> Restore to the board
++                      </>
++                    ) : (
++                      <>
++                        <ArchiveIcon /> Archive card
++                      </>
++                    )}
++                  </MenuItem>
++                )}
++                {access.writable && <MenuSeparator />}
 +                {access.writable && (
 +                  <MenuItem
 +                    variant="destructive"
@@ -369,6 +404,8 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +                onChanged={refreshAll}
 +                onOpenThread={openThread}
 +              />
++              <ReviewSection scope={scope} item={item} onChanged={refreshAll} />
++              <DependenciesSection scope={scope} item={item} onChanged={refreshAll} />
 +              <CardLinks
 +                scope={scope}
 +                item={item}
@@ -386,6 +423,14 @@ index 0000000000000000000000000000000000000000..6c9199aa09c31bf2b57b5c4fc7ad95ee
 +          )}
 +        </div>
 +        {confirm.dialog}
++        {transcript && item && (
++          <TranscriptDialog
++            environmentId={environmentId}
++            item={item}
++            link={transcript}
++            onClose={() => setTranscript(null)}
++          />
++        )}
 +      </SheetPopup>
 +    </Sheet>
 +  );

@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f762ae57a2b0b205bca7f05283875dd401100e8
+index 0000000000000000000000000000000000000000..e3c3d68274b1671a2b6cc899fb7220c22b7b0f54
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,401 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -251,6 +251,37 @@ index 0000000000000000000000000000000000000000..9f762ae57a2b0b205bca7f05283875dd
 +      method: "GET",
 +      path: "/boards/items/i1/targets",
 +    });
++    expect(boardsRequest("run", { id: "i1", env: "e", force: "yes" }).body).not.toHaveProperty(
++      "force",
++      "yes",
++    );
++    expect(boardsRequest("plan", { id: "i1", env: "e", force: true }).body).toMatchObject({
++      force: true,
++    });
++    expect(boardsRequest("stopReview", { id: "i1" })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/review/stop",
++      body: {},
++    });
++    expect(boardsRequest("addDep", { id: "i1", blockedBy: "T3M-2", other: 1 })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/deps",
++      body: { blockedBy: "T3M-2" },
++    });
++    expect(boardsRequest("removeDep", { id: "i1", blocker: "b/1" })).toEqual({
++      method: "DELETE",
++      path: "/boards/items/i1/deps/b%2F1",
++    });
++    expect(boardsRequest("unarchive", { id: "i1" })).toEqual({
++      method: "POST",
++      path: "/boards/items/i1/unarchive",
++      body: {},
++    });
++    expect(boardsRequest("transcript", { id: "i1", linkId: "l1" })).toEqual({
++      method: "GET",
++      path: "/boards/items/i1/links/l1/transcript",
++    });
++    expect(() => boardsRequest("transcript", { id: "i1" })).toThrow("linkId is required");
 +    expect(boardsRequest("createBoard", { key: "OPS", title: "Ops", path: "/x" })).toEqual({
 +      method: "POST",
 +      path: "/boards",

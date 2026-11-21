@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..eb23706b86d0eda7401210e0182c3c8acc6c6915
+index 0000000000000000000000000000000000000000..c843f8fa98cf749458571062e6fe2682e553df4a
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,682 @@
+@@ -0,0 +1,698 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -203,6 +203,7 @@ index 0000000000000000000000000000000000000000..eb23706b86d0eda7401210e0182c3c8a
 +          prompt: args.prompt,
 +          runtimeMode: args.runtimeMode,
 +          models: args.models,
++          force: args.force === true ? true : undefined,
 +        },
 +      };
 +    case "feedback":
@@ -254,6 +255,21 @@ index 0000000000000000000000000000000000000000..eb23706b86d0eda7401210e0182c3c8a
 +      };
 +    case "setFields":
 +      return { method: "PUT", path: `/boards/${seg("key")}/fields`, body: { fields: args.fields } };
++    // The review bot on the card's PR.
++    case "review":
++      return { method: "POST", path: `${item()}/review`, body: {} };
++    case "stopReview":
++      return { method: "POST", path: `${item()}/review/stop`, body: {} };
++    case "addDep":
++      return { method: "POST", path: `${item()}/deps`, body: { blockedBy: args.blockedBy } };
++    case "removeDep":
++      return { method: "DELETE", path: `${item()}/deps/${seg("blocker")}` };
++    case "archive":
++    case "unarchive":
++      return { method: "POST", path: `${item()}/${op}`, body: {} };
++    // A card thread read-only, including one in someone else's environment.
++    case "transcript":
++      return { method: "GET", path: `${item()}/links/${seg("linkId")}/transcript` };
 +  }
 +  throw fail("That board change isn't supported.", "invalid");
 +}
