@@ -296,7 +296,8 @@ describe("session-authenticated admin lock routes and settings persistence", () 
     expect(records).toEqual([{ action: "lock.catalog.clear" }]);
   });
   it("mounts the env API and wakes on admin organization and directory changes", async () => {
-    const envReq = (url: string) => realApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });
+    const envApp = (await import("../server/index")).envApp;
+    const envReq = (url: string) => envApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });
     const first = await (await envReq("/api/env/locks")).json() as EnvLockState;
     expect(first.canManage).toBe(false);
     let pending = envReq(`/api/env/locks?since=${first.version}`);

@@ -179,6 +179,12 @@ export class SkillsGitSync {
     void this.poll();
   }
 
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    await this.running;
+  }
+
   /** Syncs when the branch moved since the last sync. */
   async poll(): Promise<void> {
     const s = this.d.load();

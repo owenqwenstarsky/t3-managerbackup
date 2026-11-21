@@ -1,3 +1,4 @@
+import { allow, defineRoutes } from "./http/policy.js";
 /** Server-wide T3 Code settings and environment long-polls. */
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
@@ -87,6 +88,8 @@ export function lockVersion(organization: string, locks: SettingLock[], canManag
 /** Register before rechecking state to avoid missing a change between read and wait. */
 export class LockWaiters {
   private pending = new Set<() => void>();
+  private closing = false;
+  close(): void { this.closing = true; this.wake(); }
   get size(): number { return this.pending.size; }
   wake(): void { for (const finish of [...this.pending]) finish(); }
   subscribe(signal: AbortSignal, timeoutMs: number): { promise: Promise<void>; cancel(): void } {
@@ -101,7 +104,7 @@ export class LockWaiters {
     };
     this.pending.add(cancel);
     signal.addEventListener("abort", cancel, { once: true });
-    if (signal.aborted) cancel();
+    if (signal.aborted || this.closing) cancel();
     return { promise, cancel };
   }
 }
@@ -205,18 +208,18 @@ export function createEnvLocksApi(overrides: Partial<LockDeps> = {}): Hono<EnvAu
 export function createAdminLocksApi(overrides: Partial<LockDeps> = {}): Hono<AuthEnv> {
   const deps = { ...defaultLockDeps, ...overrides };
   const api = new Hono<AuthEnv>();
-  api.use("*", requireAdmin);
-  api.use("*", limit());
-  api.get("/locks", (c) => c.json({ ...snapshot(deps), catalog: deps.read().lockCatalog }));
-  api.put("/locks/:scope/:key", async (c) => {
+  defineRoutes(api).use("*", requireAdmin);
+  defineRoutes(api).use("*", limit());
+  defineRoutes(api).get("/locks", allow("admin"), (c) => c.json({ ...snapshot(deps), catalog: deps.read().lockCatalog }));
+  defineRoutes(api).put("/locks/:scope/:key", allow("admin"), async (c) => {
     await setLock(deps, c.req.param("scope"), c.req.param("key"), await c.req.json().catch(() => null), c.get("user"), "dashboard");
     return c.json(snapshot(deps));
   });
-  api.delete("/locks/:scope/:key", async (c) => {
+  defineRoutes(api).delete("/locks/:scope/:key", allow("admin"), async (c) => {
     await deleteLock(deps, c.req.param("scope"), c.req.param("key"), c.get("user"), "dashboard");
     return c.json(snapshot(deps));
   });
-  api.put("/lock-organization", async (c) => {
+  defineRoutes(api).put("/lock-organization", allow("admin"), async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const organization = validateOrganization(object(body) ? body.organization : undefined);
     await deps.audit(c.get("user").id, "lock.organization", null, { via: "dashboard", organization });
@@ -227,7 +230,7 @@ export function createAdminLocksApi(overrides: Partial<LockDeps> = {}): Hono<Aut
     return c.json(snapshot(deps));
   });
   // Recovery for a catalog reported by an environment no admin owns; the next report refills it.
-  api.delete("/lock-catalog", async (c) => {
+  defineRoutes(api).delete("/lock-catalog", allow("admin"), async (c) => {
     await deps.audit(c.get("user").id, "lock.catalog.clear", null, { via: "dashboard" });
     deps.update({ lockCatalog: null });
     return c.json({ ...snapshot(deps), catalog: null });

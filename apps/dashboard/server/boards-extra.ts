@@ -1,3 +1,4 @@
+import { allow, defineRoutes } from "./http/policy.js";
 /**
  * More of what teams need from Boards (mounted into /api/boards):
  *
@@ -197,7 +198,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
   return (api: Hono<AuthEnv>, store: BoardStore) => {
     const userActor = (c: { get(k: "user"): { id: string } }) => ({ kind: "user" as const, userId: c.get("user").id });
 
-    api.post("/items/:id/deps", async (c) => {
+    defineRoutes(api).post("/items/:id/deps", allow("user"), async (c) => {
       const id = uuid(c.req.param("id"), "card");
       const body = await input(c, z.object({ blockedBy: z.string().trim().min(3).max(30) }));
       const q = deps.db();
@@ -211,7 +212,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
       return c.json({ item: await store.getItem(item.id) });
     });
 
-    api.delete("/items/:id/deps/:blocker", async (c) => {
+    defineRoutes(api).delete("/items/:id/deps/:blocker", allow("user"), async (c) => {
       const id = uuid(c.req.param("id"), "card");
       const blocker = uuid(c.req.param("blocker"), "card");
       const [ref] = await deps.db().query<{ ref: string }>("SELECT b.key || '-' || i.number AS ref FROM board_items i JOIN boards b ON b.id = i.board_id WHERE i.id = $1", [blocker]);
@@ -223,7 +224,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
     });
 
     for (const [path, archived] of [["archive", true], ["unarchive", false]] as const) {
-      api.post(`/items/:id/${path}`, async (c) => {
+      defineRoutes(api).post(`/items/:id/${path}`, allow("user"), async (c) => {
         const id = uuid(c.req.param("id"), "card");
         await store.withItem(id, userActor(c), async (_q, row) => {
           if (!!row.archived_at === archived) return null;
@@ -234,7 +235,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
     }
 
     /** A board's archived cards, newest first (search by title or ref). */
-    api.get("/:key{[A-Za-z][A-Za-z0-9]{1,9}}/archived", async (c) => {
+    defineRoutes(api).get("/:key{[A-Za-z][A-Za-z0-9]{1,9}}/archived", allow("user"), async (c) => {
       const key = c.req.param("key").toUpperCase();
       const search = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, 100);
       const rows = await deps.db().query<{ id: string; number: number; title: string; archived_at: number }>(
@@ -247,7 +248,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
     });
 
     /** Admins: archive done cards after N days (null: never). */
-    api.put("/:key{[A-Za-z][A-Za-z0-9]{1,9}}/archive-policy", async (c) => {
+    defineRoutes(api).put("/:key{[A-Za-z][A-Za-z0-9]{1,9}}/archive-policy", allow("admin"), async (c) => {
       if ((c.get("user") as { role?: string }).role !== "admin") throw new HttpError(403, "Only admins change a board's settings");
       const body = await input(c, z.object({ days: z.number().int().min(1).max(3650).nullable() }));
       const rows = await deps.db().query("UPDATE boards SET archive_after_days = $2 WHERE key = $1 RETURNING id", [c.req.param("key").toUpperCase(), body.days]);
@@ -256,7 +257,7 @@ export function boardExtraRoutes(deps: BoardExtraDeps): BoardRoutes {
     });
 
     /** A card thread's transcript: live while it exists, else the snapshot taken when it settled. */
-    api.get("/items/:id/links/:linkId/transcript", async (c) => {
+    defineRoutes(api).get("/items/:id/links/:linkId/transcript", allow("user"), async (c) => {
       const id = uuid(c.req.param("id"), "card");
       const [link] = await deps.db().query<{ env: string | null; thread_id: string | null; kind: string }>(
         "SELECT env, thread_id, kind FROM board_item_links WHERE id = $1 AND item_id = $2",

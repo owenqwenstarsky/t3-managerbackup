@@ -1,3 +1,5 @@
+import { envOperations } from "./runtime/operations.js";
+export { envOperations } from "./runtime/operations.js";
 import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { config } from "./config.js";
@@ -467,6 +469,7 @@ export const envs = {
   },
 
   async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean; sandbox?: boolean }; worker?: boolean; actor?: string }): Promise<EnvSummary> {
+    return envOperations.track(async () => {
     if (input.worker && input.ownerId) throw new HttpError(400, "A worker environment belongs to no one: leave the owner empty");
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
@@ -510,6 +513,7 @@ export const envs = {
       }
       return this.get(name);
     });
+    });
   },
 
   /**
@@ -518,6 +522,7 @@ export const envs = {
    * stopped) until the new one has started, and put back if anything fails.
    */
   async update(name: string): Promise<EnvSummary> {
+    return envOperations.track(async () => {
     return mutateEnv(name, async () => {
       const c = await findEnvContainer(name, true);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -569,6 +574,7 @@ export const envs = {
       }
       await old.remove({ force: true }).catch((e) => console.warn(`Could not remove backup container ${c.Id}: ${e.message}`));
       return summary;
+    });
     });
   },
 
@@ -793,6 +799,7 @@ export const envs = {
   },
 
   async action(name: string, action: "start" | "stop" | "restart"): Promise<void> {
+    return envOperations.track(async () => {
     await mutateEnv(name, async () => {
       const c = await findEnvContainer(name);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -803,6 +810,7 @@ export const envs = {
       if (action === "restart") await container.restart({ t: 15 });
       // Started (or stopped) by someone on purpose: no longer "stopped while idle".
       if (settings.env(name)?.idleStoppedAt) settings.patchEnv(name, { idleStoppedAt: undefined });
+    });
     });
   },
 
@@ -851,6 +859,7 @@ export const envs = {
   },
 
   async remove(name: string, purge: boolean): Promise<void> {
+    return envOperations.track(async () => {
     await mutateEnv(name, async () => {
       const record = settings.env(name);
       // Take the Pterodactyl tools away before anything else (they can change game servers).
@@ -864,6 +873,7 @@ export const envs = {
       settings.deleteEnv(name);
       // Other modules (code maps) were still on for it until the record went.
       if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
+    });
     });
   },
 

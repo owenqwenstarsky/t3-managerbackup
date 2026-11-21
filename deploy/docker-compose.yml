@@ -23,6 +23,11 @@ services:
       retries: 20
 
   proxy:
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8317/t3/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     build:
       context: ../services/proxy
       dockerfile: Dockerfile.t3
@@ -45,6 +50,11 @@ services:
   # panels and Wings nodes on the tailnet; everything else goes over the
   # host's network. Nothing on the tailnet can connect to it.
   mcp-hub:
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8318/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     build:
       context: ../services/mcp-hub
     image: t3m-mcp-hub:latest
@@ -62,6 +72,13 @@ services:
     # No published ports.
 
   dashboard:
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     build:
       context: ..
       dockerfile: apps/dashboard/Dockerfile
@@ -69,9 +86,9 @@ services:
     restart: unless-stopped
     depends_on:
       proxy:
-        condition: service_started
+        condition: service_healthy
       mcp-hub:
-        condition: service_started
+        condition: service_healthy
       postgres:
         condition: service_healthy
     environment:
@@ -109,6 +126,8 @@ services:
   t3-env-image:
     build:
       context: ../images/t3-env
+      additional_contexts:
+        t3m-packages: ../packages
       args:
         TOOLCHAINS: ${TOOLCHAINS:-full}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-latest}

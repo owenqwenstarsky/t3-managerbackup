@@ -1,3 +1,4 @@
+import { allow, defineRoutes } from "./http/policy.js";
 /**
  * Plan → Implement for board cards. One card is one thread, one branch and one
  * pull request:
@@ -401,21 +402,21 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
     const actions = planActions(deps, store);
 
     /** Environments the signed-in user may start the card's thread in. */
-    api.get("/items/:id/targets", async (c) => {
+    defineRoutes(api).get("/items/:id/targets", allow("user"), async (c) => {
       await store.getItem(c.req.param("id"));
       return c.json(startTargets(deps, c.get("user")));
     });
 
-    api.get("/:key/models", async (c) => {
+    defineRoutes(api).get("/:key/models", allow("user"), async (c) => {
       await store.boardIdOf(c.req.param("key"));
       return c.json(await actions.models(c.get("user"), c.req.query("env") ?? ""));
     });
-    api.get("/items/:id/projects", async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));
-    api.post("/items/:id/clone", async (c) => c.json(await actions.cloneForCard(c.get("user"), parse(z.object({ env: z.string().min(1).max(100) }), await json(c)).env, c.req.param("id"))));
-    api.post("/items/:id/plan", async (c) => c.json(await actions.start("plan", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
-    api.post("/items/:id/run", async (c) => c.json(await actions.start("run", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
-    api.post("/items/:id/plan/feedback", async (c) => c.json(await actions.feedback(c.get("user"), c.req.param("id"), parse(feedbackSchema, await json(c)).text)));
-    api.post("/items/:id/implement", async (c) => c.json(await actions.implement(c.get("user"), c.req.param("id"), parse(implementSchema, await json(c)))));
+    defineRoutes(api).get("/items/:id/projects", allow("user"), async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));
+    defineRoutes(api).post("/items/:id/clone", allow("user"), async (c) => c.json(await actions.cloneForCard(c.get("user"), parse(z.object({ env: z.string().min(1).max(100) }), await json(c)).env, c.req.param("id"))));
+    defineRoutes(api).post("/items/:id/plan", allow("user"), async (c) => c.json(await actions.start("plan", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
+    defineRoutes(api).post("/items/:id/run", allow("user"), async (c) => c.json(await actions.start("run", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
+    defineRoutes(api).post("/items/:id/plan/feedback", allow("user"), async (c) => c.json(await actions.feedback(c.get("user"), c.req.param("id"), parse(feedbackSchema, await json(c)).text)));
+    defineRoutes(api).post("/items/:id/implement", allow("user"), async (c) => c.json(await actions.implement(c.get("user"), c.req.param("id"), parse(implementSchema, await json(c)))));
   };
 }
 

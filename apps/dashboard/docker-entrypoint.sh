@@ -40,4 +40,4 @@ if [ "${DASHBOARD_TAILSCALE:-true}" != "false" ]; then
   ) &
 fi
 
-exec node dist/server/index.js
+exec "$@"

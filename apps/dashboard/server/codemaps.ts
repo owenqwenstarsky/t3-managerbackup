@@ -1,3 +1,4 @@
+import type { RuntimeSupervisor } from "./runtime/supervisor.js";
 /**
  * Code maps: one shared map per tracked repository, kept current by the
  * dashboard and served to every agent by the MCP hub's codemap module.
@@ -458,6 +459,10 @@ export function repoStatus(r: CodemapRepoSetting): "mapping" | "current" | "pend
 }
 
 export class CodemapRunner {
+  private supervisor?: RuntimeSupervisor;
+  private stopped = false;
+  private cancelLoop?: () => void;
+  private readonly kicks = new Set<NodeJS.Timeout>();
   private ticking: Promise<void> | null = null;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
@@ -475,23 +480,43 @@ export class CodemapRunner {
     this.log = d.log ?? ((m) => console.log(`[codemaps] ${m}`));
   }
 
-  start(): void {
-    if (this.timer) return;
+  start(supervisor?: RuntimeSupervisor): void {
+    if (this.timer || this.cancelLoop) return;
+    this.stopped = false;
+    this.supervisor = supervisor;
+    if (supervisor) {
+      this.cancelLoop = supervisor.loop({ name: "codemap-runner", everyMs: TICK_MS, run: () => this.tick() });
+      this.kick({ poll: true });
+      return;
+    }
     this.timer = setInterval(() => void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)), TICK_MS);
     this.timer.unref();
     this.kick({ poll: true });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.cancelLoop?.();
+    this.cancelLoop = undefined;
+    for (const timer of this.kicks) clearTimeout(timer);
+    this.kicks.clear();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.ticking;
   }
 
   /** Runs a tick soon; `poll` re-reads the heads first (all repos, or `repo`). */
   kick(opts: { poll?: boolean; repo?: string } = {}): void {
+    if (this.stopped || this.supervisor?.signal.aborted) return;
     if (opts.repo) this.pollNow.add(opts.repo);
     else if (opts.poll) this.pollAll = true;
-    setTimeout(() => void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)), 0).unref();
+    if (this.supervisor) {
+      this.supervisor.timeout({ name: "codemap-kick", delayMs: 0, run: () => this.tick() });
+    } else {
+      const timer = setTimeout(() => { this.kicks.delete(timer); if (!this.stopped) void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)); }, 0);
+      this.kicks.add(timer);
+      timer.unref();
+    }
   }
 
   /** One pass: poll heads when due, check running maps, start runs that are due. Never overlaps itself. */
@@ -504,7 +529,7 @@ export class CodemapRunner {
       do {
         this.again = false;
         await this.pass();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     })().finally(() => {
       this.ticking = null;
     });

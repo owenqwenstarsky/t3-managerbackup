@@ -22,6 +22,7 @@ function databaseUrl(): string {
 
 export const config = {
   port: Number(env("PORT", "8080")),
+  envApiPort: Number(env("ENV_API_PORT", "8081")),
   host: env("HOST", "0.0.0.0"),
   dataDir: path.resolve(env("DATA_DIR", "./data")),
   webDir: path.resolve(env("WEB_DIR", path.join(import.meta.dirname, "..", "web"))),
