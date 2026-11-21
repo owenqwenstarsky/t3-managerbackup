@@ -155,7 +155,10 @@ COPY share/CODEMAP.md /usr/local/share/t3m/CODEMAP.md
 # Skills for Claude Code, Codex and Gemini CLI, installed by lib/agent-guidance.sh when their integration is on.
 COPY share/skills/ /usr/local/share/t3m/skills/
 # Runs on the agents' own Node, like claude and codex (see lib/configure-mcp.sh).
+# It reaches the provider through the MCP hub; the features/sandbox-hub marker
+# tells the dashboard this image no longer needs the key written into it.
 COPY --from=sandbox-mcp /src/dist/server.mjs /opt/t3m/sandbox-mcp/server.mjs
+RUN mkdir -p /usr/local/share/t3m/features && touch /usr/local/share/t3m/features/sandbox-hub
 RUN chmod +x /usr/local/bin/t3-env-entrypoint /usr/local/lib/t3m/*.sh
 
 # Runtime: dev's own installs (cargo install, pip --user, npm prefix,

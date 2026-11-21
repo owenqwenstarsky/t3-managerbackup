@@ -391,4 +391,18 @@ ALTER TABLE boards ADD COLUMN thread_models jsonb;
 ALTER TABLE board_item_links ADD COLUMN models jsonb;
 `,
   },
+  {
+    id: 14,
+    name: "hub audit cursor",
+    sql: `
+-- How far the dashboard has read the MCP hub's audit log (agents' Pterodactyl and sandbox actions,
+-- copied into audit_log as action 'hub.<tool>'). epoch changes when the hub starts a new log.
+CREATE TABLE hub_audit_cursor (
+  id smallint PRIMARY KEY CHECK (id = 1),
+  epoch text NOT NULL,
+  seq bigint NOT NULL
+);
+CREATE INDEX audit_log_hub ON audit_log (id) WHERE action LIKE 'hub.%';
+`,
+  },
 ];

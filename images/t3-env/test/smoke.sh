@@ -41,22 +41,24 @@ mcp_list() {
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_list","arguments":{}}}' |
-    T3M_SANDBOX_CONFIG=/nonexistent timeout 20 /opt/t3m/node/bin/node "$mcp_server" 2>&1
+    T3M_HUB_CONFIG=/nonexistent timeout 20 /opt/t3m/node/bin/node "$mcp_server" 2>&1
 }
 mcp_out=$(mcp_list)
 for t in sandbox_create sandbox_list sandbox_upload_repo sandbox_exec sandbox_download sandbox_delete; do
   if [[ $mcp_out == *"\"$t\""* ]]; then pass "mcp tool $t"; else fail "mcp tool $t missing: $(printf '%s' "$mcp_out" | tail -c 300)"; fi
 done
-if [[ $mcp_out == *"Settings → Cloud sandboxes"* ]]; then pass "mcp without a key explains how to enable it"; else fail "mcp not-configured message"; fi
+if [[ $mcp_out == *"Settings → Cloud sandboxes"* ]]; then pass "mcp without the hub explains how to enable it"; else fail "mcp not-configured message"; fi
+check "the image marks sandboxes as served through the hub" test -f /usr/local/share/t3m/features/sandbox-hub
 if [[ ${mcp_out,,} != *boat* && ${mcp_out,,} != *daytona* ]]; then pass "mcp tools don't name the provider"; else fail "mcp tools name the provider"; fi
-mkdir mcphome && echo '{"enabled":true,"apiKey":"k","envName":"smoke"}' >mcp.json
+# Sandboxes are on when hub.json lists the hub's sandbox module.
+mkdir mcphome && echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["sandbox"]}' >mcp.json
 # An environment that had the Daytona integration: its entry must go.
 echo '{"mcpServers":{"daytona":{"type":"stdio","command":"x","args":[],"env":{}}}}' >mcphome/.claude.json
 # configure-agents.sh turns Gemini CLI's folder trust off; untrusted, it lists servers as disabled.
 mkdir -p mcphome/.gemini && echo '{"security":{"folderTrust":{"enabled":false}}}' >mcphome/.gemini/settings.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "configure-mcp registers with Claude Code" '"sandbox"' bash -c \
-  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c .mcpServers mcphome/.claude.json'
+  'HOME=$PWD/mcphome T3M_HUB_CONFIG=$PWD/mcp.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c .mcpServers mcphome/.claude.json'
 expect "configure-mcp removes the old daytona entry" 'false' jq '.mcpServers | has("daytona")' mcphome/.claude.json
 expect "configure-mcp registers with Codex" '[mcp_servers.sandbox]' cat mcphome/.codex/config.toml
 # shellcheck disable=SC2016 # expanded by the inner shell
@@ -81,19 +83,19 @@ expect "Gemini CLI lists no models of its own" '["gemini-3.8-flash-high"]' bash 
     jq -c "[.. | objects | select(has(\"modelId\")) | .modelId]"'
 
 echo "== MCP hub modules (ptero)"
-echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero"]}' >hub.json
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["ptero","sandbox"]}' >hub.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "configure-mcp registers ptero with Claude Code" 'http://mcp-hub:8318/mcp/ptero' bash -c \
-  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -r .mcpServers.ptero.url mcphome/.claude.json'
+  'HOME=$PWD/mcphome T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -r .mcpServers.ptero.url mcphome/.claude.json'
 expect "sandbox stays registered next to ptero" '"sandbox"' jq -c '.mcpServers | keys' mcphome/.claude.json
 expect "configure-mcp registers ptero with Codex" '[mcp_servers.ptero]' cat mcphome/.codex/config.toml
 expect "configure-mcp registers ptero with Gemini CLI" 'http://mcp-hub:8318/mcp/ptero' jq -r .mcpServers.ptero.httpUrl mcphome/.gemini/settings.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "codex mcp list has ptero enabled" 'enabled' bash -c 'HOME=$PWD/mcphome timeout 60 codex mcp list 2>/dev/null | grep "^ptero "'
-echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":[]}' >hub.json
+echo '{"url":"http://mcp-hub:8318","token":"smoke-token","modules":["sandbox"]}' >hub.json
 # shellcheck disable=SC2016 # expanded by the inner shell
 expect "ptero is removed when the environment is opted out" '["sandbox"]' bash -c \
-  'HOME=$PWD/mcphome T3M_SANDBOX_CONFIG=$PWD/mcp.json T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c ".mcpServers | keys" mcphome/.claude.json'
+  'HOME=$PWD/mcphome T3M_HUB_CONFIG=$PWD/hub.json /usr/local/lib/t3m/configure-mcp.sh >/dev/null && jq -c ".mcpServers | keys" mcphome/.claude.json'
 check "PTERO.md is installed" test -s /usr/local/share/t3m/PTERO.md
 check "CODEMAP.md is installed" test -s /usr/local/share/t3m/CODEMAP.md
 check "the ptero-servers skill is installed in the image" test -s /usr/local/share/t3m/skills/ptero-servers/SKILL.md

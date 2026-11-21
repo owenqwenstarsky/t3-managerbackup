@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Boxes, Calculator, GitBranch, KeyRound, Lock, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Bot, Boxes, Calculator, GitBranch, History, KeyRound, Lock, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
@@ -7,6 +7,7 @@ import { normalizeGiteaUrl } from "../../../server/gitea";
 import { normalizePanelUrl, type PteroMode, type PteroServerSetting } from "../../../server/ptero";
 import { SANDBOX_LIMITS, SANDBOX_SIZES, SIZE_LABELS, type SandboxSize, type SandboxTestResult } from "../../../server/sandbox";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, PublicApiKey, SandboxSyncResult, Settings } from "../../../server/shared/types";
+import { AgentActivityCard, LiveSandboxes, PteroAccessButton, SandboxEnvAccess, type SandboxAccess } from "../components/AgentAccess";
 import { ApiKeyList, ApiKeysSection } from "../components/ApiKeys";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { AgentSyncNotice } from "../components/SyncNotice";
@@ -32,6 +33,7 @@ const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "locks", label: "Locked settings", icon: <Lock className="size-4" /> },
   { id: "sandbox", label: "Cloud sandboxes", icon: <Boxes className="size-4" /> },
   { id: "ptero", label: "Pterodactyl", icon: <Server className="size-4" /> },
+  { id: "activity", label: "Agent activity", icon: <History className="size-4" /> },
   { id: "api", label: "Developer API", icon: <KeyRound className="size-4" /> },
   { id: "pricing", label: "Pricing", icon: <Calculator className="size-4" /> },
 ];
@@ -136,6 +138,7 @@ export function SettingsPage() {
           <SettingLocksCard />
           <SandboxCard s={s} />
           <PteroCard s={s} />
+          <AgentActivityCard />
           <DeveloperApiCard />
           <PricingCard s={s} onSave={onSave} saving={save.isPending} />
         </div>
@@ -1164,7 +1167,7 @@ function SandboxSyncNotice({ sync, enabled }: { sync: SandboxSyncResult; enabled
     <div className="space-y-2">
       <FailedEnvsNotice failed={sync.failed} />
       {enabled && sync.outdated.length > 0 && (
-        <Notice tone="warning" title="Some environments run an image without the sandbox tools">
+        <Notice tone="warning" title="Some environments run an image whose sandbox tools predate the MCP hub">
           {sync.outdated.join(", ")}. Rebuild the image with <code className="font-mono text-xs">docker compose build t3-env-image</code>, then update
           these environments from the Environments page.
         </Notice>
@@ -1190,6 +1193,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [enabled, setEnabled] = useState(d.enabled);
+  const [access, setAccess] = useState<SandboxAccess>(d.access);
   const [key, setKey] = useState("");
   const [apiUrl, setApiUrl] = useState(d.apiUrl);
   const [maxSandboxes, setMaxSandboxes] = useState(String(d.maxSandboxes));
@@ -1203,6 +1207,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
   const [test, setTest] = useState<SandboxTestResult | null>(null);
   useEffect(() => {
     setEnabled(d.enabled);
+    setAccess(d.access);
     setApiUrl(d.apiUrl);
     setMaxSandboxes(String(d.maxSandboxes));
     setAutoStop(String(d.autoStopMinutes));
@@ -1211,12 +1216,13 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
     setMaxSize(d.maxSize);
     setSnapshot(d.defaultSnapshot);
     setProviderEnv(d.providerEnvironment);
-  }, [d.enabled, d.apiUrl, d.maxSandboxes, d.autoStopMinutes, d.maxCommandTimeoutSec, d.defaultSize, d.maxSize, d.defaultSnapshot, d.providerEnvironment]);
+  }, [d.enabled, d.access, d.apiUrl, d.maxSandboxes, d.autoStopMinutes, d.maxCommandTimeoutSec, d.defaultSize, d.maxSize, d.defaultSnapshot, d.providerEnvironment]);
 
   const num = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
   const inRange = (v: number, k: keyof typeof SANDBOX_LIMITS, scale = 1) => Number.isInteger(v) && v * scale >= SANDBOX_LIMITS[k].min && v * scale <= SANDBOX_LIMITS[k].max;
   const values = {
     enabled,
+    access,
     apiUrl: apiUrl.trim().replace(/\/+$/, ""),
     maxSandboxes: num(maxSandboxes),
     autoStopMinutes: num(autoStop),
@@ -1232,6 +1238,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
   const dirty =
     !!key.trim() ||
     values.enabled !== d.enabled ||
+    values.access !== d.access ||
     values.apiUrl !== d.apiUrl ||
     values.maxSandboxes !== d.maxSandboxes ||
     values.autoStopMinutes !== d.autoStopMinutes ||
@@ -1276,13 +1283,13 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
         title="Cloud sandboxes"
         subtitle={
           <>
-            Gives Claude Code, Codex and Gemini CLI in every environment tools to create a cloud sandbox on{" "}
+            Gives Claude Code, Codex and Gemini CLI tools to create a cloud sandbox on{" "}
             <a className="underline" href="https://boat.dev" target="_blank" rel="noreferrer">
               boat.dev
             </a>
-            , upload the committed git branch, run builds and tests there (Docker included), and delete it. Sandboxes are labelled with their
-            environment, stop after the idle timeout (which erases them), and are deleted when the agent session ends. The agents only see neutral
-            "sandbox" tools.
+            , upload the committed git branch, run builds and tests there (Docker included), and delete it. The MCP hub holds the key and enforces
+            the limits below; environments never see it. Sandboxes are labelled with their environment, stop after the idle timeout (which erases
+            them), and are deleted when the agent session ends. The agents only see neutral "sandbox" tools.
           </>
         }
         action={
@@ -1293,8 +1300,11 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
       />
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
-          <h3 className="text-sm font-semibold">Enable for all environments</h3>
-          <p className="text-xs text-ink-3 mt-0.5">Registers the <span className="font-mono">sandbox</span> MCP server and adds a short usage note to the agents' instructions.</p>
+          <h3 className="text-sm font-semibold">Enable</h3>
+          <p className="text-xs text-ink-3 mt-0.5">
+            Registers the <span className="font-mono">sandbox</span> MCP server in the environments picked below and adds a short usage note to the agents'
+            instructions. Needs the MCP hub (<span className="font-mono">MCP_HUB_MANAGEMENT_PASSWORD</span>).
+          </p>
         </div>
         <Toggle checked={enabled} onChange={setEnabled} label="Enable cloud sandboxes" />
       </div>
@@ -1305,7 +1315,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
             <>
               {d.keySet ? <>Saved: <span className="font-mono">{d.keyHint}</span>. </> : "Not set. "}
               Create one at boat.dev (API keys) with the <span className="font-mono">ci</span> preset: it can create, use and delete its own sandboxes, and
-              nothing else. Everyone with an environment can read it, so a separate boat.dev account or organization with a spending limit is a good idea.
+              nothing else. It stays in the dashboard and the MCP hub; a separate boat.dev account or organization with a spending limit is still a good idea.
             </>
           }
         >
@@ -1368,6 +1378,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
         >
           <input className={cx(inputClass, "font-mono text-xs")} placeholder="none (no account secrets)" value={providerEnv} onChange={(e) => setProviderEnv(e.target.value)} />
         </Field>
+        <SandboxEnvAccess access={access} onAccess={setAccess} saved={{ enabled: d.enabled, access: d.access }} />
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button size="sm" variant="primary" icon={<Boxes className="size-4" />} disabled={!dirty || !valid || needsKey} loading={save.isPending} onClick={() => save.mutate()}>
@@ -1395,6 +1406,7 @@ function SandboxCard({ s }: { s: SettingsResponse }) {
           <SandboxSyncNotice sync={lastSync} enabled={d.enabled} />
         </div>
       )}
+      <LiveSandboxes enabled={d.enabled && d.keySet} />
     </Card>
   );
 }
@@ -1675,7 +1687,10 @@ function PteroCard({ s }: { s: SettingsResponse }) {
 
       <div className="mt-6">
         <h3 className="text-sm font-semibold">Environments</h3>
-        <p className="text-xs text-ink-3 mt-0.5 mb-2">Only these environments' agents get the tools. Changes apply right away.</p>
+        <p className="text-xs text-ink-3 mt-0.5 mb-2">
+          Only these environments' agents get the tools. Each one can also have its own access: read-only everywhere, more or less on single servers.
+          Changes apply right away.
+        </p>
         {envsQ.data?.length ? (
           <ul className="divide-y divide-line rounded-lg border border-line">
             {envsQ.data.map((e) => (
@@ -1684,13 +1699,16 @@ function PteroCard({ s }: { s: SettingsResponse }) {
                   {e.name}
                   {e.owner && <span className="text-xs text-ink-3"> · {e.owner}</span>}
                 </span>
-                <Toggle
-                  checked={e.features.ptero}
-                  pending={setFeature.isPending && setFeature.variables?.env === e.name}
-                  disabled={!d.enabled}
-                  onChange={(on) => setFeature.mutate({ env: e.name, on })}
-                  label={`Pterodactyl tools for ${e.name}`}
-                />
+                <span className="flex items-center gap-2">
+                  {e.features.ptero && <PteroAccessButton env={e} servers={d.servers} disabled={!d.enabled} />}
+                  <Toggle
+                    checked={e.features.ptero}
+                    pending={setFeature.isPending && setFeature.variables?.env === e.name}
+                    disabled={!d.enabled}
+                    onChange={(on) => setFeature.mutate({ env: e.name, on })}
+                    label={`Pterodactyl tools for ${e.name}`}
+                  />
+                </span>
               </li>
             ))}
           </ul>

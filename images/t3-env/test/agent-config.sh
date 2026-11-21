@@ -7,7 +7,7 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 export HOME="$fixture/home"
 export PROXY_URL=https://proxy.example PROXY_KEY=test-proxy-key
-export T3M_HUB_CONFIG="$fixture/hub.json" T3M_SANDBOX_CONFIG="$fixture/sandbox.json"
+export T3M_HUB_CONFIG="$fixture/hub.json"
 export T3M_SANDBOX_SERVER="$fixture/paths with \"quotes\"/server.mjs"
 unset T3M_DASHBOARD_URL T3CODE_HOME
 mkdir -p "$HOME/.codex" "$HOME/.gemini" "$HOME/.config/t3m"
@@ -15,9 +15,8 @@ printf '%s\n' '{"ui":{"theme":"Dracula"},"privacy":{"usageStatisticsEnabled":tru
   >"$HOME/.gemini/settings.json"
 mkdir -p "$(dirname "$T3M_SANDBOX_SERVER")"
 touch "$T3M_SANDBOX_SERVER"
-printf '%s\n' '{"enabled":true,"apiKey":"test-sandbox-key"}' >"$T3M_SANDBOX_CONFIG"
 printf '%s\n' '{"numStartups":4}' >"$HOME/.claude.json"
-printf '%s\n' '{"url":"https://hub.example","token":"test-hub-token","modules":["ptero"]}' >"$T3M_HUB_CONFIG"
+printf '%s\n' '{"url":"https://hub.example","token":"test-hub-token","modules":["ptero","sandbox"]}' >"$T3M_HUB_CONFIG"
 printf '%s\n' '"model_provider" = "old-root-provider"' '[profiles.user]' 'model_provider = "user-provider"' \
   '[mcp_servers.user]' 'command = "user-server"' >"$HOME/.codex/config.toml"
 printf '%s\n' 'old' >"$HOME/.config/t3m/env"
@@ -165,3 +164,13 @@ done
 [ "$(grep -c '^my own notes$' "$HOME/.claude/CLAUDE.md")" = 1 ]
 [ ! -e "$HOME/.claude/CLAUDE.md.tmp" ]
 echo "ok: agent-guidance keeps one managed block and the user's text"
+
+# Sandboxes follow the hub's "sandbox" module: without it the server and its notes go.
+printf '%s\n' '{"url":"https://hub.example","token":"test-hub-token","modules":["ptero"]}' >"$T3M_HUB_CONFIG"
+bash "$lib/configure-mcp.sh" >/dev/null
+bash "$lib/agent-guidance.sh" >/dev/null
+jq -e '(.mcpServers | has("sandbox") | not) and .mcpServers.ptero != null' "$HOME/.claude.json" >/dev/null
+if grep -Fxq '[mcp_servers.sandbox]' "$HOME/.codex/config.toml"; then exit 1; fi
+jq -e '.mcpServers | has("sandbox") | not' "$HOME/.gemini/settings.json" >/dev/null
+if grep -q 't3-manager sandbox' "$HOME/.claude/CLAUDE.md"; then exit 1; fi
+echo "ok: sandboxes are removed when the environment loses the hub's sandbox module"

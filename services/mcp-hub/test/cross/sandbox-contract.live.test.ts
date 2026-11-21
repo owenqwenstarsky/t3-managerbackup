@@ -1,45 +1,69 @@
 /**
- * Contract test against the real sandbox provider (boat.dev), through the
- * same Manager the MCP tools use. Run by .github/workflows/sandbox-live.yml
- * (weekly + manual) to catch SDK/API drift before agents hit it.
+ * Contract test against the real sandbox provider (boat.dev), end to end:
+ * the agents' Manager (images/t3-env/sandbox-mcp) talks to an in-process hub
+ * through its HubClient, and the hub talks to the provider with the key, as
+ * in production. Run by .github/workflows/sandbox-live.yml (weekly + manual)
+ * to catch SDK/API drift before agents hit it.
  *
- *   SANDBOX_API_KEY=boat_... [SANDBOX_API_URL=...] [SANDBOX_SNAPSHOT=...] npm run test:live
+ *   SANDBOX_API_KEY=boat_... [SANDBOX_API_URL=...] [SANDBOX_SNAPSHOT=...] npm run test:sandbox-live
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import { parseConfig } from "../../src/config.js";
-import { SdkClient, isLive } from "../../src/provider.js";
-import { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION, Manager } from "../../src/manager.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseConfig, type SandboxConfig } from "../../../../images/t3-env/sandbox-mcp/src/config.js";
+import { HubClient, hubCall } from "../../../../images/t3-env/sandbox-mcp/src/hubclient.js";
+import { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION, Manager } from "../../../../images/t3-env/sandbox-mcp/src/manager.js";
+import { createHub, type Hub } from "../../src/app.js";
+import { hashToken } from "../../src/auth.js";
+import { createSandboxModule } from "../../src/modules/sandbox/index.js";
+import { isLive, SdkClient } from "../../src/modules/sandbox/provider.js";
 
 const apiKey = process.env.SANDBOX_API_KEY ?? "";
 const envName = `ci-${process.env.GITHUB_RUN_ID ?? process.pid}`;
-const cfg = parseConfig({
-  enabled: true,
+const token = "live-token";
+const moduleConfig = {
   apiKey: apiKey || "unset", // the suite is skipped without a key
-  apiUrl: process.env.SANDBOX_API_URL || undefined,
-  envName,
+  ...(process.env.SANDBOX_API_URL ? { apiUrl: process.env.SANDBOX_API_URL } : {}),
   maxSandboxes: 1,
   autoStopMinutes: 10,
   maxCommandTimeoutSec: 300,
   defaultSize: "small",
   maxSize: "small",
-  defaultSnapshot: process.env.SANDBOX_SNAPSHOT || undefined,
-});
+  ...(process.env.SANDBOX_SNAPSHOT ? { defaultSnapshot: process.env.SANDBOX_SNAPSHOT } : {}),
+};
 
 describe.skipIf(!apiKey)("sandbox provider contract", () => {
-  const client = new SdkClient(cfg);
+  const client = new SdkClient(moduleConfig);
   const repo = mkdtempSync(path.join(tmpdir(), "t3m-live-"));
-  const m = new Manager({ loadConfig: () => cfg, clientFor: () => client, cwd: () => repo });
+  let hub: Hub;
+  let srv: Server;
+  let cfg: SandboxConfig;
+  let m: Manager;
   let sandboxId = "";
 
+  beforeAll(async () => {
+    hub = createHub({ managementKey: "live", modules: [createSandboxModule()], log: () => {} });
+    srv = createServer((req, res) => void hub.agent(req, res));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    hub.store.replace({ modules: { sandbox: moduleConfig }, envs: [{ name: envName, tokenHash: hashToken(token), modules: ["sandbox"] }] });
+    const access = { url, token };
+    cfg = parseConfig(await hubCall(access, "config", {}), access);
+    m = new Manager({ loadConfig: () => cfg, clientFor: (c) => new HubClient(c), cwd: () => repo });
+  });
+
   afterAll(async () => {
-    await m.cleanup();
+    await m?.cleanup();
+    await hub?.close();
+    srv?.close();
   });
 
   it("creates a labelled sandbox and enforces the cap", async () => {
+    expect(cfg.envName).toBe(envName);
     const r = await m.create({});
     sandboxId = r.sandboxId;
     const s = await client.get(sandboxId);

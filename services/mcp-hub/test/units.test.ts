@@ -390,3 +390,32 @@ describe("holdsWorld", () => {
     await expect(holdsWorld("/big", wide)).rejects.toThrow(/too many sub-folders/);
   });
 });
+
+describe("applyPteroScope", async () => {
+  const { applyPteroScope } = await import("../src/modules/ptero/config.js");
+  const cfg = {
+    panelUrl: "https://panel.example",
+    apiKey: "k",
+    servers: [
+      { id: "aaaaaaaa", name: "Prod", mode: "full" as const },
+      { id: "bbbbbbbb", name: "Dev", mode: "read-only" as const },
+    ],
+  };
+  it("keeps the admin's list without a scope", () => {
+    expect(applyPteroScope(cfg, undefined)).toBe(cfg);
+  });
+  it("applies a base mode and per-server overrides, which may grant more than the base", () => {
+    const out = applyPteroScope(cfg, { base: "read-only", servers: { bbbbbbbb: "full" } });
+    expect(out.servers.map((s) => [s.name, s.mode])).toEqual([
+      ["Prod", "read-only"],
+      ["Dev", "full"],
+    ]);
+    expect(applyPteroScope(cfg, { base: "hidden", servers: { bbbbbbbb: "read-only" } }).servers.map((s) => s.name)).toEqual(["Dev"]);
+    expect(applyPteroScope(cfg, { servers: { aaaaaaaa: "hidden" } }).servers.map((s) => [s.name, s.mode])).toEqual([["Dev", "read-only"]]);
+  });
+  it("rejects scopes it doesn't understand", () => {
+    expect(() => applyPteroScope(cfg, { base: "all" })).toThrow();
+    expect(() => applyPteroScope(cfg, { servers: { nothex: "full" } })).toThrow();
+    expect(() => applyPteroScope(cfg, { extra: 1 })).toThrow();
+  });
+});

@@ -7,12 +7,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { type SandboxConfig, loadConfig } from "./config.js";
+import type { SandboxConfig } from "./config.js";
+import { HubClient, loadConfig } from "./hubclient.js";
+import { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION } from "./labels.js";
 import {
   SIZES,
   type SandboxClient,
   type SandboxInfo,
-  SdkClient,
   type Size,
   ToolError,
   describeSize,
@@ -24,9 +25,7 @@ import {
 import { packRepo } from "./git.js";
 import { ENV_NAME, STREAM_LIMIT, formatAge, formatBytes, shq, truncateMiddle } from "./output.js";
 
-export const LABEL_MANAGED = "t3m-managed";
-export const LABEL_ENV = "t3m-env";
-export const LABEL_SESSION = "t3m-session";
+export { LABEL_ENV, LABEL_MANAGED, LABEL_SESSION };
 export const LOG_DIR = "/tmp/t3m-logs";
 export const DEFAULT_EXEC_TIMEOUT_SEC = 600;
 export const MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
@@ -34,7 +33,7 @@ export const MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
 export const EXTEND_EVERY_MS = 60_000;
 
 export interface ManagerOptions {
-  loadConfig?: () => SandboxConfig;
+  loadConfig?: () => SandboxConfig | Promise<SandboxConfig>;
   clientFor?: (cfg: SandboxConfig) => SandboxClient;
   sessionId?: string;
   /** Poll interval while a command runs. */
@@ -90,9 +89,9 @@ function defaultClientFactory(): (cfg: SandboxConfig) => SandboxClient {
   let key = "";
   let client: SandboxClient | undefined;
   return (cfg) => {
-    const k = `${cfg.apiKey}\n${cfg.apiUrl ?? ""}`;
+    const k = JSON.stringify([cfg.hub.url, cfg.hub.token, cfg.home, cfg.transferRoots, cfg.staging]);
     if (!client || k !== key) {
-      client = new SdkClient(cfg);
+      client = new HubClient(cfg);
       key = k;
     }
     return client;
@@ -101,7 +100,7 @@ function defaultClientFactory(): (cfg: SandboxConfig) => SandboxClient {
 
 export class Manager {
   readonly sessionId: string;
-  private readonly loadCfg: () => SandboxConfig;
+  private readonly loadCfg: () => SandboxConfig | Promise<SandboxConfig>;
   private readonly clientFor: (cfg: SandboxConfig) => SandboxClient;
   private readonly pollMs: number;
   private readonly cwd: () => string;
@@ -124,8 +123,8 @@ export class Manager {
     this.now = opts.now ?? Date.now;
   }
 
-  private ctx(): { cfg: SandboxConfig; client: SandboxClient } {
-    const cfg = this.loadCfg();
+  private async ctx(): Promise<{ cfg: SandboxConfig; client: SandboxClient }> {
+    const cfg = await this.loadCfg();
     const client = this.clientFor(cfg);
     this.lastClient = client;
     this.lastEnv = cfg.envName;
@@ -175,7 +174,7 @@ export class Manager {
   }
 
   async create(input: CreateInput) {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     const all = await client.list(this.envLabels(cfg));
     await this.sweep(client, all);
     const live = all.filter(isLive);
@@ -199,8 +198,8 @@ export class Manager {
       envVars: input.envVars,
       labels: { ...this.envLabels(cfg), [LABEL_SESSION]: this.sessionId },
       // Stops after this long unless used again (see touch); its disk is erased when it stops.
+      // The hub applies the admin's time and provider environment whatever is sent here.
       ttlSeconds: cfg.autoStopMinutes * 60,
-      environment: cfg.providerEnvironment,
     });
     this.created.set(s.id, client);
     this.extendedAt.set(s.id, this.now());
@@ -218,7 +217,7 @@ export class Manager {
   }
 
   async list() {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     const found = await client.list(this.envLabels(cfg));
     await this.sweep(client, found);
     const all = found.filter(isLive);
@@ -246,7 +245,7 @@ export class Manager {
   }
 
   async uploadRepo(input: UploadInput) {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     const s = await this.running(client, cfg, input.sandboxId);
     const localDir = path.resolve(this.cwd(), input.repoPath ?? ".");
     const history = input.history ?? true;
@@ -298,7 +297,7 @@ export class Manager {
   }
 
   async exec(input: ExecInput, onProgress?: (elapsedSec: number, totalSec: number) => void): Promise<ExecResult> {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     if (!input.command?.trim()) throw new ToolError("command is required.");
     const s = await this.running(client, cfg, input.sandboxId);
     for (const k of Object.keys(input.env ?? {})) {
@@ -387,7 +386,7 @@ export class Manager {
   }
 
   async download(input: DownloadInput) {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     const s = await this.running(client, cfg, input.sandboxId);
     const remote = await this.resolvePath(client, s.id, input.remotePath.trim());
     const local = path.resolve(this.cwd(), input.localPath);
@@ -416,7 +415,7 @@ export class Manager {
   }
 
   async remove(sandboxId: string) {
-    const { cfg, client } = this.ctx();
+    const { cfg, client } = await this.ctx();
     const s = await this.owned(client, cfg, sandboxId);
     await client.remove(s.id);
     this.created.delete(s.id);
@@ -434,7 +433,7 @@ export class Manager {
     let client = this.lastClient;
     let env = this.lastEnv;
     try {
-      const c = this.ctx();
+      const c = await this.ctx();
       client = c.client;
       env = c.cfg.envName;
     } catch {

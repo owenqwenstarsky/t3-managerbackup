@@ -1,6 +1,6 @@
 /** The Pterodactyl module: /mcp/ptero. */
 import { defineModule } from "../types.js";
-import { pteroConfigSchema, type PteroConfig } from "./config.js";
+import { applyPteroScope, pteroConfigSchema, type PteroConfig } from "./config.js";
 import type { ConsoleSession, WsFactory } from "./console.js";
 import { PteroManager } from "./manager.js";
 import { describeError, HttpPanelClient, PanelError, type PanelClient, type PanelServer } from "./panel.js";
@@ -153,6 +153,7 @@ export function createPteroModule(deps: PteroModuleDeps = {}) {
     title: "Pterodactyl",
     configSchema: pteroConfigSchema,
     instructions: INSTRUCTIONS,
+    applyScope: applyPteroScope,
     registerTools(server, ctx) {
       const manager = new PteroManager(ctx.config, ctx.transfers, { clientFor, wsFactory: deps.wsFactory, now: deps.now, sessions });
       registerPteroTools(server, manager);

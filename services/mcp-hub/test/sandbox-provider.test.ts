@@ -3,13 +3,10 @@
  * so the requests the SDK sends (paths, query, headers, bodies) are checked
  * without a real account. The live contract test covers the real API.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ProviderError, SdkClient } from "../src/provider.js";
+import { ProviderError, SdkClient, ToolError, describeError } from "../src/modules/sandbox/provider.js";
 
 interface Seen {
   method: string;
@@ -148,17 +145,19 @@ describe("SdkClient requests", () => {
     expect(last("DELETE", "/sandboxes/bx_23456789/commands/42")).toBeDefined();
   });
 
-  it("uploads and downloads through signed URLs", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "t3m-prov-"));
-    writeFileSync(path.join(dir, "in"), "payload");
+  it("hands out signed URLs for uploads and downloads", async () => {
     const c = client();
-    await c.upload("bx_23456789", path.join(dir, "in"), "/tmp/t3m-upload-x.bundle");
-    expect(uploaded).toBe("payload");
-    expect(JSON.parse(last("POST", "/sandboxes/bx_23456789/files/upload-url").body)).toMatchObject({ path: "/tmp/t3m-upload-x.bundle" });
+    expect(await c.uploadUrl("bx_23456789", "/tmp/t3m-upload-x.bundle", 600)).toEqual({ url: `${base}/signed/up`, method: "PUT" });
+    expect(JSON.parse(last("POST", "/sandboxes/bx_23456789/files/upload-url").body)).toMatchObject({ path: "/tmp/t3m-upload-x.bundle", ttlSeconds: 600 });
     expect(await c.fileInfo("bx_23456789", "/tmp/x")).toEqual({ size: 5, isDir: false });
     expect(last("GET", "/sandboxes/bx_23456789/files/info").url.searchParams.get("path")).toBe("/tmp/x");
-    await c.download("bx_23456789", "/tmp/x", path.join(dir, "out"));
-    expect(readFileSync(path.join(dir, "out"), "utf8")).toBe("bytes");
+    expect(await c.downloadUrl("bx_23456789", "/tmp/x", 600)).toEqual({ url: `${base}/signed/down`, method: "GET" });
+  });
+
+  it("checks the key by listing one sandbox", async () => {
+    await client().check();
+    expect(last("GET", "/sandboxes").url.searchParams.get("limit")).toBe("1");
+    await expect(new SdkClient({ apiKey: "nope", apiUrl: `${base}/api/v1` }).check()).rejects.toMatchObject({ status: 401 });
   });
 
   it("turns error responses into ProviderError with the API's code and message", async () => {
@@ -170,4 +169,37 @@ describe("SdkClient requests", () => {
     const down = await new SdkClient({ apiKey: "boat_test", apiUrl: "http://127.0.0.1:1/api/v1" }).get("x").catch((x: unknown) => x);
     expect(down).toMatchObject({ status: 0 });
   }, 20_000);
+});
+
+describe("error text", () => {
+  it("maps provider errors to actionable text without naming the provider", () => {
+    const cases: [ProviderError, RegExp][] = [
+      [new ProviderError(401, "unauthorized", "bad key"), /rejected the API key.*Settings → Cloud sandboxes/],
+      [new ProviderError(402, "wallet_empty", "no money"), /run out of included time or credit: no money \(wallet_empty\)/],
+      [new ProviderError(403, "machine_class_plan_required", "needs plan"), /refused the request: needs plan \(machine_class_plan_required\)/],
+      [new ProviderError(404, "not_found", "sandbox x"), /deleted once it stops/],
+      [new ProviderError(429, "rate_limited", "slow"), /rate or start limit/],
+      [new ProviderError(0, undefined, "ECONNRESET"), /Couldn't reach the sandbox provider: ECONNRESET/],
+      [new ProviderError(500, undefined, "boom"), /Sandbox provider error \(500\): boom/],
+    ];
+    for (const [e, re] of cases) {
+      expect(describeError(e)).toMatch(re);
+      expect(describeError(e)).not.toMatch(/boat|daytona/i);
+    }
+    expect(describeError(new ToolError("as is"))).toBe("as is");
+  });
+  it("never passes the provider's name or hosts through from its own error text", () => {
+    const leaky = [
+      new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"),
+      new ProviderError(402, "wallet_empty", "Top up at https://boat.dev/billing"),
+      new ProviderError(500, undefined, "Boat internal error"),
+      new Error("request to https://boat.dev/api/v1/sandboxes failed"),
+    ];
+    for (const e of leaky) expect(describeError(e)).not.toMatch(/boat|daytona/i);
+    expect(describeError(new ProviderError(0, undefined, "getaddrinfo ENOTFOUND api.boat.dev"))).toBe(
+      "Couldn't reach the sandbox provider: getaddrinfo ENOTFOUND the sandbox provider",
+    );
+    // Ordinary words that merely contain the letters stay.
+    expect(describeError(new Error("a boatload of output"))).toBe("a boatload of output");
+  });
 });

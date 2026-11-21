@@ -244,7 +244,7 @@ at a time and read and pack the skills once for every environment, so the
 newest skills always land last. Running environments apply the change right
 away; ones on an older image are reported as needing a rebuild.
 
-## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`)
+## Cloud sandboxes (`apps/dashboard/server/sandbox.ts`, `images/t3-env/sandbox-mcp`, `services/mcp-hub/src/modules/sandbox`)
 
 Environments have no Docker and share the host's CPU. Agents can run
 container builds and heavy test suites in a cloud sandbox from
@@ -252,17 +252,27 @@ container builds and heavy test suites in a cloud sandbox from
 image (`/opt/t3m/sandbox-mcp/server.mjs`, bundled by esbuild into one file and
 run on the agents' own Node). Claude Code, Codex and Gemini CLI start one server process
 per agent session. The server, its tools and the agents' notes are named
-`sandbox` and never name the provider; only `src/provider.ts` (the one file
-that imports `@boatdev/sdk`) and the admin side know it.
+`sandbox` and never name the provider; only the hub's
+`modules/sandbox/provider.ts` (the one file that imports `@boatdev/sdk`) and
+the admin side know it.
 
-- **Settings → Cloud sandboxes** holds one API key and the limits. On save, on
-  environment creation and on dashboard start, the dashboard writes
-  `/etc/t3m-sandbox/config.json` (root:dev 0640) into every container through
-  the archive API. The file includes the environment's name. When sandboxes
-  are off, the key isn't written at all.
-- The server **reads that file on every tool call**, so a new key or new
-  limits apply without restarting anything. The key never appears in agent
-  config files.
+- **The key stays in the MCP hub.** Settings → Cloud sandboxes holds one API
+  key and the limits; the dashboard pushes them to the hub's `sandbox` module
+  with the rest of its state. Environments that may use sandboxes (every one,
+  or the ones an admin picks: `EnvRecord.features.sandbox`) get `sandbox` in
+  their `/etc/t3m-mcp/hub.json` modules. The server reaches the provider only
+  through the hub (`POST /api/sandbox/<route>` with the environment's hub
+  token), and file contents go through provider URLs the hub signs. The hub
+  enforces labels, ownership, the per-environment cap, sizes and the auto-stop
+  time, sweeps leftovers, lets admins list and stop every sandbox, and audits
+  creates, commands and deletes. Details: [`mcp-hub.md`](mcp-hub.md#sandbox-module).
+- The server asks the hub for the limits on every tool call, so new limits
+  apply without restarting anything.
+- **Moving the key out.** Images from before the hub kept the key in
+  `/etc/t3m-sandbox/config.json`. The dashboard overwrites that file with a
+  keyless marker in every container (tar can't delete) and removes the folder
+  in running ones. Those images have no sandboxes until **Update**; the apply
+  step reports them as outdated (no `/usr/local/share/t3m/features/sandbox-hub`).
 - `lib/configure-mcp.sh` runs as `dev` on every start and right after a save.
   It merges `mcpServers.sandbox` into `~/.claude.json` and writes a
   `# >>> t3m-mcp sandbox` block with `[mcp_servers.sandbox]` at the end of
@@ -288,12 +298,13 @@ that imports `@boatdev/sdk`) and the admin side know it.
   to the idle timeout at create, and moves it forward (`PATCH ttlSeconds`, at
   most once a minute) whenever a tool uses the sandbox and every minute while
   `sandbox_exec` waits for a long command.
-- **Cleanup has three layers.** The agent is told to call `sandbox_delete`.
+- **Cleanup has four layers.** The agent is told to call `sandbox_delete`.
   When the session ends (stdin closes, SIGTERM/SIGINT/SIGHUP), the server
   deletes everything labelled with its session. If the process is killed
   outright, the deadline stops the sandbox and erases its disk; the stopped
-  record no longer counts against the cap and is deleted the next time any
-  session in the environment creates or lists sandboxes.
+  record no longer counts against the cap. The hub's sweep (every five
+  minutes) deletes stopped records and the live sandboxes of environments that
+  lost access.
 - **Commands** run detached (`POST /commands` with `detached: true`) inside a
   wrapper that writes stdout and stderr to `/tmp/t3m-logs/` and runs in its
   own process group; the server polls the status and, at the timeout, stops
@@ -306,9 +317,11 @@ that imports `@boatdev/sdk`) and the admin side know it.
   it into the sandbox, so private repositories work without giving the sandbox
   any git credentials.
 - **Drift.** CI runs the server's unit tests (a fake client that runs the
-  "remote" shell scripts locally, and the real SDK client against a local
-  mock of the API), and `.github/workflows/sandbox-live.yml` runs a contract
-  test against the real API weekly and on SDK update PRs.
+  "remote" shell scripts locally), the hub's tests (the real SDK client
+  against a local mock of the API, the module's rules over HTTP), and an
+  end-to-end test of the server's Manager against a real hub
+  (`services/mcp-hub/test/cross`). `.github/workflows/sandbox-live.yml` runs
+  the same end-to-end path against the real API weekly.
 
 ## MCP hub and Pterodactyl (`services/mcp-hub`, `apps/dashboard/server/ptero.ts`, `mcphub.ts`)
 
@@ -316,8 +329,12 @@ Some agent tools need credentials that mustn't sit in environments, where
 people have `sudo`. These tools are served by the **MCP hub**: one internal
 service on `t3-net` (no published ports; on the tailnet outbound only, to reach
 panels there) that hosts every
-such MCP endpoint, one module each. Its first module is `ptero`, for
-Pterodactyl game servers. Details are in [`mcp-hub.md`](mcp-hub.md).
+such MCP endpoint, one module each: `ptero` (Pterodactyl game servers),
+`codemap` (shared code maps) and `sandbox` (the cloud sandbox key and rules).
+Modules can take per-environment settings (each environment's Pterodactyl
+server access), and the hub keeps an audit log of what agents changed, which
+the dashboard copies into `audit_log` (Settings → Agent activity). Details are
+in [`mcp-hub.md`](mcp-hub.md).
 
 - **Two ports.** The agent port (8318) serves `POST /mcp/<module>` over
   stateless Streamable HTTP, plus one-time transfer links. The admin port

@@ -13,14 +13,16 @@ import { type CreateParams, ProviderError, SIZES, type SandboxClient, type Sandb
 
 export function config(over: Partial<SandboxConfig> = {}): SandboxConfig {
   return {
-    enabled: true,
-    apiKey: "k",
+    hub: { url: "http://hub.invalid", token: "t" },
     envName: "alice",
     maxSandboxes: 2,
     autoStopMinutes: 15,
     maxCommandTimeoutSec: 600,
     defaultSize: "default",
     maxSize: "large",
+    home: "/home/user",
+    transferRoots: ["/home/user", "/tmp"],
+    staging: "/tmp",
     ...over,
   };
 }

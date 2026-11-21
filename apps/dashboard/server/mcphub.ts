@@ -7,9 +7,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { pteroActive, pteroHubConfig } from "./ptero.js";
-import type { EnvRecord } from "./settings.js";
+import type { EnvRecord, PteroAccess } from "./settings.js";
 import type { PteroSettings } from "./ptero.js";
 import { codemapHubConfig, type CodemapSettings } from "./codemaps.js";
+import { sandboxAllowed, sandboxHubConfig, type SandboxSettings } from "./sandbox.js";
 
 export class HubError extends Error {
   constructor(
@@ -61,33 +62,86 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
 
 /**
  * Modules an environment may use, given the global settings and its opt-ins.
- * Code maps are for every environment while they're on.
+ * Code maps are for every environment while they're on; sandboxes for every
+ * environment or the picked ones.
  */
-export function modulesFor(rec: EnvRecord | undefined, ptero: PteroSettings, codemaps?: Pick<CodemapSettings, "enabled">): string[] {
+export function modulesFor(
+  rec: EnvRecord | undefined,
+  ptero: PteroSettings,
+  codemaps?: Pick<CodemapSettings, "enabled">,
+  sandbox?: SandboxSettings,
+): string[] {
   const out: string[] = [];
   if (rec?.features?.ptero && pteroActive(ptero)) out.push("ptero");
   if (codemaps?.enabled) out.push("codemap");
+  if (sandbox && sandboxAllowed(sandbox, rec?.features)) out.push("sandbox");
   return out;
+}
+
+/**
+ * The hub's view of one environment's Pterodactyl access: only what differs
+ * from the admin's server list, and only servers still on it.
+ */
+export function pteroScope(access: PteroAccess | undefined, ptero: PteroSettings): { base: PteroAccess["base"]; servers: Record<string, string> } | undefined {
+  if (!access) return undefined;
+  const listed = new Set(ptero.servers.map((s) => s.id));
+  const servers = Object.fromEntries(Object.entries(access.servers ?? {}).filter(([id]) => listed.has(id)));
+  if (access.base === "inherit" && !Object.keys(servers).length) return undefined;
+  return { base: access.base, servers };
+}
+
+export interface HubEnvEntry {
+  name: string;
+  tokenHash: string;
+  modules: string[];
+  scopes?: Record<string, unknown>;
 }
 
 export interface HubState {
   publicUrl: string;
   modules: Record<string, unknown>;
-  envs: { name: string; tokenHash: string; modules: string[] }[];
+  envs: HubEnvEntry[];
 }
 
-export function buildHubState(input: { envs: Record<string, EnvRecord>; ptero: PteroSettings; codemaps?: CodemapSettings; publicUrl: string }): HubState {
+export function buildHubState(input: {
+  envs: Record<string, EnvRecord>;
+  ptero: PteroSettings;
+  codemaps?: CodemapSettings;
+  sandbox?: SandboxSettings;
+  publicUrl: string;
+}): HubState {
   const modules: Record<string, unknown> = {};
   const ptero = pteroHubConfig(input.ptero);
   if (ptero) modules.ptero = ptero;
   // Pushed even while off, so the dashboard can still show and manage stored maps.
   if (input.codemaps && (input.codemaps.enabled || input.codemaps.repos.length)) modules.codemap = codemapHubConfig(input.codemaps);
+  const sandbox = input.sandbox ? sandboxHubConfig(input.sandbox) : undefined;
+  if (sandbox) modules.sandbox = sandbox;
   const envs = Object.entries(input.envs)
-    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero, input.codemaps) }))
+    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero, input.codemaps, input.sandbox) }))
     .filter((e) => e.rec.mcpToken && e.modules.length)
-    .map((e) => ({ name: e.name, tokenHash: tokenHash(e.rec.mcpToken as string), modules: e.modules }))
+    .map((e) => {
+      const entry: HubEnvEntry = { name: e.name, tokenHash: tokenHash(e.rec.mcpToken as string), modules: e.modules };
+      const scope = e.modules.includes("ptero") ? pteroScope(e.rec.pteroAccess, input.ptero) : undefined;
+      if (scope) entry.scopes = { ptero: scope };
+      return entry;
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
   return { publicUrl: input.publicUrl, modules, envs };
+}
+
+/** One entry of the hub's audit log (GET /admin/audit). */
+export interface HubAuditEntry {
+  seq: number;
+  at: number;
+  env?: string;
+  module: string;
+  action: string;
+  target?: string;
+  detail?: Record<string, unknown>;
+  outcome: "ok" | "error";
+  error?: string;
+  by?: "agent" | "admin" | "hub";
 }
 
 export const mcpHub = {
@@ -106,5 +160,8 @@ export const mcpHub = {
   },
   route<T>(module: string, name: string, args: Record<string, unknown> = {}, cfg?: unknown): Promise<T> {
     return call("POST", `/admin/modules/${module}/${name}`, cfg === undefined ? args : { ...args, config: cfg }, 60_000);
+  },
+  audit(after: number, limit = 500): Promise<{ epoch: string; head: number; entries: HubAuditEntry[] }> {
+    return call("GET", `/admin/audit?after=${Math.max(0, Math.floor(after))}&limit=${limit}`);
   },
 };

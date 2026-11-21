@@ -4,11 +4,12 @@
 # Runs as dev on every start and right after the dashboard saves. Only the
 # entries named here are touched; other MCP servers are kept.
 #
-# - "sandbox" (stdio): the cloud sandbox server shipped in the image, enabled
-#   under Settings → Cloud sandboxes, which writes /etc/t3m-sandbox/config.json
-#   (root:dev 0640). Its API key stays in that file: the server reads it
-#   itself, so no agent config holds it. The "daytona" entries of the
-#   integration it replaced are always removed.
+# - "sandbox" (stdio): the cloud sandbox server shipped in the image, on when
+#   this environment may use the hub's "sandbox" module (Settings → Cloud
+#   sandboxes). It runs here because it packs repositories and writes
+#   downloads locally, but it holds no provider key: it reaches the provider
+#   through the hub with the token in hub.json, which it reads itself. The
+#   "daytona" entries of the integration it replaced are always removed.
 # - MCP hub modules (Streamable HTTP): "ptero" (Settings → Pterodactyl) and
 #   "codemap" (the Code maps page), served by the internal MCP hub, which
 #   holds their credentials and data. The
@@ -24,7 +25,6 @@ flock 9
 tmp=
 trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
 
-cfg="${T3M_SANDBOX_CONFIG:-/etc/t3m-sandbox/config.json}"
 server="${T3M_SANDBOX_SERVER:-/opt/t3m/sandbox-mcp/server.mjs}"
 node="${T3M_NODE:-/opt/t3m/node/bin/node}"
 hub_cfg="${T3M_HUB_CONFIG:-/etc/t3m-mcp/hub.json}"
@@ -44,8 +44,8 @@ hub_end() { echo "# <<< t3m-mcp $1"; }
 claude_failed=
 gemini_failed=
 enabled=
-if [ -r "$cfg" ] && [ -f "$server" ] &&
-  jq -e '.enabled == true and ((.apiKey // "") | length > 0)' "$cfg" >/dev/null 2>&1; then
+if [ -f "$server" ] && [ -r "$hub_cfg" ] &&
+  jq -e '((.url // "") | length > 0) and ((.token // "") | length > 0) and ((.modules // []) | index("sandbox") != null)' "$hub_cfg" >/dev/null 2>&1; then
   enabled=1
 fi
 

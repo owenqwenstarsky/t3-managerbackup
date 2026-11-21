@@ -16,7 +16,6 @@ import {
   type PteroSettings,
   validatePtero,
 } from "../server/ptero";
-import { renderSandboxConfig, DEFAULT_SANDBOX } from "../server/sandbox";
 
 const LIB = path.resolve(__dirname, "../../../images/t3-env/lib");
 const CONFIGURE_MCP = path.join(LIB, "configure-mcp.sh");
@@ -112,14 +111,23 @@ describe("configure-mcp.sh hub modules", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "t3m-hubmcp-"));
     const home = path.join(dir, "home");
     mkdirSync(home);
-    const sandboxCfg = path.join(dir, "sandbox.json");
     const hubCfg = path.join(dir, "hub.json");
     const server = path.join(dir, "server.mjs");
     writeFileSync(server, "");
-    const env = { ...process.env, HOME: home, T3M_SANDBOX_CONFIG: sandboxCfg, T3M_SANDBOX_SERVER: server, T3M_HUB_CONFIG: hubCfg, T3M_NODE: "/opt/t3m/node/bin/node" };
+    const env = { ...process.env, HOME: home, T3M_SANDBOX_SERVER: server, T3M_HUB_CONFIG: hubCfg, T3M_NODE: "/opt/t3m/node/bin/node" };
     const run = () => execFileSync("bash", [CONFIGURE_MCP], { env, encoding: "utf8" });
-    const sandbox = (enabled: boolean) => writeFileSync(sandboxCfg, renderSandboxConfig({ ...DEFAULT_SANDBOX, enabled, apiKey: "boat_x" }, "alice"));
-    const hub = (modules: string[]) => writeFileSync(hubCfg, renderHubConfig("http://mcp-hub:8318", "t3mh_tok", modules));
+    // Sandboxes are the hub's "sandbox" module too; these keep it separate from the others.
+    let sandboxOn = false;
+    let others: string[] = [];
+    const write = () => writeFileSync(hubCfg, renderHubConfig("http://mcp-hub:8318", "t3mh_tok", sandboxOn ? [...others, "sandbox"] : others));
+    const sandbox = (enabled: boolean) => {
+      sandboxOn = enabled;
+      write();
+    };
+    const hub = (modules: string[]) => {
+      others = modules;
+      write();
+    };
     const claude = () => JSON.parse(readFileSync(path.join(home, ".claude.json"), "utf8"));
     const codex = () => readFileSync(path.join(home, ".codex/config.toml"), "utf8");
     return { home, env, run, sandbox, hub, claude, codex };
@@ -199,7 +207,6 @@ describe("agent-guidance.sh ptero block", () => {
       HOME: home,
       T3M_TOOLS_FILE: "/nonexistent",
       T3M_INSTRUCTIONS_FILE: "/nonexistent",
-      T3M_SANDBOX_CONFIG: "/nonexistent",
       T3M_HUB_CONFIG: hubCfg,
       T3M_PTERO_GUIDE: guide,
     };

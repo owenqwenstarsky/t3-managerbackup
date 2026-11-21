@@ -20,9 +20,21 @@ export interface EnvRecord {
   /** This environment's MCP hub token (only its hash goes to the hub). */
   mcpToken?: string;
   /** Per-environment opt-ins on top of the global switches. */
-  features?: { ptero?: boolean };
+  features?: { ptero?: boolean; sandbox?: boolean };
+  /** This environment's own Pterodactyl access; undefined: the admin's server list as is. */
+  pteroAccess?: PteroAccess;
   /** The developer API's MCP client session in this environment's T3 Code. */
   apiSession?: ApiSessionRecord;
+}
+
+/**
+ * One environment's Pterodactyl access. `base` applies to every listed server
+ * ("inherit": the server's own mode); `servers` overrides single servers and
+ * may grant more than the base.
+ */
+export interface PteroAccess {
+  base: "inherit" | "read-only" | "hidden";
+  servers: Record<string, "hidden" | "read-only" | "full">;
 }
 
 export interface ApiSessionRecord {

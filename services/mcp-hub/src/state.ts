@@ -15,6 +15,8 @@ const envEntry = z.object({
   name: z.string().regex(ENV_NAME),
   tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
   modules: z.array(z.string().regex(MODULE_ID)).max(32),
+  /** Per-module settings for this environment only (e.g. its Pterodactyl server access). */
+  scopes: z.record(z.string().regex(MODULE_ID), z.unknown()).optional(),
 });
 
 export const hubStateSchema = z.object({
@@ -70,6 +72,11 @@ export class StateStore {
 
   get(): HubState {
     return this.current;
+  }
+
+  /** True once a state was pushed (now or before a restart). */
+  get pushed(): boolean {
+    return this.current.updatedAt !== undefined;
   }
 
   replace(next: HubState): void {

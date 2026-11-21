@@ -45,11 +45,6 @@ describe("create", () => {
     expect(r.resources).toBe("4 vCPU, 8 GB RAM, 51 GB disk");
   });
 
-  it("attaches the provider environment the admin named", async () => {
-    await mgr({ providerEnvironment: "ci" }).create({});
-    expect(client.creates[0]!.environment).toBe("ci");
-  });
-
   it("enforces the per-environment cap, counting other sessions but not other environments", async () => {
     client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "alice", [LABEL_SESSION]: "other" });
     client.add({ [LABEL_MANAGED]: "1", [LABEL_ENV]: "bob" });

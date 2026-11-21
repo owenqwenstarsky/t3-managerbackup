@@ -12,9 +12,13 @@
     "start": "node dist/server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:live": "vitest run --config vitest.live.config.ts"
+    "test:live": "vitest run --config vitest.live.config.ts",
+    "test:cross": "vitest run --config vitest.cross.config.ts",
+    "test:sandbox-live": "SANDBOX_LIVE=1 vitest run --config vitest.cross.config.ts",
+    "typecheck:cross": "tsc --noEmit -p tsconfig.cross.json"
   },
   "dependencies": {
+    "@boatdev/sdk": "1.13.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"
   },

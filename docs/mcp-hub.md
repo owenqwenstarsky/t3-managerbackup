@@ -1,28 +1,32 @@
-# MCP hub, the Pterodactyl tools and code maps
+# MCP hub: Pterodactyl, code maps and cloud sandboxes
 
 The MCP hub (`services/mcp-hub`) is one internal service that serves the
-agents' MCP tools that need credentials or shared data. It has two modules:
+agents' tools that need credentials or shared data. It has three modules:
 
 - **ptero**: tools for diagnosing and managing game servers on a Pterodactyl
   panel.
 - **codemap**: one shared, automatically updated map of each tracked
   repository, so agents don't each map a codebase before they plan (see
   [Code maps module](#code-maps-module)).
-
-Other modules (for example the cloud sandboxes, which run as a stdio server in
-the image today) can move into it later.
+- **sandbox**: the cloud sandbox provider's key and rules. The agents' MCP
+  server stays a stdio process in the environment (it packs repositories and
+  writes downloads locally) and calls the hub for everything else (see
+  [Sandbox module](#sandbox-module)).
 
 ```
-env container ──HTTP, Bearer <env token>──▶ mcp-hub:8318 /mcp/<module>  ──▶ panel /api/client
-                                            mcp-hub:8318 /transfer/<id>  ──▶ Wings (wss, uploads, downloads)
+env container ──HTTP, Bearer <env token>──▶ mcp-hub:8318 /mcp/<module>   ──▶ panel /api/client
+                                            mcp-hub:8318 /transfer/<id>   ──▶ Wings (wss, uploads, downloads)
+sandbox-mcp (stdio, in the env) ──────────▶ mcp-hub:8318 /api/sandbox/*  ──▶ sandbox provider
+              └── file contents ──────────────────────────────────────────▶ provider's signed URLs
 dashboard ─────HTTP, Bearer <management>──▶ mcp-hub:8319 /admin/*
 ```
 
 ## Why a hub
 
 Agents run as `dev` with `sudo`, so anything written into an environment can
-be read there. The cloud sandbox key accepts that risk because a sandbox only
-affects itself. A Pterodactyl key can change production game servers, so:
+be read there. A Pterodactyl key can change production game servers, and a
+sandbox key can start machines billed to the account and reach every other
+environment's sandboxes, so:
 
 - **The key stays out of environments.** Only the dashboard and the hub hold it.
   An environment gets `/etc/t3m-mcp/hub.json` (root:dev 0640) with the hub's
@@ -110,8 +114,9 @@ affects itself. A Pterodactyl key can change production game servers, so:
     `http_headers`, and `tool_timeout_sec = 360`.
   - Gemini CLI: `mcpServers.ptero = {httpUrl, headers, timeout: 360000}` in
     `~/.gemini/settings.json`.
-  - It removes them when the module is off. The sandbox stdio server is
-    handled as before.
+  - It removes them when the module is off.
+  - The `sandbox` module is registered as the stdio server shipped in the
+    image (`/opt/t3m/sandbox-mcp/server.mjs`), which reads `hub.json` itself.
 - `lib/agent-guidance.sh` adds `share/PTERO.md` to CLAUDE.md, AGENTS.md and GEMINI.md
   while ptero is on. It also copies the `ptero-servers` skill
   (`share/skills/ptero-servers/`) into `~/.claude/skills/`,
@@ -305,14 +310,84 @@ Maps are capped at 256 KB; the config at 50 repos.
 `cancel-run`, `list`, `get {repo, revision?}`, `rollback {repo, revision}`
 (publishes an old revision again as a new one) and `delete {repo}`.
 
+## Per-environment access
+
+Each environment entry in the hub's state can carry `scopes.<module>`: settings
+for that environment only. A module's `applyScope(config, scope)` turns the
+admin's config into the one that environment sees, on every request; a scope
+the module can't parse makes the module unavailable to that environment
+rather than falling back to everything.
+
+The ptero module uses it for per-environment server access
+(`{ base: "inherit" | "read-only" | "hidden", servers: { <id>: "hidden" | "read-only" | "full" } }`).
+`base` applies to every listed server ("inherit": the server's own mode), and
+`servers` overrides single servers, which may grant more than the base: for
+example read-only everywhere for one person, with full access to a dev
+server. The dashboard edits it under **Settings → Pterodactyl → Environments**
+(the access button next to each opted-in environment) and only sends what
+differs from the plain list. Pending transfer links are revoked when an
+environment's scope changes.
+
+## Audit log
+
+The hub records what agents changed: every MCP tool call of a module whose
+tool isn't annotated `readOnlyHint` (ptero writes, commands, power, databases;
+codemap opts out with `audit: false`), and the sandbox module's create, exec
+and delete calls, plus admin stops and the sweep's deletions. Arguments are
+summarized: secrets (`password`, `token`, `apiKey`, …) are dropped, file
+contents become a size, long strings are cut. Entries are numbered and kept in
+memory and in `$DATA_DIR/audit.jsonl` (the last 10,000).
+
+The dashboard reads them every 30 s (`GET /admin/audit?after=<seq>`) into its
+Postgres `audit_log` as `hub.<action>`, with the environment's owner as the
+actor, and shows them under **Settings → Agent activity**. `hub_audit_cursor`
+keeps its place; the log's `epoch` changes when the hub starts a new file, so
+the dashboard starts over instead of skipping entries.
+
+## Sandbox module
+
+The provider key, the limits and the rules live in the hub
+(`src/modules/sandbox/`). The image's stdio server (`images/t3-env/sandbox-mcp`)
+keeps its six tools and their behaviour, but every provider call is a
+`POST /api/sandbox/<route>` with the environment's hub token:
+
+- `config` returns the limits and paths (never the key).
+- `list`, `get`, `create`, `remove`, `extend`, `run`, `start`, `status`,
+  `stop`, `fileInfo`, `uploadUrl`, `downloadUrl`.
+
+The hub decides, whatever the helper sends (`service.ts`):
+
+- Sandboxes are labelled `t3m-managed=1`, `t3m-env=<the token's environment>`
+  and the helper's `t3m-session`. Every call on an id checks the labels first
+  (cached for a minute, so polling a command doesn't look it up each time).
+- At most `maxSandboxes` live ones per environment, no larger than `maxSize`,
+  always with the admin's auto-stop time and provider environment. `extend`
+  always uses the admin's time.
+- Short commands (`run`) are capped at 600 s. Long ones (`start`) are polled by
+  the helper, which kills them at the timeout; a helper that skips that still
+  can't keep a sandbox past its auto-stop unless it keeps using it.
+- File contents never pass through the hub: `uploadUrl`/`downloadUrl` return a
+  provider URL signed for one path under `/home/user` or `/tmp`, valid for an
+  hour.
+
+A sweep every five minutes deletes the records of stopped sandboxes and any
+live sandbox whose environment may no longer use sandboxes (deleted, or access
+taken away). It does nothing before the dashboard's first state push.
+
+Admin routes (`POST /admin/modules/sandbox/<route>`): `test`, `sandboxes`
+(every managed sandbox, for **Settings → Cloud sandboxes → Live sandboxes**)
+and `terminate {id}` (the kill switch, audited).
+
 ## Adding a module
 
 1. Implement `HubModule` (`src/modules/types.ts`):
    - an `id`, a `title` and a zod `configSchema`;
-   - `instructions`;
-   - `registerTools(server, ctx)`, where `ctx` holds the environment's name,
-     the config, `transfers` and `log`;
-   - optionally `test`, `adminRoutes`, `describeError` and `shutdown`.
+   - `registerTools(server, ctx)` for MCP tools (with `instructions`), where
+     `ctx` holds the environment's name, its config (scope applied),
+     `transfers` and `log`; and/or `agentApi` for a helper in the image;
+   - optionally `applyScope`, `background` (started with the hub; returns a
+     stop function), `audit: false`, `test`, `adminRoutes`, `describeError`
+     and `shutdown`.
 2. Add it to `src/modules/index.ts`.
 3. In the dashboard:
    - push its config under `state.modules.<id>` from `buildHubState`;
@@ -324,7 +399,9 @@ Maps are capped at 256 KB; the config at 50 repos.
 ```sh
 cd services/mcp-hub
 npm ci && npm run typecheck && npm test && npm run build
+npm run typecheck:cross && npm run test:cross   # the hub with the image's sandbox client, end to end (needs the whole repo)
 bash scripts/handshake.sh        # the built bundle over HTTP, as in CI (ptero and codemap)
+SANDBOX_API_KEY=boat_… npm run test:sandbox-live   # sandbox contract test against the real provider
 PTERO_PANEL_URL=… PTERO_API_KEY=ptlc_… PTERO_SERVER=1a2b3c4d npm run test:live   # a dedicated test server only
 ```
 

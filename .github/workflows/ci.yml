@@ -38,13 +38,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # The bundle must start and list its tools without a key.
+      # The bundle must start and list its tools without the hub.
       - name: stdio handshake
         run: |
           out=$(printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | T3M_SANDBOX_CONFIG=/nonexistent timeout 20 node dist/server.mjs)
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | T3M_HUB_CONFIG=/nonexistent timeout 20 node dist/server.mjs)
           echo "$out"
           for t in sandbox_create sandbox_list sandbox_upload_repo sandbox_exec sandbox_download sandbox_delete; do
             grep -q "\"$t\"" <<<"$out" || { echo "missing tool $t"; exit 1; }
@@ -53,7 +53,7 @@ jobs:
           if grep -qiE 'boat|daytona' <<<"$out"; then echo "the tools name the provider"; exit 1; fi
 
   # The MCP hub (services/mcp-hub): one internal service serving every T3
-  # Manager MCP endpoint that needs credentials (first: Pterodactyl).
+  # Manager endpoint that needs credentials (Pterodactyl, code maps, cloud sandboxes).
   mcp-hub:
     runs-on: ubuntu-latest
     defaults:
@@ -69,6 +69,9 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      # The hub with the environment's sandbox client (images/t3-env/sandbox-mcp), end to end.
+      - run: npm run typecheck:cross
+      - run: npm run test:cross
       - run: npm run build
       # The bundle must start with no state, require tokens, accept the
       # dashboard's state push and list every ptero_ tool over Streamable HTTP.

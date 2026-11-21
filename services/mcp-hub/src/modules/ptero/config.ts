@@ -39,3 +39,31 @@ function compiles(p: string): boolean {
     return false;
   }
 }
+
+/**
+ * One environment's access, pushed by the dashboard as state.envs[].scopes.ptero.
+ * `base` applies to every server the admin listed ("inherit": the server's own
+ * mode); `servers` overrides single servers and may grant more than the base
+ * (e.g. full on a dev server while everything else is read-only).
+ */
+export const SCOPE_MODES = ["hidden", "read-only", "full"] as const;
+export const pteroScopeSchema = z
+  .object({
+    base: z.enum(["inherit", "read-only", "hidden"]).default("inherit"),
+    servers: z.record(z.string().regex(SERVER_ID), z.enum(SCOPE_MODES)).default({}),
+  })
+  .strict();
+export type PteroScope = z.infer<typeof pteroScopeSchema>;
+
+/** The servers one environment sees, with the modes it has on them. No scope: the admin's list as is. */
+export function applyPteroScope(cfg: PteroConfig, raw: unknown): PteroConfig {
+  if (raw === undefined || raw === null) return cfg;
+  const scope = pteroScopeSchema.parse(raw);
+  const servers: ServerEntry[] = [];
+  for (const s of cfg.servers) {
+    const mode = scope.servers[s.id] ?? (scope.base === "inherit" ? s.mode : scope.base);
+    if (mode === "hidden") continue;
+    servers.push({ ...s, mode });
+  }
+  return { ...cfg, servers };
+}
