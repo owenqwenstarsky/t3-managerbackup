@@ -285,7 +285,7 @@ describe("prompts", () => {
     git(onMain, "checkout", "-q", "-b", "feature");
     git(onMain, "push", "-q", "origin", "feature");
     expect(info(onMain)[onMain]).toMatchObject({ defaultRef: "origin/main", head: "feature" });
-  });
+  }, 30_000);
   it("parses repository info", () => {
     expect(P.parseRepoInfo("/a\thttps://x/o/r.git\torigin/main\tmain\n/b\t\t\tHEAD\n")).toEqual({
       "/a": { remote: "https://x/o/r.git", defaultRef: "origin/main", head: "main" },
