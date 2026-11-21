@@ -11,9 +11,9 @@
  * Nothing that authenticates with an environment's key acts as its owner.
  */
 import { randomUUID } from "node:crypto";
-import type { Hono } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
-import { assertEnvAccess } from "./auth.js";
+import { assertEnvAccess, type AuthEnv } from "./auth.js";
 import { defaultPlanDeps, feedbackSchema, implementSchema, planActions, startSchema, startTargets, type PlanDeps, type PlanUser } from "./boardplan.js";
 import { parseBody, readJson, type EnvBoardRoutes } from "./boards-env.js";
 import {
@@ -28,6 +28,7 @@ import {
   linkSchema,
   statusesSchema,
   type BoardDeps,
+  type BoardRoutes,
   type BoardStore,
 } from "./boards.js";
 import type { Queryable } from "./db.js";
@@ -98,9 +99,21 @@ export const viewRoutes: EnvBoardRoutes = (api, { store, deps }) => {
  * /api/desktop/v1, so only a desktop grant reaches them). Environment-bound
  * actions (a thread, Plan, Run) check the person may use that environment.
  */
-export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, planDeps: PlanDeps = defaultPlanDeps) {
+export function desktopBoardRoutes(boardDeps: BoardDeps = defaultBoardDeps, planDeps: PlanDeps = defaultPlanDeps, extra: BoardRoutes[] = []) {
   return (api: Hono<DesktopAuthEnv>) => {
     const store = createBoardStore(boardDeps);
+    // The cookie API's extra card routes (review bot, dependencies, archive, transcripts), for the
+    // desktop sign-in: they read c.get("user"), so it's set from the desktop grant's person.
+    if (extra.length) {
+      const sub = new Hono<AuthEnv>();
+      sub.use("*", async (c, next) => {
+        const u = (c as unknown as { get(k: "desktop"): DesktopAuthEnv["Variables"]["desktop"] }).get("desktop").user;
+        c.set("user", u as never);
+        await next();
+      });
+      for (const r of extra) r(sub, store);
+      api.route("/boards", sub as never);
+    }
     const actions = planActions(planDeps, store);
     const person = (c: { get(key: "desktop"): DesktopAuthEnv["Variables"]["desktop"] }): PlanUser => {
       const u = c.get("desktop").user;

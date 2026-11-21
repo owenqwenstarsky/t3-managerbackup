@@ -25,6 +25,8 @@ import { sameRepo } from "./boardgitea.js";
 import { branchFor, feedbackPrompt, freeBranch, implementPrompt, planPrompt, runPrompt } from "./boardprompts.js";
 import { threadModelSchema, threadModelsSchema, type BoardRoutes, type BoardStore, type ItemChange, type LinkRow } from "./boards.js";
 import { exec } from "./docker.js";
+import { db } from "./db.js";
+import { assertUnblocked } from "./boards-extra.js";
 import { envs, HttpError } from "./envs.js";
 import { settings } from "./settings.js";
 import { makeModelCatalogs, resolveSelection, type CapabilitiesResult, type Selection } from "./threadmodels.js";
@@ -55,6 +57,8 @@ export interface RepoInfo {
 export interface PlanDeps {
   threads: {
     projects(env: string): Promise<ApiProject[]>;
+    /** Adds a folder as a project (for a freshly cloned repository). */
+    createProject?(env: string, input: { title: string; workspaceRoot: string }): Promise<ApiProject>;
     create(env: string, input: CreateThreadInput): Promise<{ threadId: string; projectId: string; runId: string | null; url?: string }>;
     send(env: string, threadId: string, input: { message: string; mode?: "queue" | "auto"; interactionMode?: "default" | "plan" }): Promise<unknown>;
     /** Switches a thread's model (Implement on a different model than planning). */
@@ -71,7 +75,23 @@ export interface PlanDeps {
   defaultGiteaServer(): string | undefined;
   /** The review bot, when it audits PRs on this board (its implementing threads are told). */
   reviewBotFor?(boardKey: string): { name: string } | null;
+  /** Refuses Plan and Run on a card waiting for unfinished cards, unless forced (boards-extra.ts). */
+  assertUnblocked?(itemId: string, force: boolean | undefined): Promise<void>;
+  /**
+   * Clones `cloneUrl` into the environment (as dev, with its git tokens) and
+   * returns the folder. Used when no project there has the card's repository.
+   */
+  cloneRepo?(env: string, cloneUrl: string, dir: string): Promise<void>;
 }
+
+/** Clones a repository into ~/workspace/<name> unless that folder exists; prints the folder. */
+export const CLONE_SCRIPT = `set -eu
+export GIT_TERMINAL_PROMPT=0
+d="$HOME/workspace/$T3M_NAME"
+mkdir -p "$HOME/workspace"
+if [ -e "$d" ]; then echo "exists $d"; exit 0; fi
+git clone --quiet -- "$T3M_URL" "$d"
+echo "cloned $d"`;
 
 const REPO_INFO_SCRIPT = `for root in "$@"; do
   printf '%s\\t%s\\t%s\\t%s\\n' "$root" \\
@@ -112,6 +132,12 @@ export const defaultPlanDeps: PlanDeps = {
   userName: (id) => directory.user(id)?.displayName,
   defaultGiteaServer: () => (settings.raw.giteaServers.find((s) => s.isDefault) ?? settings.raw.giteaServers[0])?.url,
   reviewBotFor: (boardKey) => reviewBotFor(settings.raw.reviewBot, boardKey),
+  assertUnblocked: (itemId, force) => assertUnblocked(db(), itemId, force),
+  async cloneRepo(env, cloneUrl, name) {
+    const { id } = await envs.apiTarget(env);
+    const res = await exec(id, ["sh", "-c", CLONE_SCRIPT], { user: "dev", env: ["HOME=/home/dev", `T3M_URL=${cloneUrl}`, `T3M_NAME=${name}`], timeoutMs: 15 * 60_000 });
+    if (res.exitCode !== 0) throw new HttpError(502, `Couldn't clone ${cloneUrl} in ${env}: ${(res.stderr || res.stdout).trim().slice(-400)}`);
+  },
 };
 
 const ENDED = new Set(["settled", "archived", "deleted"]);
@@ -123,6 +149,8 @@ const startSchema = z.object({
   runtimeMode: runtimeMode.optional(),
   /** Models for this card's thread; a side left out uses the board's default. */
   models: threadModelsSchema.optional(),
+  /** Start even though the card waits for unfinished cards. */
+  force: z.boolean().optional(),
 });
 const implementSchema = z.object({
   /** The model to implement with instead of the one chosen at start (null: keep the thread's). */
@@ -224,12 +252,35 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
       };
     },
 
+    /**
+     * Clones the card's repository into the environment and adds it as a T3
+     * project, for a card whose repository no project there has yet.
+     */
+    async cloneForCard(user: PlanUser, env: string, id: string) {
+      assertEnvAccess(user, env);
+      if (!deps.cloneRepo) throw new HttpError(501, "Cloning isn't available here");
+      const item = await store.getItem(id);
+      if (!item.repo) throw new HttpError(400, `${item.ref} names no repository`);
+      const m = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/.exec(item.repo.trim());
+      const server = deps.defaultGiteaServer?.();
+      const cloneUrl = /^https?:\/\//.test(item.repo) ? item.repo : m && server ? `${server.replace(/\/+$/, "")}/${m[1]}/${m[2]}.git` : null;
+      if (!cloneUrl) throw new HttpError(400, `Can't tell where ${item.repo} lives: give the card a full clone URL, or set a default Gitea server`);
+      const name = (m?.[2] ?? cloneUrl.split("/").pop() ?? "repo").replace(/\.git$/, "").replace(/[^A-Za-z0-9._-]/g, "-");
+      await deps.cloneRepo(env, cloneUrl, name);
+      const root = `/home/dev/workspace/${name}`;
+      const existing = (await deps.threads.projects(env)).find((p) => p.workspaceRoot.replace(/\/+$/, "") === root);
+      const project = existing ?? (deps.threads.createProject ? await deps.threads.createProject(env, { title: name, workspaceRoot: root }) : null);
+      if (!project) throw new HttpError(501, "Projects can't be created here");
+      return { project };
+    },
+
     async start(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
       assertEnvAccess(user, input.env);
       return oneAtATime(id, () => acts.startNow(kind, user, id, input));
     },
 
     async startNow(kind: "plan" | "run", user: PlanUser, id: string, input: StartInput) {
+      await deps.assertUnblocked?.(id, input.force);
       const item = await store.getItem(id);
       const current = primaryThread(item);
       if (current && !ENDED.has(current.state))
@@ -360,6 +411,7 @@ export function planRoutes(deps: PlanDeps = defaultPlanDeps): BoardRoutes {
       return c.json(await actions.models(c.get("user"), c.req.query("env") ?? ""));
     });
     api.get("/items/:id/projects", async (c) => c.json(await actions.projects(c.get("user"), c.req.query("env") ?? "", c.req.param("id"))));
+    api.post("/items/:id/clone", async (c) => c.json(await actions.cloneForCard(c.get("user"), parse(z.object({ env: z.string().min(1).max(100) }), await json(c)).env, c.req.param("id"))));
     api.post("/items/:id/plan", async (c) => c.json(await actions.start("plan", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
     api.post("/items/:id/run", async (c) => c.json(await actions.start("run", c.get("user"), c.req.param("id"), parse(startSchema, await json(c)))));
     api.post("/items/:id/plan/feedback", async (c) => c.json(await actions.feedback(c.get("user"), c.req.param("id"), parse(feedbackSchema, await json(c)).text)));

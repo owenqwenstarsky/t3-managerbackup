@@ -38,6 +38,7 @@ import { createEnvSharesApi, desktopShareRoutes, forgetIdentity, myShares, start
 import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createBoardWatcher } from "./boardwatch.js";
 import { REVIEW_ROOT, ReviewRunner, reviewRoutes } from "./boardreview.js";
+import { ARCHIVE_SWEEP_MS, archiveSweep, boardExtraRoutes, notifyUnblocked, snapshotSettled, SNAPSHOT_SWEEP_MS, type BoardExtraDeps } from "./boards-extra.js";
 import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./workers.js";
 import { SkillsGitSync, validateSkillsGit } from "./skillsgit.js";
 import { setCodemapLookup } from "./boardprompts.js";
@@ -45,7 +46,7 @@ import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
 import { desktopBoardRoutes, viewRoutes } from "./boards-ui.js";
-import { startGiteaSweep } from "./boards-sync.js";
+import { startGiteaSweep, sweepGitea } from "./boards-sync.js";
 import { planRoutes } from "./boardplan.js";
 import { createAdminLocksApi, createEnvLocksApi, desktopLockRoutes } from "./locks.js";
 import { docker, exec as dockerExec, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
@@ -537,7 +538,17 @@ const desktopAuth = createDesktopAuth(desktopDeps);
 // The grants' cleanup rows are already committed; this only works through them sooner.
 onGrantsRevoked(() => sweepDesktopSessions(desktopDeps));
 app.route("/api/desktop", desktopAuth.tokenApi);
-app.route("/api/desktop/v1", createDesktopApi(desktopDeps, [desktopBoardRoutes(), desktopShareRoutes(), desktopLockRoutes()]));
+// Card dependencies, archive and transcripts (boards-extra.ts), for the cookie and desktop APIs.
+const boardExtraDeps: BoardExtraDeps = { db, threads, log: (msg) => console.log(msg) };
+app.route(
+  "/api/desktop/v1",
+  createDesktopApi(desktopDeps, [
+    // Resolved per request: the review runner and the board extras are set up further down.
+    desktopBoardRoutes(undefined, undefined, [reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps)]),
+    desktopShareRoutes(),
+    desktopLockRoutes(),
+  ]),
+);
 
 // --- pool limits for T3 Code in environments (their proxy key, not the cookie) ---
 // T3 Code reads these as a CLIProxyAPI "usage limit source"; see envlimits.ts.
@@ -661,6 +672,20 @@ app.post("/api/hooks/skills", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: js
   return c.json({ ok: true }, 202);
 });
 
+/**
+ * Gitea push and pull request webhooks (signed with the review bot's webhook
+ * secret): the board sweep and the review bot look right away instead of at
+ * their next poll. The payload only triggers; what changed is read from Gitea.
+ */
+app.post("/api/hooks/gitea", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
+  const raw = Buffer.from(await c.req.arrayBuffer());
+  const sig = c.req.header("x-gitea-signature") ?? c.req.header("x-hub-signature-256");
+  if (!verifyWebhookSignature(settings.raw.reviewBot.webhookSecret, raw, sig)) return c.json({ error: "bad signature" }, 401);
+  void sweepGitea(defaultBoardDeps).catch(() => undefined);
+  reviewRunner.kick();
+  return c.json({ ok: true }, 202);
+});
+
 app.post("/api/hooks/codemap/:repoId", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
   const s = settings.raw.codemaps;
   const raw = Buffer.from(await c.req.arrayBuffer());
@@ -724,6 +749,11 @@ const USER_ROUTES: [string, RegExp][] = [
   ["POST", /^\/api\/boards\/items\/[^/]+\/(plan|plan\/feedback|implement|run)$/],
   // The review bot on a card: Run review / Stop (its settings, /api/review-bot, stay admin-only).
   ["POST", /^\/api\/boards\/items\/[^/]+\/review(\/stop)?$/],
+  ["POST", /^\/api\/boards\/items\/[^/]+\/(deps|archive|unarchive|clone)$/],
+  ["DELETE", /^\/api\/boards\/items\/[^/]+\/deps\/[^/]+$/],
+  ["GET", /^\/api\/boards\/[A-Za-z][A-Za-z0-9]{1,9}\/archived$/],
+  ["GET", /^\/api\/boards\/items\/[^/]+\/links\/[^/]+\/transcript$/],
+  ["GET", /^\/api\/me\/inbox$/],
 ];
 api.use("*", async (c, next) => {
   const user = c.get("user");
@@ -781,11 +811,57 @@ const boardWatcher = createBoardWatcher({
 });
 defaultBoardDeps.onItemChange = (item, actor, activity) => {
   void boardWatcher.changed(item, actor, activity);
+  // A card that others wait for is done: tell them (their watching threads wake on the comment).
+  if (activity.some((a) => a.kind === "status_change")) {
+    void (async () => {
+      const [st] = await db().query<{ category: string }>("SELECT category FROM board_statuses WHERE id = $1", [item.statusId]);
+      if (st?.category === "done") await notifyUnblocked(boards.store, db(), item);
+    })().catch(() => undefined);
+  }
   // A card moved to review or got a PR: the review bot looks at once rather than on its next tick.
   reviewRunner.kick();
 };
 defaultBoardDeps.onThreadLinked = (env, threadId, info) => void boardWatcher.linked(env, threadId, info);
-const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes(() => reviewRunner)]);
+const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes(() => reviewRunner), boardExtraRoutes(boardExtraDeps)]);
+
+/**
+ * What's waiting for the signed-in person: their cards (assigned, or created
+ * and unassigned) that aren't done, plans ready to approve on them, reviews
+ * that stopped for a person, and comments that mention them (two weeks).
+ */
+api.get("/me/inbox", async (c) => {
+  const me = c.get("user");
+  const u = directory.user(me.id);
+  const mine = await db().query<{ id: string; ref: string; title: string; status: string; category: string; plan_state: string; updated_at: number; verdict: string | null; review_state: string | null; blocked: number }>(
+    `SELECT i.id, b.key || '-' || i.number AS ref, i.title, st.name AS status, st.category, i.plan_state, i.updated_at,
+            r.verdict, r.state AS review_state,
+            (SELECT count(*)::int FROM board_item_deps d JOIN board_items bi ON bi.id = d.blocked_by JOIN board_statuses bs ON bs.id = bi.status_id
+              WHERE d.item_id = i.id AND bs.category <> 'done') AS blocked
+     FROM board_items i JOIN boards b ON b.id = i.board_id JOIN board_statuses st ON st.id = i.status_id
+     LEFT JOIN LATERAL (SELECT verdict, state FROM board_reviews WHERE item_id = i.id ORDER BY updated_at DESC LIMIT 1) r ON true
+     WHERE i.archived_at IS NULL AND st.category <> 'done'
+       AND (i.assignee_user_id = $1 OR (i.assignee_user_id IS NULL AND i.created_by = $1))
+     ORDER BY i.updated_at DESC LIMIT 200`,
+    [me.id],
+  );
+  const handle = u?.username?.toLowerCase();
+  const mentions = handle
+    ? await db().query<{ id: string; ref: string; title: string; body: string; at: number }>(
+        `SELECT i.id, b.key || '-' || i.number AS ref, i.title, a.data->>'body' AS body, a.at
+         FROM board_activity a JOIN board_items i ON i.id = a.item_id JOIN boards b ON b.id = i.board_id
+         WHERE a.kind = 'comment' AND a.at > $1 AND lower(a.data->>'body') LIKE '%@' || $2 || '%' AND (a.actor_user_id IS NULL OR a.actor_user_id <> $3)
+         ORDER BY a.at DESC LIMIT 50`,
+        [Date.now() - 14 * 86_400_000, handle, me.id],
+      )
+    : [];
+  const item = (r: (typeof mine)[number], why: string) => ({ id: r.id, ref: r.ref, title: r.title, status: r.status, why, updatedAt: new Date(Number(r.updated_at)).toISOString() });
+  return c.json({
+    planReady: mine.filter((r) => r.plan_state === "ready").map((r) => item(r, "Plan ready to approve")),
+    needsHuman: mine.filter((r) => r.verdict === "needs-human" || (r.review_state === "stopped" && r.verdict === "changes-requested")).map((r) => item(r, "The review bot asked for a person")),
+    mine: mine.map((r) => item(r, r.blocked ? `Blocked by ${r.blocked} card${r.blocked === 1 ? "" : "s"}` : r.category === "review" ? "In review" : r.category === "in_progress" ? "In progress" : "To do")),
+    mentions: mentions.map((m) => ({ id: m.id, ref: m.ref, title: m.title, excerpt: (m.body ?? "").slice(0, 300), at: new Date(Number(m.at)).toISOString() })),
+  });
+});
 api.route("/boards", boards.api);
 
 // The review bot: audits the PRs of cards in review from the admin-chosen environment (boardreview.ts).
@@ -821,6 +897,25 @@ api.put("/review-bot", async (c) => {
       maxRounds: range(L.maxRounds).optional(),
       debounceSeconds: range(L.debounceSeconds).optional(),
       turnTimeoutMinutes: range(L.turnTimeoutMinutes).optional(),
+      stopAfterRejections: range(L.stopAfterRejections).optional(),
+      waitForCi: z.boolean().optional(),
+      postPrReview: z.boolean().optional(),
+      profiles: z
+        .record(
+          z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,9}$/, "Board keys look like T3M"),
+          z.object({
+            instructions: z.string().max(L.instructions).optional(),
+            model: z
+              .object({
+                provider: z.string().trim().min(1).max(100),
+                model: z.string().trim().min(1).max(200),
+                effort: z.enum(REVIEW_EFFORTS),
+                fastMode: z.boolean(),
+              })
+              .optional(),
+          }),
+        )
+        .optional(),
     }),
   );
   const cur = settings.raw.reviewBot;
@@ -1922,6 +2017,9 @@ function start(): void {
     });
     startGiteaSweep();
     reviewRunner.start();
+    // Archive done cards of boards that ask for it, and keep transcripts of settled card threads.
+    setInterval(() => void archiveSweep(boardExtraDeps, boards.store).catch(() => undefined), ARCHIVE_SWEEP_MS).unref();
+    setInterval(() => void snapshotSettled(boardExtraDeps).catch(() => undefined), SNAPSHOT_SWEEP_MS).unref();
     skillsGit.start();
     setInterval(() => void workerCleanup(), GC_EVERY_MS).unref();
     directory

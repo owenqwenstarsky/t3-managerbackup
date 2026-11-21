@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Lock, MoreHorizontal, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { rankBetween, type BoardDetail, type BoardItem, type BoardStatus } from "../../../../server/shared/boards";
 import { columnItems, patchItem } from "../../lib/boards";
@@ -243,6 +243,13 @@ function KanbanCard({
       <div className="relative space-y-1.5">
         <div className="flex items-start gap-2 pr-6">
           <span className="font-mono text-[11px] text-ink-3">{item.ref}</span>
+          {item.blockedBy?.length ? (
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium" style={{ color: "var(--warning)" }} title={`Blocked by ${item.blockedBy.join(", ")}`}>
+              <Lock className="size-3" aria-hidden />
+              <span className="sr-only">Blocked by</span>
+              {item.blockedBy.join(", ")}
+            </span>
+          ) : null}
           <span
             className="absolute -top-1.5 -right-1.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
             onClick={(e) => e.stopPropagation()}

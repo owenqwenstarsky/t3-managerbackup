@@ -191,3 +191,43 @@ export function sameRepo(cardRepo: string, remote: string, defaultServer?: strin
   const hasHost = (k: string) => k.split("/").length > 2;
   return (!hasHost(a) || !hasHost(b)) && tail(a) === tail(b);
 }
+
+export interface GiteaCiStatus {
+  /** Gitea's combined state of the commit's statuses; "none" when there are none. */
+  state: "pending" | "success" | "failure" | "error" | "none";
+  failed: { context: string; description: string; url: string }[];
+}
+
+/** A commit's CI result (the combined status of its checks). */
+export async function fetchGiteaStatus(link: ParsedGiteaLink, sha: string, fetcher: Fetcher = fetch): Promise<GiteaCiStatus> {
+  const body = (await giteaGet(link, `/commits/${encodeURIComponent(sha)}/status`, fetcher)) as {
+    state?: unknown;
+    statuses?: { status?: unknown; state?: unknown; context?: unknown; description?: unknown; target_url?: unknown }[] | null;
+  };
+  const statuses = Array.isArray(body.statuses) ? body.statuses : [];
+  if (!statuses.length) return { state: "none", failed: [] };
+  const s = str(body.state);
+  const state = s === "success" || s === "failure" || s === "error" || s === "pending" ? s : "pending";
+  const failed = statuses
+    .filter((x) => ["failure", "error"].includes(str(x.status) || str(x.state)))
+    .map((x) => ({ context: str(x.context).slice(0, 200), description: str(x.description).slice(0, 300), url: str(x.target_url).slice(0, 500) }));
+  return { state, failed };
+}
+
+export type GiteaReviewEvent = "APPROVED" | "REQUEST_CHANGES" | "COMMENT";
+
+/** Posts a pull request review as the token's user. */
+export async function postGiteaReview(
+  link: ParsedGiteaLink,
+  review: { event: GiteaReviewEvent; body: string; commitId?: string },
+  poster: (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{ ok: boolean; status: number }> = fetch,
+): Promise<void> {
+  if (link.kind !== "pull_request") throw new Error("That link isn't a pull request");
+  const res = await poster(`${apiBase(link)}/pulls/${link.number}/reviews`, {
+    method: "POST",
+    headers: { Authorization: `token ${link.server!.token}`, Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ event: review.event, body: review.body, ...(review.commitId ? { commit_id: review.commitId } : {}) }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Gitea answered ${res.status} to the review`);
+}

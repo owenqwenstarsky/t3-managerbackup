@@ -414,4 +414,41 @@ CREATE INDEX audit_log_hub ON audit_log (id) WHERE action LIKE 'hub.%';
 ALTER TABLE board_reviews ADD COLUMN branch text;
 `,
   },
+  {
+    id: 16,
+    name: "review verdicts, card dependencies, archive, transcripts",
+    sql: `
+-- The review bot's last verdict ("Verdict:" line of its summary comment) and how many audits in a row asked for changes.
+ALTER TABLE board_reviews ADD COLUMN verdict text;
+ALTER TABLE board_reviews ADD COLUMN verdict_summary text;
+ALTER TABLE board_reviews ADD COLUMN verdict_at bigint;
+ALTER TABLE board_reviews ADD COLUMN verdict_sha text;
+ALTER TABLE board_reviews ADD COLUMN rejections integer NOT NULL DEFAULT 0;
+-- "This card is blocked by that one."
+CREATE TABLE board_item_deps (
+  item_id uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  blocked_by uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  created_at bigint NOT NULL,
+  PRIMARY KEY (item_id, blocked_by),
+  CHECK (item_id <> blocked_by)
+);
+CREATE INDEX board_item_deps_blocked_by ON board_item_deps (blocked_by);
+-- Archived cards leave the board's views but keep their history.
+ALTER TABLE board_items ADD COLUMN archived_at bigint;
+ALTER TABLE boards ADD COLUMN archive_after_days integer;
+-- Read-only transcripts of card threads, kept once the thread settles.
+CREATE TABLE board_thread_snapshots (
+  id uuid PRIMARY KEY,
+  item_id uuid NOT NULL REFERENCES board_items (id) ON DELETE CASCADE,
+  env text NOT NULL,
+  thread_id text NOT NULL,
+  title text NOT NULL,
+  role text,
+  transcript jsonb NOT NULL,
+  created_at bigint NOT NULL,
+  UNIQUE (env, thread_id)
+);
+CREATE INDEX board_thread_snapshots_item ON board_thread_snapshots (item_id);
+`,
+  },
 ];

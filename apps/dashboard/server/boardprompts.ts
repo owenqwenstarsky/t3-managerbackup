@@ -114,6 +114,20 @@ export interface ReviewPromptInput {
   card: PromptCard & { planMd: string | null };
   bot: { name: string; instructions: string };
   pr: { url: string; title: string; headRef: string; baseRef: string; headSha: string; canPush: boolean };
+  /** The head's CI result, when the bot waits for CI. */
+  ci?: { state: string; failed: { context: string; description: string; url: string }[] };
+}
+
+/** What the prompt says about CI, if anything. */
+function ciLines(input: ReviewPromptInput): string[] {
+  const ci = input.ci;
+  if (!ci || ci.state === "none") return [];
+  if (ci.state === "success") return ["CI passed on this commit."];
+  if (ci.state === "pending") return ["CI is still running on this commit."];
+  return [
+    "CI failed on this commit. Find out why and fix it if it's this PR's fault:",
+    ...ci.failed.slice(0, 10).map((f) => `- ${f.context}${f.description ? `: ${f.description}` : ""}${f.url ? ` (${f.url})` : ""}`),
+  ];
 }
 
 const MAX_PLAN_IN_PROMPT = 24_000;
@@ -137,6 +151,7 @@ function reviewRules(input: ReviewPromptInput): string {
     "- You may use subagents to read and audit parts of a large PR, but make every commit and push yourself.",
     "- Never force-push, push to the base branch, merge, open or close pull requests, change the card's status, title or description, or link, watch or unwatch the card.",
     "- Finish with one short `board_comment` summing up the audit (what you checked, what you fixed, what's left), then end your turn. T3 Manager wakes you when new commits land on the PR.",
+    "- Start that summary comment with a verdict line, exactly one of: `Verdict: approved` (nothing to fix), `Verdict: fixed` (you fixed everything you found), `Verdict: changes-requested` (problems are left for the implementing thread), `Verdict: needs-human` (a decision only a person can make). T3 Manager shows it on the card, and stops the review for a person after several changes-requested rounds in a row.",
   ].join("\n");
 }
 
@@ -150,6 +165,7 @@ export function reviewPrompt(input: ReviewPromptInput): string {
     `Pull request: ${pr.url}${pr.title ? ` (${pr.title})` : ""}`,
     `Head branch: ${pr.headRef} at ${pr.headSha}`,
     `Base branch: ${pr.baseRef}`,
+    ...ciLines(input),
     "This thread works in a worktree checked out at the PR's head. Another thread (the card's implementing thread) wrote the PR and may keep pushing to it.",
     "",
     context(card),
@@ -192,7 +208,8 @@ export function reviewFollowUpPrompt(input: ReviewPromptInput & { fromSha: strin
           `First \`git fetch origin && git reset --hard origin/${pr.headRef}\` (if you have no unpushed work), then audit these commits and how they interact with the rest of the PR: \`git diff ${input.fromSha} origin/${pr.headRef}\`.`,
         ]
       : [`First \`git fetch origin && git reset --hard origin/${pr.headRef}\` (if you have no unpushed work), then audit the whole PR again: \`git diff origin/${pr.baseRef}...origin/${pr.headRef}\`.`];
-  return [...head, ...what, "", reviewRules(input)].join("\n");
+  const ci = ciLines(input);
+  return [...head, ...(ci.length ? [...ci, ""] : []), ...what, "", reviewRules(input)].join("\n");
 }
 
 /** A branch name for the card: "t3m-12-short-title". */

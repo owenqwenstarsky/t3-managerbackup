@@ -11,6 +11,7 @@ import { useMe } from "../../lib/session";
 import { errorMessage, useConfirm, useToast } from "../feedback";
 import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, StatusBadge, cx, inputClass, type Tone } from "../ui";
 import { Avatar, DateInput, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
+import { DepsSection, TranscriptButton, VerdictLine } from "./CardExtras";
 import { PlanSection } from "./PlanSection";
 
 export { Markdown, Section } from "./bits";
@@ -172,6 +173,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
                 )}
               </Section>
               <PlanSection board={board} item={item} />
+              <DepsSection board={board} item={item} />
               <ReviewSection board={board} item={item} />
               <Links board={board} item={item} />
               <ActivityList board={board} item={item} />
@@ -504,6 +506,7 @@ function Links({ board, item }: { board: BoardDetail; item: BoardItemDetail }) {
                   )}
                 </div>
               </div>
+              {l.kind === "thread" && l.threadId && <TranscriptButton item={item} link={l} />}
               {l.url && (
                 <a href={l.url} target="_blank" rel="noreferrer" className="rounded-md p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label={`Open ${linkLabel(l)}`}>
                   <ExternalLink className="size-3.5" />
@@ -644,6 +647,7 @@ function ReviewSection({ board, item }: { board: BoardDetail; item: BoardItemDet
             )}
             {!r.canPush && <span className="text-ink-3">Fork PR: suggests fixes in comments</span>}
           </div>
+          <VerdictLine review={r} />
           {r.lastError && <p className="text-xs text-critical-ink">{r.lastError}</p>}
         </div>
       ) : (
