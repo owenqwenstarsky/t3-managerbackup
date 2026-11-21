@@ -61,6 +61,7 @@ describe("Gitea API broker", () => {
     ["GET", "/user/gpg_keys"],
     ["GET", "/repos/owner/repo/branch_protections"],
     ["DELETE", "/repos/owner/repo"],
+    ["PATCH", "/repos/owner/repo"],
     ["POST", "/repos/owner/repo/transfer"],
     ["GET", "/repos/owner/repo/keys"],
     ["GET", "/repos/owner/repo/hooks"],

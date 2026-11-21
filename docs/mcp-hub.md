@@ -502,12 +502,14 @@ Repo names are matched case-insensitively and `*` permits all repos.
   `[remote rejected] ... (blocked by T3 Manager: push to a branch and open a pull request)`.
 - `/gitea/<id>/api/v1/...` swaps the environment token for the server's
   `Authorization: token ...`. Repo routes use the same allowlist. Merge,
-  admin, branch protection, repository deletion/transfer, token, SSH/GPG key,
-  repo hook and collaborator routes are denied as specified by the broker
-  policy. Contents writes to protected branches are refused; an omitted branch
-  uses the default branch. If that lookup fails and no branch was specified,
-  the write is refused. Only contents-write JSON is buffered, up to 1 MiB;
-  other request and response bodies stream.
+  admin, branch protection, repository edits (`PATCH`, which could change the
+  default branch), deletion and transfer, token, SSH/GPG key, repo hook and
+  collaborator routes are denied as specified by the broker policy. Contents,
+  diffpatch and merge-upstream writes whose target branch (`new_branch`, else
+  `branch`, else the default branch) is protected are refused, as are deleting
+  or renaming a protected branch. If the default-branch lookup fails and no
+  branch was specified, the write is refused. Only those JSON bodies are
+  buffered, up to 1 MiB; other request and response bodies stream.
 
 Gitea default branches are looked up with server credentials and cached for
 five minutes. A failed Git default-branch lookup leaves `master`, `main` and

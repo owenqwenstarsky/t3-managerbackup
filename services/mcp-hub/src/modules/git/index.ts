@@ -140,7 +140,8 @@ export function createGitModule(): HubModule<GitConfig> {
         if (!repoAllowed(ctx.config, `${owner}/${repo}`.toLowerCase())) return deny(403, "repository not allowed by T3 Manager");
         if (/^\/(?:branch_protections|keys|hooks|collaborators)(?:\/|$)/.test(tail) ||
           (method === "POST" && /^\/pulls\/\d+\/merge\/?$/.test(tail)) ||
-          (method === "DELETE" && (!tail || tail === "/")) ||
+          // Editing the repository itself can change its default branch (and so which branch is protected), archive it or change who sees it.
+          ((method === "DELETE" || method === "PATCH") && (!tail || tail === "/")) ||
           (method === "POST" && /^\/transfer\/?$/.test(tail))) return deny(403, "Gitea operation not available from environments");
         const protectedSetFor = async () => {
           const defaultBranch = await credentials.defaultBranch(server, owner, repo);

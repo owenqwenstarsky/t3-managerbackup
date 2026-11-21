@@ -245,8 +245,9 @@ broker, not to the instance: `http://t3m-gateway:8318/gitea/<id>`, where
 `<id>` is the first 12 hex characters of the sha256 of the instance URL. Its
 token is the environment's hub token. The broker swaps it for the server
 token, applies the same repository allowlist, refuses merges, writes to
-protected branches through the contents API, branch-protection changes,
-repository deletes and transfers, `/admin/*`, and token, key, hook and
+protected branches through the API (contents, diffpatch, merge-upstream),
+deleting or renaming a protected branch, branch-protection changes,
+repository edits, deletes and transfers, `/admin/*`, and token, key, hook and
 collaborator changes, and audits every non-GET call as `gitea.<METHOD>`.
 
 gt has no system-wide config: its logins live in `~/.config/gitea-cli`. So
