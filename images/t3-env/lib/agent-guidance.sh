@@ -5,9 +5,10 @@
 #   1. the list of installed tools (from the image), and
 #   2. the global agent instructions set in the dashboard (Settings → Agent
 #      instructions), which the dashboard writes to /etc/t3m-agent/instructions.md,
-#   3. how to use the cloud sandbox tools, when Settings → Cloud sandboxes is
-#      enabled (/etc/t3m-sandbox/config.json). The block of the Daytona
-#      integration it replaced is always removed.
+#   3. how to use the cloud sandbox tools, when this environment may use the
+#      MCP hub's "sandbox" module (Settings → Cloud sandboxes;
+#      /etc/t3m-mcp/hub.json). The block of the Daytona integration it
+#      replaced is always removed.
 #   4. how to use the Pterodactyl tools, when this environment may use the MCP
 #      hub's "ptero" module (Settings → Pterodactyl; /etc/t3m-mcp/hub.json).
 #   5. how to use the shared code maps, when it may use the hub's "codemap"
@@ -35,7 +36,6 @@ tools_end='<!-- <<< t3-manager tools -->'
 instr_begin='<!-- >>> t3-manager instructions (managed: edit in the dashboard, Settings → Agent instructions) -->'
 instr_end='<!-- <<< t3-manager instructions -->'
 sandbox_guide="${T3M_SANDBOX_GUIDE:-/usr/local/share/t3m/SANDBOX.md}"
-sandbox_cfg="${T3M_SANDBOX_CONFIG:-/etc/t3m-sandbox/config.json}"
 sandbox_begin='<!-- >>> t3-manager sandbox (managed: Settings → Cloud sandboxes in the dashboard) -->'
 sandbox_end='<!-- <<< t3-manager sandbox -->'
 legacy_begin='<!-- >>> t3-manager daytona (managed: Settings → Daytona in the dashboard) -->'
@@ -58,8 +58,8 @@ if [ -s "$ptero_guide" ] && [ -r "$hub_cfg" ] &&
   ptero=1
 fi
 sandbox=
-if [ -s "$sandbox_guide" ] && [ -r "$sandbox_cfg" ] &&
-  jq -e '.enabled == true and ((.apiKey // "") | length > 0)' "$sandbox_cfg" >/dev/null 2>&1; then
+if [ -s "$sandbox_guide" ] && [ -r "$hub_cfg" ] &&
+  jq -e '((.token // "") | length > 0) and ((.modules // []) | index("sandbox") != null)' "$hub_cfg" >/dev/null 2>&1; then
   sandbox=1
 fi
 
