@@ -479,6 +479,40 @@ app.route(
       update: (env) => envs.update(env),
     },
     threads,
+    // Resolved at request time: the board store and code map runner are set up further down.
+    boards: {
+      list: () => boards.store.list(),
+      get: (key) => boards.store.get(key),
+      idOf: async (ref) => {
+        const m = /^([A-Za-z][A-Za-z0-9]{1,9})-(\d{1,9})$/.exec(ref.trim());
+        const [row] = m
+          ? await db().query<{ id: string }>("SELECT i.id FROM board_items i JOIN boards b ON b.id = i.board_id WHERE b.key = $1 AND i.number = $2", [m[1]!.toUpperCase(), Number(m[2])])
+          : [];
+        if (!row) throw new HttpError(404, `No card ${ref}`);
+        return row.id;
+      },
+      item: (id) => boards.store.getItem(id),
+      create: (key, input, actor) => boards.store.createItem(key, input, actor),
+      update: (id, patch, actor) => boards.store.updateItem(id, patch, actor),
+      comment: (id, body, actor) => boards.store.comment(id, body, actor),
+    },
+    codemaps: {
+      list: async () => publicCodemaps(settings.raw.codemaps).repos.map((r) => ({ id: r.id, title: r.title, cloneUrl: r.cloneUrl, branch: r.branch, headSha: r.headSha, mappedSha: r.mappedSha, status: r.status })),
+      get: async (id, part) => {
+        const repo = publicCodemaps(settings.raw.codemaps).repos.find((r) => r.id === id);
+        if (!repo) throw new HttpError(404, `No tracked repository ${id}`);
+        const view = await mcpHub.route<CodemapView>("codemap", "get", { repo: id });
+        const parts = Object.keys(view.parts ?? {}).sort();
+        if (part && !parts.includes(part)) throw new HttpError(404, parts.length ? `No part ${part}. Parts: ${parts.join(", ")}` : "This map has no parts");
+        return {
+          repo: { id: repo.id, title: repo.title, cloneUrl: repo.cloneUrl, branch: repo.branch, headSha: repo.headSha, mappedSha: repo.mappedSha, status: repo.status },
+          commit: view.meta?.commit ?? null,
+          revision: view.meta?.revision ?? null,
+          parts,
+          text: part ? (view.parts?.[part] ?? null) : view.map,
+        };
+      },
+    },
     streams: new StreamRegistry(),
     cpa: { enabled: () => !!config.proxyManagementKey, proxyUrl: config.proxyUrl, upstreamKey, rejected: (key) => proxyKeyRegistry.forget(key) },
     usage: async (userId) => {

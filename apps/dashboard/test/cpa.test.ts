@@ -17,6 +17,17 @@ describe("cpaUpstreamPath", () => {
     expect(cpaUpstreamPath("anthropic", "/v1/models/claude-opus-5-5", "GET")).toBe("/v1/models/claude-opus-5-5");
   });
 
+  it("maps the Gemini API under v1beta", () => {
+    expect(cpaUpstreamPath("google", "/models", "GET")).toBe("/v1beta/models");
+    expect(cpaUpstreamPath("google", "/v1beta/models/gemini-3.8-flash", "GET")).toBe("/v1beta/models/gemini-3.8-flash");
+    expect(cpaUpstreamPath("google", "/models/gemini-3.8-flash:generateContent", "POST")).toBe("/v1beta/models/gemini-3.8-flash:generateContent");
+    expect(cpaUpstreamPath("google", "/v1beta/models/gemini-3.8-flash:streamGenerateContent", "POST")).toBe("/v1beta/models/gemini-3.8-flash:streamGenerateContent");
+    expect(cpaUpstreamPath("google", "/models/gemini-3.8-flash:countTokens", "POST")).toBe("/v1beta/models/gemini-3.8-flash:countTokens");
+    expect(cpaUpstreamPath("google", "/models/x:deleteEverything", "POST")).toBeNull();
+    expect(cpaUpstreamPath("google", "/models/a/b:generateContent", "POST")).toBeNull();
+    expect(cpaUpstreamPath("google", "/v1/models", "GET")).toBeNull();
+  });
+
   it("refuses everything else", () => {
     expect(cpaUpstreamPath("openai", "/chat/completions", "GET")).toBeNull();
     expect(cpaUpstreamPath("openai", "/messages", "POST")).toBeNull();

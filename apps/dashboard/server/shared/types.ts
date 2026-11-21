@@ -747,6 +747,17 @@ export interface CodemapsReply {
   sync?: McpHubSyncResult;
 }
 
+/** A tracked repository as the developer API returns it. */
+export interface ApiCodemapRepo {
+  id: string;
+  title: string;
+  cloneUrl: string;
+  branch?: string;
+  headSha?: string;
+  mappedSha?: string;
+  status: string;
+}
+
 export interface CodemapView {
   meta: CodemapMapMeta | null;
   map: string | null;
