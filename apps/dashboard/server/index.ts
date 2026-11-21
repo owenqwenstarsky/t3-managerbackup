@@ -39,6 +39,7 @@ import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps 
 import { createBoardWatcher } from "./boardwatch.js";
 import { REVIEW_ROOT, ReviewRunner, reviewRoutes } from "./boardreview.js";
 import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./workers.js";
+import { setCodemapLookup } from "./boardprompts.js";
 import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
@@ -589,6 +590,15 @@ async function workerCleanup(): Promise<void> {
     }
   }
 }
+// Board prompts point agents at a card repository's code map while code maps are on.
+setCodemapLookup((repo) => {
+  const s = settings.raw.codemaps;
+  if (!s.enabled) return undefined;
+  const want = repo.trim().toLowerCase().replace(/\.git$/, "").replace(/^\/+|\/+$/g, "");
+  if (!want) return undefined;
+  const hits = s.repos.filter((r) => r.remote === want || r.remote.endsWith(`/${want}`));
+  return hits.length === 1 ? hits[0]!.id : undefined;
+});
 
 const codemapRunner = new CodemapRunner({
   load: () => settings.raw.codemaps,

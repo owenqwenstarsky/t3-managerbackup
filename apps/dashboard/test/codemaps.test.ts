@@ -221,6 +221,7 @@ function harness() {
   let nextRun = 0;
   let threadState: ApiThread = thread();
   let readError: Error | undefined;
+  const paths = { cited: [] as string[], tree: [] as string[] };
   const deps: CodemapDeps = {
     load: () => state,
     save: (next) => {
@@ -231,6 +232,10 @@ function harness() {
       if (script.includes("ls-remote")) {
         calls.push({ op: "ls-remote", args: vars });
         return { exitCode: 0, stdout: `head ${remote.sha} ${remote.branch}\n`, stderr: "" };
+      }
+      if (script.includes("ls-tree")) {
+        calls.push({ op: "ls-tree", args: vars });
+        return { exitCode: 0, stdout: `${paths.tree.join("\n")}\n`, stderr: "" };
       }
       calls.push({ op: "prepare", args: vars });
       if (hold) {
@@ -249,6 +254,10 @@ function harness() {
         return { run: `cmr_${runId}`, runId } as T;
       }
       if (route === "run-status") return (hubRuns.get(args.runId as string) ?? { state: "unknown" }) as T;
+      if (route === "paths") {
+        const published = [...hubRuns.values()].filter((r) => r.state === "published").at(-1);
+        return { commit: published?.commit ?? null, paths: paths.cited } as T;
+      }
       if (route === "cancel-run") {
         hubRuns.set(args.runId as string, { state: "cancelled" });
         return { cancelled: true } as T;
@@ -278,6 +287,7 @@ function harness() {
   return {
     runner,
     calls,
+    paths,
     remote,
     get repo(): CodemapRepoSetting {
       return state.repos[0] as CodemapRepoSetting;
@@ -314,6 +324,45 @@ function harness() {
 }
 
 describe("CodemapRunner", () => {
+  it("checks the paths a published map cites and starts one fix-up run for the missing ones", async () => {
+    const h = harness();
+    h.paths.cited = ["apps/web/src/main.ts", "server/index.ts", "services/gone.ts", "docs/"];
+    h.paths.tree = ["apps", "apps/web", "apps/web/src", "apps/web/src/main.ts", "apps/dashboard/server/index.ts", "docs"];
+    await h.runner.tick();
+    h.publish("run1", SHA1);
+    await h.runner.tick();
+    expect(h.ops("ls-tree")[0]?.args).toMatchObject({ T3M_DIR: "/home/dev/codemaps/a-b", T3M_SHA: SHA1 });
+    expect(h.repo.pathCheck).toMatchObject({ commit: SHA1, total: 4, missing: ["services/gone.ts"] });
+    expect(h.repo.fixPaths).toEqual({ commit: SHA1, paths: ["services/gone.ts"] });
+
+    // The fix-up run is an edit-only run at the same commit, told which paths to fix.
+    await h.runner.tick();
+    expect(h.ops("hub:start-run")[1]?.args).toMatchObject({ targetSha: SHA1, baseSha: SHA1, rebuild: false });
+    const message = (h.ops("create")[1]?.args as { message: string }).message;
+    expect(message).toContain("nothing new was committed. Only fix the references below");
+    expect(message).toContain("- services/gone.ts");
+
+    // Still broken after it: recorded, but no second fix-up for the same commit.
+    h.publish("run2", SHA1);
+    await h.runner.tick();
+    expect(h.repo.fixPaths).toBeUndefined();
+    expect(h.repo.pathCheck?.missing).toEqual(["services/gone.ts"]);
+    await h.runner.tick();
+    expect(h.ops("hub:start-run")).toHaveLength(2);
+  });
+
+  it("records a clean check without starting anything", async () => {
+    const h = harness();
+    h.paths.cited = ["apps/web/src/main.ts"];
+    h.paths.tree = ["apps/web/src/main.ts"];
+    await h.runner.tick();
+    h.publish("run1", SHA1);
+    await h.runner.tick();
+    await h.runner.tick();
+    expect(h.repo.pathCheck).toMatchObject({ total: 1, missing: [] });
+    expect(h.ops("hub:start-run")).toHaveLength(1);
+  });
+
   it("maps a new repo right away, then publishes", async () => {
     const h = harness();
     await h.runner.tick();
@@ -605,5 +654,21 @@ describe("webhook route", () => {
   it("is not behind the dashboard's session auth, and the admin routes are", async () => {
     // No session (and no database in this test): refused either way.
     expect([401, 503]).toContain((await app.request("/api/codemaps")).status);
+  });
+});
+
+describe("cited paths and board prompts", async () => {
+  const { missingPaths } = await import("../server/codemaps");
+  const P = await import("../server/boardprompts");
+  it("counts a path as present at the root or below any folder", () => {
+    expect(missingPaths(["a/b.ts", "b.ts", "x/b.ts", "dir/", "c/d"], ["src/a/b.ts", "dir", "c/d/e.ts"])).toEqual(["x/b.ts"]);
+  });
+  it("points card threads at the repository's code map", () => {
+    const card = { ref: "T3M-1", title: "T", body: "B", repo: "acme/app", links: [] };
+    P.setCodemapLookup((repo) => (repo === "acme/app" ? "acme-app" : undefined));
+    expect(P.planPrompt(card)).toContain('Call `codemap_get` with repo "acme-app" before exploring it');
+    expect(P.runPrompt({ ...card, repo: "other/repo" })).not.toContain("codemap_get");
+    P.setCodemapLookup(undefined);
+    expect(P.planPrompt(card)).not.toContain("codemap_get");
   });
 });

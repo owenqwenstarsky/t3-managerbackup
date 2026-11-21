@@ -270,7 +270,10 @@ files 0600, every write a temp file renamed into place):
 | `draft.md`, `run.json` | Only while a run is active: the run's working copy and its token hash, environment, target and base commits, expiry |
 | `history/<rev>.md`, `.json` | The last 5 published revisions, for rollback |
 
-Maps are capped at 256 KB; the config at 50 repos.
+Each map document is capped at 256 KB. A map can have up to 32 **parts**
+(`parts/<name>.md`, e.g. one per package of a monorepo, each also up to
+256 KB, 2 MB together), so a large repository keeps a short main map and puts
+detail where it belongs. The config is capped at 50 repos.
 
 **Reading** (every environment):
 
@@ -281,8 +284,13 @@ Maps are capped at 256 KB; the config at 50 repos.
   (`current`, `behind (map …, branch …)`, `update running`, `no map yet`), and
   the exact git commands to see what changed since the map's commit. An
   outdated map is still returned. `outline` lists the headings; `section`
-  returns one heading with its subsections. Output is capped at 100 KB.
+  returns one heading with its subsections. `part` reads one of the map's
+  parts instead (the header lists them). Output is capped at 100 KB.
 - `codemap_list()`: tracked repos and their status.
+- `codemap_search({query, repo?, regex?, limit?})`: lines in every map and
+  part (or one repo's) that contain `query` (case-insensitive), or match it as
+  a regular expression on V8's linear-time engine, each with its repo, part,
+  line number and the heading it sits under.
 
 **Writing** (only a mapping run):
 
@@ -294,7 +302,9 @@ Maps are capped at 256 KB; the config at 50 repos.
   for a request that calls one, so a late call gets a clear error), so other
   agents don't carry them. They are `codemap_read_draft`, `codemap_edit`
   (exact replacement, the shared `src/textedit.ts` that ptero's file edits use
-  too), `codemap_write` and `codemap_publish`.
+  too), `codemap_write`, `codemap_delete_part` and `codemap_publish`. The
+  read, edit and write tools take an optional `part`; a new part may be
+  written in any run, an existing one only edited.
 - **Edit, don't rewrite.** The draft starts as a copy of the published map.
   `codemap_write` (the whole map) is refused when a map exists, unless the
   admin asked for a rebuild or the old commit can't be diffed against. This is
@@ -302,7 +312,15 @@ Maps are capped at 256 KB; the config at 50 repos.
 - `codemap_publish` checks the required `## ` sections (Purpose, Layout,
   Components, Data and state, Interfaces, Build, test, run, Conventions and
   gotchas, Where to start for common tasks) and the size, then swaps the draft
-  in for the run's target commit, bumps the revision and records history.
+  in (with its parts) for the run's target commit, bumps the revision and
+  records history (parts included, so a rollback restores them).
+- **Cited paths.** The admin route `paths {repo}` returns the repository
+  paths the published map and its parts cite (backticked tokens that look
+  like paths). After each publish the dashboard checks them against the
+  commit's tree in the mapper's clone (`git ls-tree`; a path counts as present
+  at the root or below any folder). The Code maps page shows the result, and
+  the first time a commit's map cites paths that don't exist, the dashboard
+  starts one edit-only run at the same commit that is told which paths to fix.
   Readers see the old map or the new one, never a half-edited draft.
 
 **Admin routes** (`POST /admin/modules/codemap/<route>`): `start-run`,

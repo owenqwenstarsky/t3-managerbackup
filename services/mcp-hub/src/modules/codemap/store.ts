@@ -2,8 +2,11 @@
  * Code map storage, one folder per tracked repo under $DATA_DIR/codemap/<id>/:
  *
  *   map.md, meta.json       the published map and what it describes
+ *   parts/<name>.md         the map's other documents (e.g. one per package of a monorepo)
  *   draft.md, run.json      only while an update run is active
+ *   draft-parts/<name>.md   the run's drafts of the parts
  *   history/<rev>.md|.json  the last HISTORY_KEEP published revisions
+ *   history/<rev>.parts.json  their parts ({ name: text })
  *
  * Every write goes to a temp file and is renamed into place, so readers see
  * the old map or the new one, never half of one. Calls are synchronous: the
@@ -15,6 +18,10 @@ import path from "node:path";
 import { ToolError } from "../../errors.js";
 
 export const MAX_MAP_BYTES = 256 * 1024;
+/** Parts per map, and all of a map's documents together. */
+export const MAX_PARTS = 32;
+export const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+export const PART_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const HISTORY_KEEP = 5;
 export const DEFAULT_RUN_TTL_MS = 60 * 60_000;
 export const MAX_RUN_TTL_MS = 4 * 60 * 60_000;
@@ -43,6 +50,8 @@ export interface MapMeta {
   summary: string;
   bytes: number;
   env?: string;
+  /** The map's other documents, by name. */
+  parts?: { name: string; bytes: number }[];
 }
 
 export interface RunRecord {
@@ -71,6 +80,11 @@ export interface RunStatus {
   writes?: number;
   startedAt?: number;
   expiresAt?: number;
+}
+
+export function checkPartName(name: string): string {
+  if (!PART_NAME.test(name)) throw new ToolError(`"${name}" isn't a valid part name: lowercase letters, digits and . _ - (up to 64), e.g. "apps-dashboard".`);
+  return name;
 }
 
 export function hashRunToken(token: string): string {
@@ -159,6 +173,29 @@ export class CodemapStore {
     return this.readJson<MapMeta>(this.file(repo, "meta.json"));
   }
 
+  /** A published part's text. */
+  part(repo: string, name: string): string | undefined {
+    return this.read(this.file(repo, `parts/${checkPartName(name)}.md`));
+  }
+
+  /** Every published part's text, by name. */
+  parts(repo: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const p of this.meta(repo)?.parts ?? []) {
+      const text = this.part(repo, p.name);
+      if (text !== undefined) out[p.name] = text;
+    }
+    return out;
+  }
+
+  private listDir(dir: string): string[] {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  }
+
   history(repo: string): MapMeta[] {
     let names: string[];
     try {
@@ -186,23 +223,45 @@ export class CodemapStore {
     }
   }
 
-  private publishText(repo: string, text: string, meta: Omit<MapMeta, "revision" | "bytes">): MapMeta {
+  private publishText(repo: string, text: string, meta: Omit<MapMeta, "revision" | "bytes" | "parts">, parts: Record<string, string> = {}): MapMeta {
     const bytes = Buffer.byteLength(text, "utf8");
     if (bytes > MAX_MAP_BYTES) {
-      throw new ToolError(`The map is ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_MAP_BYTES / 1024} KB. Shorten it: keep entries to paths, one-line responsibilities and pointers.`);
+      throw new ToolError(`The map is ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_MAP_BYTES / 1024} KB. Shorten it, or move detail into parts (one per package).`);
     }
+    const names = Object.keys(parts).sort();
+    if (names.length > MAX_PARTS) throw new ToolError(`The map has ${names.length} parts; the limit is ${MAX_PARTS}. Merge small ones.`);
+    let total = bytes;
+    const partMeta = names.map((name) => {
+      const b = Buffer.byteLength(parts[name] ?? "", "utf8");
+      if (b > MAX_MAP_BYTES) throw new ToolError(`Part ${name} is ${Math.ceil(b / 1024)} KB; each part is limited to ${MAX_MAP_BYTES / 1024} KB. Split it.`);
+      total += b;
+      return { name, bytes: b };
+    });
+    if (total > MAX_TOTAL_BYTES) throw new ToolError(`The map and its parts are ${Math.ceil(total / 1024)} KB together; the limit is ${MAX_TOTAL_BYTES / 1024} KB. Keep entries short.`);
     const revision = (this.meta(repo)?.revision ?? 0) + 1;
-    const full: MapMeta = { ...meta, revision, bytes };
+    const full: MapMeta = { ...meta, revision, bytes, ...(partMeta.length ? { parts: partMeta } : {}) };
     // History first: if the hub dies mid-publish the old map is still whole.
     this.write(this.file(repo, `history/${revision}.md`), text);
+    if (names.length) this.write(this.file(repo, `history/${revision}.parts.json`), JSON.stringify(parts));
     this.write(this.file(repo, `history/${revision}.json`), JSON.stringify(full));
+    // Parts before the meta that lists them: readers go by the meta, so they see old or new parts.
+    for (const name of names) this.write(this.file(repo, `parts/${name}.md`), parts[name] ?? "");
     this.write(this.file(repo, "map.md"), text);
     this.write(this.file(repo, "meta.json"), JSON.stringify(full));
+    for (const f of this.listDir(this.file(repo, "parts"))) {
+      if (f.endsWith(".md") && !names.includes(f.slice(0, -3))) this.remove(this.file(repo, `parts/${f}`));
+    }
     for (const old of this.history(repo).slice(HISTORY_KEEP)) {
       this.remove(this.file(repo, `history/${old.revision}.md`));
       this.remove(this.file(repo, `history/${old.revision}.json`));
+      this.remove(this.file(repo, `history/${old.revision}.parts.json`));
     }
     return full;
+  }
+
+  /** An old revision's parts. */
+  historyParts(repo: string, revision: number): Record<string, string> {
+    return this.readJson<Record<string, string>>(this.file(repo, `history/${revision}.parts.json`)) ?? {};
   }
 
   /** Publishes an old revision's text and commit again, as a new revision. */
@@ -211,7 +270,7 @@ export class CodemapStore {
     const text = this.historyText(repo, revision);
     if (!old || text === undefined) throw new ToolError(`Revision ${revision} of ${repo} isn't in its history any more.`);
     this.cancelRun(repo);
-    return this.publishText(repo, text, { commit: old.commit, mappedAt: old.mappedAt, summary: `Rolled back to revision ${revision}.`, env: old.env });
+    return this.publishText(repo, text, { commit: old.commit, mappedAt: old.mappedAt, summary: `Rolled back to revision ${revision}.`, env: old.env }, this.historyParts(repo, revision));
   }
 
   deleteRepo(repo: string): void {
@@ -264,6 +323,8 @@ export class CodemapStore {
       writes: 0,
     };
     this.write(this.file(input.repo, "draft.md"), rebuild ? "" : (published?.text ?? ""));
+    rmSync(this.file(input.repo, "draft-parts"), { recursive: true, force: true });
+    if (!rebuild) for (const [name, text] of Object.entries(this.parts(input.repo))) this.write(this.file(input.repo, `draft-parts/${name}.md`), text);
     this.write(this.file(input.repo, "run.json"), JSON.stringify(run));
     return { token, run, hasMap: !!published };
   }
@@ -275,6 +336,7 @@ export class CodemapStore {
     this.markEnded(run.runId, "cancelled");
     this.remove(this.file(repo, "run.json"));
     this.remove(this.file(repo, "draft.md"));
+    rmSync(this.file(repo, "draft-parts"), { recursive: true, force: true });
     return true;
   }
 
@@ -320,12 +382,38 @@ export class CodemapStore {
     return this.read(this.file(run.repo, "draft.md")) ?? "";
   }
 
-  saveDraft(run: RunRecord, text: string, kind: "edit" | "write"): void {
+  saveDraft(run: RunRecord, text: string, kind: "edit" | "write", part?: string): void {
     const bytes = Buffer.byteLength(text, "utf8");
-    if (bytes > MAX_MAP_BYTES) throw new ToolError(`That would make the map ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_MAP_BYTES / 1024} KB. Keep entries short.`);
-    this.write(this.file(run.repo, "draft.md"), text);
+    const what = part ? `part ${part}` : "the map";
+    if (bytes > MAX_MAP_BYTES) throw new ToolError(`That would make ${what} ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_MAP_BYTES / 1024} KB. Keep entries short${part ? " or split the part" : ", or move detail into parts"}.`);
+    if (part) {
+      const names = this.draftPartNames(run);
+      if (!names.includes(checkPartName(part)) && names.length >= MAX_PARTS) throw new ToolError(`A map has at most ${MAX_PARTS} parts. Add to an existing one.`);
+      this.write(this.file(run.repo, `draft-parts/${part}.md`), text);
+    } else {
+      this.write(this.file(run.repo, "draft.md"), text);
+    }
     const next = { ...run, edits: run.edits + (kind === "edit" ? 1 : 0), writes: run.writes + (kind === "write" ? 1 : 0) };
     this.write(this.file(run.repo, "run.json"), JSON.stringify(next));
+  }
+
+  draftPartNames(run: RunRecord): string[] {
+    return this.listDir(this.file(run.repo, "draft-parts"))
+      .filter((f) => f.endsWith(".md") && PART_NAME.test(f.slice(0, -3)))
+      .map((f) => f.slice(0, -3))
+      .sort();
+  }
+
+  draftPart(run: RunRecord, name: string): string | undefined {
+    return this.read(this.file(run.repo, `draft-parts/${checkPartName(name)}.md`));
+  }
+
+  deleteDraftPart(run: RunRecord, name: string): boolean {
+    const file = this.file(run.repo, `draft-parts/${checkPartName(name)}.md`);
+    if (this.read(file) === undefined) return false;
+    this.remove(file);
+    this.write(this.file(run.repo, "run.json"), JSON.stringify({ ...run, edits: run.edits + 1 }));
+    return true;
   }
 
   /** Swaps the draft in as the published map for the run's target commit, and ends the run. */
@@ -334,10 +422,16 @@ export class CodemapStore {
     if (!text.trim()) throw new ToolError("The draft is empty. Write the map first (codemap_write for a new map, codemap_edit otherwise).");
     const missing = missingHeadings(text);
     if (missing.length) throw new ToolError(`The map is missing these sections (as "## <name>" headings): ${missing.join(", ")}. Add them, then publish again.`);
-    const meta = this.publishText(run.repo, text, { commit: run.targetSha, mappedAt: this.now(), runId: run.runId, summary: summary.trim().slice(0, 2000), env: run.env });
+    const parts: Record<string, string> = {};
+    for (const name of this.draftPartNames(run)) {
+      const t = this.draftPart(run, name) ?? "";
+      if (t.trim()) parts[name] = t;
+    }
+    const meta = this.publishText(run.repo, text, { commit: run.targetSha, mappedAt: this.now(), runId: run.runId, summary: summary.trim().slice(0, 2000), env: run.env }, parts);
     this.markEnded(run.runId, "published");
     this.remove(this.file(run.repo, "run.json"));
     this.remove(this.file(run.repo, "draft.md"));
+    rmSync(this.file(run.repo, "draft-parts"), { recursive: true, force: true });
     return meta;
   }
 }

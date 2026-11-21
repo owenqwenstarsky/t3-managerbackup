@@ -11,7 +11,7 @@ import { hashToken } from "../src/auth.js";
 import { createCodemapModule } from "../src/modules/codemap/index.js";
 import { findRepo, normalizeRemote } from "../src/modules/codemap/remote.js";
 import { missingHeadings, REQUIRED_HEADINGS } from "../src/modules/codemap/store.js";
-import { outlineOf, sectionOf } from "../src/modules/codemap/tools.js";
+import { citedPaths, outlineOf, searchText, sectionOf } from "../src/modules/codemap/tools.js";
 
 const SECRET = "mgmt";
 const MAPPER = "mapper-token";
@@ -197,11 +197,11 @@ describe("codemap tools", () => {
   });
 
   it("lists writer tools only for an environment with an active run", async () => {
-    expect(await tools(READER)).toEqual(["codemap_get", "codemap_list"]);
-    expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list"]);
+    expect(await tools(READER)).toEqual(["codemap_get", "codemap_list", "codemap_search"]);
+    expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list", "codemap_search"]);
     await startRun();
-    expect(await tools(MAPPER)).toEqual(["codemap_edit", "codemap_get", "codemap_list", "codemap_publish", "codemap_read_draft", "codemap_write"]);
-    expect(await tools(READER)).toEqual(["codemap_get", "codemap_list"]);
+    expect(await tools(MAPPER)).toEqual(["codemap_delete_part", "codemap_edit", "codemap_get", "codemap_list", "codemap_publish", "codemap_read_draft", "codemap_search", "codemap_write"]);
+    expect(await tools(READER)).toEqual(["codemap_get", "codemap_list", "codemap_search"]);
   });
 
   it("publishes a first map and reports it current, then behind, then running", async () => {
@@ -264,7 +264,7 @@ describe("codemap tools", () => {
 
     // The run is over: the token no longer works and the writer tools disappear.
     expect((await call(MAPPER, "codemap_edit", { run, old_string: "a", new_string: "b" })).text).toMatch(/no longer active/);
-    expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list"]);
+    expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list", "codemap_search"]);
 
     const rebuild = await startRun({ targetSha: SHA3, rebuild: true });
     expect((await call(MAPPER, "codemap_read_draft", { run: rebuild.run })).text).toMatch(/empty.*codemap_write/);
@@ -293,7 +293,7 @@ describe("codemap tools", () => {
     try {
       expect((await call(MAPPER, "codemap_edit", { run: second.run, old_string: "Purpose text.", new_string: "x" })).text).toMatch(/expired/);
       expect((await admin("run-status", { runId: second.runId })).json).toMatchObject({ state: "expired" });
-      expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list"]);
+      expect(await tools(MAPPER)).toEqual(["codemap_get", "codemap_list", "codemap_search"]);
     } finally {
       clock -= 61 * 60_000;
     }
@@ -343,5 +343,84 @@ describe("codemap tools", () => {
     const { runId } = await startRun();
     expect((await admin("cancel-run", { repo: "core", runId })).json).toEqual({ cancelled: true });
     expect((await admin("run-status", { runId })).json).toMatchObject({ state: "cancelled" });
+  });
+});
+
+describe("parts, search and cited paths", () => {
+  it("finds cited repository paths, not prose, URLs, globs or commands", () => {
+    const text = "Use `apps/dashboard/server/index.ts:42`, `services/mcp-hub/`, `./scripts/build.sh`, `README.md`, `a/b`, `owner/name`, " +
+      "`https://x.y/z`, `src/**/*.ts`, `npm run build`, `--flag/x`, `~/.claude/x.json`, `/etc/passwd`, `deploy/docker-compose.yml`.";
+    expect(citedPaths(text)).toEqual(["apps/dashboard/server/index.ts", "deploy/docker-compose.yml", "scripts/build.sh", "services/mcp-hub"]);
+  });
+
+  it("searches lines with the heading they're under", () => {
+    const hits = searchText("## Layout\n- apps/x\n## Data\n```\n## not a heading\n```\nPostgres apps/y\n", (l) => l.includes("apps/"));
+    expect(hits).toEqual([
+      { line: 2, heading: "Layout", text: "- apps/x" },
+      { line: 7, heading: "Data", text: "Postgres apps/y" },
+    ]);
+  });
+
+  it("writes, edits, publishes and reads parts, and keeps them through edit-only runs", async () => {
+    const { run } = await startRun();
+    await call(MAPPER, "codemap_write", { run, content: mapText("\nParts: dashboard.\n") });
+    expect((await call(MAPPER, "codemap_write", { run, part: "dashboard", content: "# Dashboard\n## Routes\nserver/index.ts holds the route table.\n" })).isError).toBe(false);
+    expect((await call(MAPPER, "codemap_write", { run, part: "Bad Name", content: "x" })).text).toMatch(/isn't a valid part name/);
+    const draft = await call(MAPPER, "codemap_read_draft", { run });
+    expect(draft.text).toMatch(/^Parts in the draft: dashboard/);
+    const pub = await call(MAPPER, "codemap_publish", { run, summary: "First map with a part." });
+    expect(pub.text).toMatch(/and 1 part/);
+
+    const main = await call(READER, "codemap_get", { repo: "core" });
+    expect(main.text).toMatch(/Parts: dashboard\. Read one with part/);
+    const part = await call(READER, "codemap_get", { repo: "core", part: "dashboard", section: "Routes" });
+    expect(part.text).toMatch(/## Routes\nserver\/index\.ts holds the route table\.$/);
+    expect((await call(READER, "codemap_get", { repo: "core", part: "nope" })).text).toMatch(/no part "nope"\. Parts: dashboard/);
+
+    // An edit-only run starts from the published parts; an existing part can't be rewritten, only edited.
+    const second = await startRun({ targetSha: SHA2, baseSha: SHA1 });
+    expect((await call(MAPPER, "codemap_write", { run: second.run, part: "dashboard", content: "# x" })).text).toMatch(/already exists/);
+    expect((await call(MAPPER, "codemap_edit", { run: second.run, part: "dashboard", old_string: "route table", new_string: "route table and USER_ROUTES" })).isError).toBe(false);
+    expect((await call(MAPPER, "codemap_write", { run: second.run, part: "hub", content: "# Hub\nservices/mcp-hub/src/app.ts\n" })).isError).toBe(false);
+    expect((await call(MAPPER, "codemap_publish", { run: second.run, summary: "More." })).text).toMatch(/and 2 parts/);
+    expect((await call(READER, "codemap_get", { repo: "core", part: "dashboard" })).text).toContain("USER_ROUTES");
+
+    // A third run deletes a part.
+    const third = await startRun({ targetSha: SHA3, baseSha: SHA2 });
+    expect((await call(MAPPER, "codemap_delete_part", { run: third.run, part: "hub" })).isError).toBe(false);
+    await call(MAPPER, "codemap_publish", { run: third.run, summary: "Hub merged." });
+    expect((await call(READER, "codemap_get", { repo: "core" })).text).toMatch(/Parts: dashboard\./);
+    expect(readdirSync(path.join(dataDir, "codemap", "core", "parts"))).toEqual(["dashboard.md"]);
+
+    // Rolling back brings the old parts back.
+    const rb = await admin("rollback", { repo: "core", revision: 2 });
+    expect(rb.status).toBe(200);
+    expect((await call(READER, "codemap_get", { repo: "core", part: "hub" })).isError).toBe(false);
+  });
+
+  it("searches every map and part, by text or regex", async () => {
+    const { run } = await startRun();
+    await call(MAPPER, "codemap_write", { run, content: mapText() });
+    await call(MAPPER, "codemap_write", { run, part: "dashboard", content: "# Dashboard\n## Routes\nUSER_ROUTES lists what users may call.\n" });
+    await call(MAPPER, "codemap_publish", { run, summary: "x" });
+    const r = await call(READER, "codemap_search", { query: "user_routes" });
+    expect(r.text).toBe("core/dashboard:3  [Routes]  USER_ROUTES lists what users may call.");
+    const re = await call(READER, "codemap_search", { query: "services/mcp-h(ub|ab)", regex: true, repo: "core" });
+    expect(re.text).toMatch(/^core:\d+  \[Hub\]  services\/mcp-hub: MCP tools\.$/);
+    expect((await call(READER, "codemap_search", { query: "zzz-none" })).text).toMatch(/No lines in any map/);
+    expect((await call(READER, "codemap_search", { query: "(?=x)", regex: true })).text).toMatch(/lookahead/);
+    const limited = await call(READER, "codemap_search", { query: "text", limit: 2 });
+    expect(limited.text.split("\n")).toHaveLength(3);
+    expect(limited.text).toMatch(/more; narrow the query/);
+  });
+
+  it("gives the dashboard the paths a map cites", async () => {
+    const { run } = await startRun();
+    await call(MAPPER, "codemap_write", { run, content: mapText("\nSee `apps/dashboard/server/index.ts`.\n") });
+    await call(MAPPER, "codemap_write", { run, part: "hub", content: "# Hub\n`services/mcp-hub/src/app.ts`\n" });
+    await call(MAPPER, "codemap_publish", { run, summary: "x" });
+    const r = await admin("paths", { repo: "core" });
+    expect(r.json).toMatchObject({ commit: SHA1, paths: ["apps/dashboard/server/index.ts", "services/mcp-hub/src/app.ts"] });
+    expect((await admin("paths", { repo: "web" })).json).toMatchObject({ commit: null, paths: [] });
   });
 });
