@@ -1,9 +1,9 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): registers the desktop:t3-manager IPC method.
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index 60b72deb293a52d6993d74e3535326b10aa57150..d622439614486b0f164a390aa5327f16edf293fa 100644
+index fe65edd0ee1e9b9bbff7bd8cc4bbdf7fdd9ccf3a..249197311bc0d29e83afc5cb5283cfd02dcb5d64 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
+@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
  
  import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
  import * as DesktopIpc from "./DesktopIpc.ts";
@@ -11,7 +11,7 @@ index 60b72deb293a52d6993d74e3535326b10aa57150..d622439614486b0f164a390aa5327f16
  import { installNotificationBadge } from "./methods/notificationBadge.ts";
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
  import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
-@@ -157,6 +158,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -159,6 +160,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(readMedia);
    yield* ipc.handle(receiveProviderAuthCallback);
    yield* ipc.handle(cancelProviderAuthCallback);

@@ -1,9 +1,9 @@
 # Multi-repo projects: browsing and search follow repository links in an aggregate folder.
 diff --git a/apps/server/src/workspace/WorkspaceEntries.ts b/apps/server/src/workspace/WorkspaceEntries.ts
-index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c240adc6d 100644
+index 0be5321078761a412853a74b8cd7b5660bc1c7dd..7e6ef73d796c51bb90f506061b645ac26de76bc7 100644
 --- a/apps/server/src/workspace/WorkspaceEntries.ts
 +++ b/apps/server/src/workspace/WorkspaceEntries.ts
-@@ -29,6 +29,10 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+@@ -31,6 +31,10 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
  import * as VcsProcess from "../vcs/VcsProcess.ts";
  import * as WorkspacePaths from "./WorkspacePaths.ts";
  import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
@@ -14,7 +14,7 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
  
  export class WorkspaceEntriesWindowsPathUnsupportedError extends Schema.TaggedError<WorkspaceEntriesWindowsPathUnsupportedError>()(
    "WorkspaceEntriesWindowsPathUnsupportedError",
-@@ -156,6 +160,8 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
+@@ -158,6 +162,8 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
  export const make = Effect.gen(function* () {
    const path = yield* Path.Path;
    const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -23,19 +23,28 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
    const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
    const vcsProcess = yield* VcsProcess.VcsProcess;
  
-@@ -258,27 +264,58 @@ export const make = Effect.gen(function* () {
+@@ -278,23 +284,52 @@ export const make = Effect.gen(function* () {
        const normalizedQuery = normalizeSearchQuery(input.query, {
          trimLeadingPattern: /^[@./]+/,
        });
+-      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
+-      markSearched(indexKey, yield* Clock.currentTimeMillis);
 -      const result = yield* Effect.gen(function* () {
 -        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
 -        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
--      }).pipe(
--        Effect.provide(
--          workspaceSearchIndexes.get(
--            WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths"),
-+      const searchIn = Effect.fn("WorkspaceEntries.searchIn")(
-+        function* (_cwd: string) {
+-      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+-      if (input.kind === "directory" || input.imageOnly) return result;
+-      const worktreeFiles = yield* findNestedWorktreeFiles(
+-        normalizedCwd,
+-        input.query,
+-        result.entries,
+-      );
+-      if (worktreeFiles.length === 0) return result;
+-      const entries = [...worktreeFiles, ...result.entries];
++      const searchIn = Effect.fn("WorkspaceEntries.searchIn")(function* (cwd: string) {
++        const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, "paths");
++        markSearched(indexKey, yield* Clock.currentTimeMillis);
++        return yield* Effect.gen(function* () {
 +          const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
 +          return yield* searchIndex.search(
 +            normalizedQuery,
@@ -43,25 +52,8 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
 +            input.kind,
 +            input.imageOnly,
 +          );
-+        },
-+        (effect, cwd) =>
-+          effect.pipe(
-+            Effect.provide(
-+              workspaceSearchIndexes.get(
-+                WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, "paths"),
-+              ),
-+            ),
-           ),
--        ),
--      );
--      if (input.kind === "directory" || input.imageOnly) return result;
--      const worktreeFiles = yield* findNestedWorktreeFiles(
--        normalizedCwd,
--        input.query,
--        result.entries,
-       );
--      if (worktreeFiles.length === 0) return result;
--      const entries = [...worktreeFiles, ...result.entries];
++        }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
++      });
 +      let result = yield* searchIn(normalizedCwd);
 +      if (input.kind !== "directory" && !input.imageOnly) {
 +        const worktreeFiles = yield* findNestedWorktreeFiles(
@@ -99,32 +91,24 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
        };
      },
    );
-@@ -356,16 +393,37 @@ export const make = Effect.gen(function* () {
+@@ -372,12 +407,31 @@ export const make = Effect.gen(function* () {
      "WorkspaceEntries.searchContents",
    )(function* (input) {
      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+-    const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
+-    markSearched(indexKey, yield* Clock.currentTimeMillis);
 -    return yield* Effect.gen(function* () {
 -      const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
 -      return yield* searchIndex.searchContents(input);
--    }).pipe(
--      Effect.provide(
--        workspaceSearchIndexes.get(
--          WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content"),
-+    const searchIn = Effect.fn("WorkspaceEntries.searchContentsIn")(
-+      function* (_cwd: string) {
+-    }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
++    const searchIn = Effect.fn("WorkspaceEntries.searchContentsIn")(function* (cwd: string) {
++      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, "content");
++      markSearched(indexKey, yield* Clock.currentTimeMillis);
++      return yield* Effect.gen(function* () {
 +        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
 +        return yield* searchIndex.searchContents(input);
-+      },
-+      (effect, cwd) =>
-+        effect.pipe(
-+          Effect.provide(
-+            workspaceSearchIndexes.get(
-+              WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, "content"),
-+            ),
-+          ),
-         ),
--      ),
-     );
++      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
++    });
 +    const result = yield* searchIn(normalizedCwd);
 +    const linked = yield* linkedMembers(normalizedCwd);
 +    if (linked.length === 0) return result;
@@ -145,7 +129,7 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
    });
  
    const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(
-@@ -389,11 +447,19 @@ export const make = Effect.gen(function* () {
+@@ -401,11 +455,19 @@ export const make = Effect.gen(function* () {
                    relativePath: directoryPath,
                  })
                  .pipe(Effect.mapError(toError));
@@ -166,7 +150,7 @@ index ad1d2c2ae0ebe13e1d1821f71bbad8bf0ccfd0d7..a9c74c48751500cceff0056064f1105c
              if (
                relative === ".." ||
                relative.startsWith(`..${path.sep}`) ||
-@@ -430,10 +496,13 @@ export const make = Effect.gen(function* () {
+@@ -442,10 +504,13 @@ export const make = Effect.gen(function* () {
                const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
                  () => undefined,
                );

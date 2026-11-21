@@ -1,6 +1,6 @@
 # Restores the composer context window indicator (Settings → Labs → Legacy), removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/providers-claude.md b/docs/user/providers-claude.md
-index 5d4295a942638a91458f71cd9879abd2795681d3..b990a484644bc55ca044ad9ca6a464f91c7ed666 100644
+index 4842885d9aa3f8ed1f51ce6c9ed2f6896d05a0be..1b175a6274546c9db9e8739ac7432d0bea4f9fc3 100644
 --- a/docs/user/providers-claude.md
 +++ b/docs/user/providers-claude.md
 @@ -55,7 +55,8 @@ Set **Auto-compact after** in the Claude provider settings to an integer between

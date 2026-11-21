@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
-index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c5c615151 100644
+index 48e7fc02b5b32b883d02a161ea51b915561ab3fe..2c895cb8c8d04dc95a2f8d2c20a603ff5669f1b5 100644
 --- a/apps/mobile/src/state/use-thread-composer-state.ts
 +++ b/apps/mobile/src/state/use-thread-composer-state.ts
-@@ -27,11 +27,11 @@ import { useEffect, useRef, useState } from "react";
+@@ -29,11 +29,11 @@ import { useEffect, useRef, useState } from "react";
  
  import {
    CommandId,
@@ -16,7 +16,7 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
    type RuntimeMode,
    type ScopedThreadRef,
    type ThreadId,
-@@ -54,6 +54,11 @@ import {
+@@ -62,6 +62,11 @@ import {
    describeUnavailableModelSelection,
    isModelSelectionUnavailable,
  } from "../lib/modelOptions";
@@ -26,9 +26,9 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
 +  resolveProviderInteractionMode,
 +} from "./legacy-plan-mode";
  
- import type { DraftComposerImageAttachment } from "../lib/composerImages";
- import { scopedThreadKey } from "../lib/scopedEntities";
-@@ -87,6 +92,7 @@ import {
+ import {
+   type DraftComposerImageAttachment,
+@@ -101,6 +106,7 @@ import {
    setComposerDraftText,
    setFreshSessionPending,
    useComposerDraft,
@@ -36,7 +36,7 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
    useComposerDraftSettings,
  } from "./use-composer-drafts";
  import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-@@ -305,6 +311,12 @@ export function useThreadComposerState(input: {
+@@ -337,6 +343,12 @@ export function useThreadComposerState(input: {
    const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
      ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
      : DEFAULT_FOLLOW_UP_BEHAVIOR;
@@ -49,7 +49,7 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
    const queueWorkflow = useAtomValue(
      selectedThreadDetailRef === null
        ? EMPTY_QUEUE_WORKFLOW_ATOM
-@@ -330,8 +342,17 @@ export function useThreadComposerState(input: {
+@@ -362,8 +374,17 @@ export function useThreadComposerState(input: {
      serverConfig?.providers ?? [],
    );
    const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
@@ -69,7 +69,7 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
    const canSwitchThreadProvider = threadAllowsProviderSwitch({
      thread: selectedThreadShell,
      projection: selectedThreadProjection?.projection,
-@@ -818,7 +839,11 @@ export function useThreadComposerState(input: {
+@@ -913,7 +934,11 @@ export function useThreadComposerState(input: {
        context: draft.context,
        modelSelection,
        runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
@@ -82,7 +82,22 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
        ...(compactBeforeSend
          ? { compactBeforeSend, dispatchMode: "queue" as const }
          : followUpDispatchMode === null
-@@ -902,6 +927,20 @@ export function useThreadComposerState(input: {
+@@ -1017,7 +1042,13 @@ export function useThreadComposerState(input: {
+       attachments: [],
+       modelSelection,
+       runtimeMode: thread.runtimeMode,
+-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
++      interactionMode: resolvePendingTaskInteractionMode({
++        planModeEnabled,
++        provider: serverConfig?.providers.find(
++          (candidate) => candidate.instanceId === modelSelection.instanceId,
++        ),
++        draftInteractionMode: thread.interactionMode,
++      }),
+       createdAt: metadata.createdAt,
+     });
+     return messageId;
+@@ -1047,6 +1078,20 @@ export function useThreadComposerState(input: {
      removeComposerDraftAttachment(threadKey, imageId);
    };
  
@@ -103,10 +118,10 @@ index 08b9e20b27f60fc9a1c3a2739da0b4ba42a3735d..3b278501919cb94d8626da56c49ba42c
    return {
      feedbackSubmissions,
      dismissFeedback,
-@@ -951,6 +990,7 @@ export function useThreadComposerState(input: {
-     onNativePasteText,
+@@ -1097,6 +1142,7 @@ export function useThreadComposerState(input: {
      onRemoveDraftImage,
      onSendMessage,
+     onSendCommand,
 +    onUpdateInteractionMode,
      sideChatUnavailableReason,
    };

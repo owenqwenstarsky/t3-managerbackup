@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
 diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e53324b2ac462 100644
+index f97a6e33fb86402f02bdfc971d6378dc223d174e..6ae7bf67c08cdb1ce040f43c8446fe2230968a01 100644
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
-@@ -188,8 +188,9 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
+@@ -190,8 +190,9 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
    args.isSorting ? defaultAnimateLayoutChanges(args) : false;
  
  // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
@@ -14,7 +14,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
  
  export function resolveSidebarThreadSection(input: {
    readonly snoozed: boolean;
-@@ -209,6 +210,7 @@ export type SidebarListMarker =
+@@ -211,6 +212,7 @@ export type SidebarListMarker =
    | "active-placeholder"
    | "settled-placeholder"
    | "pinned-divider"
@@ -22,7 +22,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
    | "working-header"
    | "snoozed-header"
    | "settled-header";
-@@ -217,6 +219,38 @@ export function sidebarMarkerId(marker: SidebarListMarker): string {
+@@ -219,6 +221,38 @@ export function sidebarMarkerId(marker: SidebarListMarker): string {
    return `${SIDEBAR_MARKER_PREFIX}${marker}`;
  }
  
@@ -61,7 +61,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
  export type SidebarListItem =
    | { readonly kind: "thread"; readonly key: string; readonly section: SidebarSection }
    | { readonly kind: "marker"; readonly marker: SidebarListMarker };
-@@ -231,6 +265,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
+@@ -233,6 +267,7 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
      const item = items[i]!;
      if (item.kind !== "marker") continue;
      if (item.marker === "pinned-divider") section = "active";
@@ -69,7 +69,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
      else if (item.marker === "working-header") section = "working";
      else if (item.marker === "snoozed-header") section = "snoozed";
      else if (item.marker === "settled-header") section = "settled";
-@@ -255,7 +290,7 @@ export function resolveSidebarDropTarget(
+@@ -257,7 +292,7 @@ export function resolveSidebarDropTarget(
    const moved = items.filter((_, index) => index !== activeIndex);
    moved.splice(overIndex, 0, items[activeIndex]!);
    const section = sectionAtSidebarSlot(moved, overIndex);
@@ -78,7 +78,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
    const pinnedOrder: string[] = [];
    const activeOrder: string[] = [];
    let currentSection: SidebarSection = "pinned";
-@@ -263,6 +298,7 @@ export function resolveSidebarDropTarget(
+@@ -265,6 +300,7 @@ export function resolveSidebarDropTarget(
      if (item.kind === "marker") {
        if (item.marker === "pinned-divider") currentSection = "active";
        else if (
@@ -86,7 +86,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
          item.marker === "working-header" ||
          item.marker === "snoozed-header" ||
          item.marker === "settled-header"
-@@ -303,7 +339,16 @@ export function resolveSidebarDropVerb(
+@@ -305,7 +341,16 @@ export function resolveSidebarDropVerb(
    from: SidebarSection,
    to: SidebarSection | null,
  ): SidebarDropVerb | null {
@@ -104,7 +104,7 @@ index 351505c4c666c5e2831114ebe9b88baed2843f5f..cd518d106c94940e08d44bfcbb8e5332
    if (to === "pinned") return "pin";
    if (to === "settled") return "settle";
    if (from === "pinned") return "unpin";
-@@ -388,7 +433,7 @@ export function planSidebarThreadDrop(input: {
+@@ -390,7 +435,7 @@ export function planSidebarThreadDrop(input: {
      activeKeysById,
      activeReorderableKeys,
    } = input;

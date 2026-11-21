@@ -1,7 +1,7 @@
 # Multi-repo projects: advertise the multiRepositoryProjects capability.
 # Build stamp: advertise t3mBuild from the build-time defines.
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index 813efbe53ea3046cd4667f4e98f3397bc42e37a3..5aa9bf30372d5a5778afc9702bf437765f9dedc9 100644
+index a9dfdcb6e60486290eee95367d1d56005a4c2443..f704c2e28042277eb60ce172cc2dda641602612a 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
 @@ -26,6 +26,18 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -31,7 +31,7 @@ index 813efbe53ea3046cd4667f4e98f3397bc42e37a3..5aa9bf30372d5a5778afc9702bf43776
      capabilities: {
        repositoryIdentity: true,
        connectionProbe: true,
-@@ -235,6 +248,7 @@ export const make = Effect.gen(function* () {
+@@ -238,6 +251,7 @@ export const make = Effect.gen(function* () {
        threadSettlement: true,
        threadAutoSettlement: true,
        storageCleanup: true,

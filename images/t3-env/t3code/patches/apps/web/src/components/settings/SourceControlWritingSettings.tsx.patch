@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/settings/SourceControlWritingSettings.tsx b/apps/web/src/components/settings/SourceControlWritingSettings.tsx
-index 6270639f4c167c156e1464ac5f8dacd707148542..2dfa43c5f1ba788b76fabb301e4757fed263ab03 100644
+index eabd04ac303dec1d162e3f64f537068983a453fb..53038bfa73c1069e07925929ef504df3dbd6005d 100644
 --- a/apps/web/src/components/settings/SourceControlWritingSettings.tsx
 +++ b/apps/web/src/components/settings/SourceControlWritingSettings.tsx
-@@ -384,7 +384,9 @@ export function SourceControlWritingSettingsSection() {
+@@ -400,7 +400,9 @@ export function SourceControlWritingSettingsSection() {
                        model={reviewGuideSelection.model}
                        modelOptions={reviewGuideSelection.options ?? []}
                        allowPromptInjectedEffort={false}
@@ -14,7 +14,7 @@ index 6270639f4c167c156e1464ac5f8dacd707148542..2dfa43c5f1ba788b76fabb301e4757fe
                        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                        onModelOptionsChange={(options) =>
                          updateSettings({
-@@ -587,7 +589,9 @@ export function SourceControlWritingSettingsSection() {
+@@ -609,7 +611,9 @@ export function SourceControlWritingSettingsSection() {
                      model={activeSelection.model}
                      modelOptions={activeSelection.options ?? []}
                      allowPromptInjectedEffort={false}

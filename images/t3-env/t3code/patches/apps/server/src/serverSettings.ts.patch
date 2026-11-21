@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): lays T3 Manager's live server-setting locks over settings and refuses writes to them, beside the policy file's locks.
 diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
-index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67f9bbbfd9 100644
+index 66f0595aab3a8a9930e164e214c6e95ce5755af3..6d8f25ac8a17a54f60cc309a91588bbc8d159fab 100644
 --- a/apps/server/src/serverSettings.ts
 +++ b/apps/server/src/serverSettings.ts
 @@ -17,6 +17,7 @@ import {
@@ -20,7 +20,7 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67
  import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
  import {
    readSecretFieldValues,
-@@ -260,6 +263,9 @@ export class ServerSettingsService extends Context.Service<
+@@ -261,6 +264,9 @@ export class ServerSettingsService extends Context.Service<
      /** The administrator's policy as clients see it; absent when unmanaged. */
      readonly managedPolicy?: ManagedPolicySummary | undefined;
  
@@ -30,7 +30,7 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67
      readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
  
      readonly updateSettings: (
-@@ -676,12 +682,41 @@ const make = Effect.gen(function* () {
+@@ -677,12 +683,41 @@ const make = Effect.gen(function* () {
    const {
      settings: managed,
      providers: managedProviders,
@@ -74,7 +74,7 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67
        managedProviders.isDriverAllowed,
      );
    const writeSemaphore = yield* Semaphore.make(1);
-@@ -1210,7 +1245,16 @@ const make = Effect.gen(function* () {
+@@ -1218,7 +1253,16 @@ const make = Effect.gen(function* () {
              managedBy: managedPolicy?.organization,
            });
          }
@@ -92,10 +92,10 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67
          if (vettedProviders._tag === "Locked") {
            return yield* new ServerSettingsError({
              settingsPath,
-@@ -1340,6 +1384,24 @@ const make = Effect.gen(function* () {
-       Effect.forkIn(watcherScope),
-       Effect.asVoid,
+@@ -1403,6 +1447,24 @@ const make = Effect.gen(function* () {
      );
+     // Edits made once `start` returns must reach a registered watch.
+     yield* Deferred.await(linkTargetReady);
 +
 +    if (Option.isSome(settingLocks)) {
 +      // One failed relock must not end the subscription: later lists still apply.
@@ -117,7 +117,7 @@ index 4dc30d29a6cffd394fd14d6ac4dde70e51ceb2e3..b8dc49e39aa4da50699b6f4e07987a67
    });
  
    const start = Effect.gen(function* () {
-@@ -1363,7 +1425,12 @@ const make = Effect.gen(function* () {
+@@ -1426,7 +1488,12 @@ const make = Effect.gen(function* () {
    });
  
    return {

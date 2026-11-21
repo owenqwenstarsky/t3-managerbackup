@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): the collapsible Shared section and its rows.
 # Boards (see PATCHING.md → Boards): a card badge on threads linked to board cards.
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5e4c1188a 100644
+index 0f9de918302855303d51d9193d709a1eefbe8ba0..79ec04659f5a2e2f36b5ff7da5fa251c588b042a 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -8,6 +8,8 @@ import { requestCustomSnooze } from "../CustomSnoozeDialog";
@@ -13,7 +13,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
  import { useDraggable } from "@dnd-kit/core";
  import { useSortable } from "@dnd-kit/sortable";
  import { CSS } from "@dnd-kit/utilities";
-@@ -118,6 +120,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+@@ -122,6 +124,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
  import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
  import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
  import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
@@ -21,7 +21,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
  import { InlineButton } from "../ui/button";
  import { Kbd } from "../ui/kbd";
  import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-@@ -606,8 +609,28 @@ type SidebarThreadRowProps = {
+@@ -631,8 +634,28 @@ type SidebarThreadRowProps = {
    onUnpin: (threadRef: ScopedThreadRef) => void;
    onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
    onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
@@ -50,7 +50,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
  // Mounted only while renaming, so each rename starts uncommitted.
  function ThreadRenameInput(props: {
    title: string;
-@@ -874,6 +897,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -902,6 +925,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
      if (
        event.key === "F2" &&
        !isRenaming &&
@@ -58,7 +58,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
      ) {
        event.preventDefault();
-@@ -887,6 +911,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -915,6 +939,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
    const handleDoubleClick = (event: ReactMouseEvent) => {
      if (
        !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
@@ -66,7 +66,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
        isRenaming ||
        event.metaKey ||
        event.ctrlKey ||
-@@ -1040,6 +1065,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1068,6 +1093,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
      isActive: props.isActive,
    });
  
@@ -80,7 +80,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
    const title = isRenaming ? (
      <ThreadRenameInput
        title={renamingTitle}
-@@ -1282,6 +1314,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1382,6 +1414,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                )}
                {draftIndicator}
                {title}
@@ -88,7 +88,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
                {multiline ? titleLineIcons : null}
                {pinIndicator}
                {multiline ? null : terminalStatusIcon}
-@@ -1303,10 +1336,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1404,10 +1437,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                    <span
                      className={cn(
                        "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
@@ -105,7 +105,7 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
                        <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                          {/* The clock tells a wake time from an age at a glance. */}
                          <AlarmClockIcon aria-hidden className="size-3" />
-@@ -1469,7 +1506,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1578,7 +1615,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                {/* Left of the status slot, the pin would slide when hover swaps the
                  label for the wider row controls. */}
                {pinIndicator}
@@ -118,11 +118,11 @@ index d901418db85a565aa6877c6b54ee86ebe55c0e6e..7ed33dfbc17dc2113c4ccfab7ad90df5
                  <span
                    className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                  >
-@@ -1614,6 +1655,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
+@@ -1729,6 +1770,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
              </div>
              <div className="mt-1 flex min-w-0 items-center gap-1.5">
                {title}
 +              <ThreadCardBadge card={boardCard} />
                {isRegeneratingTitle ? (
                  <span role="status" className="sr-only">
-                   Regenerating title
+                   <T>Regenerating title</T>

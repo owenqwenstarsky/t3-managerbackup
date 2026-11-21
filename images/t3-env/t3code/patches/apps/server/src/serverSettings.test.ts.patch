@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): T3 Manager locks apply live and refuse writes.
 diff --git a/apps/server/src/serverSettings.test.ts b/apps/server/src/serverSettings.test.ts
-index 873649cb168f5499b93de8cdadf178de119b7be5..6443ff1c55a8bc9e7ad7811505fa66ea3badf461 100644
+index f837fd8ca97222bff714181ade6311ec65a128e2..2aafc56b8afcd4d56633ce6df313c03a8c1783f2 100644
 --- a/apps/server/src/serverSettings.test.ts
 +++ b/apps/server/src/serverSettings.test.ts
 @@ -5,6 +5,7 @@ import {
@@ -11,7 +11,7 @@ index 873649cb168f5499b93de8cdadf178de119b7be5..6443ff1c55a8bc9e7ad7811505fa66ea
    ModelSelection,
    ProjectId,
    ProjectScript,
-@@ -39,16 +40,23 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+@@ -41,16 +42,23 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
  import * as ServerSettingsModule from "./serverSettings.ts";
  import { SECRET_REDACTED } from "./settingsSecrets.ts";
  import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -36,7 +36,7 @@ index 873649cb168f5499b93de8cdadf178de119b7be5..6443ff1c55a8bc9e7ad7811505fa66ea
      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
      Layer.provideMerge(
        Layer.fresh(
-@@ -2523,6 +2531,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+@@ -2546,6 +2554,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
          ),
      );
  

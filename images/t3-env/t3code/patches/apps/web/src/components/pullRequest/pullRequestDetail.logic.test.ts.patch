@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts b/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
-index b7c31f9a1c3c1c66d48629d9b4dc470d0ce9a4f4..bb7a10087fa42a2e525f857eedb59aa64dabd486 100644
+index 4f25b26f3276e86cecc5bee81ef0a593e70e9880..f2e3a6cee2ad142b37ef983df32061d7a6453f31 100644
 --- a/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
 +++ b/apps/web/src/components/pullRequest/pullRequestDetail.logic.test.ts
 @@ -1,4 +1,5 @@
@@ -9,21 +9,20 @@ index b7c31f9a1c3c1c66d48629d9b4dc470d0ce9a4f4..bb7a10087fa42a2e525f857eedb59aa6
  import {
    GitCommandError,
    ProjectId,
-@@ -13,7 +14,12 @@ import {
-   type ThreadPullRequestLink,
- } from "@t3tools/contracts";
- import { describe, expect, it } from "vite-plus/test";
--import { reviewCommentContextLabel } from "~/lib/composerContextRecords";
+@@ -17,9 +18,12 @@ import {
+   formatComposerContextReference,
+   projectComposerContextForProvider,
+ } from "@t3tools/shared/composerContextReferences";
 +import { formatInlineContextReference } from "~/lib/composerContextReferences";
-+import {
+ import {
 +  buildMessageContext,
-+  reviewCommentContextLabel,
+   reviewCommentContextLabel,
+   reviewCommentContextRecord,
 +  reviewCommentContextReference,
-+} from "~/lib/composerContextRecords";
+ } from "~/lib/composerContextRecords";
  
  import {
-   buildAddSelectionToAgentHandoff,
-@@ -22,6 +28,7 @@ import {
+@@ -29,6 +33,7 @@ import {
    buildResolveConflictsPrompt,
    resolveThreadPanelPullRequestAction,
    buildPullRequestCommentContext,
@@ -31,7 +30,7 @@ index b7c31f9a1c3c1c66d48629d9b4dc470d0ce9a4f4..bb7a10087fa42a2e525f857eedb59aa6
    buildFixFindingHandoff,
    canDeletePullRequestBranch,
    buildFixFindingsHandoff,
-@@ -1000,6 +1007,19 @@ describe("asking about a change rather than working on it", () => {
+@@ -1007,6 +1012,19 @@ describe("asking about a change rather than working on it", () => {
      isDraft: false,
    };
  

@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index 425a5cecac599086e59b6d8bf899165c2fe2f920..be4deca880186721ee4e33a9da1c84d58c86f498 100644
+index 7df9f595d855340f8d769f7e83937fd06ff398b1..3706fda0f2bee09f23e610c89ef4f1214aae91fc 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-@@ -44,6 +44,7 @@ import {
+@@ -45,6 +45,7 @@ import {
  import type {
    EnvironmentId,
    MessageId,
@@ -11,15 +11,15 @@ index 425a5cecac599086e59b6d8bf899165c2fe2f920..be4deca880186721ee4e33a9da1c84d5
    RuntimeRequestId,
    ScopedThreadRef,
    ServerConfig as T3ServerConfig,
-@@ -310,6 +311,7 @@ export interface ThreadDetailScreenProps {
-   ) => Promise<MessageId | null>;
+@@ -319,6 +320,7 @@ export interface ThreadDetailScreenProps {
+   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
 +  readonly onUpdateThreadInteractionMode?: (interactionMode: ProviderInteractionMode) => void;
    readonly onRespondToApproval: ApprovalResponder;
    readonly onSelectUserInputOption: (
      requestId: RuntimeRequestId,
-@@ -1930,6 +1932,7 @@ function ThreadDetailBody(
+@@ -1980,6 +1982,7 @@ function ThreadDetailBody(
                          onSendMessage={handleSendMessage}
                          onShowUsageLimits={showUsageLimits}
                          canSwitchProvider={props.canSwitchThreadProvider}

@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): SettingsRow takes device-setting lock keys, shows Locked by and the admin lock button.
 diff --git a/apps/web/src/components/settings/settingsLayout.tsx b/apps/web/src/components/settings/settingsLayout.tsx
-index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694ba08e22e 100644
+index 22773a6a545bdbb89672329b23ad0e2abbbf136e..e7fd9145f41bacd92d683b3d118faf4364a9ea20 100644
 --- a/apps/web/src/components/settings/settingsLayout.tsx
 +++ b/apps/web/src/components/settings/settingsLayout.tsx
 @@ -4,6 +4,12 @@ import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/envi
@@ -16,7 +16,7 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
  import {
    DEFAULT_SERVER_SETTINGS,
    isManagedSettingPath,
-@@ -39,6 +45,7 @@ import {
+@@ -40,6 +46,7 @@ import {
  
  const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
  const EMPTY_MANAGED_PATHS: readonly string[] = [];
@@ -24,7 +24,7 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
  
  declare module "@tanstack/react-router" {
    interface HistoryState {
-@@ -315,6 +322,7 @@ export function SettingsRow({
+@@ -321,6 +328,7 @@ export function SettingsRow({
    devicePreference = false,
    settingKeys = EMPTY_SETTING_KEYS,
    managedPaths = EMPTY_MANAGED_PATHS,
@@ -32,7 +32,7 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
    mixed: mixedOverride,
    managed,
    children,
-@@ -331,6 +339,8 @@ export function SettingsRow({
+@@ -337,6 +345,8 @@ export function SettingsRow({
    /** Saved on this device, so a project cannot override it and the row is read-only there. */
    devicePreference?: boolean;
    settingKeys?: readonly (keyof ServerSettings)[];
@@ -41,7 +41,7 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
    /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
    managedPaths?: readonly string[];
    mixed?: boolean;
-@@ -379,6 +389,18 @@ export function SettingsRow({
+@@ -386,6 +396,18 @@ export function SettingsRow({
      mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
    const source =
      context && isProjectScope ? scopedSettingsSource(context.targets, scopedKeys) : null;
@@ -60,7 +60,7 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
    const unavailable =
      serverScoped &&
      (!canWriteSettings ||
-@@ -400,6 +422,7 @@ export function SettingsRow({
+@@ -407,6 +429,7 @@ export function SettingsRow({
    const renderedReset =
      unavailable ||
      deviceReadOnly ||
@@ -68,60 +68,46 @@ index 9a473e043b241e4a3c8016c0ab0724b70b2ad3d7..3054d90b26b0f96411786ec0544cb694
      managedBy !== undefined ||
      managed !== undefined ? null : isProjectScope && scopedKeys.length > 0 ? (
        source === "project" || source === "mixed" ? (
-@@ -435,28 +458,30 @@ export function SettingsRow({
+@@ -461,21 +484,23 @@ export function SettingsRow({
    const renderedControl =
      managed !== undefined && control
        ? inertControl(managed)
 -      : managedBy !== undefined && control
--        ? inertControl(`Managed by ${managedBy}.`)
+-        ? inertControl(gt("Managed by {organization}.", { organization: managedBy }))
 -        : unavailable && control
 -          ? inertControl(
 -              !canWriteSettings
--                ? `This connection lacks permission to change settings on ${
--                    context
--                      ? context.connectedEnvironments
--                          .filter((target) => !writableIds.has(target.environmentId))
--                          .map((target) => target.label)
--                          .join(", ") || "the selected environment"
--                      : (primaryEnvironment?.label ?? "the primary environment")
--                  }.`
+-                ? lackingPermissionMessage()
 -                : context
--                  ? "Reconnect the selected environment to change this setting."
+-                  ? gt("Reconnect the selected environment to change this setting.")
 -                  : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
 -            )
 -          : environmentWide && control
--            ? inertControl("Environment-wide setting. Select an environment to change it.")
+-            ? inertControl(gt("Environment-wide setting. Select an environment to change it."))
 -            : deviceReadOnly && control
--              ? inertControl("Saved on this device. Select All projects to change it.")
+-              ? inertControl(gt("Saved on this device. Select All projects to change it."))
 -              : control;
 +      : rowLock.reason !== undefined && control
 +        ? inertControl(rowLock.reason)
 +        : managedBy !== undefined && control
-+          ? inertControl(`Managed by ${managedBy}.`)
++          ? inertControl(gt("Managed by {organization}.", { organization: managedBy }))
 +          : unavailable && control
 +            ? inertControl(
 +                !canWriteSettings
-+                  ? `This connection lacks permission to change settings on ${
-+                      context
-+                        ? context.connectedEnvironments
-+                            .filter((target) => !writableIds.has(target.environmentId))
-+                            .map((target) => target.label)
-+                            .join(", ") || "the selected environment"
-+                        : (primaryEnvironment?.label ?? "the primary environment")
-+                    }.`
++                  ? lackingPermissionMessage()
 +                  : context
-+                    ? "Reconnect the selected environment to change this setting."
++                    ? gt("Reconnect the selected environment to change this setting.")
 +                    : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
 +              )
 +            : environmentWide && control
-+              ? inertControl("Environment-wide setting. Select an environment to change it.")
++              ? inertControl(gt("Environment-wide setting. Select an environment to change it."))
 +              : deviceReadOnly && control
-+                ? inertControl("Saved on this device. Select All projects to change it.")
++                ? inertControl(gt("Saved on this device. Select All projects to change it."))
 +                : control;
    const customized =
      context !== null &&
      settingKeys.some((key) =>
-@@ -530,6 +555,22 @@ export function SettingsRow({
+@@ -555,6 +580,22 @@ export function SettingsRow({
              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                {renderedReset}
              </span>

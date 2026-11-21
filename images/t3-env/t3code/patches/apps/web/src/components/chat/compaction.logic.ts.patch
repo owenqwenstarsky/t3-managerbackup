@@ -1,9 +1,9 @@
 # Exports providerSupportsManualCompaction for the restored composer context window indicator (removed upstream in pingdotgg/t3code#33131).
 diff --git a/apps/web/src/components/chat/compaction.logic.ts b/apps/web/src/components/chat/compaction.logic.ts
-index ff3edb8e66b93f981e1155341c867ef01c0bc297..776ba6890a0902ac67a66b9e0846a6a37add445a 100644
+index 706fde340c583d84ffbf949bcb921841cfc3c44d..3aa55089b0454ae8f910772eee4aa5043e02bd02 100644
 --- a/apps/web/src/components/chat/compaction.logic.ts
 +++ b/apps/web/src/components/chat/compaction.logic.ts
-@@ -4,7 +4,7 @@ import {
+@@ -7,7 +7,7 @@ import {
    type ProviderInstanceEntry,
  } from "../../providerInstances";
  

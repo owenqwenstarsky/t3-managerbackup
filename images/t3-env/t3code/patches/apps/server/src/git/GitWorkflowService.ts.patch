@@ -1,6 +1,6 @@
 # Multi-repo projects: the workflow layer wraps itself with AggregateGitWorkflow.
 diff --git a/apps/server/src/git/GitWorkflowService.ts b/apps/server/src/git/GitWorkflowService.ts
-index 287207840ad6a76a3e67bff4981303ab3714e71c..b3be52b3a56a460928ad7bbe4714772203cf7d10 100644
+index f012a65bb069245d3f2878363977e29ce974fdb3..466f55dc6cccb9f7f4a367d9d07fd9977b74388c 100644
 --- a/apps/server/src/git/GitWorkflowService.ts
 +++ b/apps/server/src/git/GitWorkflowService.ts
 @@ -33,6 +33,7 @@ import * as GitManager from "./GitManager.ts";
@@ -11,7 +11,7 @@ index 287207840ad6a76a3e67bff4981303ab3714e71c..b3be52b3a56a460928ad7bbe47147722
  
  export class GitWorkflowService extends Context.Service<
    GitWorkflowService,
-@@ -550,4 +551,8 @@ export const make = Effect.gen(function* () {
+@@ -552,4 +553,8 @@ export const make = Effect.gen(function* () {
    });
  });
  

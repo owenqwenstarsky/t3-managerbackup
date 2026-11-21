@@ -1,6 +1,6 @@
 # Multi-repo projects: reads and writes may reach repositories linked into an aggregate folder.
 diff --git a/apps/server/src/workspace/WorkspaceFileSystem.ts b/apps/server/src/workspace/WorkspaceFileSystem.ts
-index 494472e4ce68d1ee10e0dae1b3693f2c2e12f29a..f6d845269be8ccde3b63c852b14e0d6df504e008 100644
+index 8c3121aed6dbbec9046625bc4ed33efce816b181..0a46db24d2f278954d97a756ecabfdb144de91fd 100644
 --- a/apps/server/src/workspace/WorkspaceFileSystem.ts
 +++ b/apps/server/src/workspace/WorkspaceFileSystem.ts
 @@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
@@ -20,7 +20,7 @@ index 494472e4ce68d1ee10e0dae1b3693f2c2e12f29a..f6d845269be8ccde3b63c852b14e0d6d
    const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
    const isServerInternalPath = yield* makeIsServerInternalPath;
    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-@@ -356,7 +359,12 @@ export const make = Effect.gen(function* () {
+@@ -366,7 +369,12 @@ export const make = Effect.gen(function* () {
            cause,
          }),
      });
@@ -34,7 +34,7 @@ index 494472e4ce68d1ee10e0dae1b3693f2c2e12f29a..f6d845269be8ccde3b63c852b14e0d6d
        return yield* new WorkspaceFilePathEscapeError({
          workspaceRoot: input.cwd,
          relativePath: input.relativePath,
-@@ -560,7 +568,10 @@ export const make = Effect.gen(function* () {
+@@ -570,7 +578,10 @@ export const make = Effect.gen(function* () {
        }),
      );
      if (

@@ -1,6 +1,6 @@
 # Multi-repo projects: the runtime policy lists external repository paths for providers.
 diff --git a/apps/server/src/orchestration-v2/RuntimePolicy.ts b/apps/server/src/orchestration-v2/RuntimePolicy.ts
-index f0d0ae38577d1578ab022000b72781bc367120e3..e895add8057f914f4c69cdaa022e8d45a5e1b61c 100644
+index ca7f70561046ddaa1305a634c4400e781a5ec436..9e007b450c568486ec443d909b5cad729807f772 100644
 --- a/apps/server/src/orchestration-v2/RuntimePolicy.ts
 +++ b/apps/server/src/orchestration-v2/RuntimePolicy.ts
 @@ -159,36 +159,43 @@ export const layerFromProjectStore: Layer.Layer<

@@ -1,7 +1,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): labels for the share RPCs.
 # Boards (see PATCHING.md → Boards): names the t3m.boards.call RPC for instrumentation.
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index 4549ee8a33c10885b2237fce5375781b9b168df3..8e9df7b3cbfd8c259f48cfec0f443df3eed757dd 100644
+index a2b698657afcb2ae30ea95c6d5ef6fc74aa9f648..2643951a90753ec4890ed9177c2ce9dc02414527 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
 @@ -12,6 +12,14 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];

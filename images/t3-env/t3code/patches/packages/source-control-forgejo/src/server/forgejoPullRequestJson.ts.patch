@@ -1,9 +1,9 @@
 # Open, non-draft pull requests with mergeable=false show as conflicting; upstream left them "unknown", so Gitea conflicts never appeared.
 diff --git a/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts b/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
-index a1976ee689290982e7ea7d9506cf7a96ad11a180..58b7aeae86ff9b0a8bc2fa2687f7e42a044d926b 100644
+index f4a4f3f15385d79e0d0382d64afe39a252997fb4..37f34f52622adaf58729ef552ed61cdabbd93c9f 100644
 --- a/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
 +++ b/packages/source-control-forgejo/src/server/forgejoPullRequestJson.ts
-@@ -129,6 +129,8 @@ export function forgejoActor(
+@@ -131,6 +131,8 @@ export function forgejoActor(
  }
  
  export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
@@ -12,7 +12,7 @@ index a1976ee689290982e7ea7d9506cf7a96ad11a180..58b7aeae86ff9b0a8bc2fa2687f7e42a
    return {
      number: pr.number,
      title: pr.title,
-@@ -137,10 +139,15 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
+@@ -139,10 +141,15 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
      headBranch: forgejoHeadBranch(pr),
      baseBranch: pr.base.ref,
      headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,

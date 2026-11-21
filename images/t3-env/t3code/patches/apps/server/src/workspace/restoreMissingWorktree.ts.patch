@@ -1,6 +1,6 @@
 # Multi-repo projects: a repository missing from a multi-repo worktree folder is recreated, on turn start and terminal launch.
 diff --git a/apps/server/src/workspace/restoreMissingWorktree.ts b/apps/server/src/workspace/restoreMissingWorktree.ts
-index dee23025dbf4140fd7b6ec5d6135bc89f2d31ca4..f3bd56a77ed52e2dc8df1bff69b3fc44238110e7 100644
+index c2c3c00eb7741043272c34a56d41601132dc8d45..1cdd332ca0a9cb74710057dc3a548c4058e9fe78 100644
 --- a/apps/server/src/workspace/restoreMissingWorktree.ts
 +++ b/apps/server/src/workspace/restoreMissingWorktree.ts
 @@ -11,6 +11,7 @@ import * as ServerConfig from "../config.ts";

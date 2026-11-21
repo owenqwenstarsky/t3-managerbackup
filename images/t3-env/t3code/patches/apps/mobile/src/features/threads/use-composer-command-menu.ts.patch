@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/use-composer-command-menu.ts b/apps/mobile/src/features/threads/use-composer-command-menu.ts
-index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398da2020d2f 100644
+index 7c8070dbeebdc7bbf62a241130a83a8f655fad5f..f839a857e79378e9b05dffbfca3932178abb9b07 100644
 --- a/apps/mobile/src/features/threads/use-composer-command-menu.ts
 +++ b/apps/mobile/src/features/threads/use-composer-command-menu.ts
 @@ -3,6 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
@@ -11,17 +11,19 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
    ServerProvider,
    ThreadId,
    ThreadPullRequestLink,
-@@ -106,20 +107,41 @@ export function buildComposerSlashCommandItems(input: {
-   /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
-   readonly offersFreshSession?: boolean;
-   readonly offersSideChat?: boolean;
--  readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
-+  readonly allowInteractionMode: boolean;
-+  readonly selectedProviderStatus: Pick<
-+    ServerProvider,
-+    "driver" | "slashCommands" | "showInteractionModeToggle"
-+  > | null;
- }): ComposerCommandItem[] {
+@@ -115,22 +116,43 @@ export function buildComposerSlashCommandItems(
+     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
+     readonly offersFreshSession?: boolean;
+     readonly offersSideChat?: boolean;
+-    readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
++    readonly allowInteractionMode: boolean;
++    readonly selectedProviderStatus: Pick<
++      ServerProvider,
++      "driver" | "slashCommands" | "showInteractionModeToggle"
++    > | null;
+   },
+   resolve: MessageResolver = m,
+ ): ComposerCommandItem[] {
    const query = input.query.toLowerCase();
 -  const items: ComposerCommandItem[] = "model".includes(query)
 -    ? [
@@ -30,7 +32,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
 -          type: "slash-command",
 -          command: "model",
 -          label: "/model",
--          description: "Switch model",
+-          description: resolve(msg("Switch model")),
 -        },
 -      ]
 -    : [];
@@ -42,7 +44,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
 +      type: "slash-command",
 +      command: "model",
 +      label: "/model",
-+      description: "Switch model",
++      description: resolve(msg("Switch model")),
 +    },
 +    {
 +      id: "cmd:plan",
@@ -65,7 +67,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
  
    // Providers expand commands only at the start of a message. T3 commands
    // change local state and do not have this restriction, except `/clear`.
-@@ -220,8 +242,24 @@ export function resolveComposerCommandSelection(input: {
+@@ -231,8 +253,24 @@ export function resolveComposerCommandSelection(input: {
    readonly draftMessage: string;
    readonly trigger: Pick<ComposerTrigger, "rangeStart" | "rangeEnd">;
    readonly item: ComposerCommandItem;
@@ -91,7 +93,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
    let replacement = "";
    if (item.type === "path") {
      replacement = `${serializeComposerFileLink(item.path)} `;
-@@ -234,7 +272,10 @@ export function resolveComposerCommandSelection(input: {
+@@ -245,7 +283,10 @@ export function resolveComposerCommandSelection(input: {
    } else if (item.type === "model") {
      replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
    }
@@ -103,7 +105,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
  }
  
  export function useComposerCommandMenu({
-@@ -255,6 +296,7 @@ export function useComposerCommandMenu({
+@@ -266,6 +307,7 @@ export function useComposerCommandMenu({
    offersUsageLimits = false,
    enabled = true,
    onChangeDraftMessage,
@@ -111,7 +113,7 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
    onUsageLimits,
    onOpenModelPicker,
    modelOptions,
-@@ -280,6 +322,7 @@ export function useComposerCommandMenu({
+@@ -291,6 +333,7 @@ export function useComposerCommandMenu({
    readonly offersUsageLimits?: boolean;
    readonly enabled?: boolean;
    readonly onChangeDraftMessage: (value: string) => void;
@@ -119,15 +121,15 @@ index 0062fece9602ee4f40971eac33e71ad208e4efcd..feddbb84c44b7c1f04b0121c2c73398d
    readonly onUsageLimits?: () => void;
    /** `/model` opens this picker instead of inserting text. */
    readonly onOpenModelPicker: () => void;
-@@ -394,6 +437,7 @@ export function useComposerCommandMenu({
-         offersUsageLimits,
-         offersFreshSession: onFreshSession !== undefined,
-         offersSideChat,
-+        allowInteractionMode: onUpdateInteractionMode !== undefined,
-         selectedProviderStatus: selectedProviderStatus
-           ? {
-               ...selectedProviderStatus,
-@@ -654,9 +698,19 @@ export function useComposerCommandMenu({
+@@ -408,6 +451,7 @@ export function useComposerCommandMenu({
+           offersUsageLimits,
+           offersFreshSession: onFreshSession !== undefined,
+           offersSideChat,
++          allowInteractionMode: onUpdateInteractionMode !== undefined,
+           selectedProviderStatus: selectedProviderStatus
+             ? {
+                 ...selectedProviderStatus,
+@@ -685,9 +729,19 @@ export function useComposerCommandMenu({
        return;
      }
  

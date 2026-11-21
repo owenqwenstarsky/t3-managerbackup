@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useComposerResume.ts b/apps/web/src/components/chat/useComposerResume.ts
-index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee39864b4de 100644
+index a38800c38ecbf79e6c49f5f7398d5f59c9d46ca5..4afae42363508a9f7bcab129d1bcafc78727e90e 100644
 --- a/apps/web/src/components/chat/useComposerResume.ts
 +++ b/apps/web/src/components/chat/useComposerResume.ts
-@@ -13,7 +13,6 @@ import {
+@@ -16,7 +16,6 @@ import {
  import { useState } from "react";
  import { newMessageId } from "~/lib/utils";
  import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -11,7 +11,7 @@ index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee3
  import { threadEnvironment } from "../../state/threads";
  import { useOrchestrationCommand } from "../../state/use-orchestration-command";
  import type { makeThreadErrorSetter } from "../ChatView.logic";
-@@ -34,6 +33,7 @@ interface ComposerResumeInput {
+@@ -37,6 +36,7 @@ interface ComposerResumeInput {
    readonly threadDetailLoading: boolean;
    readonly activeEnvironmentUnavailable: boolean;
    readonly runtimeMode: RuntimeMode;
@@ -19,7 +19,7 @@ index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee3
    readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
    readonly composerRef: ComposerHandleRef;
    readonly persistThreadSettingsForNextTurn: (input: {
-@@ -66,6 +66,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -69,6 +69,7 @@ export function useComposerResume(input: ComposerResumeInput) {
      threadDetailLoading,
      activeEnvironmentUnavailable,
      runtimeMode,
@@ -27,7 +27,7 @@ index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee3
      localCheckoutBranchMismatch,
      composerRef,
      persistThreadSettingsForNextTurn,
-@@ -118,7 +119,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -121,7 +122,7 @@ export function useComposerResume(input: ComposerResumeInput) {
            ? { branch: localCheckoutBranchMismatch.currentBranch }
            : {}),
          runtimeMode,
@@ -36,7 +36,7 @@ index 7dac1a5d8e105d9137629e4006533b8163503b4e..cc22636019474932f9953c1f569e1ee3
        });
        if (settingsResult._tag === "Failure") return settingsResult;
        const turnResult = await startThreadTurn({
-@@ -134,7 +135,7 @@ export function useComposerResume(input: ComposerResumeInput) {
+@@ -137,7 +138,7 @@ export function useComposerResume(input: ComposerResumeInput) {
              attachments: [],
            },
            runtimeMode,

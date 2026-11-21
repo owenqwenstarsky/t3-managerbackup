@@ -1,14 +1,14 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/settings/settings-search.ts b/apps/mobile/src/features/settings/settings-search.ts
-index 77fbdfd7be975726a870c913cf892d8df949693b..b68e36c7ac8004c50081446350c2988d8d9883d0 100644
+index 9b8334641290da764118d356518fe7f5cbd16d2d..1a90793d47e99d2c6a0de2596ce937bc30b9a74a 100644
 --- a/apps/mobile/src/features/settings/settings-search.ts
 +++ b/apps/mobile/src/features/settings/settings-search.ts
-@@ -109,6 +109,8 @@ const SETTINGS_SEARCH_TERMS = {
-     "start from remote",
+@@ -154,6 +154,8 @@ const SETTINGS_SEARCH_TERMS = {
+     msg("start from remote", { $context: "settings search keyword" }),
    ],
    SettingsLabs: [
 +    "legacy",
 +    "plan mode",
-     "beta",
-     "linked environments",
-     "link machine",
+     msg("beta", { $context: "settings search keyword" }),
+     msg("linked environments", { $context: "settings search keyword" }),
+     msg("link machine", { $context: "settings search keyword" }),

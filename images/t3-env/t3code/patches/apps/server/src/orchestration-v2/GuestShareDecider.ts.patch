@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): only the server sets sharedBy; queued shared messages can't be edited; mode ceilings.
 diff --git a/apps/server/src/orchestration-v2/GuestShareDecider.ts b/apps/server/src/orchestration-v2/GuestShareDecider.ts
-index 00f9f8ae3b9d224668b54d387492b7afeefda75b..b341aa7900301378b31f2c23a3877f8ddd8805ba 100644
+index 9173d4e6d4e373c4b1eb84b4d34b7d6ee6527d01..23d2eb856f02f10719550c8bdae741ac444456cb 100644
 --- a/apps/server/src/orchestration-v2/GuestShareDecider.ts
 +++ b/apps/server/src/orchestration-v2/GuestShareDecider.ts
-@@ -248,8 +248,12 @@ export function guestShareAfterCancelledSend(
+@@ -251,8 +251,12 @@ export function guestShareAfterCancelledSend(
  /** Guest attribution comes only from `decideGuestMessageSend`; a client cannot claim it. */
  export function withoutGuestAttribution<
    C extends { readonly context?: OrchestrationMessageContext | undefined },

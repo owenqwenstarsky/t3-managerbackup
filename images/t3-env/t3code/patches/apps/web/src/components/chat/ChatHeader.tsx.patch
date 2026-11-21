@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 # Boards (see PATCHING.md → Boards): the card chip / Add to board in the thread header.
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee9a343c7b 100644
+index 133c80f304d0aa058c39a2d003409ba7c5c570d5..a97ef9359bd180e8d57990116830a946903ae637 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
-@@ -27,7 +27,8 @@ import { toastManager } from "../ui/toast";
+@@ -28,7 +28,8 @@ import { toastManager } from "../ui/toast";
  import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
  import { readLocalApi } from "~/localApi";
  import { threadEnvironment } from "../../state/threads";
@@ -14,7 +14,7 @@ index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee
  import { useAtomValue } from "@effect/atom-react";
  import { useOrchestrationCommand } from "../../state/use-orchestration-command";
  import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-@@ -42,7 +43,8 @@ import { observeResize } from "~/lib/observeResize";
+@@ -43,7 +44,8 @@ import { observeResize } from "~/lib/observeResize";
  import { cn } from "~/lib/utils";
  import { textDirection } from "~/textDirection";
  import { useClientSettings } from "../../hooks/useSettings";
@@ -24,7 +24,7 @@ index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee
  
  interface ChatHeaderProps {
    activeThreadEnvironmentId: EnvironmentId;
-@@ -89,11 +91,10 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -91,11 +93,10 @@ export const ChatHeader = memo(function ChatHeader({
    const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
    const [collapseParentTitle, setCollapseParentTitle] = useState(false);
    const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
@@ -40,7 +40,7 @@ index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee
    const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
      reportFailure: false,
    });
-@@ -202,7 +203,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -204,7 +205,7 @@ export const ChatHeader = memo(function ChatHeader({
      projectCwd: activeProjectCwd,
      onStartRename: startRename,
      onFind: onFindInThread,
@@ -49,8 +49,8 @@ index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee
    });
    const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
      if (isTrailingDoubleClick(event.detail)) return;
-@@ -259,7 +260,7 @@ export const ChatHeader = memo(function ChatHeader({
-         ariaLabel="Thread breadcrumb"
+@@ -261,7 +262,7 @@ export const ChatHeader = memo(function ChatHeader({
+         ariaLabel={gt("Thread breadcrumb")}
          className="flex-1 overflow-clip [overflow-clip-margin:2px]"
        >
 -        {activeProject ? (
@@ -58,7 +58,7 @@ index 22e02b228a24dc667e955ac9f042122f4e7b616f..931e4cda919b30867a79eebe40b1e9ee
            <>
              <WorkspaceBreadcrumbItem className="shrink">
                <Tooltip>
-@@ -398,7 +399,16 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -411,7 +412,16 @@ export const ChatHeader = memo(function ChatHeader({
            ) : null}
          </WorkspaceBreadcrumbItem>
        </WorkspaceBreadcrumb>

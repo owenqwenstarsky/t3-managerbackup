@@ -1,6 +1,6 @@
 # Tests for gt: login parsing, precedence over fj/tea, API error mapping, discovery; existing tests run without gt. Conflicting mergeability rows.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
-index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a13b983375 100644
+index cd65a8ab620508d8e6c4bbc7d268e34f72681c56..12654b801ab13ab4eeae5caf30a14d93d6a370c0 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoSourceControlProvider.test.ts
 @@ -6,13 +6,18 @@ import * as FileSystem from "effect/FileSystem";
@@ -51,7 +51,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              return Effect.succeed(processOutput(""));
-@@ -555,7 +574,9 @@ it.effect.each([
+@@ -578,7 +597,9 @@ it.effect.each([
    ["Ready", false, true, false, "mergeable"],
    ["Draft", true, false, true, "unknown"],
    ["WIP: Legacy draft", undefined, false, true, "unknown"],
@@ -62,7 +62,15 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
  ] as const)(
    "reads Forgejo mergeability for %s (draft=%s, mergeable=%s) across list, summary and detail",
    ([title, draft, mergeable, isDraft, mergeability]) => {
-@@ -1597,6 +1618,297 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
+@@ -1201,6 +1222,7 @@ it.effect(
+               TestSourceControlHost.layer({
+                 process: {
+                   run: (input) => {
++                    if (input.command === "gt") return missingGt(input);
+                     if (input.args[0] === "login")
+                       return Effect.succeed(
+                         processOutput(
+@@ -1715,6 +1737,305 @@ it.effect("rejects HTTP failures even when tea exits successfully", () =>
    ),
  );
  
@@ -118,7 +126,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
 +      body: { state: "closed" },
 +    });
 +    assert.include(updated.stderr, 'Link: <http://forgejo.local:3000/next>; rel="next"');
-+    const failures = yield* Effect.forEach(["pulls/404", "pulls/401"], (path) =>
++    const failures = yield* Effect.forEach(["pulls/404", "pulls/401", "pulls/huge"], (path) =>
 +      cli.api({ cwd: "/repo", repository, path: `repos/maria/project/${path}` }).pipe(Effect.flip),
 +    );
 +    assert.deepStrictEqual(
@@ -126,6 +134,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
 +      [
 +        ["gt", "not-found", 404],
 +        ["gt", "authentication", undefined],
++        ["gt", "invalid-response", undefined],
 +      ],
 +    );
 +    assert.strictEqual(
@@ -205,6 +214,13 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
 +                  stderr: 'HTTP/1.1 200 OK\nLink: <http://forgejo.local:3000/next>; rel="next"\n',
 +                }),
 +              );
++            }
++            if (args.endsWith("pulls/huge")) {
++              assert.strictEqual(input.maxOutputBytes, 16 * 1024 * 1024);
++              return Effect.succeed({
++                ...processOutput("[", { stderr: "HTTP/1.1 200 OK\n" }),
++                stdoutTruncated: true,
++              });
 +            }
 +            return Effect.succeed(
 +              args.endsWith("pulls/404")
@@ -360,7 +376,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
  it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
    Effect.gen(function* () {
      const cli = yield* ForgejoCli.make;
-@@ -1631,27 +1943,36 @@ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
+@@ -1749,27 +2070,36 @@ it.effect("keeps Gitea's failure reason when tea reports an HTTP error", () =>
        TestSourceControlHost.layer({
          process: {
            run: (input) =>
@@ -418,7 +434,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
          },
        }),
      ),
-@@ -1729,6 +2050,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
+@@ -1847,6 +2177,7 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -426,7 +442,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
              if (input.command === "git")
                return Effect.succeed(
                  processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) }),
-@@ -1867,6 +2189,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
+@@ -1985,6 +2316,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
        TestSourceControlHost.layer({
          process: {
            run: (input) => {
@@ -434,7 +450,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
              commands.push(input.command);
              if (input.command === "git") {
                repositoryCwd = input.cwd;
-@@ -1995,6 +2318,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
+@@ -2113,6 +2445,7 @@ it.effect("loads later fj review pages when the server caps pages below the requ
                  processOutput("origin\thttps://forgejo.test/maria/project.git (fetch)"),
                );
              }
@@ -442,7 +458,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
              assert.strictEqual(input.command, "fj");
              assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
              assert.strictEqual(input.cwd, "/home/maria");
-@@ -2123,6 +2447,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2241,6 +2574,7 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
            TestSourceControlHost.layer({
              process: {
                run: (input) => {
@@ -450,7 +466,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
                  assert.strictEqual(
                    input.command,
                    "fj",
-@@ -2139,44 +2464,64 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
+@@ -2257,44 +2591,64 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
  );
  
  it.effect(
@@ -525,7 +541,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
                    assert.deepStrictEqual(input, {
                      cwd: "/repo",
                      baseUrl: "http://forgejo.local:3000",
-@@ -2215,6 +2560,49 @@ it.effect(
+@@ -2333,6 +2687,49 @@ it.effect(
                        return Effect.succeed(
                          processOutput("http://forgejo.local:3000/maria/project.git\n"),
                        );
@@ -575,7 +591,7 @@ index 76137928af065dc100a5439664463067d13224e6..746fb1dbaf1a1ad6cc85f3dbaf3a58a1
                      if (input.command === "fj") {
                        assert.strictEqual(input.cwd, "/home/maria");
                        if (scenario === "missing")
-@@ -2239,7 +2627,7 @@ it.effect(
+@@ -2357,7 +2754,7 @@ it.effect(
                        ]);
                        return Effect.succeed(
                          processOutput("", {

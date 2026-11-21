@@ -1,6 +1,6 @@
 # Install and sign-in hints name gt first.
 diff --git a/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts b/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
-index 70114b9fe45ddd42040d7d6a6738aa2bb1b866c0..aeb32fd1d60339c8f6e8e5a7edf9d16b37e5aa8d 100644
+index e6c8a47a922eed7cc4377b345129e1ec20c9aab2..918c879719acf7d5051735ac788ee945161b0d85 100644
 --- a/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
 +++ b/packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts
 @@ -68,9 +68,9 @@ const ForgejoUserSearch = Schema.Struct({

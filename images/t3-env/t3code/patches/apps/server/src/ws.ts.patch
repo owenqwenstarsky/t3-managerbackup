@@ -2,7 +2,7 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPC handlers; filtered shell, redacted config, sharedBy stamping and mode ceiling for share sessions.
 # Boards (see PATCHING.md → Boards): handles t3m.boards.call through the dashboard client.
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8aff8e549e1 100644
+index 7b4c232b92680e2d8f80199b61bfa58484f28d05..746457d4630fe9b9261495b81f3b94d1c844e053 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -1,3 +1,19 @@
@@ -33,7 +33,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
    AcpRegistryOperationError,
    CommandId,
    authScopeResponse,
-@@ -126,7 +143,6 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
+@@ -128,7 +145,6 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
  import * as DocumentText from "./provider/DocumentText.ts";
  import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
  import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -41,7 +41,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
  import {
    bufferShellLiveStream,
    coalesceShellApplicationEvents,
-@@ -204,6 +220,7 @@ import {
+@@ -206,6 +222,7 @@ import {
    attachmentRelativePath,
    chatAttachmentStableKey,
    createDeterministicAttachmentId,
@@ -49,7 +49,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
  } from "./attachmentStore.ts";
  import { parseBase64DataUrl } from "./imageMime.ts";
  import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
-@@ -530,6 +547,7 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
+@@ -535,6 +552,7 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
      readonly dataUrl: string;
    }>;
  }) {
@@ -57,7 +57,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
    const config = yield* ServerConfig.ServerConfig;
    const fileSystem = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
-@@ -556,10 +574,12 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
+@@ -561,10 +579,12 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
            message: `Attachment ${attachment.name} size does not match its payload.`,
          });
        }
@@ -74,7 +74,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
        if (rawId === null) {
          return yield* new PersistChatAttachmentsError({
            message: "Could not allocate an attachment identifier.",
-@@ -583,6 +603,10 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
+@@ -588,6 +608,10 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
                }),
            ),
          );
@@ -85,7 +85,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
        return persisted;
      }),
      { concurrency: 2 },
-@@ -1134,6 +1158,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
+@@ -1146,6 +1170,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
      readonly knownProjectIdentities?: string;
      readonly requestCompletionMarker?: boolean;
      readonly omitIdleSubagents?: boolean;
@@ -93,7 +93,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
      readonly omitOlderSettled?: boolean;
    }) {
      const sql = yield* SqlClient.SqlClient;
-@@ -1142,14 +1167,47 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
+@@ -1154,14 +1179,47 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
      const projects = yield* ProjectStore.ProjectStoreV2;
      const projectService = yield* ProjectService.ProjectService;
      const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -143,7 +143,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          return {
            snapshot: {
              schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
-@@ -1165,13 +1223,28 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
+@@ -1177,13 +1235,28 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
      const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
        const forSubscriber = yield* loadSubscriberShellSnapshot({
          sql,
@@ -175,7 +175,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          latestSequence: applicationEvents.latestApplicationSequence,
          options: {
            omitIdleSubagents: input.omitIdleSubagents === true,
-@@ -1216,7 +1289,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
+@@ -1228,7 +1301,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
      const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
        events: ReadonlyArray<ShellApplicationEvent>,
      ) {
@@ -190,7 +190,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
        const threadIds = coalesced.flatMap((stored) =>
          "aggregateKind" in stored ? [] : [stored.event.threadId],
        );
-@@ -1284,7 +1363,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
+@@ -1296,7 +1375,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
              ]),
            );
            const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
@@ -199,7 +199,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
              identities.has(project.workspaceRoot)
                ? [{ ...project, repositoryIdentity: identities.get(project.workspaceRoot) ?? null }]
                : [],
-@@ -1428,6 +1507,10 @@ export const layerWsRpc = (
+@@ -1440,6 +1519,10 @@ export const layerWsRpc = (
    Layer.effectContext(
      Effect.gen(function* () {
        const currentSessionId = currentSession.sessionId;
@@ -210,15 +210,15 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
        const sql = yield* SqlClient.SqlClient;
        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
        const intakeContext = yield* Effect.context<
-@@ -1472,7 +1555,6 @@ export const layerWsRpc = (
+@@ -1485,7 +1568,6 @@ export const layerWsRpc = (
        const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
        const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
        const secretRequests = yield* SecretRequests.SecretRequests;
 -      const guestShares = yield* GuestShareService.GuestShareService;
        const pullRequests = yield* PullRequestService.PullRequestService;
-       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
-       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
-@@ -1833,15 +1915,18 @@ export const layerWsRpc = (
+       const issues = yield* IssueService.IssueService;
+       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+@@ -1849,15 +1931,18 @@ export const layerWsRpc = (
          const discovery = yield* resolveOpenDiscoveryForConfig({
            editors: externalLauncher.resolveAvailableEditors(),
            fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
@@ -243,7 +243,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
            environment,
            auth,
            cwd: config.cwd,
-@@ -1883,6 +1968,7 @@ export const layerWsRpc = (
+@@ -1899,6 +1984,7 @@ export const layerWsRpc = (
            ...(serverSettings.managedPolicy === undefined
              ? {}
              : { managedPolicy: serverSettings.managedPolicy }),
@@ -251,7 +251,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
            shellResumeCompletionMarker: true,
            shellThreadFamilies: true,
            threadLinkMetadata: true,
-@@ -1902,6 +1988,43 @@ export const layerWsRpc = (
+@@ -1918,6 +2004,43 @@ export const layerWsRpc = (
            ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
            serverTime: DateTime.formatIso(yield* DateTime.now),
          };
@@ -295,10 +295,10 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
        });
  
        const refreshGitStatus = (cwd: string) =>
-@@ -1962,8 +2085,37 @@ export const layerWsRpc = (
-       });
- 
-       const handlers = ServerWsRpcGroup.of({
+@@ -1992,8 +2115,37 @@ export const layerWsRpc = (
+         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
+         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
+         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
 -        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
 -          Effect.annotateCurrentSpan({
 +        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: Effect.fn(
@@ -335,7 +335,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
              "orchestration_v2.command_id": command.commandId,
              "orchestration_v2.command_type": command.type,
              "orchestration_v2.thread_id":
-@@ -1988,11 +2140,26 @@ export const layerWsRpc = (
+@@ -2018,15 +2170,30 @@ export const layerWsRpc = (
                      : ThreadMessageIntake.dispatchCommand(
                          ThreadManagementService.withCreationProvenance(command, {
                            createdBy: "user",
@@ -346,6 +346,10 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
 +                              ? command.creationSource
 +                              : "web",
                          }),
+                         {
+                           managesProviders:
+                             currentSession.scopes.includes(AuthProvidersManageScope),
+                         },
                        )
 -                  ).pipe(Effect.provide(intakeContext)),
 +                  ).pipe(
@@ -364,7 +368,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
                  )
                  .pipe(
                    Effect.tap((result) =>
-@@ -2011,12 +2178,18 @@ export const layerWsRpc = (
+@@ -2046,12 +2213,18 @@ export const layerWsRpc = (
                    }),
                  ),
              ),
@@ -386,7 +390,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
            nativeChildWork.getNativeChildWork(input),
          [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
-@@ -2078,8 +2251,20 @@ export const layerWsRpc = (
+@@ -2113,8 +2286,20 @@ export const layerWsRpc = (
            ),
          [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
            getOrchestrationV2ArchivedShellSnapshot,
@@ -409,7 +413,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
            threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
              Effect.mapError(
-@@ -2101,26 +2286,49 @@ export const layerWsRpc = (
+@@ -2136,26 +2321,49 @@ export const layerWsRpc = (
              ),
            ),
          [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
@@ -475,7 +479,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) =>
            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
              Effect.andThen(
-@@ -2278,7 +2486,17 @@ export const layerWsRpc = (
+@@ -2320,7 +2528,17 @@ export const layerWsRpc = (
              ),
            ),
          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
@@ -494,7 +498,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
            Stream.unwrap(
              Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-@@ -2294,7 +2512,9 @@ export const layerWsRpc = (
+@@ -2337,7 +2555,9 @@ export const layerWsRpc = (
          [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
            providerSessionManager.subscribePromptSuggestion(input.threadId),
          [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
@@ -505,7 +509,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
          [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-@@ -2312,10 +2532,20 @@ export const layerWsRpc = (
+@@ -2355,10 +2575,20 @@ export const layerWsRpc = (
            Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
              Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
            ),
@@ -530,7 +534,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.secretsAnswerRequest]: (input) =>
            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
              Effect.andThen(secretRequests.answer(input)),
-@@ -2699,7 +2929,25 @@ export const layerWsRpc = (
+@@ -2742,7 +2972,25 @@ export const layerWsRpc = (
            processResourceMonitor.readHistory(input),
          [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
            resourceTelemetry.readHistory(input),
@@ -557,7 +561,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
          [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
          [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-@@ -2707,19 +2955,21 @@ export const layerWsRpc = (
+@@ -2750,19 +2998,21 @@ export const layerWsRpc = (
          [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
          [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
@@ -591,7 +595,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
          [WS_METHODS.cloudInstallRelayClient]: (_input) =>
            Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
-@@ -2826,9 +3076,10 @@ export const layerWsRpc = (
+@@ -2869,9 +3119,10 @@ export const layerWsRpc = (
                      ),
                ),
              ),
@@ -604,7 +608,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
            withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
          [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
-@@ -2998,6 +3249,7 @@ export const layerWsRpc = (
+@@ -3041,6 +3292,7 @@ export const layerWsRpc = (
                (cause) =>
                  new ProjectMutationError({
                    commandId: mutation.commandId,
@@ -612,7 +616,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
                    message:
                      cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
                        ? cause.message
-@@ -3019,37 +3271,91 @@ export const layerWsRpc = (
+@@ -3062,37 +3314,91 @@ export const layerWsRpc = (
                  }),
              ),
            ),
@@ -729,7 +733,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
                  .pipe(
                    Effect.mapError(
                      (cause) =>
-@@ -3059,26 +3365,7 @@ export const layerWsRpc = (
+@@ -3102,26 +3408,7 @@ export const layerWsRpc = (
                        }),
                    ),
                  );
@@ -757,7 +761,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
                  Effect.mapError(
                    (cause) =>
                      new AssetWorkspaceContextResolutionError({
-@@ -3087,27 +3374,38 @@ export const layerWsRpc = (
+@@ -3130,27 +3417,38 @@ export const layerWsRpc = (
                      }),
                  ),
                );
@@ -814,7 +818,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.subscribeVcsBranch]: (input) => vcsStatusBroadcaster.streamBranchStatus(input),
          [WS_METHODS.vcsRefreshBranch]: (input) =>
            vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
-@@ -3248,11 +3546,15 @@ export const layerWsRpc = (
+@@ -3291,11 +3589,15 @@ export const layerWsRpc = (
          [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
          [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
          [WS_METHODS.previewClose]: (input) => previewManager.close(input),
@@ -832,7 +836,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
          [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
          [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
-@@ -3276,192 +3578,245 @@ export const layerWsRpc = (
+@@ -3319,192 +3621,245 @@ export const layerWsRpc = (
          [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
          [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
          [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
@@ -1255,7 +1259,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          [WS_METHODS.subscribeServerLifecycle]: (_input) =>
            Stream.unwrap(
              Effect.gen(function* () {
-@@ -3479,7 +3834,22 @@ export const layerWsRpc = (
+@@ -3522,7 +3877,22 @@ export const layerWsRpc = (
                const liveEvents = Stream.fromQueue(liveBuffer).pipe(
                  Stream.filter((event) => event.sequence > snapshot.sequence),
                );
@@ -1279,7 +1283,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
              }),
            ),
          [WS_METHODS.subscribeAuthAccess]: (_input) =>
-@@ -3609,6 +3979,31 @@ export const layer = Layer.unwrap(
+@@ -3655,6 +4025,31 @@ export const layer = Layer.unwrap(
              "sec-websocket-extensions"
            ];
          }
@@ -1311,7 +1315,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
          const clientAnalyticsProps = readClientAnalyticsProps(request);
          yield* analytics.recordOwners(readClientOwners(request), "client");
          const reportProfiles = yield* serverBrowser.profileReporter;
-@@ -3618,7 +4013,7 @@ export const layer = Layer.unwrap(
+@@ -3664,7 +4059,7 @@ export const layer = Layer.unwrap(
              Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
              Effect.provide(
                Layer.merge(
@@ -1320,7 +1324,7 @@ index 6defac543eaaca36a9863bb429b376b17cdeb39e..bf3f12bb94c6319aafa8066620ccb8af
                    // Anonymous product signal: the feature and its enum variant,
                    // credited to the connecting client's surface only.
                    const usage = featureUsage(method, payload);
-@@ -3702,7 +4097,10 @@ export const layer = Layer.unwrap(
+@@ -3753,7 +4148,10 @@ export const layer = Layer.unwrap(
            () =>
              Effect.raceFirst(
                framedRpcWebSocketHttpEffect,

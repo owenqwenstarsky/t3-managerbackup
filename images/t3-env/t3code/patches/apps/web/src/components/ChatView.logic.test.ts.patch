@@ -1,7 +1,7 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 # Multi-repo projects: default-branches base for multi-repo worktrees.
 diff --git a/apps/web/src/components/ChatView.logic.test.ts b/apps/web/src/components/ChatView.logic.test.ts
-index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d42113ec836a 100644
+index 298a7c9b44f015fd11d339970e27752c6150460f..bd2f4893068120196b6cc642a68fb54b8e1f0149 100644
 --- a/apps/web/src/components/ChatView.logic.test.ts
 +++ b/apps/web/src/components/ChatView.logic.test.ts
 @@ -13,6 +13,7 @@ import {
@@ -12,9 +12,9 @@ index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d421
    snapshotComposerSend,
    withMessageContext,
    deriveAvailableRevertTurnCounts,
-@@ -23,7 +24,11 @@ import {
-   recallCheckoutIsRepo,
+@@ -24,7 +25,11 @@ import {
    rememberCheckoutIsRepo,
+   threadErrorIsServerRuntime,
  } from "./ChatView.logic";
 -import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 +import {
@@ -25,7 +25,7 @@ index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d421
  import { deriveProviderInstanceEntries } from "../providerInstances";
  import { ensureInlineContextReferences } from "../lib/composerContextReferences";
  import {
-@@ -1322,6 +1327,7 @@ describe("planComposerTurn", () => {
+@@ -1323,6 +1328,7 @@ describe("planComposerTurn", () => {
      worktreePath: null,
      activeThreadBranch: "main",
      isScratchProject: false,
@@ -33,7 +33,7 @@ index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d421
      resumeCompactionTokens: null,
      keepFullHistory: false,
      phase: "ready" as const,
-@@ -1350,6 +1356,17 @@ describe("planComposerTurn", () => {
+@@ -1351,6 +1357,17 @@ describe("planComposerTurn", () => {
      });
    });
  
@@ -51,7 +51,7 @@ index dbbb445a5ec95e4377cf2d207754427b2a97d2bf..955c37ba2c0e95c641b60994a782d421
    it("queues behind a compaction of a stale session, except for /compact itself", () => {
      const stale = { ...base, resumeCompactionTokens: 120_000 };
      for (const messageText of ["hello", "/compactfoo"]) {
-@@ -1404,6 +1421,61 @@ describe("planComposerTurn", () => {
+@@ -1405,6 +1422,61 @@ describe("planComposerTurn", () => {
    });
  });
  

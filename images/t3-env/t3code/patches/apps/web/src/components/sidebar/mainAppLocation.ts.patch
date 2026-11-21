@@ -1,16 +1,17 @@
 # Boards (see PATCHING.md → Boards): /boards is a utility page like /pull-requests.
 diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
-index 45fe67e28c76c66fb5471e362ed768479e5deefd..bde4b61a91c311e40191e3f306a84ad4c3f31c7e 100644
+index daa18b618a41ac095b48b125b4b7a5e31d1496f8..cadd6b12e9928e3793e06817c730be193dd68572 100644
 --- a/apps/web/src/components/sidebar/mainAppLocation.ts
 +++ b/apps/web/src/components/sidebar/mainAppLocation.ts
-@@ -10,7 +10,9 @@ export function isAppModalPage(pathname: string) {
- }
+@@ -11,7 +11,10 @@ export function isAppModalPage(pathname: string) {
  
  export function isSidebarUtilityPage(pathname: string) {
--  return pathname.startsWith("/projects/") || pathname === "/pull-requests";
-+  return (
-+    pathname.startsWith("/projects/") || pathname === "/pull-requests" || pathname === "/boards"
-+  );
+   return (
+-    pathname.startsWith("/projects/") || pathname === "/pull-requests" || pathname === "/issues"
++    pathname.startsWith("/projects/") ||
++    pathname === "/pull-requests" ||
++    pathname === "/issues" ||
++    pathname === "/boards"
+   );
  }
  
- // Pages the root route always renders without the app shell, so they are never

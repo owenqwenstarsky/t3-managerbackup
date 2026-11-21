@@ -1,0 +1,17 @@
+# T3 Manager: hides a local provider's failed limits probe when a usage-limit source (the dashboard's account pool) reports that driver (collectLimitNotices moved here from usageLimits.ts upstream).
+diff --git a/packages/shared/src/usageLimitsCopy.ts b/packages/shared/src/usageLimitsCopy.ts
+index d772c48b29aac19990e4a620346e3d1414aacc39..eb7942f70c834df8c6facfea1b22a4f8b6c18180 100644
+--- a/packages/shared/src/usageLimitsCopy.ts
++++ b/packages/shared/src/usageLimitsCopy.ts
+@@ -88,7 +88,10 @@ export function collectLimitNotices(
+   const notices = new Set<string>();
+   for (const presentation of presentations.values()) {
+     const environmentLabel = presentation.entry.target.label;
+-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
++    for (const provider of providersWithLimits(
++      presentation.serverConfig?.providers ?? [],
++      presentation.serverConfig?.usageLimitSources,
++    )) {
+       if (provider.usageLimits?.unavailable?.reason === "unsupported") continue;
+       const notice = provider.usageLimits ? limitsNotice(provider.usageLimits, resolve) : null;
+       const name = provider.displayName?.trim() || String(provider.driver);

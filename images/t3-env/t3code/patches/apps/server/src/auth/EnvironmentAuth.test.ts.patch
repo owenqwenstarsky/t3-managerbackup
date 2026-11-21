@@ -1,6 +1,6 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
 diff --git a/apps/server/src/auth/EnvironmentAuth.test.ts b/apps/server/src/auth/EnvironmentAuth.test.ts
-index 365203e03db2c9791acceae16d54f0e84ff98894..b7fb491a8e7b7ea02261100846d125fee4e498b3 100644
+index 6eceb824a8cba8b1766848cfa279446db5871dc5..486674934cdbae9ae2a25c266b9f13486c5544dd 100644
 --- a/apps/server/src/auth/EnvironmentAuth.test.ts
 +++ b/apps/server/src/auth/EnvironmentAuth.test.ts
 @@ -1,3 +1,4 @@
@@ -8,7 +8,7 @@ index 365203e03db2c9791acceae16d54f0e84ff98894..b7fb491a8e7b7ea02261100846d125fe
  import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
  import * as NodeServices from "@effect/platform-node/NodeServices";
  import {
-@@ -80,6 +81,51 @@ const requestMetadata = {
+@@ -81,6 +82,51 @@ const requestMetadata = {
  it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
    "EnvironmentAuth.layer",
    (it) => {

@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx b/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
-index 05ccf29b2ae705ee60c498c0dfaa8f532583051c..37054cbdc4eb96d06c70ead0a4291f01c1dcc597 100644
+index 0972d937696e1806ac246d33c1ff8624deecb4bc..0f5fd46c11d3aca91b73fedf895cb3dd0ba211ce 100644
 --- a/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
 +++ b/apps/mobile/src/features/threads/new-task-flow-provider.test.tsx
 @@ -69,6 +69,9 @@ vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0

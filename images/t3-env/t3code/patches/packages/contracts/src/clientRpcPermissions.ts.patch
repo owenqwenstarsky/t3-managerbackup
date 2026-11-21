@@ -1,10 +1,10 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
 # Boards (see PATCHING.md → Boards): t3m.boards.call needs orchestration:operate.
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index 8681c1ea8abeb7fcd4453d6f6f9bc5964b7173f2..06982a00e0c69006f25946c9ed04f47aea1db4ff 100644
+index 0b6164871a0ad22f652cb7524d031e913782e2ec..f5a45f6e814577cfacab8ff6468b194ce9f32cdd 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
-@@ -74,6 +74,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -82,6 +82,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
    // A guest link hands thread access to someone outside, like a pairing link.
    [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,

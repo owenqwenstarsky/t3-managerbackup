@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share RPCs, their scopes and the sharedBy message attribution.
 diff --git a/packages/contracts/src/composerContext.ts b/packages/contracts/src/composerContext.ts
-index 982202b05bc30f7b40d7f269842b8c7df0d016a2..d7fadb18c907a61e0b72c1d0bd3ef6e162143df1 100644
+index 9884284b3f0db1017c778622bfb7556e3893a15a..eac3d56126a766cadd71bd4caa914ff83a406732 100644
 --- a/packages/contracts/src/composerContext.ts
 +++ b/packages/contracts/src/composerContext.ts
-@@ -13,6 +13,7 @@ import {
+@@ -15,6 +15,7 @@ import {
    TurnItemId,
  } from "./baseSchemas.ts";
  import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
@@ -11,7 +11,7 @@ index 982202b05bc30f7b40d7f269842b8c7df0d016a2..d7fadb18c907a61e0b72c1d0bd3ef6e1
  
  /** Image and file records reference `ChatAttachment` ids, never bytes. */
  
-@@ -312,6 +313,8 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
+@@ -315,6 +316,8 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
  export const OrchestrationMessageContext = Schema.Struct({
    version: Schema.Literal(1),
    guest: Schema.optional(GuestMessageAttribution),

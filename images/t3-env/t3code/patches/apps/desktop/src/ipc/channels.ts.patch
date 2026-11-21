@@ -1,9 +1,9 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): the desktop:t3-manager IPC channel.
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 9e5c7296a3a03b628f6444793100d3702ff137a7..461ddb7b83865b279881ceea4d3db176a2a12a7f 100644
+index 4a99d52b0e79dc62da23705379b5cd90c22511c5..b5d1d69040df3ae43eb676d48b06eacdfdfe381f 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -138,6 +138,7 @@ export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotatio
+@@ -145,6 +145,7 @@ export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotatio
  
  export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
  export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";

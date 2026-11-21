@@ -1,9 +1,9 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ComposerFooterControls.tsx b/apps/web/src/components/chat/ComposerFooterControls.tsx
-index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721ba55850d5 100644
+index 1df9cdbd323355b3a144e270b3b61a2b9c5159e9..50110746274c3b19a87ffb29f47f3cecaeabea31 100644
 --- a/apps/web/src/components/chat/ComposerFooterControls.tsx
 +++ b/apps/web/src/components/chat/ComposerFooterControls.tsx
-@@ -1,13 +1,21 @@
+@@ -1,14 +1,22 @@
 -import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
 +import type {
 +  ModelSelection,
@@ -12,6 +12,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
 +  RuntimeMode,
 +} from "@t3tools/contracts";
  import { createModelSelection } from "@t3tools/shared/model";
+ import { T, useGT, useMessages } from "gt-react";
 +import { BotIcon, PencilRulerIcon } from "lucide-react";
  import { type ComponentProps, memo, useId, useRef, useState } from "react";
  
@@ -25,27 +26,27 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
 +import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
  import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
  import { ProviderModelPicker } from "./ProviderModelPicker";
- import { runtimeModeConfig } from "./runtimeModeConfig";
-@@ -22,6 +30,8 @@ const supervisedRuntimeModeOption: RuntimeModeOption = {
-   ...runtimeModeConfig["approval-required"],
- };
+ import { resolveRuntimeModeOption, runtimeModeConfig } from "./runtimeModeConfig";
+@@ -19,6 +27,8 @@ export type RuntimeModeOption = {
+   disabledReason?: string;
+ } & (typeof runtimeModeConfig)[RuntimeMode];
  export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
 +  showInteractionModeToggle: boolean;
 +  interactionMode: ProviderInteractionMode;
    runtimeMode: RuntimeMode;
    runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
    size?: "sm" | "xs";
-@@ -30,6 +40,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
+@@ -27,6 +37,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
    accessDisplay?: "label" | "icon" | "hidden";
    /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
    emphasized?: boolean;
 +  onToggleInteractionMode: () => void;
    onRuntimeModeChange: (mode: RuntimeMode) => void;
  }) {
-   const size = props.size ?? "sm";
-@@ -41,6 +52,50 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
+   const gt = useGT();
+@@ -40,6 +51,50 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
      props.runtimeModeOptions.find((option) => option.mode === props.runtimeMode) ??
-     supervisedRuntimeModeOption;
+     resolveRuntimeModeOption("approval-required", messages);
    const RuntimeModeIcon = runtimeModeOption.icon;
 +  const interactionModeTooltip =
 +    props.interactionMode === "plan"
@@ -92,9 +93,9 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
 +  ) : null;
 +
    // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
-   const permissionsTooltip = `Permissions: ${runtimeModeOption.label}. ${runtimeModeOption.description}`;
-   const permissionsChip = (
-@@ -93,7 +148,12 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
+   const permissionsTooltip = gt("Permissions: {mode}. {description}", {
+     mode: runtimeModeOption.label,
+@@ -95,7 +150,12 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
      </Menu>
    );
  
@@ -108,7 +109,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
  });
  
  /**
-@@ -189,6 +249,9 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -195,6 +255,9 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
    children?: React.ReactNode;
    compact: boolean;
    canOperateThread: boolean;
@@ -118,7 +119,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
    isPreparingWorktree: boolean;
    pendingAction: {
      questionIndex: number;
-@@ -203,6 +266,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -209,6 +272,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
    followUpBehavior: "queue" | "steer";
    canSteer: boolean;
    alternateShortcutLabel: string | null;
@@ -127,7 +128,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
    voiceInputActive?: boolean;
    isSendBusy: boolean;
    sendDisabledReason: string | null;
-@@ -215,6 +280,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -221,6 +286,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
    onResume: () => void;
    onPreviousPendingQuestion: () => void;
    onInterrupt: () => void;
@@ -138,7 +139,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
    compactBeforeSendTokens: number | null;
    hideCompactToggle: boolean;
    keepFullHistory: boolean;
-@@ -222,6 +291,17 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -228,6 +297,17 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
  }) {
    return (
      <>
@@ -156,7 +157,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
        <ComposerPrimaryActions
          compact={props.compact}
          canOperateThread={props.canOperateThread}
-@@ -232,6 +312,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -238,6 +318,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
          followUpBehavior={props.followUpBehavior}
          canSteer={props.canSteer}
          alternateShortcutLabel={props.alternateShortcutLabel}
@@ -165,7 +166,7 @@ index ff8ea79ebd31960de3b82c7ae27ba64a27ed4ae7..a772453be090f7cd87671d333c37721b
          voiceInputActive={props.voiceInputActive ?? false}
          isSendBusy={props.isSendBusy}
          sendDisabledReason={props.sendDisabledReason}
-@@ -245,6 +327,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
+@@ -251,6 +333,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
          onResume={props.onResume}
          onPreviousPendingQuestion={props.onPreviousPendingQuestion}
          onInterrupt={props.onInterrupt}

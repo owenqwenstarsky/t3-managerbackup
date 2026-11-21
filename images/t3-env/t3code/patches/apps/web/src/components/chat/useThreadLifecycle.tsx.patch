@@ -1,9 +1,9 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
-index 4f27c18b75c7d66051676ad6e0e80f871469eab2..3560eedebe80f491946fc14e76d90d58c29f2e1b 100644
+index 54989e73c4bc6c38693c1c2ac72358c4d54ff06d..704219edd94184c5fd2d373be44e254582091b79 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
 +++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
-@@ -46,7 +46,7 @@ import {
+@@ -49,7 +49,7 @@ import {
    type AtomCommandResult,
  } from "@t3tools/client-runtime/state/runtime";
  import { useUiStateStore } from "../../uiStateStore";
@@ -12,7 +12,7 @@ index 4f27c18b75c7d66051676ad6e0e80f871469eab2..3560eedebe80f491946fc14e76d90d58
  import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { titleRegenerationToast } from "../threadTitleRegenerationToast";
-@@ -542,7 +542,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -554,7 +554,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
        createdAt,
        ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
        runtimeMode,
@@ -21,7 +21,7 @@ index 4f27c18b75c7d66051676ad6e0e80f871469eab2..3560eedebe80f491946fc14e76d90d58
      });
      const result =
        settingsResult._tag === "Failure"
-@@ -554,7 +554,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -566,7 +566,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
                message: { messageId, role: "user", text, attachments: [] },
                modelSelection: context.selectedModelSelection,
                runtimeMode,

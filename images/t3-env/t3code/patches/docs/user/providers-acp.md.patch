@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/docs/user/providers-acp.md b/docs/user/providers-acp.md
-index 701d5638b3fd8245b65ffc471af51c7f810d7e35..969a376bbb032eaf79cf4f66859a96acbbd56516 100644
+index 453c777e3c8c0cde7e5b68dd292086d59f736870..5c01a033a96ac47db465d4aa8d8028efa539b55b 100644
 --- a/docs/user/providers-acp.md
 +++ b/docs/user/providers-acp.md
 @@ -82,7 +82,8 @@ The model picker lists the models the agent reports. If the agent reports none,

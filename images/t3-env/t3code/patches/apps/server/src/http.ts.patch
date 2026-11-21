@@ -1,9 +1,9 @@
 # Thread sharing (see PATCHING.md → Thread sharing): share sessions may only use a short HTTP allowlist and the RPC socket.
 diff --git a/apps/server/src/http.ts b/apps/server/src/http.ts
-index 8a4bebbec83c41a5828da3bcccdc43f8db6b1013..2fc8179f75be3f2663d5616c5124b974869d6ec7 100644
+index 44bca4bf208908636d3a471a5485dd6a0470bd25..ccd9726d83176928a21f7c73931b213618b4eed7 100644
 --- a/apps/server/src/http.ts
 +++ b/apps/server/src/http.ts
-@@ -306,11 +306,22 @@ const authenticateRawRouteWithScope =
+@@ -327,11 +327,22 @@ const authenticateRawRouteWithScope =
      const request = yield* HttpServerRequest.HttpServerRequest;
      const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
      const session = yield* serverAuth.authenticateHttpRequest(request).pipe(

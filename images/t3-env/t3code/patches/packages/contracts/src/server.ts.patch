@@ -1,6 +1,6 @@
 # Setting locks (see PATCHING.md → Setting locks): server config and settingsUpdated carry T3 Manager's locks.
 diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
-index f2e02c6b0a95eee2ae050e05b070abeb74d8935b..81feac6925c9263c4efcba32db144ec3b5cbbc22 100644
+index f074b8f6a3e4611ba19dd7339ab7e7438a6c1e85..4dddc7e876869798d1c8ccc7533d4ced02c3e0c4 100644
 --- a/packages/contracts/src/server.ts
 +++ b/packages/contracts/src/server.ts
 @@ -24,6 +24,7 @@ import {
@@ -11,7 +11,7 @@ index f2e02c6b0a95eee2ae050e05b070abeb74d8935b..81feac6925c9263c4efcba32db144ec3
  import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
  import { RuntimeMode } from "./providerPolicy.ts";
  import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-@@ -706,6 +707,8 @@ export const ServerConfig = Schema.Struct({
+@@ -718,6 +719,8 @@ export const ServerConfig = Schema.Struct({
    settings: ServerSettings,
    /** Present when an administrator's policy file manages this environment. */
    managedPolicy: Schema.optionalKey(ManagedPolicySummary),
@@ -20,7 +20,7 @@ index f2e02c6b0a95eee2ae050e05b070abeb74d8935b..81feac6925c9263c4efcba32db144ec3
    shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
    /**
     * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
-@@ -819,6 +822,9 @@ export type ServerConfigProviderStatusDeltasPayload =
+@@ -831,6 +834,9 @@ export type ServerConfigProviderStatusDeltasPayload =
  
  export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
    settings: ServerSettings,

@@ -1,9 +1,9 @@
 # Boards (see PATCHING.md → Boards): registers the board_* toolkit for thread agents.
 diff --git a/apps/server/src/mcp/McpHttpServer.ts b/apps/server/src/mcp/McpHttpServer.ts
-index 752702e390a2fead36d90d59d01f8c6df2e7c164..3f11a7a49bdb7448268e62798033694942c6eaf4 100644
+index d7bea75493b73bd26e68947a98e760fb87242221..e287c405e829e7c5383e870703edd09d520d7e3c 100644
 --- a/apps/server/src/mcp/McpHttpServer.ts
 +++ b/apps/server/src/mcp/McpHttpServer.ts
-@@ -55,6 +55,10 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
+@@ -60,6 +60,10 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
  import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
  import { ThemeToolkit } from "./toolkits/theme/tools.ts";
  import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -14,7 +14,7 @@ index 752702e390a2fead36d90d59d01f8c6df2e7c164..3f11a7a49bdb7448268e627980336949
  import { ProjectToolkit } from "./toolkits/project/tools.ts";
  import * as ProjectHandlers from "./toolkits/project/handlers.ts";
  import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
-@@ -1283,6 +1287,11 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
+@@ -1355,6 +1359,11 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
  
  export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
  
@@ -26,7 +26,7 @@ index 752702e390a2fead36d90d59d01f8c6df2e7c164..3f11a7a49bdb7448268e627980336949
  export const layerAttachmentToolkit = toolkitRegistration(
    AttachmentToolkit,
    AttachmentHandlers.layer,
-@@ -1347,6 +1356,7 @@ export const layerTools = Layer.mergeAll(
+@@ -1420,6 +1429,7 @@ export const layerTools = Layer.mergeAll(
    layerProjectRegistration,
    layerEnvironmentToolkit,
    layerThemeToolkit,

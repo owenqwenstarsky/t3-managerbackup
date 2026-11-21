@@ -1,15 +1,15 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): Settings → Environments account section (new file).
 diff --git a/apps/web/src/t3manager/T3ManagerAccountSection.tsx b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e974b7c2e72d9d225069969d4d30b4830df90a2b
+index 0000000000000000000000000000000000000000..1c92095b95c75c2cb22c4017b4676088a854fcc6
 --- /dev/null
 +++ b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,146 @@
 +import type { T3ManagerEnv } from "@t3tools/contracts";
 +import { type ReactNode, useSyncExternalStore } from "react";
 +
 +import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
-+import { searchableSetting } from "../components/settings/settingsSearch";
++import { useSearchableSetting } from "../components/settings/settingsSearch";
 +import { Badge } from "../components/ui/badge";
 +import { Button } from "../components/ui/button";
 +import { formatRelativeElapsed } from "../timestampFormat";
@@ -47,6 +47,7 @@ index 0000000000000000000000000000000000000000..e974b7c2e72d9d225069969d4d30b483
 +export function T3ManagerAccountSection() {
 +  const ui = useT3Manager();
 +  const now = useMinuteNow();
++  const searchableSetting = useSearchableSetting();
 +  if (!t3ManagerBridge() || !ui.loaded) return null;
 +  const { account } = ui;
 +

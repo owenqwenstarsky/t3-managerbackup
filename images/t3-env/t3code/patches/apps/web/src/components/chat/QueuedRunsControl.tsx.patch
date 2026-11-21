@@ -1,11 +1,11 @@
 # Thread sharing (see PATCHING.md → Thread sharing): owner-only actions hidden on shared threads; Share replaces Share with guest; Sent by badge.
 diff --git a/apps/web/src/components/chat/QueuedRunsControl.tsx b/apps/web/src/components/chat/QueuedRunsControl.tsx
-index 8972bf468448b08f92caac5cb3d9e4728b2ef644..9ed7f48adac28f6e77ac939e4d826bc03a3c322f 100644
+index fb82f9c858d61ac5efaf31be0947d31682f65089..1a213179dc31cdfb7b137e8e7c295112d347c52d 100644
 --- a/apps/web/src/components/chat/QueuedRunsControl.tsx
 +++ b/apps/web/src/components/chat/QueuedRunsControl.tsx
-@@ -442,6 +442,11 @@ function QueuedMessage(props: {
-       {attribution === "t3code" ? (
-         <p className="me-1 text-2xs text-muted-foreground/70">Sent by T3 Code</p>
+@@ -507,6 +507,11 @@ function QueuedMessage(props: {
+           <T>Sent by T3 Code</T>
+         </p>
        ) : null}
 +      {presentation?.sharedByName === undefined ? null : (
 +        <p className="me-1 text-2xs text-muted-foreground/70">

@@ -261,10 +261,19 @@ pinned off. Keep these when merging upstream:
 | `apps/desktop/src/ipc/methods/localEnvironment.ts` | Turning it on over IPC fails with `LocalEnvironmentLockedError`; nothing relaunches |
 | `apps/web/src/components/settings/LocalEnvironmentSetting.tsx` | Settings → This app shows the row locked off ("Turned off in T3 Manager") with no confirm dialog |
 | `apps/web/src/components/HostedEmptyState.tsx`, `settingsSearch.ts` | The empty home screen and the settings search don't offer to turn it back on |
-| `apps/desktop/src/app/DesktopApp.ts`, `ipc/methods/cliCommand.ts`, `apps/web/src/components/settings/CliCommandSettingsRow.tsx` | The `t3` command runs a local server in `~/.t3manager`, so with the local environment off it isn't installed on first launch, install and add-to-PATH fail with `CliCommandUnavailableError`, and Settings shows it only so an older build's install can be removed |
+| `apps/desktop/src/app/DesktopApp.ts`, `ipc/methods/cliCommand.ts`, `apps/web/src/components/settings/CliCommandSettingsRow.tsx` | The `t3` command runs a local server in `~/.t3manager`, so with the local environment off it isn't installed on first launch, startup doesn't refresh an existing launcher (upstream's `DesktopCliShim.install` in the local-environment-off branch), install and add-to-PATH fail with `CliCommandUnavailableError`, and Settings shows it only so an older build's install can be removed |
 
 If upstream adds another way to start a local backend (a new setting, flag,
 IPC method or command), make sure it stays off too.
+
+## Translations
+
+Upstream translates the app with General Translation (`msg()`, `useGT()`, `<T>`; catalogs in
+`apps/{web,mobile,desktop}/src/i18n/translations`, checked by `vp run i18n:check`). Our own
+copy stays plain English strings: a new `msg()` key would need an entry in every locale
+catalog, or `i18n:check` fails. Upstream's `t3code/no-untranslated-copy` lint flags those
+strings; neither our build nor CI runs it. When merging, keep upstream's `msg()`/`gt()` calls
+for upstream's text and add ours beside them as plain strings.
 
 ## Thread sharing
 
@@ -277,10 +286,11 @@ Thread sharing). Keep these when merging upstream:
 | `packages/contracts/src/t3mShare.ts` (new), `rpc.ts`, `clientRpcPermissions.ts`, `composerContext.ts` | Share types, the `t3m.share.*` RPCs (`prepare`, `confirm`, `stop`, `listForThread`, `incoming`; `create` only tells older desktop apps to update) and `context.sharedBy` |
 | `apps/server/src/t3m/` (new) | Grants and pending-share tables (`t3m_share_grants`, `t3m_share_pending`), recipient sessions, the dashboard client and the reactor that ends shares on settle, archive, delete and expiry. `ShareRedaction.ts`: what a share session sees of the owner's providers |
 | `packages/contracts/src/ipc.ts`, `apps/desktop/src/t3manager/T3ManagerAccount.ts`, `ipc/methods/t3Manager.ts`, `preload.ts` | The desktop app shares as the signed-in person (`T3ManagerSharesOp`: `users`, `create`, `incoming` to `/api/desktop/v1/shares`). The environment's proxy key never creates shares or sees credentials: agents can read it |
-| `apps/server/src/auth/RpcAuthorization.ts` | `SHARE_RPC_POLICY`: every RPC method must be classified for share sessions, so **a method upstream adds won't compile until you pick its policy** (default to `deny`) |
+| `apps/server/src/auth/RpcAuthorization.ts` | `SHARE_RPC_POLICY`: every RPC method must be classified for share sessions, so **a method upstream adds won't compile until you pick its policy** (default to `deny`; pull request and issue RPCs are all denied, since they act with the owner's sign-ins) |
 | `apps/server/src/auth/EnvironmentAuth.ts`, `ws.ts`, `orchestration-v2/http.ts`, `assets/` | The HTTP allowlist, filtered shell and thread routes, redacted server config, `sharedBy` stamping and the mode ceiling |
 | `apps/web/src/t3manager/share*.ts`, `ThreadShareCoordinator.tsx` (new) | Incoming shares (desktop sign-in only; a browser gets a toast to use the desktop app) and the connections to owners' environments |
 | `apps/web/src/components/chat/ThreadShareDialog.tsx` (new), `Sidebar*.tsx`, `ChatView.tsx`, `ChatHeader.tsx` | The Share dialog, the Shared section and the per-thread gating |
+| `ws.ts`, web `CommandPalette.tsx`, `threadActionMenu.logic.ts`, `LabsSettingsPanel.tsx`, mobile `useCanShareWithGuest.ts` | Upstream's guest links are off: `guestShareCreate` always fails, and neither web nor mobile offers "Share with guest" |
 
 When upstream adds an RPC a thread view calls on connect, check a shared
 thread still loads: a denial there shows up as a disabled composer or an

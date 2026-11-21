@@ -1,9 +1,9 @@
 # Multi-repo projects: repository picker in the branch toolbar; repository menu with default branches in new-worktree mode.
 diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
-index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab66661013b27727 100644
+index db8a3cc3bc71b0d1a49539feceb4d160f60dfada..9a288133eee19cf536b1aabd885a58fefbdbab45 100644
 --- a/apps/web/src/components/BranchToolbar.tsx
 +++ b/apps/web/src/components/BranchToolbar.tsx
-@@ -3,7 +3,11 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
+@@ -9,7 +9,11 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
  import { readLocalApi } from "../localApi";
  import { stackedThreadToast, toastManager } from "./ui/toast";
  import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -14,9 +14,9 @@ index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab666610
 +  scopedThreadKey,
 +} from "@t3tools/client-runtime/environment";
  import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
- import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
- import {
-@@ -40,6 +44,11 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
+ import { msg, T, useGT, useMessages } from "gt-react";
+ import { m as resolveMessage } from "../i18n/messages";
+@@ -48,6 +52,11 @@ import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSele
  import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
  import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
  import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
@@ -28,7 +28,7 @@ index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab666610
  import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
  import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
  import {
-@@ -620,6 +629,36 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -657,6 +666,36 @@ export const BranchToolbar = memo(function BranchToolbar({
    const activeWorktreePath = forceNewWorktree ? null : worktreePath;
    const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
    const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
@@ -65,7 +65,7 @@ index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab666610
  
    const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
    const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-@@ -707,7 +746,9 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -744,7 +783,9 @@ export const BranchToolbar = memo(function BranchToolbar({
              onAddToMachine={onAddToMachine}
            />
          ) : null}
@@ -76,7 +76,7 @@ index eae9e43459f42a5c866fe89c293a3160f2ac6644..5a88ee2c79f873a82f8b99a4ab666610
            <BranchToolbarBranchSelector
              displayMode="panel"
              className="w-full"
-@@ -801,7 +842,10 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -838,7 +879,10 @@ export const BranchToolbar = memo(function BranchToolbar({
          </div>
        ) : null}
  

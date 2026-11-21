@@ -1,9 +1,9 @@
 # Tests linking PRs created with `gt pr create`.
 diff --git a/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts b/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
-index bb0b3380c38c4054884b00a72a898456c59d4635..0ad15ee7898cb092232450641fe0009ebc77f004 100644
+index 5b3e03bcf7edf93b4f814dce5e75fde9f24caa08..7421ca562ecfe6e95992e8617260f0545458a1a0 100644
 --- a/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
 +++ b/apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts
-@@ -2087,6 +2087,18 @@ describe("PullRequestSyncReactor", () => {
+@@ -2246,6 +2246,18 @@ describe("PullRequestSyncReactor", () => {
          "!3 Fix the thing (feature)\n https://gitlab.com/owner/repository/-/merge_requests/3\n",
        linked: [3],
      },

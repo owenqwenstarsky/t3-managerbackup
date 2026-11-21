@@ -1,9 +1,9 @@
 # Multi-repo projects: tool descriptions for repositories, addRepositories and removeRepositoryIds.
 diff --git a/apps/server/src/mcp/toolkits/project/tools.ts b/apps/server/src/mcp/toolkits/project/tools.ts
-index 7de832eea28adb616cb9545e1884d9bb16743c83..b2405815be5d12325a0e614f518ebe363baee6c9 100644
+index 57ba4467fd9de9ef6a51c783692f25f205d41224..f2f77411a135fc747caaccd464720153614cddc7 100644
 --- a/apps/server/src/mcp/toolkits/project/tools.ts
 +++ b/apps/server/src/mcp/toolkits/project/tools.ts
-@@ -78,7 +78,7 @@ const ProjectReadTool = Tool.make("t3_project_read", {
+@@ -79,7 +79,7 @@ const ProjectReadTool = Tool.make("t3_project_read", {
  const ProjectCreateTool = Tool.make("t3_project_create", {
    ...shared,
    description:
@@ -12,7 +12,7 @@ index 7de832eea28adb616cb9545e1884d9bb16743c83..b2405815be5d12325a0e614f518ebe36
    parameters: Schema.Struct({
      environmentId: OrchestratorMcpEnvironmentTarget,
      ...ProjectCreatePayload.fields,
-@@ -89,7 +89,8 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
+@@ -90,7 +90,8 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
  }).annotate(Tool.Destructive, true);
  const ProjectUpdateTool = Tool.make("t3_project_update", {
    ...shared,

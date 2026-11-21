@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): exposes desktopBridge.t3Manager.
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index ba9c17aae269503f2539b09fd76f7b015dbe1bc2..e513ab2ffa63500b2df6f500be0e24e7bfc81d7e 100644
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..1a78a7138397e420d9a8ff55777ae43afdfd3c0b 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -103,6 +103,10 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
@@ -14,7 +14,7 @@ index ba9c17aae269503f2539b09fd76f7b015dbe1bc2..e513ab2ffa63500b2df6f500be0e24e7
  contextBridge.exposeInMainWorld("desktopBridge", {
    getAppBranding: () => {
      const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
-@@ -525,4 +529,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -562,4 +566,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
          ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
      },
    },

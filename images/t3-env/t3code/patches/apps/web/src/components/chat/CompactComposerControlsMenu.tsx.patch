@@ -1,11 +1,12 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/CompactComposerControlsMenu.tsx b/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
-index 1472f55bf60b84f33731b83d92a9b7617cb1ac31..6be1ce8e0937550384da28150f0a179a7f8b6b2a 100644
+index 54bf591b28ce971d8c4dc498584289c866d0d75e..d5ed7a1378dda4fdb62af339af84d0656d73aff1 100644
 --- a/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
 +++ b/apps/web/src/components/chat/CompactComposerControlsMenu.tsx
-@@ -1,19 +1,29 @@
+@@ -1,20 +1,30 @@
 -import type { RuntimeMode } from "@t3tools/contracts";
-+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts";
++import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts";
+ import { useGT } from "gt-react";
  import { memo, useRef } from "react";
  import { EllipsisIcon } from "lucide-react";
 -import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -35,11 +36,11 @@ index 1472f55bf60b84f33731b83d92a9b7617cb1ac31..6be1ce8e0937550384da28150f0a179a
 +  onToggleInteractionMode: () => void;
    onRuntimeModeChange: (mode: RuntimeMode) => void;
  }) {
-   const composerFloatingLayerProps = useComposerMenuProps();
-@@ -34,20 +44,36 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
+   const gt = useGT();
+@@ -36,20 +46,36 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
              size={size}
              className="shrink-0"
-             aria-label="More composer controls"
+             aria-label={gt("More composer controls")}
 -            data-composer-shortcut={props.showPermissions ? "composer.mode" : undefined}
 +            data-composer-shortcut={props.showPermissions !== false ? "composer.mode" : undefined}
            />
