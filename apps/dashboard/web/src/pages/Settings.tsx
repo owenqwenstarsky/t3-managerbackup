@@ -108,7 +108,7 @@ export function SettingsPage() {
     <div className="space-y-6">
       {header}
       <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
-        <nav aria-label="Settings sections" className="sticky top-14 z-20 -mx-4 mb-4 border-b border-line bg-page/90 px-4 py-2 backdrop-blur lg:top-20 lg:mx-0 lg:mb-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
+        <nav aria-label="Settings sections" className="sticky top-14 z-20 -mx-4 mb-4 border-b border-line bg-page/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:top-6 lg:mx-0 lg:mb-0 lg:self-start lg:border-0 lg:bg-transparent lg:p-0">
           <ul className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
             {SECTIONS.map((x) => (
               <li key={x.id}>
@@ -131,7 +131,7 @@ export function SettingsPage() {
             ))}
           </ul>
         </nav>
-        <div className="max-w-5xl min-w-0 space-y-6 [&>[id^=section-]]:scroll-mt-32 lg:[&>[id^=section-]]:scroll-mt-20">
+        <div className="max-w-5xl min-w-0 space-y-6 [&>[id^=section-]]:scroll-mt-32 lg:[&>[id^=section-]]:scroll-mt-6">
           <TailnetCard s={s} onSave={onSave} saving={save.isPending} />
           <ImageCard image={s.image} />
           <EnvironmentResourcesCard s={s} />

@@ -53,7 +53,7 @@ export function SettingLocksCard() {
         </Field>
         {!data.catalog && <Notice title="Settings catalog unavailable">No environment has reported its settings yet. Start an environment on a current image, or lock settings from T3 Code.</Notice>}
         {data.catalog && !data.catalog.fromAdmin && <Notice title="Settings list from a non-admin environment" action={<Button size="sm" loading={clearCatalog.isPending} onClick={() => clearCatalog.mutate()}>Clear</Button>}>No environment owned by an admin has reported its settings, so this list came from another environment. Clear it if it looks wrong; an admin-owned environment's report replaces it.</Notice>}
-        {data.locks.length ? <div className="overflow-x-auto">
+        {data.locks.length ? <div className="relative overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-ink-3"><tr>{["Setting", "Scope", "Value", "Locked by", "When", ""].map((heading, i) => <th key={i} className="px-2 py-2 font-medium">{heading || <span className="sr-only">Actions</span>}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">{data.locks.map((lock) => {

@@ -132,7 +132,7 @@ export function LiveSandboxes({ enabled }: { enabled: boolean }) {
         ) : list.length === 0 ? (
           <p className="text-xs text-ink-3">None right now.</p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-line">
+          <div className="relative overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-sm">
               <thead className="bg-surface-2 text-left text-xs text-ink-3">
                 <tr>

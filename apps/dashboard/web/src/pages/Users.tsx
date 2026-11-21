@@ -95,7 +95,7 @@ export function UsersPage() {
       ) : users.length === 0 ? (
         <EmptyState icon={<UsersIcon className="size-6" />} title="No users" />
       ) : (
-        <div className="card overflow-x-auto">
+        <div className="card relative overflow-x-auto">
           <table className="w-full text-[13px]">
             <thead>
               <tr className="border-b border-line text-left text-xs text-ink-3">

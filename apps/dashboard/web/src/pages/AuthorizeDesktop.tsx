@@ -8,8 +8,8 @@ import { platformName } from "../lib/format";
 import { buildHash, splitHash, useDocumentTitle } from "../lib/hooks";
 import { AuthShell } from "./SignIn";
 
-/** The hash route the desktop app opens: `#authorize-desktop?redirect_uri=…&state=…`. */
-export const AUTHORIZE_DESKTOP = "authorize-desktop";
+// The hash route the desktop app opens (`#authorize-desktop?redirect_uri=…&state=…`) lives with the other routes.
+export { AUTHORIZE_DESKTOP } from "../lib/nav";
 
 /** Only the app's own loopback listener may receive the code. */
 export function isLoopbackCallback(uri: string): boolean {
