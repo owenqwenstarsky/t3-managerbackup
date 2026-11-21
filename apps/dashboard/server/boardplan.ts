@@ -49,7 +49,7 @@ import {
 export interface RepoInfo {
   /** origin's URL. */
   remote: string | null;
-  /** e.g. "origin/master": what the card's branch starts from. */
+  /** e.g. "origin/master": what the card's branch starts from (origin/HEAD, else a published main, master or current branch). */
   defaultRef: string | null;
   /** The checked-out branch, for repositories without a remote. */
   head: string | null;
@@ -94,11 +94,22 @@ if [ -e "$d" ]; then echo "exists $d"; exit 0; fi
 git clone --quiet -- "$T3M_URL" "$d"
 echo "cloned $d"`;
 
-const REPO_INFO_SCRIPT = `for root in "$@"; do
-  printf '%s\\t%s\\t%s\\t%s\\n' "$root" \\
-    "$(git -C "$root" remote get-url origin 2>/dev/null)" \\
-    "$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" \\
-    "$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+/**
+ * Per root: origin's URL, origin's default branch, the checked-out branch (tab-separated).
+ * A checkout made with `git init` and pushed later has no origin/HEAD, so the default
+ * falls back to origin/main, origin/master or origin/<checked-out branch>, whichever was
+ * published. Only local refs are read: Plan/Run start from it with startFromOrigin, so
+ * T3 Code fetches it before branching. Empty when origin has no such ref.
+ */
+export const REPO_INFO_SCRIPT = `for root in "$@"; do
+  head=$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null)
+  def=$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
+  if [ -z "$def" ]; then
+    for b in main master "$head"; do
+      if [ -n "$b" ] && [ "$b" != HEAD ] && git -C "$root" show-ref --verify --quiet "refs/remotes/origin/$b"; then def="origin/$b"; break; fi
+    done
+  fi
+  printf '%s\\t%s\\t%s\\t%s\\n' "$root" "$(git -C "$root" remote get-url origin 2>/dev/null)" "$def" "$head"
 done`;
 
 /** Lists `$1`'s local branches starting with `$2`. lstrip=2, not short: short gives "heads/x" when a tag is also named x. */
@@ -329,7 +340,7 @@ export function planActions(deps: PlanDeps, store: BoardStore) {
         );
         const change: ItemChange = {
           set: kind === "plan" ? { plan_state: "planning", plan_md: null, plan_version: 0, plan_source_id: null, plan_body_hash: null } : {},
-          activity: [{ kind: "run", data: { mode, env: input.env, project: project.title, threadId: launched.threadId, url: launched.url ?? null, branch: worktree ? branch : null, ...(launchModel ? { model: threadModelLabel(launchModel) } : {}) } }],
+          activity: [{ kind: "run", data: { mode, env: input.env, project: project.title, threadId: launched.threadId, url: launched.url ?? null, branch: worktree ? branch : null, base: worktree?.baseRef ?? null, ...(launchModel ? { model: threadModelLabel(launchModel) } : {}) } }],
         };
         return change;
       });

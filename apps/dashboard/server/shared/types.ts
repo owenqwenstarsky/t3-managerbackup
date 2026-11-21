@@ -264,7 +264,7 @@ export interface AccountLimits {
   windows: LimitWindow[];
   extra_usage?: { enabled: boolean; used_percent?: number; used_credits?: number; monthly_limit?: number };
   credits?: { has_credits: boolean; unlimited: boolean; balance?: string };
-  /** ChatGPT "banked" usage-limit resets the account can redeem (Codex only). */
+  /** "Banked" usage-limit resets the account holds (ChatGPT and Claude; only ChatGPT's can be redeemed through the proxy). */
   reset_credits?: { available: number; credits?: { id?: string; granted_at?: string; expires_at?: string }[] };
   error?: string;
 }
