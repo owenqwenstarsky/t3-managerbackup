@@ -46,6 +46,35 @@ export interface EnvSummary {
   features: { ptero: boolean; sandbox: boolean };
   /** The environment's own Pterodactyl access; undefined: the admin's server list as is. */
   pteroAccess?: { base: "inherit" | "read-only" | "hidden"; servers: Record<string, "hidden" | "read-only" | "full"> };
+  resources: {
+    /** What applies (overrides on top of the defaults). */
+    limits: ResourceLimitsView;
+    /** This environment's own values; undefined fields use the default. */
+    override?: Partial<ResourceLimitsView>;
+    /** What the running container has, when it differs from `limits` (applies at the next Update). */
+    pending?: ResourceLimitsView;
+    keepAwake: boolean;
+    /** The dashboard stopped it for being idle (ms). */
+    idleStoppedAt?: number;
+  };
+}
+
+/** Live usage of the host and each running environment (Settings → Environment resources, Environments page). */
+export interface ResourceUsage {
+  host: { cpus: number; load: [number, number, number]; memTotalBytes: number; memAvailableBytes: number };
+  envs: {
+    name: string;
+    running: boolean;
+    cpuPercent?: number;
+    memoryBytes?: number;
+    memoryLimitBytes?: number;
+    pids?: number;
+    homeVolumeBytes?: number;
+    sampledAt?: number;
+    lastActiveAt?: number;
+    idleStoppedAt?: number;
+  }[];
+  idleStopHours: number;
 }
 
 /** What an environment image contains (written at build time to /usr/local/share/t3m/toolchains.json). */
@@ -282,6 +311,15 @@ export interface Settings {
   ptero: PublicPtero;
   /** MCP_HUB_MANAGEMENT_PASSWORD is set, so the dashboard can manage the hub. */
   mcpHubConfigured: boolean;
+  /** Default container limits and the idle stop. */
+  resources: { defaults: ResourceLimitsView; idleStopHours: number };
+}
+
+/** Container limits; 0 means no limit. */
+export interface ResourceLimitsView {
+  memoryGb: number;
+  cpus: number;
+  pids: number;
 }
 
 /** A server the Pterodactyl key can see (Settings → Pterodactyl → Load servers). */
