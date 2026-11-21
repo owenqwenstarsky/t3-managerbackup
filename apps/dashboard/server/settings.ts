@@ -7,6 +7,7 @@ import { DEFAULT_GIT_AUTHOR, type GitAuthorSettings, type GitCredential } from "
 import type { GiteaServer } from "./gitea.js";
 import { mergePricingDefaults } from "./pricing.js";
 import { DEFAULT_PTERO, type PteroSettings, publicPtero } from "./ptero.js";
+import { loadResources, type ResourceOverride, type ResourceSettings } from "./resources.js";
 import type { ApiKeyRecord } from "./apikeys.js";
 import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
 import { loadReviewBot, type ReviewBotSettings } from "./reviewbot.js";
@@ -23,6 +24,12 @@ export interface EnvRecord {
   features?: { ptero?: boolean; sandbox?: boolean };
   /** This environment's own Pterodactyl access; undefined: the admin's server list as is. */
   pteroAccess?: PteroAccess;
+  /** This environment's own resource limits; a field left out uses the default. */
+  resources?: ResourceOverride;
+  /** Never stopped for being idle. */
+  keepAwake?: boolean;
+  /** Set when the dashboard stopped it for being idle (ms); cleared when it starts. */
+  idleStoppedAt?: number;
   /** The developer API's MCP client session in this environment's T3 Code. */
   apiSession?: ApiSessionRecord;
 }
@@ -73,6 +80,8 @@ interface StoredSettings {
   codemaps: CodemapSettings;
   /** The review bot that audits board cards' pull requests (boardreview.ts). */
   reviewBot: ReviewBotSettings;
+  /** Default container limits and the idle stop (resources.ts). */
+  resources: ResourceSettings;
 }
 
 const file = () => path.join(config.dataDir, "settings.json");
@@ -121,6 +130,7 @@ function load(): StoredSettings {
     lockCatalog: stored.lockCatalog ?? null,
     codemaps: loadCodemaps(stored.codemaps),
     reviewBot: loadReviewBot(stored.reviewBot),
+    resources: loadResources(stored.resources),
   };
 }
 
@@ -179,6 +189,7 @@ export const settings = {
       sandbox: publicSandbox(current.sandbox),
       ptero: publicPtero(current.ptero),
       mcpHubConfigured: config.mcpHubManagementKey !== "",
+      resources: current.resources,
     };
   },
 };

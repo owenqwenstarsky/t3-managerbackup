@@ -309,6 +309,7 @@ appear after a start.
 | Change or update T3 Code | patches and the upstream pin in `images/t3-env/t3code/`; see [`PATCHING.md`](images/t3-env/t3code/PATCHING.md) |
 | Build the desktop app with our patches | `cd images/t3-env/t3code && npm run build:desktop` (Linux AppImage + .deb), `-- --platform win` (Windows installer, cross-built on Linux), or on a Mac for a dmg. Installers land in `dist-desktop/`. The app is "T3 Manager", installs next to official T3 Code and never auto-updates; see [Desktop builds](images/t3-env/t3code/PATCHING.md#desktop-builds) |
 | Update the proxy from upstream | see [`services/proxy/T3_PATCHES.md`](services/proxy/T3_PATCHES.md) |
+| Limit what environments use | **Settings → Environment resources**: default memory, CPU and process limits per container (applied in place), per-environment overrides (**Resources…** in an environment's menu), and optionally stopping environments idle for N hours (work from boards, code maps or the API wakes them; **Keep awake** opts one out). Live CPU, memory and disk are on the Environments page |
 | Environment files | Docker volumes `t3env-<name>-home` (`/home/dev`) and `t3env-<name>-ts` (tailnet identity). **Delete → Also delete its files** removes them. |
 | Usage retention | `USAGE_EVENT_RETENTION_DAYS` (request log, default 45), `USAGE_HOURLY_RETENTION_DAYS` (charts, default 800) |
 | Back up | volumes `t3-manager_proxy-data` (accounts, usage, keys) and `t3-manager_dashboard-data` (settings) |

@@ -1151,6 +1151,37 @@ container's image id with the current image's, which drives **Update
 available**. `envs.update` swaps the container and keeps the volumes, and it
 rolls back if the new container fails to start.
 
+## Environment resources (`apps/dashboard/server/resources.ts`)
+
+Every environment shares one host, so one runaway build or memory leak could
+starve the rest. **Settings → Environment resources** sets default limits,
+and each environment can have its own (**Resources…** in its menu):
+
+- **Limits.** Memory (no swap beyond it), CPUs and processes, as Docker's
+  `Memory`/`MemorySwap`, `NanoCpus` and `PidsLimit`. 0 means no limit, and
+  that's the default. They're set when a container is created, and a save
+  applies them to existing containers in place with `docker update`. Docker
+  can't lift a memory or CPU limit in place; that applies at the
+  environment's next **Update** (the card says so while the container still
+  has the old limit).
+- **Telemetry.** A monitor in the dashboard reads every running
+  container's `stats` once a minute (CPU like `docker stats`, memory without
+  the droppable page cache, process count), and home volume sizes from
+  `docker system df` at most every 10 minutes. `GET /api/resources/usage`
+  serves it: admins see the host's load and memory too (a bar at the top of
+  Environments); people see their own environments' meters on the cards.
+- **Idle stop** (off by default). With **Stop idle environments after N
+  hours** set, the monitor stops an environment that had no model request
+  through the proxy (`usage_charges`), no CPU use above 5% of a core and no
+  dashboard work (developer API, boards, code maps, the review bot) for N
+  hours, and marks it `idleStoppedAt`. `envs.apiTarget`, which every one of
+  those goes through, starts such an environment again and waits up to two
+  minutes for its T3 Code to answer; concurrent callers share one wake. An
+  environment someone stopped on purpose isn't woken. The code map mapper,
+  the review bot's environment and environments set to **Keep awake** are
+  never stopped. A desktop app can't wake an environment by itself (its
+  tailnet node is down), so people start theirs from the Environments page.
+
 ## Proxy fork policy
 
 `services/proxy` is a squashed `git subtree` of upstream. Changes are new

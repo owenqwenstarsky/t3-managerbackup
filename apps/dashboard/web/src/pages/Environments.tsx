@@ -5,8 +5,10 @@ import {
   Boxes,
   ExternalLink,
   FileText,
+  Gauge,
   Laptop,
   LogIn,
+  Moon,
   MoreHorizontal,
   Play,
   Plus,
@@ -16,12 +18,14 @@ import {
   Server,
   Smartphone,
   Square,
+  Sun,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, Settings, UserUsage } from "../../../server/shared/types";
+import type { EnvPhase, EnvSummary, McpHubSyncResult, PairLink, PairedSession, PublicUser, ResourceUsage, Settings, UserUsage } from "../../../server/shared/types";
+import { AsleepNote, EnvUsageMeters, HostSummary, ResourcesModal, type EnvUsage } from "../components/EnvResources";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import {
   Button,
@@ -108,6 +112,9 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
     enabled: isAdmin && !!status.data?.proxy,
   });
   const usageByEnv = useMemo(() => new Map((usage.data?.rows ?? []).map((r) => [r.label, r.windows])), [usage.data]);
+  // CPU, memory and disk (everyone sees their own environments; host figures are for admins).
+  const resourcesQ = useQuery({ queryKey: ["resources-usage"], queryFn: () => api<ResourceUsage>("/resources/usage"), refetchInterval: 15_000 });
+  const liveByEnv = useMemo(() => new Map((resourcesQ.data?.envs ?? []).map((e) => [e.name, e])), [resourcesQ.data]);
 
   const [params, setParams] = useHashParams();
   const search = params.get("q") ?? "";
@@ -120,6 +127,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
   const [logsFor, setLogsFor] = useState<EnvSummary | null>(null);
   const [deleting, setDeleting] = useState<EnvSummary | null>(null);
   const [reassigning, setReassigning] = useState<EnvSummary | null>(null);
+  const [sizing, setSizing] = useState<EnvSummary | null>(null);
 
   const action = useMutation({
     mutationFn: ({ name, act }: { name: string; act: EnvAction }) => api(`/envs/${name}/${act}`, { method: "POST" }),
@@ -257,6 +265,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
           .
         </Notice>
       )}
+      {isAdmin && <HostSummary usage={resourcesQ.data} />}
       {st && !st.docker && <Notice tone="critical" title="Docker is not reachable">The dashboard needs /var/run/docker.sock mounted.</Notice>}
       {st && st.docker && !st.image.built && (
         <Notice tone="warning" title={`Image ${st.image.name} is not built`}>
@@ -392,6 +401,8 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
               key={env.name}
               env={env}
               usage={isAdmin ? usageByEnv.get(env.name) : undefined}
+              live={liveByEnv.get(env.name)}
+              onResources={isAdmin ? () => setSizing(env) : undefined}
               showUsage={isAdmin}
               busy={action.isPending && action.variables?.name === env.name}
               onPair={() => setPairing(env)}
@@ -415,6 +426,7 @@ export function EnvironmentsPage({ onOpenUsage }: { onOpenUsage: (env: string) =
       {logsFor && <LogsModal env={logsFor} onClose={() => setLogsFor(null)} />}
       {deleting && <DeleteModal env={deleting} onClose={() => setDeleting(null)} />}
       {reassigning && <OwnerModal env={reassigning} onClose={() => setReassigning(null)} />}
+      {sizing && settingsQ.data && <ResourcesModal env={sizing} defaults={settingsQ.data.resources.defaults} onClose={() => setSizing(null)} />}
     </div>
   );
 }
@@ -434,8 +446,13 @@ function EnvCard({
   onChangeOwner,
   onTogglePtero,
   showUsage,
+  live,
+  onResources,
 }: {
   env: EnvSummary;
+  live?: EnvUsage;
+  /** Admins: this environment's own limits and keep-awake. */
+  onResources?: () => void;
   usage?: Record<string, { total: number; requests: number }>;
   showUsage: boolean;
   busy: boolean;
@@ -463,6 +480,8 @@ function EnvCard({
             <StatusBadge tone={phase.tone} label={phase.label} />
             {env.imageOutdated && <StatusBadge tone="info" label="Update available" icon={<ArrowUpCircle className="size-3.5" style={{ color: "var(--accent)" }} />} />}
             {env.features.ptero && <StatusBadge tone="info" label="Pterodactyl" icon={<Server className="size-3.5" style={{ color: "var(--accent)" }} />} />}
+            {!running && env.resources.idleStoppedAt && <StatusBadge tone="info" label="Asleep" icon={<Moon className="size-3.5" style={{ color: "var(--accent)" }} />} />}
+            {env.resources.keepAwake && <StatusBadge tone="info" label="Kept awake" icon={<Sun className="size-3.5" style={{ color: "var(--accent)" }} />} />}
           </div>
           <div className="text-xs text-ink-3 mt-1 truncate">
             {env.owner ? `${env.owner} · ` : showUsage ? "Unassigned · " : ""}
@@ -489,6 +508,7 @@ function EnvCard({
             onTogglePtero
               ? { label: env.features.ptero ? "Turn off Pterodactyl tools…" : "Turn on Pterodactyl tools…", icon: <Server className="size-4" />, onClick: onTogglePtero }
               : null,
+            onResources ? { label: "Resources…", icon: <Gauge className="size-4" />, onClick: onResources } : null,
             onChangeOwner ? { label: env.ownerId ? "Change owner…" : "Assign to a user…", icon: <UserRound className="size-4" />, onClick: onChangeOwner } : null,
             onDelete ? { label: "Delete…", icon: <Trash2 className="size-4" />, onClick: onDelete, danger: true } : null,
           ]}
@@ -506,6 +526,8 @@ function EnvCard({
         )}
         {env.phaseDetail && <div className="text-xs text-ink-3 mt-1">{env.phaseDetail}</div>}
       </div>
+
+      {!running && env.resources.idleStoppedAt ? <AsleepNote at={env.resources.idleStoppedAt} /> : <EnvUsageMeters usage={live} limits={env.resources.limits} />}
 
       {showUsage && (
         <>

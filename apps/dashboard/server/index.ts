@@ -45,7 +45,8 @@ import { startGiteaSweep } from "./boards-sync.js";
 import { planRoutes } from "./boardplan.js";
 import { createAdminLocksApi, createEnvLocksApi, desktopLockRoutes } from "./locks.js";
 import { docker, exec as dockerExec, imageExists, imageInfo, LABEL_NAME, LABEL_OWNER, listEnvContainers } from "./docker.js";
-import { envs, HttpError } from "./envs.js";
+import { envs, HttpError, onEnvActivity } from "./envs.js";
+import { hostUsage, RESOURCE_LIMITS, ResourceMonitor, validateLimits, validateResources, type ResourceSettings } from "./resources.js";
 import { MAX_AGENT_INSTRUCTIONS, validateInstructions } from "./agents.js";
 import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.js";
 import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "./gitea.js";
@@ -78,6 +79,7 @@ import type {
   UsageDim,
   UsageGuide,
   UsersUsage,
+  ResourceUsage,
 } from "./shared/types.js";
 
 const app = new Hono();
@@ -585,6 +587,7 @@ const USER_ROUTES: [string, RegExp][] = [
   ["GET", /^\/api\/envs$/],
   ["GET", /^\/api\/envs\/[^/]+$/],
   ["GET", /^\/api\/envs\/[^/]+\/(logs|sessions)$/],
+  ["GET", /^\/api\/resources\/usage$/],
   ["POST", /^\/api\/envs\/[^/]+\/(start|stop|restart|update|pair)$/],
   ["DELETE", /^\/api\/envs\/[^/]+\/sessions\/[^/]+$/],
   // Boards: everyone views and edits cards; board settings stay admin-only.
@@ -846,6 +849,99 @@ api.put("/envs/:name/ptero-access", async (c) => {
   if (input.access && Object.keys(input.access.servers).length > MAX_PTERO_SERVERS) throw new HttpError(400, `At most ${MAX_PTERO_SERVERS} servers`);
   return c.json(await envs.setPteroAccess(c.req.param("name"), input.access ?? undefined));
 });
+// --- Environment resources (limits, live usage, idle stop) -----------------
+const resourceMonitor = new ResourceMonitor({
+  running: async () => {
+    const list = (await listEnvContainers()).filter((c) => c.State === "running" && c.Labels[LABEL_NAME]);
+    return Promise.all(
+      list.map(async (c) => {
+        const inspect = await docker.getContainer(c.Id).inspect().catch(() => undefined);
+        return { env: c.Labels[LABEL_NAME]!, id: c.Id, startedAt: inspect ? Date.parse(inspect.State.StartedAt) || 0 : 0 };
+      }),
+    );
+  },
+  stats: (id) => docker.getContainer(id).stats({ stream: false }) as Promise<never>,
+  lastModelUse: async () => {
+    if (dbState().state !== "ready") return new Map();
+    const rows = await db().query<{ env_name: string; ts: number }>(
+      "SELECT env_name, max(ts) AS ts FROM usage_charges WHERE ts > $1 GROUP BY env_name",
+      [Date.now() - 30 * 24 * 3600_000],
+    );
+    return new Map(rows.map((r) => [r.env_name, Number(r.ts)]));
+  },
+  settings: () => settings.raw.resources,
+  // Environments the dashboard's own automation runs in stay up.
+  exempt: (env) => !!settings.env(env)?.keepAwake || settings.raw.codemaps.mapperEnv === env || (settings.raw.reviewBot.enabled && settings.raw.reviewBot.env === env),
+  stop: (env, since) => envs.stopIdle(env, since),
+  volumeSizes: async () => {
+    const df = (await docker.df()) as { Volumes?: { Name: string; UsageData?: { Size?: number } }[] };
+    const out = new Map<string, number>();
+    for (const v of df.Volumes ?? []) {
+      const m = /^t3env-(.+)-home$/.exec(v.Name);
+      if (m?.[1] && typeof v.UsageData?.Size === "number" && v.UsageData.Size >= 0) out.set(m[1], v.UsageData.Size);
+    }
+    return out;
+  },
+  log: (msg) => console.log(msg),
+});
+onEnvActivity((env) => resourceMonitor.touch(env));
+
+async function resourceUsage(visible: (env: string) => boolean): Promise<ResourceUsage> {
+  const list = await listEnvContainers();
+  const names = list.map((c) => c.Labels[LABEL_NAME]).filter((n): n is string => !!n && visible(n));
+  return {
+    host: hostUsage(),
+    idleStopHours: settings.raw.resources.idleStopHours,
+    envs: names.sort().map((name) => {
+      const c = list.find((x) => x.Labels[LABEL_NAME] === name);
+      const sample = resourceMonitor.sample(name);
+      const running = c?.State === "running";
+      return {
+        name,
+        running,
+        ...(running && sample ? { cpuPercent: sample.cpuPercent, memoryBytes: sample.memoryBytes, memoryLimitBytes: sample.memoryLimitBytes, pids: sample.pids, sampledAt: sample.at } : {}),
+        homeVolumeBytes: resourceMonitor.volumeSize(name),
+        lastActiveAt: resourceMonitor.lastActive(name),
+        idleStoppedAt: settings.env(name)?.idleStoppedAt,
+      };
+    }),
+  };
+}
+
+const limitsSchema = z.object({
+  memoryGb: z.number().min(RESOURCE_LIMITS.memoryGb.min).max(RESOURCE_LIMITS.memoryGb.max),
+  cpus: z.number().min(RESOURCE_LIMITS.cpus.min).max(RESOURCE_LIMITS.cpus.max),
+  pids: z.number().int().min(RESOURCE_LIMITS.pids.min).max(RESOURCE_LIMITS.pids.max),
+});
+api.get("/resources", async (c) => c.json({ settings: settings.raw.resources, usage: await resourceUsage(() => true) }));
+/** Live usage of the environments the caller can see (host figures are for admins only). */
+api.get("/resources/usage", async (c) => {
+  const user = c.get("user");
+  const usage = await resourceUsage((env) => canSeeEnv(user, env));
+  if (user.role !== "admin") usage.host = { cpus: 0, load: [0, 0, 0], memTotalBytes: 0, memAvailableBytes: 0 };
+  return c.json(usage);
+});
+api.put("/resources", async (c) => {
+  const input = await body(c, z.object({ defaults: limitsSchema.partial().optional(), idleStopHours: z.number().min(0).max(RESOURCE_LIMITS.idleStopHours.max).optional() }));
+  const cur = settings.raw.resources;
+  const next: ResourceSettings = { defaults: { ...cur.defaults, ...input.defaults }, idleStopHours: input.idleStopHours ?? cur.idleStopHours };
+  checkOrThrow(validateResources(next));
+  settings.update({ resources: next });
+  let apply: Awaited<ReturnType<typeof envs.applyResources>> | { error: string };
+  try {
+    apply = await envs.applyResources();
+  } catch (e) {
+    apply = { error: `Saved, but containers weren't updated: ${(e as Error).message}` };
+  }
+  return c.json({ settings: settings.public(), apply });
+});
+/** One environment's own limits (null: the defaults) and whether the idle stop may stop it. */
+api.put("/envs/:name/resources", async (c) => {
+  const input = await body(c, z.object({ override: limitsSchema.partial().nullable().optional(), keepAwake: z.boolean().optional() }));
+  if (input.override) checkOrThrow(validateLimits(input.override, "This environment's limits"));
+  return c.json(await envs.setResources(envParam(c), input));
+});
+
 api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
   await adminOps.envAction(envParam(c), c.req.param("action") as "start" | "stop" | "restart");
@@ -1643,6 +1739,7 @@ function start(): void {
       void directory.refresh().catch(() => undefined);
     }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
+    resourceMonitor.start();
     startIdentitySweep();
     // What agents did through the MCP hub (Pterodactyl, sandboxes): copied into audit_log.
     startHubAudit({

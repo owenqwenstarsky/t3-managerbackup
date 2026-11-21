@@ -49,6 +49,7 @@ import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, 
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
 import { settings, type PteroAccess } from "./settings.js";
+import { currentLimits, effectiveLimits, hostConfigFor, liveUpdate, type ResourceLimits, type ResourceOverride } from "./resources.js";
 import { directory, owners } from "./users.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
@@ -157,6 +158,19 @@ function hubState() {
 async function writeHubFiles(containerId: string, envName: string): Promise<void> {
   const modules = hubModules(envName);
   await putFiles(containerId, "/", hubTarFiles(config.mcpHubUrlForEnvs, settings.env(envName)?.mcpToken, modules));
+}
+
+/**
+ * Moves a container to its current limits with docker update (running or
+ * stopped). Returns the limits it couldn't lift in place; those apply when the
+ * container is next recreated (Update).
+ */
+async function applyLimits(containerId: string, name: string): Promise<string[]> {
+  const container = docker.getContainer(containerId);
+  const inspect = await container.inspect();
+  const { body, needsRecreate } = liveUpdate(currentLimits(inspect.HostConfig), limitsFor(name));
+  if (Object.keys(body).length) await container.update(body);
+  return needsRecreate;
 }
 
 const queueHubPush = serialQueue();
@@ -276,6 +290,20 @@ async function probeTailscale(containerId: string, fresh = false): Promise<TsPro
   return probe;
 }
 
+/** The limits that apply to an environment now (its overrides on top of the defaults). */
+function limitsFor(name: string): ResourceLimits {
+  return effectiveLimits(settings.raw.resources, settings.env(name)?.resources);
+}
+
+let activityHook: ((env: string) => void) | undefined;
+/** Called whenever the dashboard reaches into an environment for work (idle stop counts it as activity). */
+export function onEnvActivity(fn: (env: string) => void): void {
+  activityHook = fn;
+}
+
+/** How long a woken environment gets for T3 Code to answer. */
+const WAKE_TIMEOUT_MS = 120_000;
+
 async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number], currentImageId?: string): Promise<EnvSummary> {
   const name = c.Labels[LABEL_NAME] ?? c.Names[0]?.replace(/^\//, "") ?? c.Id;
   const inspect = await docker.getContainer(c.Id).inspect();
@@ -322,7 +350,40 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     imageOutdated: !!currentImageId && inspect.Image !== currentImageId,
     features: { ptero: !!record?.features?.ptero, sandbox: !!record?.features?.sandbox },
     pteroAccess: record?.pteroAccess,
+    resources: resourceSummary(name, inspect.HostConfig),
   };
+}
+
+function resourceSummary(name: string, hc: Parameters<typeof currentLimits>[0]): EnvSummary["resources"] {
+  const record = settings.env(name);
+  const limits = limitsFor(name);
+  const have = currentLimits(hc);
+  const differs = (["memoryGb", "cpus", "pids"] as const).some((k) => have[k] !== limits[k]);
+  return { limits, override: record?.resources, pending: differs ? have : undefined, keepAwake: !!record?.keepAwake, idleStoppedAt: record?.idleStoppedAt };
+}
+
+const wakes = new Map<string, Promise<void>>();
+
+async function wakeOnce(name: string): Promise<void> {
+  const id = await mutateEnv(name, async () => {
+    const c = await findEnvContainer(name);
+    if (!c) throw new HttpError(404, `No environment named ${name}`);
+    if (c.State !== "running") {
+      console.log(`Waking ${name} (stopped while idle) for work`);
+      await docker.getContainer(c.Id).start();
+    }
+    settings.patchEnv(name, { idleStoppedAt: undefined });
+    return c.Id;
+  });
+  const inspect = await docker.getContainer(id).inspect();
+  const port = Number(inspect.Config.Env?.find((e) => e.startsWith("T3_PORT="))?.slice(8)) || 3773;
+  const deadline = Date.now() + WAKE_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const r = await exec(id, ["curl", "-fsS", "--max-time", "3", `http://127.0.0.1:${port}/.well-known/t3/environment`], { user: "dev", timeoutMs: 10_000 }).catch(() => undefined);
+    if (r?.exitCode === 0) return;
+    await new Promise((ok) => setTimeout(ok, 2000));
+  }
+  throw new HttpError(503, `${name} was asleep and is starting; its T3 Code didn't answer within ${WAKE_TIMEOUT_MS / 1000} s. Try again in a minute.`);
 }
 
 /** Creates an environment container, writes its secrets and git setup, and starts it. */
@@ -344,6 +405,7 @@ async function startEnvContainer(input: {
       TS_HOSTNAME: input.hostname,
       ...(input.proxyKey ? { PROXY_URL: config.proxyUrlForEnvs, T3M_DASHBOARD_URL: config.dashboardUrlForEnvs } : {}),
     },
+    limits: hostConfigFor(limitsFor(input.name)),
   });
   try {
     const files = [];
@@ -706,7 +768,53 @@ export const envs = {
       if (action === "start") await container.start();
       if (action === "stop") await container.stop({ t: 15 });
       if (action === "restart") await container.restart({ t: 15 });
+      // Started (or stopped) by someone on purpose: no longer "stopped while idle".
+      if (settings.env(name)?.idleStoppedAt) settings.patchEnv(name, { idleStoppedAt: undefined });
     });
+  },
+
+  /** Stops an environment nobody used for a while (resources.ts), marking it so work can wake it. */
+  async stopIdle(name: string, idleSince: number): Promise<void> {
+    await mutateEnv(name, async () => {
+      const c = await findEnvContainer(name);
+      if (!c || c.State !== "running") return;
+      tsCache.delete(c.Id);
+      await docker.getContainer(c.Id).stop({ t: 30 });
+      settings.patchEnv(name, { idleStoppedAt: Date.now() });
+      console.log(`Stopped ${name}: idle since ${new Date(idleSince).toISOString()}`);
+    });
+  },
+
+  /**
+   * Sets one environment's own limits (undefined: the defaults) and keep-awake,
+   * and applies the limits to its running container now. Returns the limits
+   * only a recreate can lift (they apply at the next Update).
+   */
+  async setResources(name: string, input: { override?: ResourceOverride | null; keepAwake?: boolean }): Promise<{ env: EnvSummary; needsUpdate: string[] }> {
+    return mutateEnv(name, async () => {
+      const c = await findEnvContainer(name);
+      if (!c) throw new HttpError(404, `No environment named ${name}`);
+      const rec = settings.env(name);
+      settings.patchEnv(name, {
+        ...(input.override !== undefined ? { resources: input.override && Object.keys(input.override).length ? input.override : undefined } : {}),
+        ...(input.keepAwake !== undefined ? { keepAwake: input.keepAwake || undefined } : {}),
+        ...(!rec ? { createdAt: Date.now() } : {}),
+      });
+      const needsUpdate = await applyLimits(c.Id, name);
+      return { env: await this.get(name), needsUpdate };
+    });
+  },
+
+  /** Applies the current limits to every container (after the defaults change). */
+  async applyResources(): Promise<{ applied: string[]; needsUpdate: string[]; failed: { env: string; error: string }[] }> {
+    const applied: string[] = [];
+    const needsUpdate: string[] = [];
+    const failed = await forEachEnvContainer(async (c, env) => {
+      const lifted = await mutateEnv(env, () => applyLimits(c.Id, env));
+      if (lifted.length) needsUpdate.push(env);
+      else applied.push(env);
+    });
+    return { applied: applied.sort(), needsUpdate: needsUpdate.sort(), failed };
   },
 
   async remove(name: string, purge: boolean): Promise<void> {
@@ -750,12 +858,27 @@ export const envs = {
    * the tailnet: the API reaches T3 through docker exec.
    */
   async apiTarget(name: string): Promise<{ id: string; port: number }> {
-    const c = await findEnvContainer(name);
+    let c = await findEnvContainer(name);
     if (!c) throw new HttpError(404, `No environment named ${name}`);
-    if (c.State !== "running") throw new HttpError(409, `${name} is not running`);
+    activityHook?.(name);
+    // Stopped for being idle: work for it wakes it (someone's deliberate stop doesn't).
+    if (c.State !== "running" && settings.env(name)?.idleStoppedAt) {
+      await this.wake(name);
+      c = await findEnvContainer(name);
+    }
+    if (!c || c.State !== "running") throw new HttpError(409, `${name} is not running`);
     const inspect = await docker.getContainer(c.Id).inspect();
     const port = Number(inspect.Config.Env?.find((e) => e.startsWith("T3_PORT="))?.slice(8)) || 3773;
     return { id: c.Id, port };
+  },
+
+  /** Starts an environment the idle stop stopped and waits until its T3 Code answers. One wake per environment at a time. */
+  wake(name: string): Promise<void> {
+    const running = wakes.get(name);
+    if (running) return running;
+    const p = wakeOnce(name).finally(() => wakes.delete(name));
+    wakes.set(name, p);
+    return p;
   },
 
   /**

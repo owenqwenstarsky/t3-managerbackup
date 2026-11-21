@@ -239,6 +239,8 @@ export async function createEnvContainer(input: {
   hostname: string;
   owner?: string;
   env: Record<string, string>;
+  /** Memory, NanoCpus, PidsLimit… (resources.ts hostConfigFor). */
+  limits?: Record<string, number>;
 }) {
   for (const vol of [homeVolume(input.name), tsVolume(input.name)]) {
     await docker.createVolume({ Name: vol, Labels: { [LABEL]: "1", [LABEL_NAME]: input.name } });
@@ -259,6 +261,7 @@ export async function createEnvContainer(input: {
       NetworkMode: config.dockerNetwork,
       Binds: [`${homeVolume(input.name)}:/home/dev`, `${tsVolume(input.name)}:/var/lib/tailscale`],
       Init: false,
+      ...input.limits,
     },
   });
 }

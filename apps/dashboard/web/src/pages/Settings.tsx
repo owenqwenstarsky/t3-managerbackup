@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Boxes, Calculator, GitBranch, History, KeyRound, Lock, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { Bot, Boxes, Calculator, Gauge, GitBranch, History, KeyRound, Lock, Network, Package, Plus, RotateCcw, Server, SquareTerminal, Trash2, Wrench } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_AGENT_INSTRUCTIONS } from "../../../server/agents";
 import { defaultGitUsername, fillTemplate, normalizeGitHost } from "../../../server/git";
@@ -9,6 +9,7 @@ import { SANDBOX_LIMITS, SANDBOX_SIZES, SIZE_LABELS, type SandboxSize, type Sand
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, ImageInfo, McpHubSyncResult, PanelServer, PriceRule, PteroTestResult, PublicApiKey, SandboxSyncResult, Settings } from "../../../server/shared/types";
 import { AgentActivityCard, LiveSandboxes, PteroAccessButton, SandboxEnvAccess, type SandboxAccess } from "../components/AgentAccess";
 import { ApiKeyList, ApiKeysSection } from "../components/ApiKeys";
+import { EnvironmentResourcesCard } from "../components/EnvResources";
 import { errorMessage, useConfirm, useToast } from "../components/feedback";
 import { AgentSyncNotice } from "../components/SyncNotice";
 import { SettingLocksCard } from "../components/SettingLocks";
@@ -27,6 +28,7 @@ type SaveFn = (patch: SettingsPatch, opts: { success: string; onSuccess?: () => 
 const SECTIONS: { id: string; label: string; icon: ReactNode }[] = [
   { id: "tailnet", label: "Tailnet", icon: <Network className="size-4" /> },
   { id: "tools", label: "Environment tools", icon: <Wrench className="size-4" /> },
+  { id: "resources", label: "Environment resources", icon: <Gauge className="size-4" /> },
   { id: "git", label: "Git", icon: <GitBranch className="size-4" /> },
   { id: "gitea", label: "Gitea CLI", icon: <SquareTerminal className="size-4" /> },
   { id: "agents", label: "Agent instructions", icon: <Bot className="size-4" /> },
@@ -132,6 +134,7 @@ export function SettingsPage() {
         <div className="max-w-5xl min-w-0 space-y-6 [&>[id^=section-]]:scroll-mt-32 lg:[&>[id^=section-]]:scroll-mt-20">
           <TailnetCard s={s} onSave={onSave} saving={save.isPending} />
           <ImageCard image={s.image} />
+          <EnvironmentResourcesCard s={s} />
           <GitCard s={s} />
           <GiteaCard s={s} />
           <AgentInstructionsCard s={s} />
