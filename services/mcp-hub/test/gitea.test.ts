@@ -85,6 +85,23 @@ describe("Gitea API broker", () => {
     expect(calls.at(-1)?.token).toBe("token server-secret");
   });
 
+  it("blocks diffpatch, merge-upstream and branch delete/rename on protected branches", async () => {
+    const count = calls.filter((entry) => !(entry.url === "/api/v1/repos/owner/repo" && entry.method === "GET")).length;
+    for (const branch of ["master", "main", "develop", undefined]) {
+      expect((await request("/repos/owner/repo/diffpatch", "POST", { branch, content: "diff" })).status).toBe(403);
+      expect((await request("/repos/owner/repo/merge-upstream", "POST", { branch })).status).toBe(403);
+    }
+    for (const branch of ["master", "main", "develop"]) {
+      expect((await request(`/repos/owner/repo/branches/${branch}`, "DELETE")).status).toBe(403);
+      expect((await request(`/repos/owner/repo/branches/${branch}`, "PATCH", { name: "old" })).status).toBe(403);
+    }
+    expect(calls.filter((entry) => !(entry.url === "/api/v1/repos/owner/repo" && entry.method === "GET"))).toHaveLength(count);
+    expect((await request("/repos/owner/repo/diffpatch", "POST", { branch: "feature", content: "diff" })).status).toBe(201);
+    expect((await request("/repos/owner/repo/contents/README", "POST", { branch: "master", new_branch: "feature", content: "x" })).status).toBe(201);
+    expect((await request("/repos/owner/repo/contents/README", "POST", { branch: "feature", new_branch: "main", content: "x" })).status).toBe(403);
+    expect((await request("/repos/owner/repo/branches/feature", "DELETE")).status).toBe(200);
+  });
+
   it("applies the Gitea default branch to smart HTTP receive-pack too", async () => {
     const response = await fetch(`${url}/git/${new URL(apiUrl).host}/owner/repo.git/git-receive-pack`, {
       method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/x-git-receive-pack-request" },

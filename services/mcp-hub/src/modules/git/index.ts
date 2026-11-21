@@ -142,18 +142,28 @@ export function createGitModule(): HubModule<GitConfig> {
           (method === "POST" && /^\/pulls\/\d+\/merge\/?$/.test(tail)) ||
           (method === "DELETE" && (!tail || tail === "/")) ||
           (method === "POST" && /^\/transfer\/?$/.test(tail))) return deny(403, "Gitea operation not available from environments");
-        if (["PUT", "POST", "DELETE"].includes(method) && /^\/contents(?:\/|$)/.test(tail)) {
+        const protectedSetFor = async () => {
+          const defaultBranch = await credentials.defaultBranch(server, owner, repo);
+          return { defaultBranch, set: new Set(["master", "main", ...ctx.config.protectedBranches, ...(defaultBranch ? [defaultBranch] : [])]) };
+        };
+        // Deleting or renaming a protected branch is as bad as pushing to it.
+        const branchMatch = /^\/branches\/([^/]+)\/?$/.exec(repoMatch[3] ?? "");
+        if (branchMatch && (method === "DELETE" || method === "PATCH") && (await protectedSetFor()).set.has(branchMatch[1]!)) {
+          return deny(403, "blocked by T3 Manager: protected branches cannot be deleted or renamed");
+        }
+        // Every API endpoint that commits to a branch named in its JSON body (contents, diffpatch, merge-upstream).
+        if ((["PUT", "POST", "DELETE"].includes(method) && /^\/contents(?:\/|$)/.test(tail)) || (method === "POST" && /^\/(?:diffpatch|merge-upstream)\/?$/.test(tail))) {
           source = decodedBody(req);
           const bytes = await readJsonBody(source);
-          let body: { branch?: unknown };
+          let body: { branch?: unknown; new_branch?: unknown };
           try {
-            body = JSON.parse(bytes.toString("utf8")) as { branch?: unknown };
-            if (!body || typeof body !== "object" || Array.isArray(body) || (body.branch !== undefined && typeof body.branch !== "string")) throw new Error();
-          } catch { throw new RequestError(400, "invalid contents JSON body"); }
-          const defaultBranch = await credentials.defaultBranch(server, owner, repo);
-          const branch = body.branch || defaultBranch;
-          const protectedSet = new Set(["master", "main", ...ctx.config.protectedBranches, ...(defaultBranch ? [defaultBranch] : [])]);
-          if (!branch || protectedSet.has(branch as string)) return deny(403, "blocked by T3 Manager: write to a branch and open a pull request");
+            body = JSON.parse(bytes.toString("utf8")) as { branch?: unknown; new_branch?: unknown };
+            if (!body || typeof body !== "object" || Array.isArray(body) || (body.branch !== undefined && typeof body.branch !== "string") || (body.new_branch !== undefined && typeof body.new_branch !== "string")) throw new Error();
+          } catch { throw new RequestError(400, "invalid JSON body"); }
+          const { defaultBranch, set: protectedSet } = await protectedSetFor();
+          // Gitea commits to new_branch (created from branch) when it is set.
+          const branch = (body.new_branch as string | undefined) || (body.branch as string | undefined) || defaultBranch;
+          if (!branch || protectedSet.has(branch)) return deny(403, "blocked by T3 Manager: write to a branch and open a pull request");
           source = Readable.from([bytes]);
           delete headers["content-encoding"];
           headers["content-length"] = bytes.length;
