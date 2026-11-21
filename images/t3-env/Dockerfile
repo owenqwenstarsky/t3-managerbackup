@@ -43,6 +43,14 @@ RUN apt-get update \
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
 WORKDIR /src
+# Shared Boards source is a BuildKit named context, outside the image context.
+COPY --from=t3m-packages boards-core/package.json boards-core/tsconfig.json /t3m-packages/boards-core/
+COPY --from=t3m-packages boards-core/src/ /t3m-packages/boards-core/src/
+COPY --from=t3m-packages boards-core/test/ /t3m-packages/boards-core/test/
+COPY --from=t3m-packages boards-ui/package.json boards-ui/tsconfig.json boards-ui/tsconfig.build.json boards-ui/README.md /t3m-packages/boards-ui/
+COPY --from=t3m-packages boards-ui/src/ /t3m-packages/boards-ui/src/
+COPY --from=t3m-packages boards-ui/test/ /t3m-packages/boards-ui/test/
+ENV T3M_PACKAGES_DIR=/t3m-packages
 COPY t3code/package.json t3code/upstream.json t3code/.gitattributes ./
 COPY t3code/scripts/ scripts/
 COPY t3code/test/ test/

@@ -1,0 +1,21 @@
+# Why: The full settings keyboard fixture includes the conditional T3 Manager locks page.
+diff --git a/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx b/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
+index 3457bc24678209746523bd2b4ceea0e99ca1e22d..0a9b05a0c9d1b49fbab5313e1e2bb55bccc983ba 100644
+--- a/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
++++ b/apps/web/src/components/settings/SettingsSidebarNav.composition.browser.test.tsx
+@@ -12,6 +12,15 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
+   ],
+ }));
+ 
++// The full-section keyboard fixture includes the T3 Manager-only locks page.
++vi.mock("../../state/t3mLocks", async (importOriginal) => ({
++  ...await importOriginal<typeof import("../../state/t3mLocks")>(),
++  useT3mLocks: () => ({
++    state: { organization: "BloxBlast", canManage: false, locks: [] },
++    canManage: false,
++  }),
++}));
++
+ it("ignores composing keys in the search", async () => {
+   await using screen = await render(
+     <SidebarProvider defaultOpen>

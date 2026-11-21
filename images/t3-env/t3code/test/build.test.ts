@@ -39,3 +39,19 @@ test("a failed checkout restore never hides the build's own error", (t) => {
   // After a successful build, a failed restore is the error: save would otherwise keep the stamp.
   assert.throws(() => withCheckoutRestored(f.ctx, fs.mkdtempSync(path.join(f.root, "scratch-")), () => true), /couldn't put \.build\/t3code back/);
 });
+
+
+test("the build digest covers shared sources, but excludes generated package output", () => {
+  const f = fixture({ "a.ts": "a\n" });
+  const dir = path.join(f.ctx.packagesDir, "boards-ui");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  const source = path.join(dir, "src/index.tsx");
+  fs.writeFileSync(source, "first\n");
+  const before = patchesDigest(f.ctx);
+  fs.writeFileSync(source, "second\n");
+  const after = patchesDigest(f.ctx);
+  assert.notEqual(after.sha, before.sha);
+  fs.mkdirSync(path.join(dir, "dist"));
+  fs.writeFileSync(path.join(dir, "dist/index.js"), "output\n");
+  assert.deepEqual(patchesDigest(f.ctx), after);
+});

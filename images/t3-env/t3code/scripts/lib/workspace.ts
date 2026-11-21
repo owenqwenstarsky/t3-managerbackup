@@ -25,6 +25,8 @@ export interface Ctx {
   /** The t3code project directory (holds upstream.json and patches/). */
   root: string;
   patchesDir: string;
+  /** Shared frontend sources supplied by the repo or the image's named build context. */
+  packagesDir: string;
   /** The upstream checkout, .build/t3code. */
   checkout: string;
   upstreamFile: string;
@@ -35,6 +37,7 @@ export function makeCtx(root: string, log: (line: string) => void = (l) => conso
   return {
     root,
     patchesDir: path.join(root, "patches"),
+    packagesDir: process.env.T3M_PACKAGES_DIR ?? path.resolve(root, "../../../packages"),
     checkout: path.join(root, ".build", "t3code"),
     upstreamFile: path.join(root, "upstream.json"),
     log,
@@ -193,6 +196,56 @@ function requireValidPatches(ctx: Ctx): PatchFile[] {
   return patches;
 }
 
+/** Shared sources are inputs, never upstream changes. Keep dependencies/build output local. */
+export function sharedPackageFiles(ctx: Ctx): string[] {
+  const files: string[] = [];
+  const walk = (dir: string, prefix: string) => {
+    if (!fs.existsSync(dir)) return;
+    // The build digest must not depend on the desktop or image builder's locale.
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      if (["node_modules", "dist", "coverage", ".git"].includes(entry.name)) continue;
+      const rel = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+      else if (entry.isFile()) files.push(rel);
+    }
+  };
+  for (const name of ["boards-core", "boards-ui"]) walk(path.join(ctx.packagesDir, name), name);
+  return files;
+}
+
+export function syncSharedPackages(ctx: Ctx): void {
+  const exclude = path.join(ctx.checkout, ".git/info/exclude");
+  const before = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+  const rules = ["/packages/t3m-boards-core/", "/packages/t3m-boards-ui/"];
+  const missing = rules.filter((rule) => !before.split("\n").includes(rule));
+  if (missing.length) {
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    fs.appendFileSync(exclude, `${before.endsWith("\n") || !before ? "" : "\n"}${missing.join("\n")}\n`);
+  }
+  for (const name of ["boards-core", "boards-ui"]) {
+    const source = path.join(ctx.packagesDir, name);
+    if (!fs.existsSync(source)) continue; // Patch-script fixtures don't need the UI workspace.
+    const dest = path.join(ctx.checkout, "packages", `t3m-${name}`);
+    const wanted = new Set(sharedPackageFiles(ctx).filter((p) => p.startsWith(`${name}/`)).map((p) => p.slice(name.length + 1)));
+    const clean = (dir: string, prefix = "") => {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (["node_modules", "dist", "coverage"].includes(entry.name)) continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const target = path.join(dir, entry.name);
+        if (entry.isDirectory()) clean(target, rel);
+        else if (!wanted.has(rel)) fs.rmSync(target);
+      }
+    };
+    clean(dest);
+    for (const rel of wanted) {
+      const target = path.join(dest, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(source, rel), target);
+    }
+  }
+}
+
 // --- commands -----------------------------------------------------------------------
 
 export interface SyncOptions {
@@ -206,6 +259,7 @@ export function sync(ctx: Ctx, opts: SyncOptions = {}): boolean {
   const patches = requireValidPatches(ctx);
   ensureRepo(ctx, up);
   ensureCommit(ctx, up.commit);
+  syncSharedPackages(ctx);
   if (!opts.force) refuseUnsaved(ctx, "sync");
   resetTo(ctx, up.commit);
   const t: ApplyTarget = { cwd: ctx.checkout, pin: up.commit };
@@ -432,6 +486,7 @@ export function upgrade(ctx: Ctx, ref: string, opts: UpgradeOptions = {}): boole
   const patches = requireValidPatches(ctx);
   ensureRepo(ctx, up);
   ensureCommit(ctx, up.commit);
+  syncSharedPackages(ctx);
   if (!opts.force) refuseUnsaved(ctx, "upgrade");
   const sha = resolveRef(ctx, ref);
   if (sha === up.commit) {

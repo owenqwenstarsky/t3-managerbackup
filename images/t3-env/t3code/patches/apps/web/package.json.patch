@@ -1,0 +1,17 @@
+# Why: Uses the shared Boards workspace packages and their TanStack Query peer.
+diff --git a/apps/web/package.json b/apps/web/package.json
+index 88a3fcaf354a8396b44fdc0bc65ba1a2037259fb..cafbd8bd1da3ff4d12d729f3d61e68c73e610681 100644
+--- a/apps/web/package.json
++++ b/apps/web/package.json
+@@ -91,7 +91,10 @@
+     "unified": "catalog:",
+     "use-sync-external-store": "^1.6.0",
+     "vfile": "^6.0.3",
+-    "zustand": "^5.0.11"
++    "zustand": "^5.0.11",
++    "@t3m/boards-core": "workspace:*",
++    "@t3m/boards-ui": "workspace:*",
++    "@tanstack/react-query": "^5.107.1"
+   },
+   "devDependencies": {
+     "@effect/platform-node": "catalog:",

@@ -1,16 +1,19 @@
 # Boards (see PATCHING.md → Boards): the /boards page: the boards list or one board (new file).
 diff --git a/apps/web/src/t3manager/boards/BoardsPage.tsx b/apps/web/src/t3manager/boards/BoardsPage.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..581db784f479aad470b27ba271599f7fd95bb35b
+index 0000000000000000000000000000000000000000..36df890d9419a9710cfb913ea5e05b0023a7d5af
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/BoardsPage.tsx
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,49 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
-+
++import { BoardsPage as SharedBoardsPage, BoardsProvider, InboxPage } from "@t3m/boards-ui";
++import { useMemo } from "react";
 +import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-+import { callBoards, usePolled, useBoardsEnvironments, type BoardSummary } from "./api";
-+import { BoardList } from "./BoardList";
-+import { BoardView } from "./BoardView";
++import { Button } from "../../components/ui/button";
++import { useT3Manager } from "../store";
++import { useBoardsEnvironments, useBoardsWritable } from "./api";
++import { createBoardsClient } from "./client";
++import { useBoardsKit } from "./kit";
 +import { pickBoardsEnvironment } from "./environments.logic";
 +
 +export interface BoardsSearch {
@@ -22,64 +25,32 @@ index 0000000000000000000000000000000000000000..581db784f479aad470b27ba271599f7f
 +  assignee?: string | undefined;
 +  label?: string | undefined;
 +  priority?: string | undefined;
++  inbox?: string | undefined;
 +}
 +
-+/** T3 Manager's boards inside T3 Code: the list of boards, or one board. */
-+export function BoardsPage({
-+  search,
-+  onSearch,
-+}: {
-+  search: BoardsSearch;
-+  onSearch: (next: BoardsSearch) => void;
-+}) {
++/** The host only selects an environment; shared components own board and inbox behavior. */
++export function BoardsPage({ search, onSearch }: { search: BoardsSearch; onSearch: (next: BoardsSearch) => void }) {
 +  const { environments, isReady } = useEnvironments();
 +  const primary = usePrimaryEnvironmentId();
 +  const known = environments.map((env) => env.environmentId);
-+  const withBoards = useBoardsEnvironments(known);
-+  const environmentId = pickBoardsEnvironment({
-+    requested: search.environment as EnvironmentId | undefined,
-+    primary,
-+    known,
-+    boards: withBoards,
-+  });
-+  const checking = !isReady || withBoards.unanswered.length > 0;
-+  const environmentOptions = environments
-+    .filter(
-+      (env) => env.environmentId === environmentId || withBoards.ids.includes(env.environmentId),
-+    )
-+    .map((env) => ({ value: env.environmentId as string, label: env.label }));
-+  const boards = usePolled(
-+    environmentId ? `boards:${environmentId}` : null,
-+    () => callBoards<BoardSummary[]>(environmentId!, "boards"),
-+    30_000,
-+  );
-+  const environment = search.environment;
-+  const missing =
-+    search.board && boards.data && !boards.data.some((b) => b.key === search.board)
-+      ? search.board
-+      : null;
-+
-+  if (environmentId && search.board && !missing)
-+    return (
-+      <BoardView
-+        key={`${environmentId}:${search.board}`}
-+        environmentId={environmentId}
-+        search={search}
-+        onSearch={onSearch}
-+        onBoardsChanged={boards.refresh}
-+      />
-+    );
-+  return (
-+    <BoardList
-+      environmentId={environmentId}
-+      environmentOptions={environmentOptions}
-+      onEnvironment={(next) => onSearch({ environment: next })}
-+      boards={boards.data}
-+      error={boards.error}
-+      loading={boards.loading || (!environmentId && checking)}
-+      missing={missing}
-+      onRefresh={boards.refresh}
-+      onOpen={(board) => onSearch({ ...(environment ? { environment } : {}), board })}
-+    />
-+  );
++  const boards = useBoardsEnvironments(known);
++  const environmentId = pickBoardsEnvironment({ requested: search.environment as EnvironmentId | undefined, primary, known, boards });
++  if (!environmentId) return <div className="p-6 text-sm text-muted-foreground">{!isReady || boards.unanswered.length ? "Loading boards…" : "Boards need a T3 Manager environment."}</div>;
++  return <EnvironmentBoards key={environmentId} environmentId={environmentId} search={search} onSearch={onSearch} options={environments.filter((env) => env.environmentId === environmentId || boards.ids.includes(env.environmentId)).map((env) => ({ id: env.environmentId, label: env.label }))} />;
++}
++function EnvironmentBoards({ environmentId, search, onSearch, options }: { environmentId: EnvironmentId; search: BoardsSearch; onSearch: (next: BoardsSearch) => void; options: { id: EnvironmentId; label: string }[] }) {
++  const access = useBoardsWritable();
++  const { account } = useT3Manager();
++  const client = useMemo(() => createBoardsClient(environmentId, access, { id: account?.user.id ?? "", username: account?.user.username ?? "", displayName: account?.user.displayName ?? "" }), [environmentId, access, account]);
++  const { kit, dialogs } = useBoardsKit(environmentId, search, onSearch, access);
++  return <BoardsProvider client={client} kit={kit}>
++    <div className="t3m-boards h-full min-h-0 overflow-auto p-(--workspace-gutter)">
++      <div className="mb-4 flex items-center gap-2">
++        {options.length > 1 && <select aria-label="Environment" className="h-8 rounded-md border bg-background px-2 text-sm" value={environmentId} onChange={(e) => onSearch({ environment: e.target.value })}>{options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select>}
++        {client.capabilities.inbox && <><Button size="xs" variant={search.inbox ? "ghost" : "outline"} onClick={() => onSearch({ environment: environmentId })}>Boards</Button><Button size="xs" variant={search.inbox ? "outline" : "ghost"} onClick={() => onSearch({ environment: environmentId, inbox: "1" })}>Inbox</Button></>}
++      </div>
++      {search.inbox && client.capabilities.inbox ? <InboxPage /> : <SharedBoardsPage />}
++    </div>
++    {dialogs}
++  </BoardsProvider>;
 +}

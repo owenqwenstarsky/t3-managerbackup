@@ -362,3 +362,19 @@ When upstream adds a settings row for a device setting, give it
 it from disk (add those to `T3M_UNLOCKABLE_CLIENT_KEYS` instead). A row that only passes
 `settingKeys` (server settings) gets the lock button already.
 
+
+### Shared Boards packages
+
+Boards components and domain helpers live in the T3 Manager workspace at
+`packages/boards-ui` and `packages/boards-core`. `sync` copies their sources to
+`.build/t3code/packages/t3m-boards-ui` and `t3m-boards-core`. These paths are in
+that checkout's `.git/info/exclude`: `save`, `check` and `status` continue to
+operate on cumulative upstream patches only. Edit the workspace sources, then
+run `sync` again to refresh the copies (save other checkout edits first).
+`build` and `build:desktop` use the same sync, build the packages before the
+upstream bundles, and include the shared sources in the build stamp digest.
+
+When checking the patched checkout directly, run `pnpm install --frozen-lockfile`
+then `pnpm --filter @t3m/boards-ui build` before upstream's web typecheck/tests.
+The env image receives these sources via the BuildKit named context
+`t3m-packages=packages`; `T3M_PACKAGES_DIR` names its mounted source directory.

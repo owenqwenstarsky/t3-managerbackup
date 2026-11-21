@@ -1,0 +1,93 @@
+# Why: Checks the shared frontend with native T3 primitives, live conflicts and read-only access.
+diff --git a/apps/web/src/t3manager/boards/shared.browser.test.tsx b/apps/web/src/t3manager/boards/shared.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..33738a873f80f91ea2f4376165bd532c92572d05
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/shared.browser.test.tsx
+@@ -0,0 +1,86 @@
++import "../../index.css";
++import type { EnvironmentId } from "@t3tools/contracts";
++import { QueryClient } from "@tanstack/react-query";
++import { useState } from "react";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++import { BoardsError, applySnapshot, BoardsPage, BoardsProvider, itemKey, type BoardsClient } from "@t3m/boards-ui";
++import { DEFAULT_AUTOMATION, NO_THREAD_MODELS, type BoardDetail, type BoardItemDetail } from "@t3m/boards-core";
++import { act, render } from "../../../test/render";
++import { useBoardsKit } from "./kit";
++import type { BoardsSearch } from "./BoardsPage";
++
++const item: BoardItemDetail = {
++  id: "card", boardId: "board", ref: "TM-15", number: 15, title: "Initial title", statusId: "todo", assigneeId: null,
++  priority: "none", labels: [], repo: null, rank: "M", custom: {}, version: 1, contentVersion: 1, createdBy: "user",
++  createdAt: "2026-11-21T00:00:00Z", updatedAt: "2026-11-21T00:00:00Z", closedAt: null,
++  plan: { state: "none", version: 0, updatedAt: null, stale: false }, links: [], warnings: [], body: "", activity: [],
++  deps: { blockedBy: [], blocks: [] }, review: null, planMd: null,
++};
++const board: BoardDetail = {
++  id: "board", key: "TM", title: "Shared board", description: "", defaultRepo: null, threadModels: NO_THREAD_MODELS,
++  automation: DEFAULT_AUTOMATION, fields: [], items: [item], statuses: [{ id: "todo", name: "Todo", category: "todo", color: "gray", position: 0 }],
++  users: [], archiveAfterDays: null, seq: 1,
++};
++function Harness({ client, queryClient }: { client: BoardsClient; queryClient: QueryClient }) {
++  const [search, onSearch] = useState<BoardsSearch>({ board: "TM", card: "card" });
++  const { kit, dialogs } = useBoardsKit("environment" as EnvironmentId, search, onSearch, { writable: client.capabilities.canWrite, reason: null, admin: false, userId: "user", dashboardUrl: "https://dashboard.example" });
++  return <BoardsProvider client={client} kit={kit} queryClient={queryClient}><BoardsPage />{dialogs}</BoardsProvider>;
++}
++function makeClient(canWrite: boolean, request: BoardsClient["request"]): BoardsClient {
++  return { scope: `test:${canWrite}`, viewer: { id: "user", username: "user", displayName: "User", role: "user" }, capabilities: { canWrite, canAdmin: false, refine: false, inbox: false }, request, subscribe: () => () => {} };
++}
++
++describe("shared boards with T3 primitives", () => {
++  it("keeps a title draft during an update and submits the version it began from", async () => {
++    const current = { ...item, title: "Someone else's title", version: 5, contentVersion: 4 };
++    let remote = item;
++    const request = vi.fn(async (path: string, init?: { method?: string; body?: unknown }) => {
++      if (init?.method === "PATCH") throw new BoardsError("Someone else changed TM-15", 409, undefined, { item: current });
++      return path === "/boards/TM" ? board : remote;
++    });
++    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    await using _screen = await render(<Harness client={makeClient(true, request as BoardsClient["request"])} queryClient={queryClient} />);
++    const title = page.getByRole("textbox", { name: "Title", exact: true });
++    await title.fill("My draft");
++    await act(() => { remote = current; queryClient.setQueryData(itemKey("card"), current); });
++    await expect.element(title).toHaveValue("My draft");
++    await userEvent.keyboard("{Tab}");
++    await expect.poll(() => request.mock.calls.some(([path, init]) => path === "/boards/items/card" && init?.method === "PATCH" && (init.body as { contentVersion: number }).contentVersion === 1)).toBe(true);
++    await expect.element(title).toHaveValue("Someone else's title");
++  });
++
++  it("renders the same board read-only when there is no desktop account", async () => {
++    const client = makeClient(false, async <T,>(path: string) => (path === "/boards/TM" ? board : item) as T);
++    const queryClient = new QueryClient();
++    await using _screen = await render(<Harness client={client} queryClient={queryClient} />);
++    await expect.element(page.getByRole("textbox", { name: "Title", exact: true })).toBeDisabled();
++    await expect.element(page.getByRole("combobox", { name: "Status", exact: true })).toBeDisabled();
++  });
++  it("keeps the native card sheet open when a deletion confirmation is cancelled", async () => {
++    const request = vi.fn(async (path: string) => path === "/boards/TM" ? board : item);
++    const queryClient = new QueryClient();
++    await using _screen = await render(<Harness client={makeClient(true, request as BoardsClient["request"])} queryClient={queryClient} />);
++    await expect.element(page.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
++    await page.getByRole("button", { name: "More actions", exact: true }).click();
++    await page.getByRole("menuitem", { name: "Delete card", exact: true }).click();
++    await expect.element(page.getByRole("heading", { name: "Delete TM-15?", exact: true })).toBeVisible();
++    await page.getByRole("button", { name: "Cancel", exact: true }).click();
++    await expect.element(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Initial title");
++  });
++
++  it("re-reads a disappeared card and shows its deletion instead of stale editable data", async () => {
++    let deleted = false;
++    const request = vi.fn(async (path: string) => {
++      if (path === "/boards/items/card" && deleted) throw new BoardsError("Card not found", 404);
++      return path === "/boards/TM" ? board : item;
++    });
++    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    await using _screen = await render(<Harness client={makeClient(true, request as BoardsClient["request"])} queryClient={queryClient} />);
++    await expect.element(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Initial title");
++    await act(() => { deleted = true; applySnapshot(queryClient, "TM", { ...board, items: [] }); });
++    await expect.element(page.getByText("Could not load the card", { exact: true })).toBeVisible();
++    expect(page.getByRole("textbox", { name: "Title", exact: true }).query()).toBeNull();
++  });
++
++});

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { readPatches } from "../scripts/lib/patches.ts";
 import { UserError } from "../scripts/lib/report.ts";
 import { check, save, status, sync, upgrade } from "../scripts/lib/workspace.ts";
-import { explainPatches, fixture, lines } from "./helpers.ts";
+import { explainPatches, fixture, lines, sh } from "./helpers.ts";
 
 const read = (p: string) => fs.readFileSync(p, "utf8");
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3, 255, 254, 0]);
@@ -352,4 +352,26 @@ test("status lists rows by path, whatever their kind", () => {
   }
   const rows = f.logs.filter((l) => /^ {2}\S/.test(l.replace(/\x1b\[[0-9;]*m/g, ""))).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim().split(/\s+/)[1]);
   assert.deepEqual(rows, ["aa.ts", "apps/web/src/remove-me.ts", "zz.ts"]);
+});
+
+
+test("shared board packages sync as excluded inputs, including source removals", () => {
+  const f = fixture({ "packages/upstream/index.ts": "export {};\n" });
+  for (const name of ["boards-core", "boards-ui"]) {
+    const dir = path.join(f.ctx.packagesDir, name, "src");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "index.ts"), "export const shared = true;\n");
+  }
+  assert.equal(sync(f.ctx), true);
+  const copied = f.co("packages/t3m-boards-core/src/index.ts");
+  assert.equal(fs.readFileSync(copied, "utf8"), "export const shared = true;\n");
+  assert.equal(sh(f.ctx.checkout, "status", "--porcelain"), "");
+  assert.equal(save(f.ctx), true);
+  assert.equal(check(f.ctx), true);
+  assert.equal(fs.existsSync(f.patch("packages/t3m-boards-core/src/index.ts")), false);
+  fs.rmSync(path.join(f.ctx.packagesDir, "boards-core/src/index.ts"));
+  assert.equal(sync(f.ctx), true);
+  assert.equal(fs.existsSync(copied), false);
+  const exclude = fs.readFileSync(f.co(".git/info/exclude"), "utf8");
+  assert.equal(exclude.split("/packages/t3m-boards-core/").length, 2);
 });

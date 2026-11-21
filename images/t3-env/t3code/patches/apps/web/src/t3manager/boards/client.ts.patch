@@ -1,0 +1,104 @@
+# Why: Adapts shared Boards requests to environment reads, signed-in desktop operations and polling.
+diff --git a/apps/web/src/t3manager/boards/client.ts b/apps/web/src/t3manager/boards/client.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9813c7a85b7750957ea11f85549b5418b148321b
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/client.ts
+@@ -0,0 +1,97 @@
++import type { EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
++import type { BoardDetail, BoardUser } from "@t3m/boards-core";
++import { BoardsError, type BoardsClient, type BoardsRequest } from "@t3m/boards-ui/client";
++import { t3ManagerBridge } from "../store";
++import { callBoards, changeBoards, type BoardsAccess } from "./api";
++
++export interface DesktopRequest { op: T3ManagerBoardsOp; args: Record<string, unknown> }
++/** Fixed desktop operations; no token or arbitrary dashboard URL reaches the renderer. */
++export function desktopRequest(path: string, init: BoardsRequest = {}): DesktopRequest {
++  const url = new URL(path, "https://boards.invalid");
++  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
++  const method = init.method ?? (init.body !== undefined ? "POST" : "GET");
++  const body = (init.body ?? {}) as Record<string, unknown>;
++  if (method === "GET" && path === "/me/inbox") return { op: "inbox", args: {} };
++  if (parts[0] !== "boards") throw new BoardsError("Unsupported board request", 400);
++  if (parts.length === 1 && method === "POST") return { op: "createBoard", args: body };
++  if (parts[1] === "items") {
++    const id = parts[2]!;
++    const action = parts.slice(3).join("/");
++    const args = { ...body, id };
++    if (!action && method === "PATCH") return { op: "update", args: { id, patch: body } };
++    if (!action && method === "DELETE") return { op: "deleteItem", args };
++    if (action === "projects" && method === "GET") return { op: "projects", args: { id, env: url.searchParams.get("env") } };
++    if (action === "targets" && method === "GET") return { op: "targets", args };
++    if (action === "plan/feedback" && method === "POST") return { op: "feedback", args };
++    if (action === "review/stop" && method === "POST") return { op: "stopReview", args };
++    if (action === "comments" && method === "POST") return { op: "comment", args };
++    if (action === "links" && method === "POST") return { op: "addLink", args };
++    if (parts[3] === "links" && parts.length === 5 && method === "DELETE") return { op: "removeLink", args: { id, linkId: parts[4] } };
++    if (parts[3] === "links" && parts[5] === "transcript" && method === "GET") return { op: "transcript", args: { id, linkId: parts[4] } };
++    if (action === "deps" && method === "POST") return { op: "addDep", args };
++    if (parts[3] === "deps" && parts[4] && method === "DELETE") return { op: "removeDep", args: { id, blocker: parts[4] } };
++    const posts = ["plan", "run", "implement", "review", "archive", "unarchive", "refine", "clone"] as const;
++    const op = posts.find((op) => op === action);
++    if (op && method === "POST") return { op, args };
++  } else {
++    const key = parts[1]!;
++    const action = parts[2];
++    const args = { ...body, key };
++    if (parts.length === 2 && method === "PATCH") return { op: "updateBoard", args };
++    if (parts.length === 2 && method === "DELETE") return { op: "deleteBoard", args };
++    if (action === "items" && method === "POST") return { op: "create", args };
++    if (action === "models" && method === "GET") return { op: "models", args: { key, env: url.searchParams.get("env") } };
++    if (action === "archived" && method === "GET") return { op: "archived", args: { key, q: url.searchParams.get("q") ?? "" } };
++    if (action === "statuses" && method === "PUT") return { op: "setStatuses", args };
++    if (action === "fields" && method === "PUT") return { op: "setFields", args };
++    if (action === "archive-policy" && method === "PUT") return { op: "archivePolicy", args };
++  }
++  throw new BoardsError("Unsupported board request", 400);
++}
++
++export function createBoardsClient(environmentId: EnvironmentId, access: BoardsAccess, viewer: BoardUser): BoardsClient {
++  const request: BoardsClient["request"] = async <T,>(path: string, init: BoardsRequest = {}): Promise<T> => {
++    const method = init.method ?? (init.body !== undefined ? "POST" : "GET");
++    if (method === "GET") {
++      if (path === "/boards") return callBoards<T>(environmentId, "boards");
++      const item = /^\/boards\/items\/([^/?]+)$/.exec(path);
++      if (item) return callBoards<T>(environmentId, "item", { id: decodeURIComponent(item[1]!) });
++      const board = /^\/boards\/([^/?]+)$/.exec(path);
++      if (board) return callBoards<T>(environmentId, "board", { key: decodeURIComponent(board[1]!) });
++      if (path === "/envs") {
++        const result = await t3ManagerBridge()?.listEnvs();
++        if (!result?.ok) throw new BoardsError(result?.error ?? "Sign in to T3 Manager", 403);
++        return result.value.map((env) => ({ name: env.name, dockerState: env.running ? "running" : env.phase })) as T;
++      }
++    }
++    if (!access.writable) throw new BoardsError(access.reason ?? "Sign in to T3 Manager", 403);
++    const { op, args } = desktopRequest(path, init);
++    return changeBoards<T>(environmentId, op, args);
++  };
++  return {
++    scope: `t3:${access.dashboardUrl ?? "browser"}:${viewer.id}:${environmentId}`,
++    viewer: { ...viewer, role: access.admin ? "admin" : "user" },
++    capabilities: { canWrite: access.writable, canAdmin: access.writable && access.admin, refine: access.writable, inbox: access.writable, ...(access.reason ? { readOnlyReason: access.reason } : {}) },
++    request,
++    subscribe(key, onEvent) {
++      let stopped = false;
++      let busy = false;
++      const tick = async () => {
++        if (stopped || busy || document.visibilityState !== "visible") return;
++        busy = true;
++        try {
++          const board = await request<BoardDetail>(`/boards/${encodeURIComponent(key)}`);
++          if (!stopped) { onEvent({ type: "snapshot", board }); onEvent({ type: "connection", state: "live" }); }
++        } catch {
++          if (!stopped) onEvent({ type: "connection", state: "offline" });
++        } finally { busy = false; }
++      };
++      void tick();
++      const timer = window.setInterval(() => void tick(), 5_000);
++      const visible = () => void tick();
++      window.addEventListener("focus", visible);
++      document.addEventListener("visibilitychange", visible);
++      return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", visible); document.removeEventListener("visibilitychange", visible); };
++    },
++  };
++}

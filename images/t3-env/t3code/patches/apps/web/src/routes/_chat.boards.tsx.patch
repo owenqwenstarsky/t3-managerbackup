@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the /boards route (new file).
 diff --git a/apps/web/src/routes/_chat.boards.tsx b/apps/web/src/routes/_chat.boards.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..039a9d64553288bc9e250ef2c8239153952b6d86
+index 0000000000000000000000000000000000000000..1ee6bfe1f2320b18e87763da78aa14604e7cc9e1
 --- /dev/null
 +++ b/apps/web/src/routes/_chat.boards.tsx
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,55 @@
 +import { createFileRoute } from "@tanstack/react-router";
 +
 +import { SidebarInset } from "../components/ui/sidebar";
@@ -26,6 +26,7 @@ index 0000000000000000000000000000000000000000..039a9d64553288bc9e250ef2c8239153
 +    const label = short(raw.label, 40);
 +    const priority = short(raw.priority, 10);
 +    return {
++      ...(raw.inbox === "1" ? { inbox: "1" } : {}),
 +      ...(board === undefined ? {} : { board }),
 +      ...(card === undefined ? {} : { card }),
 +      ...(raw.view === "table" ? { view: "table" as const } : {}),

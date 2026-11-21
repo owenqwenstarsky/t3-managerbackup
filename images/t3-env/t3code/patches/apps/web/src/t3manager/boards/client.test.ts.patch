@@ -1,0 +1,45 @@
+# Why: Checks the shared Boards transport routes and the desktop sign-in boundary.
+diff --git a/apps/web/src/t3manager/boards/client.test.ts b/apps/web/src/t3manager/boards/client.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..76f21357601d2a10bd49656f9c1d96e18f832f15
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/client.test.ts
+@@ -0,0 +1,38 @@
++import { describe, expect, it, vi } from "vite-plus/test";
++import type { EnvironmentId } from "@t3tools/contracts";
++vi.mock("./api", () => ({ callBoards: vi.fn(), changeBoards: vi.fn() }));
++vi.mock("../store", () => ({ t3ManagerBridge: vi.fn() }));
++import { createBoardsClient, desktopRequest } from "./client";
++import { callBoards, changeBoards } from "./api";
++
++const environmentId = "environment" as EnvironmentId;
++const viewer = { id: "user", username: "user", displayName: "User" };
++const access = { writable: true, admin: false, reason: null, userId: "user", dashboardUrl: "https://dashboard.example" };
++
++describe("shared board transport in T3", () => {
++  it("maps versioned writes and advanced actions to fixed desktop operations", () => {
++    expect(desktopRequest("/boards/items/card", { method: "PATCH", body: { contentVersion: 3, title: "Draft" } })).toEqual({ op: "update", args: { id: "card", patch: { contentVersion: 3, title: "Draft" } } });
++    expect(desktopRequest("/boards/items/card/plan/feedback", { body: { text: "Changes" } })).toEqual({ op: "feedback", args: { id: "card", text: "Changes" } });
++    expect(desktopRequest("/boards/items/card/clone", { method: "POST", body: { env: "env" } })).toEqual({ op: "clone", args: { id: "card", env: "env" } });
++    expect(desktopRequest("/boards/items/card/links/link/transcript")).toEqual({ op: "transcript", args: { id: "card", linkId: "link" } });
++    expect(desktopRequest("/boards/TM/archived?q=old%20card")).toEqual({ op: "archived", args: { key: "TM", q: "old card" } });
++    expect(desktopRequest("/me/inbox")).toEqual({ op: "inbox", args: {} });
++    expect(() => desktopRequest("/settings", { method: "DELETE" })).toThrow("Unsupported board request");
++  });
++  it("reads through the environment and changes through the desktop sign-in", async () => {
++    vi.mocked(callBoards).mockResolvedValue([]);
++    vi.mocked(changeBoards).mockResolvedValue({ ok: true });
++    const client = createBoardsClient(environmentId, access, viewer);
++    await client.request("/boards");
++    expect(callBoards).toHaveBeenCalledWith(environmentId, "boards");
++    await client.request("/boards/items/card/comments", { body: { body: "Hello" } });
++    expect(changeBoards).toHaveBeenCalledWith(environmentId, "comment", { id: "card", body: "Hello" });
++  });
++  it("does not offer Inbox or send writes without a desktop account", async () => {
++    const client = createBoardsClient(environmentId, { ...access, writable: false, reason: "Sign in" }, viewer);
++    expect(client.capabilities.inbox).toBe(false);
++    expect(client.capabilities.canWrite).toBe(false);
++    await expect(client.request("/me/inbox")).rejects.toThrow("Sign in");
++    await expect(client.request("/boards/items/card", { method: "PATCH", body: { title: "Draft" } })).rejects.toThrow("Sign in");
++  });
++});

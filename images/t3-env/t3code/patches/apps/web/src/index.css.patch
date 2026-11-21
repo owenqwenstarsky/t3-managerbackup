@@ -1,0 +1,47 @@
+# Why: Scans shared Boards source and maps its semantic colors to the T3 theme.
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index 05541d3970d1aad77b906204987a202d5f09e360..f154e2029646316c5b8b1cbdc099aef9e940bd03 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -1,6 +1,41 @@
+ /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
+ @layer theme, base, clerk, components, utilities;
+ @import "tailwindcss";
++@source "../../../packages/t3m-boards-ui/src";
++
++@theme inline {
++  --color-ink: var(--foreground);
++  --color-ink-2: var(--secondary-label);
++  --color-ink-3: var(--muted-foreground);
++  --color-page: var(--background);
++  --color-surface: var(--card);
++  --color-surface-2: var(--muted);
++  --color-surface-3: var(--input);
++  --color-line: var(--border);
++  --color-line-strong: var(--input);
++  --color-accent-wash: color-mix(in srgb, var(--primary) 12%, transparent);
++  --color-accent-ink: var(--primary-foreground);
++  --color-critical: var(--destructive);
++}
++
++.t3m-boards {
++  --boards-accent: var(--primary);
++  --critical: var(--destructive);
++  --good: var(--success);
++  --serious: var(--warning);
++  --line: var(--border);
++  --s-other: var(--color-zinc-500);
++  --s1: var(--color-blue-500);
++  --s2: var(--color-orange-500);
++  --s3: var(--color-teal-500);
++  --s4: var(--color-yellow-500);
++  --s5: var(--color-pink-500);
++  --s6: var(--color-green-500);
++  --s7: var(--color-violet-500);
++  --s8: var(--color-red-500);
++}
++.t3m-boards .text-accent { color: var(--primary); }
++.t3m-boards .card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+ 
+ @custom-variant dark (&:is(.dark, .dark *));
+ @custom-variant light (&:not(.dark, .dark *));

@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): browser sign-in with PKCE over loopback, the encrypted account file and the dashboard's desktop API (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.ts b/apps/desktop/src/t3manager/T3ManagerAccount.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b2de0dbe6fb47296787cb6c19f1b9bc80a7c20d
+index 0000000000000000000000000000000000000000..9591c1ad1622932651be1e78fafb95ab0a689891
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.ts
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,715 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- A bounded loopback listener and an encrypted file, like codexAuthCallback.
 +/**
 + * Signs this app in to a T3 Manager dashboard: authorization code + PKCE through the system
@@ -36,6 +36,8 @@ index 0000000000000000000000000000000000000000..9b2de0dbe6fb47296787cb6c19f1b9bc
 +export class T3ManagerError extends Schema.TaggedError<T3ManagerError>()("T3ManagerError", {
 +  detail: Schema.String,
 +  code: Schema.String,
++  status: Schema.optional(Schema.Number),
++  data: Schema.optional(Schema.Unknown),
 +}) {
 +  override get message() {
 +    return this.detail;
@@ -150,6 +152,14 @@ index 0000000000000000000000000000000000000000..9b2de0dbe6fb47296787cb6c19f1b9bc
 +  };
 +  const item = () => `/boards/items/${seg("id")}`;
 +  switch (op) {
++    case "inbox":
++      return { method: "GET", path: "/me/inbox" };
++    case "clone":
++      return { method: "POST", path: `${item()}/clone`, body: { env: args.env } };
++    case "archived":
++      return { method: "GET", path: `/boards/${seg("key")}/archived?q=${encodeURIComponent(typeof args.q === "string" ? args.q : "")}` };
++    case "archivePolicy":
++      return { method: "PUT", path: `/boards/${seg("key")}/archive-policy`, body: { days: args.days } };
 +    case "update":
 +      return { method: "PATCH", path: item(), body: args.patch ?? {} };
 +    case "comment":
@@ -699,7 +709,7 @@ index 0000000000000000000000000000000000000000..9b2de0dbe6fb47296787cb6c19f1b9bc
 +          : res.status === 404
 +            ? `${new URL(origin).host} doesn't look like a T3 Manager dashboard (or it needs updating).`
 +            : `The dashboard answered ${res.status}.`;
-+      throw fail(message, typeof err.code === "string" ? err.code : `http_${res.status}`);
++      throw new T3ManagerError({ detail: message, code: typeof err.code === "string" ? err.code : `http_${res.status}`, status: res.status, data: json });
 +    }
 +    if (json === null && text) {
 +      throw fail(

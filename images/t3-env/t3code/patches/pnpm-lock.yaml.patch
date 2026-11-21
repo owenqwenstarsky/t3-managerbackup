@@ -1,0 +1,876 @@
+# Why: Locks shared Boards workspace links, Query and their development dependencies for frozen installs.
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 08a6a213597b0b7b996c2c76277ce05504fdf1ef..44e9f2a1a8f34adeecbf9baf05eb23e1700c2d3d 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -426,7 +426,7 @@ importers:
+     dependencies:
+       '@clerk/electron':
+         specifier: 0.1.10
+-        version: 0.1.10(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
++        version: 0.1.10(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+       '@clerk/electron-passkeys':
+         specifier: 0.0.3
+         version: 0.0.3
+@@ -483,7 +483,7 @@ importers:
+         version: 1.64.1
+       react-grab:
+         specifier: ^0.1.32
+-        version: 0.1.44(react@19.3.0)
++        version: 0.1.44(react@19.3.1)
+       tldts:
+         specifier: 'catalog:'
+         version: 7.4.2
+@@ -1109,6 +1109,12 @@ importers:
+       '@pierre/trees':
+         specifier: 1.0.0-beta.6
+         version: 1.0.0-beta.6(@pierre/theme@2.0.0)(@shikijs/themes@4.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.2.0)
++      '@t3m/boards-core':
++        specifier: workspace:*
++        version: link:../../packages/t3m-boards-core
++      '@t3m/boards-ui':
++        specifier: workspace:*
++        version: link:../../packages/t3m-boards-ui
+       '@t3tools/client-runtime':
+         specifier: workspace:*
+         version: link:../../packages/client-runtime
+@@ -1130,6 +1136,9 @@ importers:
+       '@tanstack/react-pacer':
+         specifier: ^0.19.4
+         version: 0.19.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
++      '@tanstack/react-query':
++        specifier: ^5.107.1
++        version: 5.108.2(@types/react@19.3.0)(react@19.3.0)
+       '@tanstack/react-router':
+         specifier: ^1.160.2
+         version: 1.170.10(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+@@ -2554,6 +2563,46 @@ importers:
+         specifier: 1.4.0
+         version: 1.4.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
+ 
++  packages/t3m-boards-core:
++    devDependencies:
++      typescript:
++        specifier: ^7.0.2
++        version: 7.0.2
++      vitest:
++        specifier: 5.0.5
++        version: 5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++
++  packages/t3m-boards-ui:
++    dependencies:
++      '@t3m/boards-core':
++        specifier: workspace:*
++        version: link:../t3m-boards-core
++      lucide-react:
++        specifier: ^1.70.0
++        version: 1.77.0(@types/react@19.3.0)(react@19.3.1)
++    devDependencies:
++      '@tanstack/react-query':
++        specifier: ^5.107.1
++        version: 5.108.2(@types/react@19.3.0)(react@19.3.1)
++      '@types/react':
++        specifier: ^19.3.0
++        version: 19.3.0
++      '@types/react-dom':
++        specifier: ^19.3.0
++        version: 19.3.0(@types/react@19.3.0)
++      react:
++        specifier: ^19.3.1
++        version: 19.3.1
++      react-dom:
++        specifier: ^19.3.1
++        version: 19.3.1(react@19.3.1)
++      typescript:
++        specifier: ^7.0.2
++        version: 7.0.2
++      vitest:
++        specifier: 5.0.5
++        version: 5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++
+   packages/tailscale:
+     dependencies:
+       '@t3tools/contracts':
+@@ -7058,6 +7107,9 @@ packages:
+   '@tanstack/query-core@5.102.8':
+     resolution: {integrity: sha512-ZNjkJ33CqvPNec/6lZBnHqLc3EVGPZ9ySLhYahU9TcuRFdmwXewuj0c4hwSWcGHqEUwcSrKeZ+oGcvPBqXcQcg==}
+ 
++  '@tanstack/query-core@5.108.2':
++    resolution: {integrity: sha512-0l+0xDKqn71hfJBKaAvFP/X7WYM0TbscEk6nK1pHaWQUWUEA+WJD0VlT8wF+HIJANMV9B/DouPWwDnX3w/l9BA==}
++
+   '@tanstack/react-pacer@0.19.4':
+     resolution: {integrity: sha512-coj8ULAuR0qFpjAKD44gTgRuZyjxU6Xu+IX5MwwYvr4e61OtZcJshaExoOBKpCGde0Edb12jDnzzj2Im13Qm9Q==}
+     engines: {node: '>=18'}
+@@ -7065,6 +7117,15 @@ packages:
+       react: '>=16.8'
+       react-dom: '>=16.8'
+ 
++  '@tanstack/react-query@5.108.2':
++    resolution: {integrity: sha512-wV6hEjVGTfh9rvu3uREYW0hgBfS9klDejGelhPY575jD5jg6qbAb1nzT7hR1Q+wemR66ZjtE5p9pAGUwqK8zbg==}
++    peerDependencies:
++      '@types/react': ^18 || ^19
++      react: ^18 || ^19
++    peerDependenciesMeta:
++      '@types/react':
++        optional: true
++
+   '@tanstack/react-router@1.170.10':
+     resolution: {integrity: sha512-gVmWYq0ucWr+OB97Nud0YhKa9NOipB7/QrWI7wRZJJWEL0qUS8WPqAs0vA1f3IBXZpXmf8xxzf/tl5cmo4tlmA==}
+     engines: {node: '>=20.19'}
+@@ -7494,6 +7555,126 @@ packages:
+   '@types/yauzl@3.4.0':
+     resolution: {integrity: sha512-NRPn5w6h8dhcnmx3YIRQcqMywY/+nND/uOkJessedcrowO3C0AssHp3tMJpxKAwOhFOo0OV1y9VtsC5hbKKBAw==}
+ 
++  '@typescript/typescript-aix-ppc64@7.0.2':
++    resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [ppc64]
++    os: [aix]
++
++  '@typescript/typescript-darwin-arm64@7.0.2':
++    resolution: {integrity: sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [darwin]
++
++  '@typescript/typescript-darwin-x64@7.0.2':
++    resolution: {integrity: sha512-SZ9xZInqApNlNGc9s0W1VSsktYSOe9cFqNOIqmN1Gs8SmkjKZYFt017G4VwPxASInODuAdbTW7sXiFUf893RgA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [darwin]
++
++  '@typescript/typescript-freebsd-arm64@7.0.2':
++    resolution: {integrity: sha512-W5NH4y/J0plIIS5b2xvTEkU7JFxyqdMAOgf+Ilhl0vHQXKO5dZoxd+C/jEtq56c4F3wk71RB4BMRQ2XdI+bwYQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [freebsd]
++
++  '@typescript/typescript-freebsd-x64@7.0.2':
++    resolution: {integrity: sha512-UMGDx5sTpzNw3WiPebH7l90IWfJggEd+egHt/q6p7/Cm3zqoV7VxkGXt+3DxPIw8CcmvAB0j3sVVfbhX+M4Tpw==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [freebsd]
++
++  '@typescript/typescript-linux-arm64@7.0.2':
++    resolution: {integrity: sha512-Qh4eU4/y3yDjnfjjyPYihMj5/ODIlmt+Bzu17OI+fiSRDW57QmU5SiN63exPRNJPKUzcc1INa1NXdrJ+MqHjUQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [linux]
++
++  '@typescript/typescript-linux-arm@7.0.2':
++    resolution: {integrity: sha512-gffT3xPz9sR7j/YJExkyPntrI0P2EP9XbOyWzth2/Gs0RstK+90RBcO0ncXoXy/beYll1SXw846Nf2zdnEz0QQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm]
++    os: [linux]
++
++  '@typescript/typescript-linux-loong64@7.0.2':
++    resolution: {integrity: sha512-uEHck9i8hoAzXPiYRib1O7miOnz23SxIeVl6F4LXox+qov1K35jHcEW6VHKvZI+pyvl7fZEP4MCU5LYvIq1GuQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [loong64]
++    os: [linux]
++
++  '@typescript/typescript-linux-mips64el@7.0.2':
++    resolution: {integrity: sha512-R4KvAMnE43W5Qeqb0Ly56O3mWMWIAgsMyz36DCaycd5nbg/9kzm0liw3JocfRqyJY0KPmzFjbswozXyW0DnIYA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [mips64el]
++    os: [linux]
++
++  '@typescript/typescript-linux-ppc64@7.0.2':
++    resolution: {integrity: sha512-DORx5b3sd/4S7eayxm4FQv+A7CrkUIGRaHiwI8oiHTAI1fAPWhF4J0vAlkC8biAlHSVVwxMQ3tjZ2/DVbnQiiA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [ppc64]
++    os: [linux]
++
++  '@typescript/typescript-linux-riscv64@7.0.2':
++    resolution: {integrity: sha512-wf0jqEDOjrPRnKwYRyyJDRo11KMbvMFrU+q4zqKyChODBzvlkbhNQfKvLxQCcwTpdDaXSHZTVuh0JoCrKCUMHQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [riscv64]
++    os: [linux]
++
++  '@typescript/typescript-linux-s390x@7.0.2':
++    resolution: {integrity: sha512-IkwJc3L7yhytWd/ewjyxNDfOmswCm9GWMJT/ue/dU4aZNbwZeYAetq42VyLmsmSjvoX7z74X6ZaYCtzAr0EuGw==}
++    engines: {node: '>=16.20.0'}
++    cpu: [s390x]
++    os: [linux]
++
++  '@typescript/typescript-linux-x64@7.0.2':
++    resolution: {integrity: sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [linux]
++
++  '@typescript/typescript-netbsd-arm64@7.0.2':
++    resolution: {integrity: sha512-+polYF4MF04aPpO5FTkHran9yUQDSXqy5GiSDKpsll5jy3l3+g9QLhpf39T+ePtefhXLOGrLl0QIjkQP6VnelA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [netbsd]
++
++  '@typescript/typescript-netbsd-x64@7.0.2':
++    resolution: {integrity: sha512-8YIT0EHM/3dq10ZOVF/A7pc/YSMtbcecct4rWtexrnSCHOPcpC2KTLXfTCR6vDpnSiY12heNb1GiN/wu+T/FyA==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [netbsd]
++
++  '@typescript/typescript-openbsd-arm64@7.0.2':
++    resolution: {integrity: sha512-APT8+ClYnuYm1u9+kgGXoMj2VzWzcymwh2gNSQVySHfkRDGOTVkoWLjCmOQSaO+PoqQ57B0flRp9SA+7GnnkzQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [openbsd]
++
++  '@typescript/typescript-openbsd-x64@7.0.2':
++    resolution: {integrity: sha512-yX7s+Q0Dln0Dt9tEzZsAjXXR/+ytBM7AlglaqyeMPxQszJ1JhlJdZ6jLA+IzldHtflX81em7lDao1xXu+aRRkg==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [openbsd]
++
++  '@typescript/typescript-sunos-x64@7.0.2':
++    resolution: {integrity: sha512-dLJDGaLZ1D4HPQn62u1n8mBDkJREwMsAkCdkwd4Ieqw+x3TUyTsqY0YiBCtE6H6OzzgGk3iuZ3vFWRS+E8/d1g==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [sunos]
++
++  '@typescript/typescript-win32-arm64@7.0.2':
++    resolution: {integrity: sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ==}
++    engines: {node: '>=16.20.0'}
++    cpu: [arm64]
++    os: [win32]
++
++  '@typescript/typescript-win32-x64@7.0.2':
++    resolution: {integrity: sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==}
++    engines: {node: '>=16.20.0'}
++    cpu: [x64]
++    os: [win32]
++
+   '@ungap/structured-clone@1.3.1':
+     resolution: {integrity: sha512-mUFwbeTqrVgDQxFveS+df2yfap6iuP20NAKAsBt5jDEoOTDew+zwLAOilHCeQJOVSvmgCX4ogqIrA0mnyr08yQ==}
+ 
+@@ -10488,6 +10669,15 @@ packages:
+     peerDependencies:
+       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+ 
++  lucide-react@1.77.0:
++    resolution: {integrity: sha512-VS6sOi8ZUH1qm6swBL/tpI4xAhB6pFTdHvw3pfCJD+DaTJwpyynVzfOS6mdyMZ+OCdY/GMSQbqinOMOPbNSrQA==}
++    peerDependencies:
++      '@types/react': '*'
++      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
++    peerDependenciesMeta:
++      '@types/react':
++        optional: true
++
+   lz-string@1.5.0:
+     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
+     hasBin: true
+@@ -10498,6 +10688,9 @@ packages:
+   magic-string@1.4.3:
+     resolution: {integrity: sha512-z12OxmaPGE0F4xlpGdjuAUckipLpQlTAuAmyGhNoD7ODpYUzvDfvtxUbjM/jwznyP178oju/KDdyi220wNJ0RQ==}
+ 
++  magic-string@1.4.5:
++    resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
++
+   magicast@0.5.5:
+     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
+ 
+@@ -11578,6 +11771,11 @@ packages:
+     peerDependencies:
+       react: ^19.3.0
+ 
++  react-dom@19.3.1:
++    resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
++    peerDependencies:
++      react: ^19.3.1
++
+   react-freeze@1.0.4:
+     resolution: {integrity: sha512-r4F0Sec0BLxWicc7HEyo2x3/2icUTrRmDjaaRyzzn+7aDyFZliszMDOgLVwSnQnYENOlL1o569Ze2HZefk8clA==}
+     engines: {node: '>=10'}
+@@ -11725,6 +11923,10 @@ packages:
+     resolution: {integrity: sha512-E8LUcbtBWt20bbl2YoHfx4ZDBdxVTfOKtCZn9cDSJ4l6/nuoApcpIBcj47t2wZoVX8g2ZHuMHbiShgCR1T5Sog==}
+     engines: {node: '>=0.10.0'}
+ 
++  react@19.3.1:
++    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
++    engines: {node: '>=0.10.0'}
++
+   read-binary-file-arch@1.0.6:
+     resolution: {integrity: sha512-BNg9EN3DD3GsDXX7Aa8O4p92sryjkmzYYgmgTAc6CA4uGLEDzFfxOxugu21akOxpcXHiEgsYkC6nPsQvLLLmEg==}
+     hasBin: true
+@@ -12344,8 +12546,8 @@ packages:
+   tiny-typed-emitter@2.1.0:
+     resolution: {integrity: sha512-qVtvMxeXbVej0cQWKqVSSAHmKZEHAvxdF8HEUBFWts8h+xEo5m/lEiPakuyZ3BnCBjOD8i24kzNOiOLLgsSxhA==}
+ 
+-  tinybench@6.2.2:
+-    resolution: {integrity: sha512-nIZ2N2dFpjBsg2hgitKu7mA+FvsIJuGJOwysRngmVRRmWgR/UyPjwJj8c/fT/dhm8EkHnF5EOogRf+0Z2qrimA==}
++  tinybench@6.2.4:
++    resolution: {integrity: sha512-SQ52jEncXxbMCzJuY2A/jGIbbAu6NYsBWW7grz2pNE+EnzQdoGaoBfpk4qC/opE7qiUcGmGgaGIz5EoHdS1O9w==}
+     engines: {node: '>=20.0.0'}
+ 
+   tinyclip@1.0.3:
+@@ -12472,6 +12674,11 @@ packages:
+     engines: {node: '>=14.17'}
+     hasBin: true
+ 
++  typescript@7.0.2:
++    resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
++    engines: {node: '>=16.20.0'}
++    hasBin: true
++
+   ua-parser-js@0.7.41:
+     resolution: {integrity: sha512-O3oYyCMPYgNNHuO7Jjk3uacJWZF8loBgwrfd/5LE/HyZ3lUIOdniQ7DNXJcIgZbwioZxk0fLfI4EVnetdiX5jg==}
+     hasBin: true
+@@ -14063,6 +14270,23 @@ snapshots:
+       - react
+       - react-dom
+ 
++  '@clerk/clerk-js@6.42.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
++    dependencies:
++      '@clerk/shared': 4.44.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      '@stripe/stripe-js': 5.6.0
++      '@swc/helpers': 0.5.21
++      '@tanstack/query-core': 5.102.8
++      '@zxcvbn-ts/core': 3.0.4
++      '@zxcvbn-ts/language-common': 3.0.4
++      alien-signals: 2.0.6
++      browser-tabs-lock: 1.3.0
++      core-js: 3.47.0
++      crypto-js: 4.2.0
++      dequal: 2.0.3
++    transitivePeerDependencies:
++      - react
++      - react-dom
++
+   '@clerk/electron-passkeys-darwin-arm64@0.0.3':
+     optional: true
+ 
+@@ -14094,6 +14318,18 @@ snapshots:
+       electron-store: 8.2.0
+       react-dom: 19.3.0(react@19.3.0)
+ 
++  '@clerk/electron@0.1.10(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.10.1(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
++    dependencies:
++      '@clerk/clerk-js': 6.42.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      '@clerk/react': 6.18.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      '@clerk/shared': 4.44.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      electron: 44.10.1(supports-color@8.1.1)
++      react: 19.3.1
++    optionalDependencies:
++      '@clerk/electron-passkeys': 0.0.3
++      electron-store: 8.2.0
++      react-dom: 19.3.1(react@19.3.1)
++
+   '@clerk/expo-native-components@0.4.4(patch_hash=7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4)(expo@58.0.23)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)':
+     dependencies:
+       '@expo/config-plugins': 58.0.12(supports-color@8.1.1)(typescript@6.0.3)
+@@ -14134,6 +14370,12 @@ snapshots:
+       react: 19.3.0
+       react-dom: 19.3.0(react@19.3.0)
+ 
++  '@clerk/react@6.18.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
++    dependencies:
++      '@clerk/shared': 4.44.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      react: 19.3.1
++      react-dom: 19.3.1(react@19.3.1)
++
+   '@clerk/shared@4.44.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+     dependencies:
+       '@tanstack/query-core': 5.102.8
+@@ -14144,6 +14386,16 @@ snapshots:
+       react: 19.3.0
+       react-dom: 19.3.0(react@19.3.0)
+ 
++  '@clerk/shared@4.44.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
++    dependencies:
++      '@tanstack/query-core': 5.102.8
++      dequal: 2.0.3
++      glob-to-regexp: 0.4.1
++      js-cookie: 3.0.8
++    optionalDependencies:
++      react: 19.3.1
++      react-dom: 19.3.1(react@19.3.1)
++
+   '@cloudflare/unenv-preset@2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261026.1)':
+     dependencies:
+       unenv: 2.0.0-rc.24
+@@ -17059,6 +17311,8 @@ snapshots:
+ 
+   '@tanstack/query-core@5.102.8': {}
+ 
++  '@tanstack/query-core@5.108.2': {}
++
+   '@tanstack/react-pacer@0.19.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+     dependencies:
+       '@tanstack/pacer': 0.18.0
+@@ -17066,6 +17320,20 @@ snapshots:
+       react: 19.3.0
+       react-dom: 19.3.0(react@19.3.0)
+ 
++  '@tanstack/react-query@5.108.2(@types/react@19.3.0)(react@19.3.0)':
++    dependencies:
++      '@tanstack/query-core': 5.108.2
++      react: 19.3.0
++    optionalDependencies:
++      '@types/react': 19.3.0
++
++  '@tanstack/react-query@5.108.2(@types/react@19.3.0)(react@19.3.1)':
++    dependencies:
++      '@tanstack/query-core': 5.108.2
++      react: 19.3.1
++    optionalDependencies:
++      '@types/react': 19.3.0
++
+   '@tanstack/react-router@1.170.10(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+     dependencies:
+       '@tanstack/history': 1.162.0
+@@ -17563,6 +17831,66 @@ snapshots:
+     dependencies:
+       '@types/node': 24.12.4
+ 
++  '@typescript/typescript-aix-ppc64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-darwin-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-darwin-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-freebsd-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-freebsd-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-arm@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-loong64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-mips64el@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-ppc64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-riscv64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-s390x@7.0.2':
++    optional: true
++
++  '@typescript/typescript-linux-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-netbsd-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-netbsd-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-openbsd-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-openbsd-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-sunos-x64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-win32-arm64@7.0.2':
++    optional: true
++
++  '@typescript/typescript-win32-x64@7.0.2':
++    optional: true
++
+   '@ungap/structured-clone@1.3.1': {}
+ 
+   '@vercel/config@0.3.0':
+@@ -17619,6 +17947,40 @@ snapshots:
+       - vue-tsc
+       - yaml
+ 
++  '@vitest/browser-playwright@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.64.1)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)':
++    dependencies:
++      '@vitest/browser': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)
++      '@vitest/mocker': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++      playwright: 1.64.1
++      tinyrainbow: 3.2.0
++      vitest: 5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++    transitivePeerDependencies:
++      - '@arethetypeswrong/core'
++      - '@types/node'
++      - '@typescript/native-preview'
++      - '@vitejs/devtools'
++      - '@volar/typescript'
++      - '@vue/language-core'
++      - bufferutil
++      - esbuild
++      - jiti
++      - less
++      - msw
++      - publint
++      - sass
++      - sass-embedded
++      - stylus
++      - sugarss
++      - terser
++      - tsx
++      - typescript
++      - unplugin-unused
++      - unrun
++      - utf-8-validate
++      - vue-tsc
++      - yaml
++    optional: true
++
+   '@vitest/browser-preview@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)':
+     dependencies:
+       '@testing-library/dom': 10.4.2
+@@ -17651,6 +18013,39 @@ snapshots:
+       - vue-tsc
+       - yaml
+ 
++  '@vitest/browser-preview@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)':
++    dependencies:
++      '@testing-library/dom': 10.4.2
++      '@testing-library/user-event': 14.6.7(@testing-library/dom@10.4.2)
++      '@vitest/browser': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)
++      vitest: 5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++    transitivePeerDependencies:
++      - '@arethetypeswrong/core'
++      - '@types/node'
++      - '@typescript/native-preview'
++      - '@vitejs/devtools'
++      - '@volar/typescript'
++      - '@vue/language-core'
++      - bufferutil
++      - esbuild
++      - jiti
++      - less
++      - msw
++      - publint
++      - sass
++      - sass-embedded
++      - stylus
++      - sugarss
++      - terser
++      - tsx
++      - typescript
++      - unplugin-unused
++      - unrun
++      - utf-8-validate
++      - vue-tsc
++      - yaml
++    optional: true
++
+   '@vitest/browser@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)':
+     dependencies:
+       '@blazediff/core': 1.10.0
+@@ -17689,6 +18084,45 @@ snapshots:
+       - vue-tsc
+       - yaml
+ 
++  '@vitest/browser@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)':
++    dependencies:
++      '@blazediff/core': 1.10.0
++      '@vitest/mocker': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++      '@vitest/ui': 5.0.5(vitest@5.0.5)
++      '@vitest/utils': 5.0.5
++      magic-string: 1.4.3
++      pngjs: 7.0.0
++      sirv: 3.0.2
++      tinyrainbow: 3.2.0
++      vitest: 5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++      ws: 8.22.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
++    transitivePeerDependencies:
++      - '@arethetypeswrong/core'
++      - '@types/node'
++      - '@typescript/native-preview'
++      - '@vitejs/devtools'
++      - '@volar/typescript'
++      - '@vue/language-core'
++      - bufferutil
++      - esbuild
++      - jiti
++      - less
++      - msw
++      - publint
++      - sass
++      - sass-embedded
++      - stylus
++      - sugarss
++      - terser
++      - tsx
++      - typescript
++      - unplugin-unused
++      - unrun
++      - utf-8-validate
++      - vue-tsc
++      - yaml
++    optional: true
++
+   '@vitest/expect@5.1.0':
+     dependencies:
+       '@standard-schema/spec': 1.1.0
+@@ -17728,6 +18162,36 @@ snapshots:
+       - vue-tsc
+       - yaml
+ 
++  '@vitest/mocker@5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)':
++    dependencies:
++      '@jridgewell/trace-mapping': 0.3.31
++      '@vitest/spy': 5.0.5
++      estree-walker: 3.0.3
++      magic-string: 1.4.3
++      vite: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)'
++    transitivePeerDependencies:
++      - '@arethetypeswrong/core'
++      - '@types/node'
++      - '@typescript/native-preview'
++      - '@vitejs/devtools'
++      - '@volar/typescript'
++      - '@vue/language-core'
++      - esbuild
++      - jiti
++      - less
++      - publint
++      - sass
++      - sass-embedded
++      - stylus
++      - sugarss
++      - terser
++      - tsx
++      - typescript
++      - unplugin-unused
++      - unrun
++      - vue-tsc
++      - yaml
++
+   '@vitest/pretty-format@5.0.5':
+     dependencies:
+       tinyrainbow: 3.2.0
+@@ -17795,6 +18259,32 @@ snapshots:
+       unrun: 0.2.39
+       yaml: 2.9.0
+ 
++  '@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)':
++    dependencies:
++      '@oxc-project/runtime': 0.155.0
++      '@oxc-project/types': 0.155.0
++      lightningcss: 1.33.0
++      postcss: 8.5.30
++      yuku-parser: 0.19.0
++    optionalDependencies:
++      '@types/node': 24.12.4
++      '@voidzero-dev/vite-plus-darwin-arm64': 1.4.0
++      '@voidzero-dev/vite-plus-darwin-x64': 1.4.0
++      '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.4.0
++      '@voidzero-dev/vite-plus-linux-arm64-musl': 1.4.0
++      '@voidzero-dev/vite-plus-linux-x64-gnu': 1.4.0
++      '@voidzero-dev/vite-plus-linux-x64-musl': 1.4.0
++      '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.4.0
++      '@voidzero-dev/vite-plus-win32-x64-msvc': 1.4.0
++      '@volar/typescript': 2.4.28(typescript@7.0.2)
++      esbuild: 0.28.2
++      fsevents: 2.3.3
++      jiti: 2.7.0
++      terser: 5.48.0
++      typescript: 7.0.2
++      unrun: 0.2.39
++      yaml: 2.9.0
++
+   '@voidzero-dev/vite-plus-darwin-arm64@1.4.0':
+     optional: true
+ 
+@@ -17865,6 +18355,15 @@ snapshots:
+     optionalDependencies:
+       typescript: 6.0.3
+ 
++  '@volar/typescript@2.4.28(typescript@7.0.2)':
++    dependencies:
++      '@volar/language-core': 2.4.28
++      path-browserify: 1.0.1
++      vscode-uri: 3.1.0
++    optionalDependencies:
++      typescript: 7.0.2
++    optional: true
++
+   '@vscode/emmet-helper@2.11.0':
+     dependencies:
+       emmet: 2.4.11
+@@ -18405,9 +18904,9 @@ snapshots:
+ 
+   big-integer@1.6.52: {}
+ 
+-  bippy@0.5.41(react@19.3.0):
++  bippy@0.5.41(react@19.3.1):
+     dependencies:
+-      react: 19.3.0
++      react: 19.3.1
+ 
+   bluebird@3.7.2: {}
+ 
+@@ -20825,6 +21324,12 @@ snapshots:
+     dependencies:
+       react: 19.3.0
+ 
++  lucide-react@1.77.0(@types/react@19.3.0)(react@19.3.1):
++    dependencies:
++      react: 19.3.1
++    optionalDependencies:
++      '@types/react': 19.3.0
++
+   lz-string@1.5.0: {}
+ 
+   magic-string@0.30.21:
+@@ -20835,6 +21340,10 @@ snapshots:
+     dependencies:
+       '@jridgewell/sourcemap-codec': 1.6.0
+ 
++  magic-string@1.4.5:
++    dependencies:
++      '@jridgewell/sourcemap-codec': 1.6.0
++
+   magicast@0.5.5:
+     dependencies:
+       '@babel/parser': 7.29.8
+@@ -22504,16 +23013,21 @@ snapshots:
+       react: 19.3.0
+       scheduler: 0.28.0
+ 
++  react-dom@19.3.1(react@19.3.1):
++    dependencies:
++      react: 19.3.1
++      scheduler: 0.28.0
++
+   react-freeze@1.0.4(react@19.3.0):
+     dependencies:
+       react: 19.3.0
+ 
+-  react-grab@0.1.44(react@19.3.0):
++  react-grab@0.1.44(react@19.3.1):
+     dependencies:
+       '@react-grab/cli': 0.1.44
+-      bippy: 0.5.41(react@19.3.0)
++      bippy: 0.5.41(react@19.3.1)
+     optionalDependencies:
+-      react: 19.3.0
++      react: 19.3.1
+ 
+   react-is@17.0.2: {}
+ 
+@@ -22693,6 +23207,8 @@ snapshots:
+ 
+   react@19.3.0: {}
+ 
++  react@19.3.1: {}
++
+   read-binary-file-arch@1.0.6(supports-color@8.1.1):
+     dependencies:
+       debug: 4.4.3(supports-color@8.1.1)
+@@ -23481,7 +23997,7 @@ snapshots:
+ 
+   tiny-typed-emitter@2.1.0: {}
+ 
+-  tinybench@6.2.2: {}
++  tinybench@6.2.4: {}
+ 
+   tinyclip@1.0.3: {}
+ 
+@@ -23590,6 +24106,29 @@ snapshots:
+ 
+   typescript@6.0.3: {}
+ 
++  typescript@7.0.2:
++    optionalDependencies:
++      '@typescript/typescript-aix-ppc64': 7.0.2
++      '@typescript/typescript-darwin-arm64': 7.0.2
++      '@typescript/typescript-darwin-x64': 7.0.2
++      '@typescript/typescript-freebsd-arm64': 7.0.2
++      '@typescript/typescript-freebsd-x64': 7.0.2
++      '@typescript/typescript-linux-arm': 7.0.2
++      '@typescript/typescript-linux-arm64': 7.0.2
++      '@typescript/typescript-linux-loong64': 7.0.2
++      '@typescript/typescript-linux-mips64el': 7.0.2
++      '@typescript/typescript-linux-ppc64': 7.0.2
++      '@typescript/typescript-linux-riscv64': 7.0.2
++      '@typescript/typescript-linux-s390x': 7.0.2
++      '@typescript/typescript-linux-x64': 7.0.2
++      '@typescript/typescript-netbsd-arm64': 7.0.2
++      '@typescript/typescript-netbsd-x64': 7.0.2
++      '@typescript/typescript-openbsd-arm64': 7.0.2
++      '@typescript/typescript-openbsd-x64': 7.0.2
++      '@typescript/typescript-sunos-x64': 7.0.2
++      '@typescript/typescript-win32-arm64': 7.0.2
++      '@typescript/typescript-win32-x64': 7.0.2
++
+   ua-parser-js@0.7.41: {}
+ 
+   ufo@1.6.4: {}
+@@ -23880,11 +24419,11 @@ snapshots:
+       chai: 6.3.0
+       es-module-lexer: 2.3.2
+       expect-type: 1.4.0
+-      magic-string: 1.4.3
++      magic-string: 1.4.5
+       obug: 3.0.0
+       picomatch: 4.0.7
+       std-env: 4.3.0
+-      tinybench: 6.2.2
++      tinybench: 6.2.4
+       tinyexec: 1.3.1
+       tinyglobby: 0.2.17
+       vite: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0)'
+@@ -23918,6 +24457,51 @@ snapshots:
+       - vue-tsc
+       - yaml
+ 
++  vitest@5.0.5(@types/node@24.12.4)(@vitest/browser-playwright@5.0.5)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0))(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0):
++    dependencies:
++      '@types/chai': 5.2.3
++      '@vitest/mocker': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)
++      chai: 6.3.0
++      es-module-lexer: 2.3.2
++      expect-type: 1.4.0
++      magic-string: 1.4.5
++      obug: 3.0.0
++      picomatch: 4.0.7
++      std-env: 4.3.0
++      tinybench: 6.2.4
++      tinyexec: 1.3.1
++      tinyglobby: 0.2.17
++      vite: '@voidzero-dev/vite-plus-core@1.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(yaml@2.9.0)'
++      why-is-node-running: 3.2.1
++    optionalDependencies:
++      '@types/node': 24.12.4
++      '@vitest/browser-playwright': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.64.1)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)
++      '@vitest/browser-preview': 5.0.5(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@7.0.2))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@7.0.2)(unrun@0.2.39)(utf-8-validate@6.0.6)(vitest@5.0.5)(yaml@2.9.0)
++      '@vitest/ui': 5.0.5(vitest@5.0.5)
++      jsdom: 30.1.0(@noble/hashes@1.8.0)
++    transitivePeerDependencies:
++      - '@arethetypeswrong/core'
++      - '@typescript/native-preview'
++      - '@vitejs/devtools'
++      - '@volar/typescript'
++      - '@vue/language-core'
++      - esbuild
++      - jiti
++      - less
++      - msw
++      - publint
++      - sass
++      - sass-embedded
++      - stylus
++      - sugarss
++      - terser
++      - tsx
++      - typescript
++      - unplugin-unused
++      - unrun
++      - vue-tsc
++      - yaml
++
+   vlq@1.0.1: {}
+ 
+   volar-service-css@0.0.70(@volar/language-service@2.4.28(typescript@6.0.3)):

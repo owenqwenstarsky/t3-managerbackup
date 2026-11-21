@@ -1,14 +1,29 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": [
+      "vite/client"
+    ],
+    "paths": {
+      "@t3m/boards-ui": [
+        "../../packages/boards-ui/src/index.ts"
+      ]
+    }
   },
-  "include": ["web/src/**/*.ts", "web/src/**/*.tsx", "server/shared/**/*.ts"]
+  "include": [
+    "web/src/**/*.ts",
+    "web/src/**/*.tsx",
+    "server/shared/**/*.ts"
+  ]
 }
