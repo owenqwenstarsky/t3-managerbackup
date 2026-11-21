@@ -91,6 +91,12 @@ export interface CodemapRepoSetting {
   rebuildRequested?: boolean;
   /** Skip the debounce once (Map now). */
   forceNext?: boolean;
+  /** The last check of the paths the published map cites against its commit. */
+  pathCheck?: { commit: string; checkedAt: number; total: number; missing: string[] };
+  /** Cited paths that don't exist, for the next run to fix (a fix-up run is started once per commit). */
+  fixPaths?: { commit: string; paths: string[] };
+  /** The commit a fix-up run was already started for, so a map that can't be fixed doesn't loop. */
+  fixedPathsFor?: string;
   failures: number;
   /** The head the failures are counted for. */
   failedSha?: string;
@@ -290,6 +296,29 @@ git checkout --quiet --detach --force "$T3M_SHA"
 git clean -fdqx
 if [ -n "$T3M_BASE" ] && git cat-file -e "$T3M_BASE^{commit}" 2>/dev/null; then echo "base ok"; else echo "base missing"; fi`;
 
+/** Every file and folder at a commit, one per line (for the cited path check). */
+export const TREE_SCRIPT = `set -eu
+cd "$T3M_DIR"
+git cat-file -e "$T3M_SHA^{commit}" 2>/dev/null || git fetch --quiet origin "$T3M_SHA"
+git ls-tree -r -t --name-only "$T3M_SHA"`;
+
+export const MAX_REPORTED_PATHS = 50;
+
+/**
+ * Cited paths that aren't in the tree. A path counts as present when it's a
+ * file or folder at the root or below a folder (maps often cite paths
+ * relative to the component they describe).
+ */
+export function missingPaths(cited: string[], tree: string[]): string[] {
+  // Every run of path segments: "a/b/c.ts" gives a, a/b, a/b/c.ts, b, b/c.ts, c.ts.
+  const known = new Set<string>();
+  for (const entry of tree) {
+    const segs = entry.trim().split("/").filter(Boolean);
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j <= segs.length; j++) known.add(segs.slice(i, j).join("/"));
+  }
+  return cited.filter((p) => !known.has(p.replace(/\/+$/, "")));
+}
+
 export function repoDir(id: string): string {
   return `${CODEMAP_ROOT}/${id}`;
 }
@@ -320,6 +349,8 @@ Content rules:
 - Write what an agent needs to plan a change without exploring the repo again. Prefer paths and real names (files, functions, types) to prose.
 - No commit hashes, dates, line numbers, file counts or anything else that churns. The hub records the commit.
 - Keep it compact: aim for under 60 KB (the hard limit is 256 KB).
+- A big repository (a monorepo with many packages) gets parts: keep this main map an overview (every "## " section, each package listed in Layout with the part that covers it), and write each large package's detail as its own part with codemap_write and \`part: "<package>"\` (lowercase, e.g. "apps-dashboard"). Each part is also limited to 256 KB.
+- Write repository paths in backticks, from the repository root (e.g. \`apps/dashboard/server/index.ts\`). T3 Manager checks every cited path against the commit after you publish.
 - Keep wording and order stable: later runs edit the map in place.`;
 
 export interface PromptInput {
@@ -332,6 +363,8 @@ export interface PromptInput {
   /** Set for an incremental run: the commit the published map describes. */
   baseSha?: string;
   rebuild: boolean;
+  /** Paths the published map cites that don't exist at baseSha. */
+  fixPaths?: string[];
 }
 
 export function codemapPrompt(p: PromptInput): string {
@@ -347,8 +380,15 @@ Rules:
 - Don't start subagents (Task, Explore, research agents or delegate_task). Do the reading yourself: saving everyone else that work is the point of the map.
 - If a codemap tool says the run expired or is no longer active, stop.`;
 
-  const steps =
-    p.rebuild || !p.baseSha
+  const fix = p.fixPaths?.length
+    ? `\n\nThe published map cites these paths, which don't exist at ${p.baseSha ?? p.targetSha} (checked against \`git ls-tree\`):
+${p.fixPaths.map((x) => `- ${x}`).join("\n")}
+For each one, find the real path (\`git ls-files | grep <name>\`) and correct the reference with codemap_edit, or remove it if the thing is gone. Search the map and its parts for each with codemap_read_draft.`
+    : "";
+  const fixOnly = !!p.fixPaths?.length && !!p.baseSha && p.baseSha === p.targetSha && !p.rebuild;
+  const steps = fixOnly
+    ? `The map describes ${p.targetSha} already; nothing new was committed. Only fix the references below, with targeted codemap_edit calls, then call codemap_publish with a one-line summary.${fix}`
+    : (p.rebuild || !p.baseSha
       ? `There is no map yet, or the admin asked for a rebuild from scratch. Write the whole map:
 1. Explore efficiently: README and docs, manifests and build files, \`git ls-files\`, entry points, then each component's key files.
 2. Call codemap_write once with the whole map, in the format below.
@@ -359,7 +399,7 @@ Rules:
 2. Read the changes (\`git diff ${p.baseSha} ${p.targetSha} -- <path>\`) and, only where you need to, the files that depend on them. Don't re-read the rest of the repository.
 3. Read the map with codemap_read_draft, then make targeted codemap_edit calls in the sections the changes affect. Don't reword, reorder or reformat anything else. Revisit Layout and "Where to start for common tasks" only when files were added, removed or moved.
 4. If nothing in the map is affected (only tests, content or formatting changed, for example), make no edits.
-5. Call codemap_publish with a one-paragraph summary of what changed in the map (or that nothing needed to). Never rewrite the whole map: codemap_write is refused for an existing map.`;
+5. Call codemap_publish with a one-paragraph summary of what changed in the map (or that nothing needed to). Never rewrite the whole map: codemap_write is refused for an existing map.`) + fix;
 
   return `${head}\n\n${steps}\n\n${MAP_FORMAT}\n`;
 }
@@ -560,7 +600,8 @@ export class CodemapRunner {
     const s = this.d.load();
     // A poll that couldn't run in the mapper environment means a run couldn't either: don't count failures.
     if (!s.enabled || !s.mapperEnv || !r.headSha || s.pollError) return false;
-    if (r.mappedSha === r.headSha && !r.rebuildRequested) {
+    const fixUp = !!r.fixPaths && r.fixPaths.commit === r.mappedSha;
+    if (r.mappedSha === r.headSha && !r.rebuildRequested && !fixUp) {
       // Map now on a current map: nothing to do, and the next push shouldn't skip the debounce because of it.
       if (r.forceNext) this.patch(r.id, (x) => ({ ...x, forceNext: false }));
       return false;
@@ -611,7 +652,8 @@ export class CodemapRunner {
       if (this.cancelledStarts.has(r.id)) throw new Error("Cancelled");
       const rebuild = hubRun.rebuild ?? wantRebuild;
       const baseSha = rebuild ? undefined : r.mappedSha;
-      const message = codemapPrompt({ title: r.title, cloneUrl: r.cloneUrl, branch: r.branch ?? r.defaultBranch ?? "", dir, token: hubRun.run, targetSha, baseSha, rebuild });
+      const fixPaths = !rebuild && r.fixPaths && r.fixPaths.commit === baseSha ? r.fixPaths.paths : undefined;
+      const message = codemapPrompt({ title: r.title, cloneUrl: r.cloneUrl, branch: r.branch ?? r.defaultBranch ?? "", dir, token: hubRun.run, targetSha, baseSha, rebuild, fixPaths });
       const thread = await this.d.threads.create(env, {
         projectId,
         title: `Code map: ${r.title} @ ${targetSha.slice(0, 7)}`,
@@ -645,6 +687,32 @@ export class CodemapRunner {
       this.starting.delete(r.id);
       this.cancelledStarts.delete(r.id);
     }
+  }
+
+  /**
+   * Checks the paths the published map cites against the commit's tree (in
+   * the mapper's clone). Missing ones are recorded, and the first time a
+   * commit has any, a fix-up run is queued for it.
+   */
+  private async verifyPaths(id: string, env: string, commit: string): Promise<void> {
+    const cited = await this.d.hub<{ commit: string | null; paths: string[] }>("paths", { repo: id });
+    if (!cited.commit || cited.commit !== commit) return;
+    let missing: string[] = [];
+    if (cited.paths.length) {
+      const res = await this.d.shell(env, TREE_SCRIPT, { T3M_DIR: repoDir(id), T3M_SHA: commit }, 120_000);
+      if (res.exitCode !== 0) throw new Error((res.stderr || res.stdout).trim().slice(-300) || `git ls-tree exited ${res.exitCode}`);
+      missing = missingPaths(cited.paths, res.stdout.split("\n"));
+    }
+    const now = this.now();
+    this.patch(id, (x) => {
+      const queue = missing.length > 0 && x.fixedPathsFor !== commit && x.mappedSha === commit;
+      return {
+        ...x,
+        pathCheck: { commit, checkedAt: now, total: cited.paths.length, missing: missing.slice(0, MAX_REPORTED_PATHS) },
+        ...(queue ? { fixPaths: { commit, paths: missing.slice(0, MAX_REPORTED_PATHS) }, fixedPathsFor: commit, forceNext: true } : {}),
+      };
+    });
+    if (missing.length) this.log(`${id}: ${missing.length} of ${cited.paths.length} cited paths don't exist at ${commit.slice(0, 12)}`);
   }
 
   private fail(id: string, targetSha: string, env: string, detail: string, extra: { threadId?: string; threadUrl?: string; rebuild?: boolean } = {}): void {
@@ -683,10 +751,12 @@ export class CodemapRunner {
         failedSha: undefined,
         lastError: undefined,
         lastErrorAt: undefined,
+        fixPaths: undefined,
         runs: [{ targetSha: run.targetSha, env: run.env, result: "published" as const, at: now, ...extra }, ...x.runs].slice(0, RUN_HISTORY),
         ...(run.threadId ? { toSettle: [...(x.toSettle ?? []), { env: run.env, threadId: run.threadId, since: now }].slice(-RUN_HISTORY) } : {}),
       }));
       this.log(`${r.id}: published revision ${status.revision ?? "?"} for ${run.targetSha.slice(0, 12)}`);
+      await this.verifyPaths(r.id, run.env, status.commit ?? run.targetSha).catch((e) => this.log(`${r.id}: path check skipped: ${errText(e)}`));
       return true;
     }
     if (status.state !== "running") {
@@ -834,6 +904,8 @@ export function publicCodemaps(s: CodemapSettings): PublicCodemaps {
       run: r.run ? { targetSha: r.run.targetSha, baseSha: r.run.baseSha, rebuild: r.run.rebuild, startedAt: r.run.startedAt, env: r.run.env, threadUrl: r.run.threadUrl } : undefined,
       rebuildRequested: !!r.rebuildRequested,
       failures: r.failures,
+      pathCheck: r.pathCheck,
+      fixPathsQueued: !!r.fixPaths,
       lastError: r.lastError,
       lastErrorAt: r.lastErrorAt,
       runs: r.runs,

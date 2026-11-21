@@ -11,11 +11,13 @@ import { formatAge, formatBytes } from "../../output.js";
 import { applyTextEdit, numbered, snippet, splitLines } from "../../textedit.js";
 import { wrap } from "../../tools-util.js";
 import type { CodemapConfig, CodemapRepo } from "./config.js";
+import { compileLinear } from "../ptero/regex.js";
 import { findRepo } from "./remote.js";
-import { MAX_MAP_BYTES, type CodemapStore, type MapMeta, REQUIRED_HEADINGS } from "./store.js";
+import { checkPartName, MAX_MAP_BYTES, MAX_PARTS, type CodemapStore, type MapMeta, REQUIRED_HEADINGS } from "./store.js";
 
-export const READ_TOOLS = ["codemap_get", "codemap_list"] as const;
-export const WRITE_TOOLS = ["codemap_read_draft", "codemap_edit", "codemap_write", "codemap_publish"] as const;
+export const READ_TOOLS = ["codemap_get", "codemap_list", "codemap_search"] as const;
+export const WRITE_TOOLS = ["codemap_read_draft", "codemap_edit", "codemap_write", "codemap_delete_part", "codemap_publish"] as const;
+export const MAX_SEARCH_RESULTS = 100;
 
 /** Output cap for one tool result, as in ptero. */
 export const MAX_OUTPUT_BYTES = 100 * 1024;
@@ -73,10 +75,61 @@ function header(repo: CodemapRepo, meta: MapMeta, now: number): string {
     `  git log --oneline ${meta.commit}..HEAD`,
     `  git diff --stat ${meta.commit}..HEAD`,
     "Read only the files those list (and what depends on them); trust the map for the rest. This works the same on a feature branch.",
+    ...(meta.parts?.length
+      ? [`Parts: ${meta.parts.map((p) => p.name).join(", ")}. Read one with part: "<name>"; codemap_search searches all of them.`]
+      : []),
     "---",
     "",
   ];
   return out.join("\n");
+}
+
+export interface SearchHit {
+  repo: string;
+  part?: string;
+  line: number;
+  heading?: string;
+  text: string;
+}
+
+/**
+ * Lines of `text` that match, each with the heading it sits under. `match` is
+ * either a case-insensitive substring or a linear-time regex matcher.
+ */
+export function searchText(text: string, match: (line: string) => boolean): { line: number; heading?: string; text: string }[] {
+  const lines = splitLines(text);
+  const out: { line: number; heading?: string; text: string }[] = [];
+  let heading: string | undefined;
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const h = !fence ? /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(l) : null;
+    if (h?.[2]) heading = h[2];
+    if (match(l)) out.push({ line: i + 1, heading: h ? undefined : heading, text: l.length > 400 ? `${l.slice(0, 400)}…` : l });
+  });
+  return out;
+}
+
+/**
+ * Path-like references in a map: backticked tokens with a "/" that look like
+ * repository paths (no spaces, URLs, globs or options), without a trailing
+ * ":line" and punctuation. The dashboard checks them against the commit.
+ */
+export function citedPaths(text: string, max = 3000): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/`([^`\n]{2,300})`/g)) {
+    let t = (m[1] ?? "").trim();
+    if (!t.includes("/") || /\s|:\/\/|[*?{}<>|$]|^[-~@]|^\/|\.\.\//.test(t)) continue;
+    const folder = t.endsWith("/");
+    t = t.replace(/:\d+(?:-\d+)?$/, "").replace(/[.,;:)]+$/, "").replace(/^\.\//, "").replace(/\/+$/, "");
+    if (!/^[A-Za-z0-9._\-/+]+$/.test(t) || !/[A-Za-z]/.test(t)) continue;
+    // Two plain segments ("owner/name") may not be a path: keep them only with a file extension or a trailing "/".
+    const segments = t.split("/").filter(Boolean);
+    if (segments.length < 3 && !folder && !/\.[A-Za-z0-9]+$/.test(segments.at(-1) ?? "")) continue;
+    out.add(t);
+    if (out.size >= max) break;
+  }
+  return [...out].sort();
 }
 
 interface Heading {
@@ -169,6 +222,7 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
         repo: repoArg,
         section: z.string().min(1).max(200).optional().describe('Return only this section (heading text, e.g. "Interfaces" or a component name)'),
         outline: z.boolean().optional().describe("Return only the headings, with line numbers"),
+        part: z.string().min(1).max(64).optional().describe("One of the map's parts (the header lists them), e.g. a package of a monorepo"),
       },
       annotations: READ,
     },
@@ -182,13 +236,22 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
           return `No code map for ${repo.title} (${repo.id}) yet: ${line} Explore the repo as usual.`;
         }
         const head = header(repo, published.meta, now);
-        if (a.outline) return cap(`${head}Outline (line numbers in the full map):\n${outlineOf(published.text)}`, "Use section to read parts.");
+        let doc = published.text;
+        let label = "the full map";
+        if (a.part) {
+          const names = (published.meta.parts ?? []).map((p) => p.name);
+          const text = names.includes(a.part) ? d.store.part(repo.id, a.part) : undefined;
+          if (text === undefined) throw new ToolError(names.length ? `The map has no part "${a.part}". Parts: ${names.join(", ")}.` : "This map has no parts; leave part out.");
+          doc = text;
+          label = `part ${a.part}`;
+        }
+        if (a.outline) return cap(`${head}Outline (line numbers in ${label}):\n${outlineOf(doc)}`, "Use section to read parts.");
         if (a.section) {
-          const sec = sectionOf(published.text, a.section);
-          if (!sec) throw new ToolError(`The map has no section matching "${a.section}". Its headings:\n${outlineOf(published.text)}`);
+          const sec = sectionOf(doc, a.section);
+          if (!sec) throw new ToolError(`${a.part ? `Part ${a.part}` : "The map"} has no section matching "${a.section}". Its headings:\n${outlineOf(doc)}`);
           return cap(head + sec, "Ask for a narrower section.");
         }
-        return cap(head + published.text, 'Use outline: true, then section: "<heading>" to read the rest.');
+        return cap(head + doc, 'Use outline: true, then section: "<heading>" to read the rest.');
       }),
   );
 
@@ -215,18 +278,68 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
       }),
   );
 
+  mcp.registerTool(
+    "codemap_search",
+    {
+      title: "Search code maps",
+      description:
+        "Finds lines in the shared code maps (and their parts) that mention something: a file, function, table, env var, concept. " +
+        "Returns repo, part, line and the section each hit is in; read more with codemap_get (section or part). Faster than reading a big map whole.",
+      inputSchema: {
+        query: z.string().min(1).max(200).describe("Text to find (case-insensitive), or a regular expression with regex: true"),
+        repo: repoArg.optional().describe("Limit to one repo (origin URL, owner/name or id); default: every mapped repo"),
+        regex: z.boolean().optional().describe("Treat query as a regular expression (no lookahead or backreferences)"),
+        limit: z.number().int().min(1).max(MAX_SEARCH_RESULTS).optional().describe("Most hits to return (default 30)"),
+      },
+      annotations: READ,
+    },
+    (a) =>
+      run(() => {
+        const repos = a.repo ? [resolve(d.config, a.repo)] : d.config.repos;
+        const needle = a.query.toLowerCase();
+        const re = a.regex ? compileLinear(a.query, "query") : undefined;
+        const match = re ? (l: string) => re.test(l) : (l: string) => l.toLowerCase().includes(needle);
+        const limit = a.limit ?? 30;
+        const hits: SearchHit[] = [];
+        let total = 0;
+        for (const r of repos) {
+          const published = d.store.map(r.id);
+          if (!published) continue;
+          const docs: [string | undefined, string][] = [[undefined, published.text], ...Object.entries(d.store.parts(r.id))];
+          for (const [part, text] of docs) {
+            for (const h of searchText(text, match)) {
+              total++;
+              if (hits.length < limit) hits.push({ repo: r.id, part, ...h });
+            }
+          }
+        }
+        if (!hits.length) return `No lines in ${a.repo ? "that map" : "any map"} match "${a.query}".`;
+        const lines = hits.map((h) => `${h.repo}${h.part ? `/${h.part}` : ""}:${h.line}${h.heading ? `  [${h.heading}]` : ""}  ${h.text.trim()}`);
+        const more = total > hits.length ? `\n… ${total - hits.length} more; narrow the query or raise limit (max ${MAX_SEARCH_RESULTS}).` : "";
+        return cap(`${lines.join("\n")}${more}`, "Narrow the query.");
+      }),
+  );
+
   if (!opts.writer) return;
 
   const runArg = z.string().min(8).max(200).describe("The run token from your instructions");
+  const partArg = z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(`A part of the map (lowercase name, e.g. "apps-dashboard"); default: the main map. Up to ${MAX_PARTS} parts, each up to ${MAX_MAP_BYTES / 1024} KB`);
 
   mcp.registerTool(
     "codemap_read_draft",
     {
       title: "Read the map draft",
       description:
-        "Your mapping run's draft of the map, as numbered lines. It starts as a copy of the published map. Read it before editing, and copy old_string from it exactly.",
+        "Your mapping run's draft of the map (or one part), as numbered lines. It starts as a copy of the published map. Read it before editing, and copy old_string from it exactly. " +
+        "Without part it also lists the draft's parts.",
       inputSchema: {
         run: runArg,
+        part: partArg,
         offset: z.number().int().min(1).optional().describe("1-based first line"),
         limit: z.number().int().min(1).max(5000).optional().describe("Number of lines (default 2000)"),
       },
@@ -235,8 +348,11 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
     (a) =>
       run(() => {
         const r = d.store.authorize(a.run, d.env);
-        const text = d.store.draft(r);
-        if (!text) return r.rebuild ? "The draft is empty. Write the whole map with codemap_write." : "The draft is empty.";
+        const names = d.store.draftPartNames(r);
+        const partsLine = !a.part && names.length ? `Parts in the draft: ${names.join(", ")} (read one with part).\n` : "";
+        const text = a.part ? d.store.draftPart(r, checkPartName(a.part)) : d.store.draft(r);
+        if (a.part && text === undefined) return `The draft has no part "${a.part}"${names.length ? ` (parts: ${names.join(", ")})` : ""}. Create it with codemap_write and part.`;
+        if (!text) return `${partsLine}${r.rebuild ? "The draft is empty. Write the whole map with codemap_write." : "The draft is empty."}`;
         const lines = splitLines(text);
         const first = a.offset ?? 1;
         const out: string[] = [];
@@ -250,7 +366,7 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
           last = i;
         }
         const more = last < lines.length ? `\n… lines ${last + 1}-${lines.length} not shown: read them with offset ${last + 1}.` : "";
-        return `${out.join("\n")}${more}`;
+        return `${partsLine}${out.join("\n")}${more}`;
       }),
   );
 
@@ -263,6 +379,7 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
         "Change only what the new commits made wrong or incomplete; leave everything else untouched. Publish with codemap_publish when done.",
       inputSchema: {
         run: runArg,
+        part: partArg,
         old_string: z.string().min(1).max(MAX_INPUT_CHARS).describe("Exact text to replace, copied from codemap_read_draft without line numbers"),
         new_string: z.string().max(MAX_INPUT_CHARS).describe("The replacement"),
         replace_all: z.boolean().optional().describe("Replace every occurrence"),
@@ -272,10 +389,11 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
     (a) =>
       run(() => {
         const r = d.store.authorize(a.run, d.env);
-        const draft = d.store.draft(r);
-        if (!draft) throw new ToolError("The draft is empty. A new map is written with codemap_write.");
+        const part = a.part ? checkPartName(a.part) : undefined;
+        const draft = part ? d.store.draftPart(r, part) : d.store.draft(r);
+        if (!draft) throw new ToolError(part ? `The draft has no part "${part}". Create it with codemap_write and part.` : "The draft is empty. A new map is written with codemap_write.");
         const res = applyTextEdit(draft, a.old_string, a.new_string, a.replace_all === true, false, EDIT_TOOLS);
-        d.store.saveDraft(r, res.text, "edit");
+        d.store.saveDraft(r, res.text, "edit", part);
         const newLines = splitLines(a.new_string).length || 1;
         return `Edited the draft (${res.count} replacement${res.count === 1 ? "" : "s"}). Now:\n${snippet(res.text, res.lines, 2, 2, newLines)}`;
       }),
@@ -284,23 +402,41 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
   mcp.registerTool(
     "codemap_write",
     {
-      title: "Write a new map",
+      title: "Write a new map or part",
       description:
-        "Writes the whole draft. Only for a repo's first map or a rebuild the admin asked for; an existing map is updated with codemap_edit. " +
-        `It must have these "## " sections: ${REQUIRED_HEADINGS.join(", ")}.`,
-      inputSchema: { run: runArg, content: z.string().min(1).max(MAX_INPUT_CHARS).describe("The whole map, in markdown") },
+        "Writes the whole draft, or a new part. The main map only for a repo's first map or a rebuild the admin asked for; an existing map is updated with codemap_edit. " +
+        `The main map must have these "## " sections: ${REQUIRED_HEADINGS.join(", ")}. ` +
+        "For a big repository (a monorepo), keep the main map an overview and put each package's detail in its own part (part: \"<package>\"), listed in the main map's Layout.",
+      inputSchema: { run: runArg, part: partArg, content: z.string().min(1).max(MAX_INPUT_CHARS).describe("The whole map or part, in markdown") },
       annotations: WRITE,
     },
     (a) =>
       run(() => {
         const r = d.store.authorize(a.run, d.env);
-        if (!r.rebuild) {
+        const part = a.part ? checkPartName(a.part) : undefined;
+        if (!r.rebuild && (!part || d.store.part(r.repo, part) !== undefined)) {
           throw new ToolError(
-            "This repo already has a map, so it can't be rewritten: update it with codemap_edit (targeted replacements in the sections the commits affect). Read it first with codemap_read_draft.",
+            `${part ? `Part ${part}` : "This repo's map"} already exists, so it can't be rewritten: update it with codemap_edit (targeted replacements in the sections the commits affect). Read it first with codemap_read_draft.`,
           );
         }
-        d.store.saveDraft(r, a.content, "write");
-        return `Wrote the draft (${formatBytes(Buffer.byteLength(a.content))}, ${splitLines(a.content).length} lines). Fix anything with codemap_edit, then codemap_publish.`;
+        d.store.saveDraft(r, a.content, "write", part);
+        return `Wrote ${part ? `part ${part}` : "the draft"} (${formatBytes(Buffer.byteLength(a.content))}, ${splitLines(a.content).length} lines). Fix anything with codemap_edit, then codemap_publish.`;
+      }),
+  );
+
+  mcp.registerTool(
+    "codemap_delete_part",
+    {
+      title: "Delete a part",
+      description: "Removes a part from the draft (e.g. a package that was deleted or merged). It's gone from the map once you publish.",
+      inputSchema: { run: runArg, part: z.string().min(1).max(64).describe("The part's name") },
+      annotations: { ...WRITE, destructiveHint: true },
+    },
+    (a) =>
+      run(() => {
+        const r = d.store.authorize(a.run, d.env);
+        if (!d.store.deleteDraftPart(r, checkPartName(a.part))) throw new ToolError(`The draft has no part "${a.part}".`);
+        return `Removed part ${a.part} from the draft. Remove it from the main map's Layout too, then publish.`;
       }),
   );
 
@@ -320,7 +456,8 @@ export function registerCodemapTools(mcp: McpServer, d: ToolDeps, opts: { writer
         const r = d.store.authorize(a.run, d.env);
         const meta = d.store.publish(r, a.summary);
         d.log(`published ${r.repo} revision ${meta.revision} at ${short(meta.commit)} (${r.edits} edits, ${r.writes} writes)`);
-        return `Published revision ${meta.revision} of the ${r.repo} map for commit ${short(meta.commit)} (${formatBytes(meta.bytes)}). The run is over; you're done.`;
+        const parts = meta.parts?.length ? ` and ${meta.parts.length} part${meta.parts.length === 1 ? "" : "s"}` : "";
+        return `Published revision ${meta.revision} of the ${r.repo} map for commit ${short(meta.commit)} (${formatBytes(meta.bytes)}${parts}). The run is over; you're done.`;
       }),
   );
 }

@@ -283,7 +283,11 @@ function MapModal({ repo, onClose, onReply }: { repo: PublicCodemapRepo | null; 
   const confirm = useConfirm();
   const [revision, setRevision] = useState<string>("");
   const [view, setView] = useState<"rendered" | "markdown">("rendered");
-  useEffect(() => setRevision(""), [repo?.id]);
+  const [part, setPart] = useState("");
+  useEffect(() => {
+    setRevision("");
+    setPart("");
+  }, [repo?.id]);
   const q = useQuery({
     queryKey: ["codemap", repo?.id, revision],
     queryFn: () => api<CodemapView>(`/codemaps/repos/${repo?.id}/map${revision ? `?revision=${revision}` : ""}`),
@@ -346,16 +350,24 @@ function MapModal({ repo, onClose, onReply }: { repo: PublicCodemapRepo | null; 
                 ...d.history.map((h) => ({ value: String(h.revision), label: `Revision ${h.revision} · ${short(h.commit)} · ${new Date(h.mappedAt).toLocaleString()}` })),
               ]}
             />
+            {Object.keys(d.parts ?? {}).length > 0 && (
+              <Select
+                value={d.parts?.[part] !== undefined ? part : ""}
+                onChange={setPart}
+                label="Document"
+                options={[{ value: "", label: "Main map" }, ...Object.keys(d.parts ?? {}).sort().map((p) => ({ value: p, label: `Part: ${p}` }))]}
+              />
+            )}
             <Segmented value={view} onChange={setView} label="View" options={[{ value: "rendered", label: "Rendered" }, { value: "markdown", label: "Markdown" }]} />
           </div>
           {d.meta?.summary && <p className="rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-ink-2">{d.meta.summary}</p>}
           <div className="max-h-[60vh] overflow-y-auto rounded-lg border border-line p-4">
             {view === "rendered" ? (
               <div className="md-preview">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{d.map}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{(part && d.parts?.[part]) || d.map}</ReactMarkdown>
               </div>
             ) : (
-              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{d.map}</pre>
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{(part && d.parts?.[part]) || d.map}</pre>
             )}
           </div>
         </div>
@@ -446,6 +458,7 @@ function RepoCard({ r, enabled, onView, onReply }: { r: PublicCodemapRepo; enabl
             {r.meta ? (
               <>
                 <span className="font-mono">{short(r.meta.commit)}</span> · rev {r.meta.revision} · <RelativeTime value={r.meta.mappedAt} />
+                {r.meta.parts?.length ? <> · {r.meta.parts.length} part{r.meta.parts.length === 1 ? "" : "s"}</> : null}
               </>
             ) : r.mappedSha ? (
               <span className="font-mono">{short(r.mappedSha)}</span>
@@ -492,6 +505,13 @@ function RepoCard({ r, enabled, onView, onReply }: { r: PublicCodemapRepo; enabl
       {r.lastError && (
         <p className="mt-3 rounded-lg px-3 py-2 text-[13px] text-ink-2" style={{ borderLeft: "3px solid var(--warning)", background: "var(--surface-2)" }}>
           {r.lastError}
+        </p>
+      )}
+      {r.pathCheck && r.pathCheck.total > 0 && (
+        <p className="mt-2 text-xs text-ink-3" title={r.pathCheck.missing.join("\n") || undefined}>
+          {r.pathCheck.missing.length
+            ? `${r.pathCheck.missing.length} of ${r.pathCheck.total} cited paths don't exist at ${short(r.pathCheck.commit)}${r.fixPathsQueued ? "; a run to fix them is queued" : ""}: ${r.pathCheck.missing.slice(0, 3).join(", ")}${r.pathCheck.missing.length > 3 ? ", …" : ""}`
+            : `All ${r.pathCheck.total} cited paths exist at ${short(r.pathCheck.commit)}.`}
         </p>
       )}
       {r.meta?.summary && !r.run && <p className="mt-2 text-xs text-ink-3 line-clamp-2">Last change: {r.meta.summary}</p>}

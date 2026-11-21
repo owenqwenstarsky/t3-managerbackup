@@ -13,11 +13,12 @@ import { ENV_NAME } from "../../state.js";
 import { defineModule } from "../types.js";
 import { codemapConfigSchema, type CodemapConfig, type CodemapRepo } from "./config.js";
 import { CodemapStore, REPO_ID, SHA } from "./store.js";
-import { describeError, mapStatus, registerCodemapTools, WRITE_TOOLS } from "./tools.js";
+import { citedPaths, describeError, mapStatus, registerCodemapTools, WRITE_TOOLS } from "./tools.js";
 
 export const INSTRUCTIONS = `Shared code maps of this team's repositories, kept up to date automatically as their default branches change.
 - Before exploring a repository or sending out research/Explore subagents to map it, call codemap_get with the output of \`git remote get-url origin\`.
 - The header says which commit the map describes. If it is behind, or you're on another branch, run the git commands it gives and read only the files that changed since that commit; trust the map for the rest.
+- Looking for where something lives (a file, function, table, setting)? codemap_search finds it across maps and their parts without reading a whole map.
 - Give subagents the map (or the sections they need) instead of having them map the repo again.
 - If there's no map for a repo, explore it as usual.`;
 
@@ -120,10 +121,18 @@ export function createCodemapModule(opts: CodemapModuleOptions) {
           const meta = history.find((h) => h.revision === a.revision);
           const text = store.historyText(a.repo, a.revision);
           if (!meta || text === undefined) throw new ToolError(`revision ${a.revision} isn't in the history`);
-          return { meta, map: text, history, run: runInfo };
+          return { meta, map: text, parts: store.historyParts(a.repo, a.revision), history, run: runInfo };
         }
         const published = store.map(a.repo);
-        return { meta: published?.meta ?? null, map: published?.text ?? null, history, run: runInfo };
+        return { meta: published?.meta ?? null, map: published?.text ?? null, parts: published ? store.parts(a.repo) : {}, history, run: runInfo };
+      },
+      /** The repository paths a published map (and its parts) cites, for the dashboard's check against the commit. */
+      async paths(_config, args) {
+        const a = parse(z.object({ repo: z.string().regex(REPO_ID) }), args);
+        const published = store.map(a.repo);
+        if (!published) return { commit: null, revision: null, paths: [] };
+        const all = [published.text, ...Object.values(store.parts(a.repo))].join("\n");
+        return { commit: published.meta.commit, revision: published.meta.revision, paths: citedPaths(all) };
       },
       async rollback(_config, args) {
         const a = parse(z.object({ repo: z.string().regex(REPO_ID), revision: z.number().int().min(1) }), args);

@@ -20,11 +20,22 @@ const ONE_PR = [
   "- T3 Code watches the card for you: when someone else comments on it or changes it, you get an update in this thread.",
 ].join("\n");
 
+let codemapFor: ((repo: string) => string | undefined) | undefined;
+/**
+ * Lets prompts point at a repository's shared code map (index.ts sets it while
+ * code maps are on): returns the map's id for a card's repo, or undefined.
+ */
+export function setCodemapLookup(fn: ((repo: string) => string | undefined) | undefined): void {
+  codemapFor = fn;
+}
+
 function context(card: PromptCard): string {
   const links = card.links.filter((l) => l.kind !== "thread" && l.url);
+  const map = card.repo ? codemapFor?.(card.repo) : undefined;
   return [
     `# ${card.ref}: ${card.title}`,
     card.repo ? `Repository: ${card.repo}` : null,
+    map ? `Code map: this repository has a shared map. Call \`codemap_get\` with repo "${map}" before exploring it (and \`codemap_search\` to find where things live).` : null,
     links.length ? `Linked:\n${links.map((l) => `- ${l.kind === "pull_request" ? "PR" : "Issue"}: ${l.url}${l.title ? ` (${l.title})` : ""}`).join("\n")}` : null,
     "",
     card.body.trim() ? card.body.trim() : "(The card has no description: work from the title, and ask if it's unclear.)",

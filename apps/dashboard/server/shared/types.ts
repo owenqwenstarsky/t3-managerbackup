@@ -694,6 +694,8 @@ export interface CodemapMapMeta {
   mappedAt: number;
   summary: string;
   bytes: number;
+  /** The map's other documents (e.g. one per package). */
+  parts?: { name: string; bytes: number }[];
 }
 
 export interface PublicCodemapRepo {
@@ -711,6 +713,10 @@ export interface PublicCodemapRepo {
   run?: { targetSha: string; baseSha?: string; rebuild: boolean; startedAt: number; env: string; threadUrl?: string };
   rebuildRequested: boolean;
   failures: number;
+  /** The paths the published map cites, checked against its commit (up to 50 missing ones listed). */
+  pathCheck?: { commit: string; checkedAt: number; total: number; missing: string[] };
+  /** A run to fix the missing paths is waiting to start. */
+  fixPathsQueued?: boolean;
   lastError?: string;
   lastErrorAt?: number;
   runs: CodemapRunLogEntry[];
@@ -744,6 +750,8 @@ export interface CodemapsReply {
 export interface CodemapView {
   meta: CodemapMapMeta | null;
   map: string | null;
+  /** The map's parts, by name (older hubs send none). */
+  parts?: Record<string, string>;
   history: CodemapMapMeta[];
   run: { runId: string; targetSha: string; startedAt: number; expiresAt: number; edits: number; writes: number } | null;
 }
