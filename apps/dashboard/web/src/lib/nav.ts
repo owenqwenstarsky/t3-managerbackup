@@ -2,11 +2,11 @@
  * The dashboard's pages and how the sidebar groups them. Plain data (icons are
  * components, not elements) so it can be tested without a DOM.
  */
-import { BarChart3, Boxes, CircleUserRound, Gauge, Inbox, KanbanSquare, KeyRound, Map as MapIcon, Settings, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Boxes, CircleUserRound, Gauge, Inbox, KanbanSquare, KeyRound, Map as MapIcon, ScrollText, Settings, Sparkles, Users, type LucideIcon } from "lucide-react";
 import type { PublicUser } from "../../../server/shared/types";
 import { splitHash } from "./hooks";
 
-export type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
+export type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "audit" | "settings";
 
 /** `main` and `admin` are sidebar sections; `account` is reached from the user block at the bottom. */
 export type NavGroup = "main" | "admin" | "account";
@@ -33,6 +33,7 @@ export const NAV: readonly NavItem[] = [
   { id: "skills", label: "Skills", icon: Sparkles, group: "admin", admin: true },
   { id: "codemaps", label: "Code maps", icon: MapIcon, group: "admin", admin: true },
   { id: "users", label: "Users", icon: Users, group: "admin", admin: true },
+  { id: "audit", label: "Audit log", icon: ScrollText, group: "admin", admin: true },
   { id: "settings", label: "Settings", icon: Settings, group: "admin", admin: true },
   { id: "account", label: "Account", icon: CircleUserRound, group: "account" },
 ];

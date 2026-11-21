@@ -865,3 +865,21 @@ export interface ShareOutgoingResponse { shares: OutgoingShare[] }
 export interface ShareIncomingResponse { shares: IncomingShare[] }
 export interface ShareReceivedResponse { shares: ShareSummary[] }
 export interface ShareEndInput { reason: ShareEndReason }
+
+// --- audit log (GET /api/audit, admin only) ---------------------------------------
+
+/** One audit log entry. `actor` is null for things the system did on its own. */
+export interface AuditEntry {
+  id: number;
+  /** Unix ms. */
+  at: number;
+  actor: { id: string; username: string } | null;
+  /** Dotted name, e.g. `auth.login`, `env.create`, `hub.git.push`. */
+  action: string;
+  target: string | null;
+  detail: unknown;
+}
+/** A page of the audit log, newest first. `next` is the `before` for the next page, null at the end. */
+export interface AuditPage { entries: AuditEntry[]; next: number | null }
+/** GET/PUT /api/audit/settings. `retentionDays` 0..3650; 0 keeps entries forever. */
+export interface AuditSettings { retentionDays: number }

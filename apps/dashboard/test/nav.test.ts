@@ -7,7 +7,7 @@ const ids = (items: { id: string }[]) => items.map((n) => n.id);
 
 describe("dashboard navigation", () => {
   it("shows admins every admin page but not their own usage page", () => {
-    expect(ids(navFor(admin))).toEqual(["envs", "boards", "inbox", "accounts", "usage", "skills", "codemaps", "users", "settings", "account"]);
+    expect(ids(navFor(admin))).toEqual(["envs", "boards", "inbox", "accounts", "usage", "skills", "codemaps", "users", "audit", "settings", "account"]);
   });
 
   it("shows people their own usage and no admin pages", () => {
@@ -23,7 +23,7 @@ describe("dashboard navigation", () => {
       ["account", null],
     ]);
     expect(ids(groups[0].items)).toEqual(["envs", "boards", "inbox"]);
-    expect(ids(groups[1].items)).toEqual(["accounts", "usage", "skills", "codemaps", "users", "settings"]);
+    expect(ids(groups[1].items)).toEqual(["accounts", "usage", "skills", "codemaps", "users", "audit", "settings"]);
   });
 
   it("leaves out the Admin group for people who aren't admins", () => {
@@ -34,6 +34,11 @@ describe("dashboard navigation", () => {
 
   it("labels the proxy accounts page the way the page titles itself", () => {
     expect(NAV.find((n) => n.id === "accounts")?.label).toBe("Model accounts");
+  });
+
+  it("reads the audit log route", () => {
+    expect(readRoute("#/audit?cat=hub&from=2026-11-01")).toBe("audit");
+    expect(NAV.find((n) => n.id === "audit")).toMatchObject({ label: "Audit log", group: "admin", admin: true });
   });
 
   it("reads routes from the hash and falls back to Environments", () => {

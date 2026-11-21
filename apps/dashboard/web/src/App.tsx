@@ -15,6 +15,7 @@ import { ChangePasswordScreen, DatabaseUnavailable, Login, PasswordForm } from "
 // Every page loads on first visit, so opening the dashboard doesn't download all of them.
 const AccountPage = lazy(() => import("./pages/Account").then((m) => ({ default: m.AccountPage })));
 const AccountsPage = lazy(() => import("./pages/Accounts").then((m) => ({ default: m.AccountsPage })));
+const AuditPage = lazy(() => import("./pages/Audit").then((m) => ({ default: m.AuditPage })));
 const AuthorizeDesktopPage = lazy(() => import("./pages/AuthorizeDesktop").then((m) => ({ default: m.AuthorizeDesktopPage })));
 const BoardsPage = lazy(() => import("./pages/Boards").then((m) => ({ default: m.BoardsPage })));
 const CodeMapsPage = lazy(() => import("./pages/CodeMaps").then((m) => ({ default: m.CodeMapsPage })));
@@ -236,6 +237,7 @@ export function App() {
           {current === "skills" && <SkillsPage />}
           {current === "codemaps" && <CodeMapsPage />}
           {current === "users" && <UsersPage />}
+          {current === "audit" && <AuditPage />}
           {current === "settings" && <SettingsPage />}
         </Suspense>
       </MeContext.Provider>
