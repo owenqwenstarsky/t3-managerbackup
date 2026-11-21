@@ -1,9 +1,22 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/composerProviderState.tsx b/apps/web/src/components/chat/composerProviderState.tsx
-index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7c7a5fe9c 100644
+index b8d4bdad4b382594a59c61f5e084cef8301794ba..3dc0cce290d7f4727489984cb51837c57d29e70f 100644
 --- a/apps/web/src/components/chat/composerProviderState.tsx
 +++ b/apps/web/src/components/chat/composerProviderState.tsx
-@@ -30,7 +30,7 @@ type ComposerProviderStateInput = {
+@@ -17,7 +17,11 @@ import {
+ } from "@t3tools/shared/model";
+ 
+ import type { DraftId } from "../../composerDraftStore";
+-import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
++import {
++  getProviderModelCapabilities,
++  isPlanOptionSelection,
++  keepsUnavailableModelOptions,
++} from "../../providerModels";
+ import {
+   getReasoningTraitStep,
+   type PromptUltrathink,
+@@ -30,7 +34,7 @@ type ComposerProviderStateInput = {
    models: ReadonlyArray<ServerProviderModel>;
    promptInjectionState?: ComposerPromptInjectionState;
    modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
@@ -12,16 +25,18 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
  };
  
  type ComposerPromptInjectionState = "none" | "ultrathink";
-@@ -56,7 +56,7 @@ type ComposerTraitsTarget = {
+@@ -56,7 +60,9 @@ type ComposerTraitsTarget = {
    reportedModelSelection?: ModelSelection | null | undefined;
    promptUltrathink: PromptUltrathink;
    onPromptEdit: (edit: (prompt: string) => string) => void;
 -  includePlanAgent?: boolean | undefined;
 +  planModeEnabled: boolean;
++  interactionMode?: TraitsSelectionInput["interactionMode"];
++  onInteractionModeChange?: TraitsSelectionInput["onInteractionModeChange"];
  };
  
  export function getComposerPromptInjectionState(prompt: string): ComposerPromptInjectionState {
-@@ -68,12 +68,12 @@ function resolveComposerOptionSelections(
+@@ -68,12 +74,12 @@ function resolveComposerOptionSelections(
    model: string,
    provider: ProviderDriverKind,
    modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
@@ -36,7 +51,7 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
    return { caps, selections: withImplicitFastModeDefault(caps, modelOptions) };
  }
  
-@@ -84,14 +84,14 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
+@@ -84,14 +90,14 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
      models,
      modelOptions,
      promptInjectionState = "none",
@@ -49,11 +64,11 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
      if (!modelIsInCatalog) {
        const preservedOptions = modelOptions?.filter(
 -        (option) => includePlanAgent || option.id !== "agent" || option.value !== "plan",
-+        (option) => planModeEnabled || option.id !== "agent" || option.value !== "plan",
++        (option) => planModeEnabled || !isPlanOptionSelection(option),
        );
        return {
          provider,
-@@ -106,7 +106,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
+@@ -106,7 +112,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
      model,
      provider,
      modelOptions,
@@ -62,7 +77,7 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
    );
    const descriptors = getProviderOptionDescriptors({ caps, selections });
    const primarySelectDescriptor = descriptors.find(
-@@ -146,7 +146,7 @@ export function getComposerReasoningStep(input: {
+@@ -146,7 +152,7 @@ export function getComposerReasoningStep(input: {
    reportedModelSelection?: ModelSelection | null | undefined;
    prompt: string;
    cursor: number;
@@ -71,7 +86,7 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
    direction: 1 | -1;
  }): {
    prompt: string;
-@@ -159,7 +159,7 @@ export function getComposerReasoningStep(input: {
+@@ -159,7 +165,7 @@ export function getComposerReasoningStep(input: {
      input.model,
      input.provider,
      input.modelOptions,
@@ -80,7 +95,7 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
    );
    const step = getReasoningTraitStep({
      provider: input.provider,
-@@ -169,7 +169,7 @@ export function getComposerReasoningStep(input: {
+@@ -169,7 +175,7 @@ export function getComposerReasoningStep(input: {
      modelOptions: selections,
      reportedModelSelection: input.reportedModelSelection,
      prompt,
@@ -89,7 +104,7 @@ index b8d4bdad4b382594a59c61f5e084cef8301794ba..2bad287673c33a360f055eba2add95d7
      direction: input.direction,
    });
    if (!step) return null;
-@@ -193,7 +193,7 @@ export function resolveComposerTraitsInput(
+@@ -193,7 +199,7 @@ export function resolveComposerTraitsInput(
      input.model,
      input.provider,
      input.modelOptions,

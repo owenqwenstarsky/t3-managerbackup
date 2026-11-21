@@ -1,9 +1,31 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
-index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f83923c558 100644
+index 48913f3730675fb626ac3b670ba4d1f45701afdc..53baede98c7c797afda6f4d4f0993afac36343cf 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
 +++ b/apps/web/src/components/chat/TraitsPicker.tsx
-@@ -118,15 +118,15 @@ function getSelectedTraits(
+@@ -10,6 +10,7 @@ import {
+   type ModelSelection,
+   type ProviderDriverKind,
+   type ProviderInstanceId,
++  type ProviderInteractionMode,
+   type ProviderOptionDescriptor,
+   type ProviderOptionSelection,
+   type ScopedThreadRef,
+@@ -34,7 +35,12 @@ import {
+   MenuTrigger,
+ } from "../ui/menu";
+ import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
+-import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
++import {
++  getProviderModelCapabilities,
++  isPlanOptionSelection,
++  keepsUnavailableModelOptions,
++  planLinkedSelect,
++} from "../../providerModels";
+ import { cn } from "~/lib/utils";
+ import { Badge } from "../ui/badge";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+@@ -118,17 +124,17 @@ function getSelectedTraits(
    promptUltrathink: PromptUltrathink,
    modelOptions: ProviderOptions | null | undefined,
    allowPromptInjectedEffort: boolean,
@@ -20,9 +42,12 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f8
 -        includePlanAgent
 +        planModeEnabled
            ? modelOptions
-           : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
+-          : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
++          : modelOptions?.filter((option) => !isPlanOptionSelection(option)),
        )
-@@ -196,7 +196,7 @@ export function getTraitsSectionVisibility(input: {
+     : getProviderOptionDescriptors({
+         caps,
+@@ -196,7 +202,7 @@ export function getTraitsSectionVisibility(input: {
    promptUltrathink?: PromptUltrathink | undefined;
    modelOptions?: ProviderOptions | null | undefined;
    allowPromptInjectedEffort?: boolean;
@@ -31,7 +56,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f8
  }) {
    const selected = getSelectedTraits(
      input.provider,
-@@ -205,7 +205,7 @@ export function getTraitsSectionVisibility(input: {
+@@ -205,7 +211,7 @@ export function getTraitsSectionVisibility(input: {
      input.promptUltrathink ?? "none",
      input.modelOptions,
      input.allowPromptInjectedEffort ?? true,
@@ -40,7 +65,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f8
    );
  
    const showEffort = selected.primarySelectDescriptor !== null;
-@@ -244,7 +244,7 @@ export function getReasoningTraitStep(input: {
+@@ -244,7 +250,7 @@ export function getReasoningTraitStep(input: {
    modelOptions: ProviderOptions | undefined;
    reportedModelSelection: ModelSelection | null | undefined;
    prompt: string;
@@ -49,7 +74,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f8
    direction: 1 | -1;
  }) {
    const selected = getSelectedTraits(
-@@ -254,7 +254,7 @@ export function getReasoningTraitStep(input: {
+@@ -254,7 +260,7 @@ export function getReasoningTraitStep(input: {
      readPromptUltrathink(input.prompt),
      input.modelOptions,
      true,
@@ -58,30 +83,61 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..84c3a5b65896aa776426499febe9a4f8
    );
    if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
    const descriptor = selected.selectDescriptors.find(isReasoningSelect);
-@@ -293,7 +293,7 @@ export interface TraitsMenuContentProps {
+@@ -293,7 +299,10 @@ export interface TraitsMenuContentProps {
    modelOptions?: ProviderOptions | null | undefined;
    reportedModelSelection?: ModelSelection | null | undefined;
    allowPromptInjectedEffort?: boolean;
 -  includePlanAgent?: boolean | undefined;
 +  planModeEnabled: boolean;
++  /** Set while the composer shows the legacy Build/Plan toggle; plan choices then follow it. */
++  interactionMode?: ProviderInteractionMode | undefined;
++  onInteractionModeChange?: ((mode: ProviderInteractionMode) => void) | undefined;
    triggerClassName?: string;
  }
  
-@@ -310,7 +310,7 @@ export function useTraitsSelection({
+@@ -310,7 +319,9 @@ export function useTraitsSelection({
    modelOptions,
    reportedModelSelection,
    allowPromptInjectedEffort = true,
 -  includePlanAgent,
 +  planModeEnabled,
++  interactionMode,
++  onInteractionModeChange,
    triggerClassName: _triggerClassName,
    ...persistence
  }: TraitsSelectionInput) {
-@@ -340,7 +340,7 @@ export function useTraitsSelection({
+@@ -340,21 +351,32 @@ export function useTraitsSelection({
      promptUltrathink,
      modelOptions,
      allowPromptInjectedEffort,
 -    includePlanAgent,
 +    planModeEnabled,
    });
++  const linkedInteractionMode =
++    planModeEnabled && onInteractionModeChange ? interactionMode : undefined;
    return {
      ...selected,
+     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
+     selectValue: (descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>) =>
+       selected.ultrathinkPromptControlled && descriptor.id === selected.primarySelectDescriptor?.id
+         ? "ultrathink"
+-        : (getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ?? ""),
++        : (planLinkedSelect({ descriptor, interactionMode: linkedInteractionMode })?.shownValue ??
++          getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ??
++          ""),
+     currentLabel: (descriptor: ProviderOptionDescriptor) =>
+       getProviderOptionCurrentLabel(descriptor, modelSelection, reportedModelSelection),
+     changeSelect: (
+       descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+       value: string,
+     ) => {
++      const linked = planLinkedSelect({ descriptor, interactionMode: linkedInteractionMode })?.pick(
++        value,
++      );
++      if (linked && linked.interactionMode !== interactionMode) {
++        onInteractionModeChange?.(linked.interactionMode);
++      }
++      if (linked?.save === false) return;
+       // Whether a pick applies, and the options it writes, do not depend on the prompt text.
+       const change = getTraitSelectChange(selected, descriptor, "", value);
+       if (!change) return;

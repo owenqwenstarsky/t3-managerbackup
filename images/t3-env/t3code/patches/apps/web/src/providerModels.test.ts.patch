@@ -1,0 +1,80 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131. With it off, an ACP agent's plan session mode is hidden like OpenCode's plan agent; with it on, either one follows the Build/Plan toggle.
+diff --git a/apps/web/src/providerModels.test.ts b/apps/web/src/providerModels.test.ts
+index 73a78d07deda82e7eb0deda05b8decd7624acb22..1e5dbb9f47cad1febf4c1336d6de010fcd184777 100644
+--- a/apps/web/src/providerModels.test.ts
++++ b/apps/web/src/providerModels.test.ts
+@@ -5,7 +5,7 @@ import {
+ } from "@t3tools/contracts";
+ import { describe, expect, it } from "vite-plus/test";
+ 
+-import { getProviderModelCapabilities } from "./providerModels";
++import { getProviderModelCapabilities, planLinkedSelect } from "./providerModels";
+ 
+ const PROVIDER = ProviderDriverKind.make("claudeAgent");
+ 
+@@ -62,3 +62,65 @@ describe("getProviderModelCapabilities", () => {
+     );
+   });
+ });
++
++describe("legacy plan mode filtering", () => {
++  const modes = (id: string, planChoice: string): ModelCapabilities => ({
++    optionDescriptors: [
++      {
++        id,
++        label: "Mode",
++        type: "select",
++        currentValue: planChoice,
++        options: [
++          { id: "default", label: "Default", isDefault: true },
++          { id: planChoice, label: "Plan" },
++        ],
++      },
++    ],
++  });
++
++  it.each([
++    { id: "agent", planChoice: "plan" },
++    { id: "_t3/session-mode", planChoice: "plan" },
++    {
++      id: "_t3/session-mode",
++      planChoice: "https://agentclientprotocol.com/protocol/session-modes#plan",
++    },
++  ])("offers $id's plan choice only with legacy plan mode on ($planChoice)", (input) => {
++    const caps = modes(input.id, input.planChoice);
++    const models = [model({ slug: "m", capabilities: caps })];
++
++    expect(getProviderModelCapabilities(models, "m", PROVIDER, true)).toEqual(caps);
++    expect(getProviderModelCapabilities(models, "m", PROVIDER, false).optionDescriptors).toEqual([
++      {
++        id: input.id,
++        label: "Mode",
++        type: "select",
++        currentValue: "default",
++        options: [{ id: "default", label: "Default", isDefault: true }],
++      },
++    ]);
++  });
++});
++
++describe("planLinkedSelect", () => {
++  const descriptor = {
++    id: "_t3/session-mode",
++    options: [{ id: "default" }, { id: "autoEdit" }, { id: "plan" }],
++  };
++
++  it("mirrors the Build/Plan toggle on a plan session mode", () => {
++    expect(planLinkedSelect({ descriptor, interactionMode: "plan" })?.shownValue).toBe("plan");
++    const build = planLinkedSelect({ descriptor, interactionMode: "default" });
++    expect(build?.shownValue).toBeUndefined();
++    expect(build?.pick("plan")).toEqual({ interactionMode: "plan", save: false });
++    expect(build?.pick("autoEdit")).toEqual({ interactionMode: "default", save: true });
++  });
++
++  it("leaves other selects and legacy-off composers alone", () => {
++    expect(planLinkedSelect({ descriptor, interactionMode: undefined })).toBeNull();
++    expect(
++      planLinkedSelect({ descriptor: { ...descriptor, id: "effort" }, interactionMode: "plan" }),
++    ).toBeNull();
++  });
++});

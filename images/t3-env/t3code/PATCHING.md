@@ -324,7 +324,7 @@ merging upstream:
 | Patch | Does |
 | --- | --- |
 | `packages/contracts/src/settings.ts` | The two Legacy settings |
-| `apps/web/src/components/chat/*` (composer, controls, `useComposerSend.ts`, `useProposedPlanSend.ts`, `ContextWindowMeter*`), `ChatView*.ts(x)`, `composer-logic.ts`, `proposedPlan.ts`, `session-logic.ts`, `modelSelection.ts`, `providerModels.ts` | The toggle (Shift+Tab, `/plan`, `/default`), plan follow-up (Implement / Refine in the same thread), the meter. With the setting off, every send is Build mode |
+| `apps/web/src/components/chat/*` (composer, controls, `useComposerSend.ts`, `useProposedPlanSend.ts`, `ContextWindowMeter*`), `ChatView*.ts(x)`, `composer-logic.ts`, `proposedPlan.ts`, `session-logic.ts`, `modelSelection.ts`, `providerModels.ts` | The toggle (Shift+Tab, `/plan`, `/default`), plan follow-up (Implement / Refine in the same thread), the meter. With the setting off, every send is Build mode and the picker hides plan choices (OpenCode's `agent`, an ACP agent's `_t3/session-mode`); with it on, those choices follow the toggle (`planLinkedSelect` in `providerModels.ts`) |
 | `apps/web/src/components/settings/*` (`LabsSettingsPanel.tsx`, `SettingsPanels.tsx`, `settingsSearch.ts`, …) | The Legacy rows; Restore defaults resets both |
 | `apps/mobile/src/**` (`legacy-plan-mode.ts`, `use-legacy-plan-mode-enabled.ts`, `use-thread-composer-state.ts`, `ThreadRouteScreen.tsx`, new task flow) | `/plan` and `/default` on mobile, only with the setting on; otherwise sends are Build mode, as on web |
 | `apps/desktop/src/settings/*`, `docs/user/*.md` | Desktop settings sync and the user docs |

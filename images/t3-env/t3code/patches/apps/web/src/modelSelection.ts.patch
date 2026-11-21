@@ -1,9 +1,26 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/modelSelection.ts b/apps/web/src/modelSelection.ts
-index ff8ac2b1a80ebf6e584e9843e0dbfa1b6ab09a79..92da85e9834e1af5fd657dfaf0e9ac0806ad4b19 100644
+index ff8ac2b1a80ebf6e584e9843e0dbfa1b6ab09a79..151d9983d6348e2287d4e1a8cb510e2975e47a1d 100644
 --- a/apps/web/src/modelSelection.ts
 +++ b/apps/web/src/modelSelection.ts
-@@ -445,7 +445,7 @@ export function resolveAppModelSelectionState(
+@@ -26,6 +26,7 @@ import {
+   getDefaultServerModel,
+   getProviderModels,
+   hasRuntimeModelCatalog,
++  isPlanOptionSelection,
+   isRuntimeModelDefaultAlias,
+   resolveSelectableProvider,
+ } from "./providerModels";
+@@ -401,7 +402,7 @@ export function getTextGenerationModelOptionsByInstance(
+ }
+ 
+ export function selectsPlanAgent(options: ModelSelection["options"]): boolean {
+-  return options?.some((option) => option.id === "agent" && option.value === "plan") ?? false;
++  return options?.some(isPlanOptionSelection) ?? false;
+ }
+ 
+ export function resolveAppModelSelectionState(
+@@ -445,7 +446,7 @@ export function resolveAppModelSelectionState(
        model,
        models: entry.models,
        modelOptions: selectedEntry ? selection.options : undefined,

@@ -1,0 +1,69 @@
+# Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131. With it off, an ACP agent's plan session mode is hidden like OpenCode's plan agent; with it on, either one follows the Build/Plan toggle.
+diff --git a/apps/web/src/providerModels.ts b/apps/web/src/providerModels.ts
+index 0db7a420d8e6183be244d7156b0f7940173db92b..c3f4a378bdcc888e890f2f2ee1495293025e4b0b 100644
+--- a/apps/web/src/providerModels.ts
++++ b/apps/web/src/providerModels.ts
+@@ -5,6 +5,7 @@ import {
+   ProviderDriverKind,
+   type ModelCapabilities,
+   type ProviderInstanceId,
++  type ProviderInteractionMode,
+   type ServerProvider,
+   type ServerProviderModel,
+ } from "@t3tools/contracts";
+@@ -99,14 +100,53 @@ export function getProviderModelCapabilities(
+   return withoutPlanAgentOption(caps);
+ }
+ 
++// OpenCode's plan agent, and an ACP agent's plan session mode (the server's `isAcpPlanModeId`).
++const PLAN_OPTION_DESCRIPTOR_IDS: ReadonlySet<string> = new Set(["agent", "_t3/session-mode"]);
++
++function isPlanChoice(descriptorId: string, value: unknown): boolean {
++  if (!PLAN_OPTION_DESCRIPTOR_IDS.has(descriptorId) || typeof value !== "string") return false;
++  if (descriptorId === "agent") return value === "plan";
++  // Copilot advertises URL ids such as `https://agentclientprotocol.com/protocol/session-modes#plan`.
++  const name = value.slice(value.lastIndexOf("#") + 1);
++  return name === "plan" || name === "architect";
++}
++
++export function isPlanOptionSelection(option: { readonly id: string; readonly value: unknown }) {
++  return isPlanChoice(option.id, option.value);
++}
++
++/**
++ * With legacy plan mode on, a plan agent or plan session mode is the Build/Plan toggle: it shows
++ * Plan while the composer is in plan mode, and picking it switches modes instead of being saved.
++ */
++export function planLinkedSelect(input: {
++  readonly descriptor: { readonly id: string; readonly options: ReadonlyArray<{ id: string }> };
++  readonly interactionMode: ProviderInteractionMode | undefined;
++}) {
++  const planChoice =
++    input.interactionMode === undefined
++      ? undefined
++      : input.descriptor.options.find((option) => isPlanChoice(input.descriptor.id, option.id))?.id;
++  if (planChoice === undefined) return null;
++  return {
++    shownValue: input.interactionMode === "plan" ? planChoice : undefined,
++    pick: (value: string) =>
++      value === planChoice
++        ? ({ interactionMode: "plan", save: false } as const)
++        : ({ interactionMode: "default", save: true } as const),
++  };
++}
++
+ function withoutPlanAgentOption(caps: ModelCapabilities): ModelCapabilities {
+   return {
+     ...caps,
+     optionDescriptors: (caps.optionDescriptors ?? []).flatMap((descriptor) => {
+-      if (descriptor.type !== "select" || descriptor.id !== "agent") {
++      if (descriptor.type !== "select" || !PLAN_OPTION_DESCRIPTOR_IDS.has(descriptor.id)) {
+         return [descriptor];
+       }
+-      const options = descriptor.options.filter((option) => option.id !== "plan");
++      const options = descriptor.options.filter(
++        (option) => !isPlanChoice(descriptor.id, option.id),
++      );
+       if (options.length === 0) {
+         return [];
+       }
