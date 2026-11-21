@@ -232,6 +232,60 @@ describe("prompts", () => {
     const out = execFileSync("sh", ["-c", P.LOCAL_BRANCHES_SCRIPT, "sh", dir, "t3m-1-a"], { encoding: "utf8" });
     expect(out.split("\n").filter(Boolean).sort()).toEqual(["t3m-1-a", "t3m-1-a-2"]);
   });
+  it("finds origin's default branch, even in a checkout without origin/HEAD", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "t3m-repoinfo-"));
+    const git = (dir: string, ...args: string[]) =>
+      execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { encoding: "utf8" });
+    const bare = (name: string, branch: string) => {
+      const dir = path.join(tmp, `${name}.git`);
+      execFileSync("git", ["init", "-q", "--bare", `--initial-branch=${branch}`, dir]);
+      return dir;
+    };
+    /** Like a T3 project: git init and a first commit, a remote added later. */
+    const initRepo = (name: string, branch: string) => {
+      const dir = path.join(tmp, name);
+      execFileSync("git", ["init", "-q", `--initial-branch=${branch}`, dir]);
+      git(dir, "commit", "-q", "--allow-empty", "-m", "Initial commit");
+      return dir;
+    };
+    const info = (...roots: string[]) => P.parseRepoInfo(execFileSync("sh", ["-c", P.REPO_INFO_SCRIPT, "sh", ...roots], { encoding: "utf8" }));
+
+    // A real clone has origin/HEAD.
+    const trunk = bare("trunk", "trunk");
+    const seed = initRepo("seed", "trunk");
+    git(seed, "remote", "add", "origin", trunk);
+    git(seed, "push", "-q", "origin", "trunk");
+    const cloned = path.join(tmp, "cloned");
+    execFileSync("git", ["clone", "-q", trunk, cloned]);
+
+    // Pushed without -u and never fetched: no origin/HEAD, no upstream (the TGP-2 case).
+    const pushed = (name: string, branch: string) => {
+      const dir = initRepo(name, branch);
+      git(dir, "remote", "add", "origin", bare(`${name}-remote`, branch));
+      git(dir, "push", "-q", "origin", branch);
+      return dir;
+    };
+    const onMain = pushed("on-main", "main");
+    const onMaster = pushed("on-master", "master");
+    const onDevelop = pushed("on-develop", "develop");
+    // A remote that was never pushed to or fetched, and no remote at all.
+    const unpublished = initRepo("unpublished", "main");
+    git(unpublished, "remote", "add", "origin", bare("unpublished-remote", "main"));
+    const local = initRepo("local", "main");
+
+    const r = info(cloned, onMain, onMaster, onDevelop, unpublished, local);
+    expect(r[cloned]).toEqual({ remote: trunk, defaultRef: "origin/trunk", head: "trunk" });
+    expect(r[onMain]).toMatchObject({ defaultRef: "origin/main", head: "main" });
+    expect(r[onMaster]).toMatchObject({ defaultRef: "origin/master", head: "master" });
+    expect(r[onDevelop]).toMatchObject({ defaultRef: "origin/develop", head: "develop" });
+    expect(r[unpublished]).toMatchObject({ defaultRef: null, head: "main" });
+    expect(r[local]).toEqual({ remote: null, defaultRef: null, head: "main" });
+
+    // origin/main wins over the checked-out branch: a project root on a feature branch still starts cards from main.
+    git(onMain, "checkout", "-q", "-b", "feature");
+    git(onMain, "push", "-q", "origin", "feature");
+    expect(info(onMain)[onMain]).toMatchObject({ defaultRef: "origin/main", head: "feature" });
+  });
   it("parses repository info", () => {
     expect(P.parseRepoInfo("/a\thttps://x/o/r.git\torigin/main\tmain\n/b\t\t\tHEAD\n")).toEqual({
       "/a": { remote: "https://x/o/r.git", defaultRef: "origin/main", head: "main" },
@@ -262,7 +316,7 @@ describe("plan → implement", () => {
     const d = await detail(item.id);
     expect(d.plan.state).toBe("planning");
     expect(localBranches).toHaveBeenCalledWith("alice-env", "/home/dev/workspace/t3-manager", "t3m-1-usage-banner");
-    expect(d.activity.find((a) => a.kind === "run")?.data).toMatchObject({ branch: "t3m-1-usage-banner" });
+    expect(d.activity.find((a) => a.kind === "run")?.data).toMatchObject({ branch: "t3m-1-usage-banner", base: "origin/master" });
     expect(d.links).toEqual([expect.objectContaining({ kind: "thread", primary: true, env: "alice-env", threadId: "thread-1", mode: "plan", state: "running" })]);
     expect(await category(item.id)).toBe("todo");
     // One thread per card.
