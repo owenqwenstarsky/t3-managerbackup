@@ -695,8 +695,13 @@ Todo ──Plan──► planning ──plan ready──► Implement ──► 
   environment (`assertEnvAccess`), then calls `t3_thread_launch` through the
   dashboard's MCP client (`threads.ts`). It uses `interactionMode: "plan"` and a
   worktree on a new branch named after the card (`t3m-12-short-title`), started
-  from `origin/HEAD` of the project's checkout, or from its branch when there's
-  no remote. If that branch already exists in the checkout (an earlier thread
+  from origin's default branch with `startFromOrigin`, so T3 Code fetches it
+  first and never builds on a stale local branch. The default is `origin/HEAD`
+  of the project's checkout; a checkout made with `git init` and pushed later has
+  none, so `REPO_INFO_SCRIPT` falls back to `origin/main`, `origin/master` or
+  `origin/<checked-out branch>`, whichever was published. Only when origin has
+  none of these (or there's no remote) does the thread start from the
+  checkout's local branch. The `run` activity records the base (`base`). If that branch already exists in the checkout (an earlier thread
   on the card made it), the thread gets the first free `-2`, `-3`, … name
   (`freeBranch`, from `git for-each-ref` in the container); when the branches
   can't be listed it asks for the plain name. The project list in the dialog puts the project whose `origin`
