@@ -72,6 +72,8 @@ export interface BoardDeps {
   now(): number;
   /** The review bot's settings (none: no bot). */
   reviewBot?(): ReviewBotSettings;
+  /** The small model's id ("" or none: off), so the UI offers Refine only when it works. */
+  smallModel?(): string;
 }
 
 export const defaultBoardDeps: BoardDeps = {
@@ -81,6 +83,7 @@ export const defaultBoardDeps: BoardDeps = {
   giteaServers: () => settings.raw.giteaServers,
   now: Date.now,
   reviewBot: () => settings.raw.reviewBot,
+  smallModel: () => settings.raw.smallModel.model,
 };
 
 /** What a thread is told when a person links a card to it. */
@@ -728,6 +731,7 @@ export function createBoardStore(deps: BoardDeps) {
           .sort((a, b) => a.displayName.localeCompare(b.displayName))
           .map((u) => ({ id: u.id, username: u.username, displayName: u.displayName })),
         reviewBot: reviewBotFor(deps.reviewBot?.(), b.key),
+        refine: !!deps.smallModel?.(),
         seq,
       };
     },

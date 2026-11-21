@@ -20,6 +20,7 @@
  */
 import { createHash } from "node:crypto";
 import { userKeys } from "./apikeys.js";
+import { MODEL_KEY_ENV, modelKeys } from "./modelkeys.js";
 import { db, type Queryable } from "./db.js";
 import { HttpError } from "./httperror.js";
 import { settings } from "./settings.js";
@@ -266,13 +267,18 @@ export interface ApiClientKey {
 
 /**
  * Every user API key's proxy client key, from the in-memory mirror, recently
- * revoked ones included (their requests may still be running). Throws until it
- * has loaded, so the meter doesn't read (and skip for good) requests whose key
- * it doesn't know yet.
+ * revoked ones included (their requests may still be running), and each
+ * person's dashboard model key. Throws until both have loaded, so the meter
+ * doesn't read (and skip for good) requests whose key it doesn't know yet.
  */
 export function apiClientKeys(): ApiClientKey[] {
   if (!userKeys.loaded()) throw new Error("User API keys aren't loaded yet");
-  return userKeys.attribution().map((k) => ({ key: k.proxyKey, userId: k.userId, env: `api:${k.name}` }));
+  if (!modelKeys.loaded()) throw new Error("Users' model keys aren't loaded yet");
+  return [
+    ...userKeys.attribution().map((k) => ({ key: k.proxyKey, userId: k.userId, env: `api:${k.name}` })),
+    // The dashboard's own model calls for a person (the small model, modelkeys.ts).
+    ...modelKeys.all().map((k) => ({ key: k.key, userId: k.userId, env: MODEL_KEY_ENV })),
+  ];
 }
 
 export async function currentBlocks(now = Date.now()): Promise<Block[]> {

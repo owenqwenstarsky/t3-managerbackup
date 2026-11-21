@@ -230,3 +230,32 @@ export function freeBranch(base: string, taken: Iterable<string>): string {
   if (!names.has(base)) return base;
   for (let n = 2; ; n++) if (!names.has(`${base}-${n}`)) return `${base}-${n}`;
 }
+
+// --- Refine (the small model, boards-refine.ts) ------------------------------------
+
+/** The small model's instructions for refining a card's description. */
+export const REFINE_SYSTEM = [
+  "You edit the descriptions of cards on a software team's task board.",
+  "Rewrite the description you're given so it's clear, correct and easy to scan:",
+  "- Keep its meaning, facts, scope and intent. Don't add requirements, ideas, steps or details the author didn't write, and don't drop any.",
+  "- Fix spelling, grammar and unclear wording, and cut repetition.",
+  "- Use Markdown structure where it helps: a short opening sentence, then short sections or bullet lists. A short description can stay a sentence or two.",
+  "- Keep code, commands, file paths, URLs, @mentions, card refs (like T3M-12) and issue or PR numbers exactly as written.",
+  "- Keep the author's language (don't translate).",
+  "Answer with the new description only: no preamble, no notes, and don't wrap it in a code block.",
+].join("\n");
+
+/** What the small model is asked about one card. */
+export function refinePrompt(card: { ref: string; title: string; body: string }): string {
+  return [`Card ${card.ref}: ${card.title}`, "", "Description to refine:", "<description>", card.body, "</description>"].join("\n");
+}
+
+/** The model's answer as a description: no wrapping code fence or <description> tags. */
+export function cleanRefined(text: string): string {
+  let out = text.trim();
+  const fence = /^```[A-Za-z]*\n([\s\S]*?)\n```$/.exec(out);
+  if (fence) out = fence[1]!.trim();
+  const tags = /^<description>\s*([\s\S]*?)\s*<\/description>$/i.exec(out);
+  if (tags) out = tags[1]!.trim();
+  return out;
+}

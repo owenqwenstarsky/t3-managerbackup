@@ -401,4 +401,15 @@ describe("dashboard routes", () => {
     expect(conflict.status).toBe(409);
     expect(((await conflict.json()) as { item?: BoardItem }).item?.id).toBe(item.id);
   });
+  it("lets users refine a description, and keeps the small model's settings admin-only", async () => {
+    await cookieReq("POST", "/api/boards", admin.id, { key: "T3M", title: "T3 Manager" });
+    const item = (await (await cookieReq("POST", "/api/boards/T3M/items", alice.id, { title: "Refine me", body: "some text" })).json()) as BoardItem;
+    // No small model is set up here: the route is reachable and says so (not a 403).
+    const r = await cookieReq("POST", `/api/boards/items/${item.id}/refine`, alice.id, {});
+    expect(r.status).toBe(503);
+    expect(((await r.json()) as { error: string }).error).toMatch(/small model/i);
+    expect((await cookieReq("GET", "/api/small-model", alice.id)).status).toBe(403);
+    expect((await cookieReq("PUT", "/api/small-model", alice.id, { model: "x" })).status).toBe(403);
+    expect((await cookieReq("PUT", "/api/small-model", admin.id, { model: "has space" })).status).toBe(400);
+  });
 });

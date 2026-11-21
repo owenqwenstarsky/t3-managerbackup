@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): the card side panel: properties, description, plan, links, activity (new file).
 diff --git a/apps/web/src/t3manager/boards/CardPanel.tsx b/apps/web/src/t3manager/boards/CardPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d290ff9cb
+index 0000000000000000000000000000000000000000..924a8b57aa74f36529ef264e4b2fa8a0d77d2092
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/CardPanel.tsx
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,877 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -19,6 +19,7 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +  PencilLineIcon,
 +  Trash2Icon,
 +  TriangleAlertIcon,
++  WandIcon,
 +  XIcon,
 +} from "lucide-react";
 +import { useState, type ReactNode } from "react";
@@ -62,6 +63,7 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +import { DependenciesSection, ReviewSection, TranscriptDialog } from "./CardExtras";
 +import { CardLinks } from "./CardLinks";
 +import { PlanSection } from "./PlanSection";
++import { RefineDialog } from "./RefineDialog";
 +import { toastSuccess, write, type BoardScope } from "./shared";
 +
 +/** Unsaved description edit: the text and content version it started from. */
@@ -94,6 +96,8 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +  const [comment, setComment] = useState("");
 +  const [feedback, setFeedback] = useState<string | null>(null);
 +  const [transcript, setTranscript] = useState<BoardLink | null>(null);
++  const [refining, setRefining] = useState(false);
++  const canRefine = access.writable && board.refine === true;
 +  const confirm = useConfirm();
 +  const { copyToClipboard } = useCopyToClipboard({
 +    onCopy: () => toastSuccess("Link copied"),
@@ -334,28 +338,45 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +                  access.writable &&
 +                  !bodyEdit &&
 +                  item.body.trim() && (
-+                    <Button
-+                      variant="ghost-muted"
-+                      size="xs"
-+                      onClick={() =>
-+                        setBodyEdit({
-+                          base: item.body,
-+                          version: item.contentVersion,
-+                          draft: item.body,
-+                          preview: false,
-+                        })
-+                      }
-+                    >
-+                      <PencilIcon /> Edit
-+                    </Button>
++                    <div className="flex items-center gap-1">
++                      {canRefine && (
++                        <Button variant="ghost-muted" size="xs" onClick={() => setRefining(true)}>
++                          <WandIcon /> Refine
++                        </Button>
++                      )}
++                      <Button
++                        variant="ghost-muted"
++                        size="xs"
++                        onClick={() =>
++                          setBodyEdit({
++                            base: item.body,
++                            version: item.contentVersion,
++                            draft: item.body,
++                            preview: false,
++                          })
++                        }
++                      >
++                        <PencilIcon /> Edit
++                      </Button>
++                    </div>
 +                  )
 +                }
 +              >
++                {refining && !bodyEdit && (
++                  <RefineDialog
++                    environmentId={environmentId}
++                    itemId={item.id}
++                    text={item.body}
++                    onReplace={(body) => edit({ body }, item.contentVersion)}
++                    onClose={() => setRefining(false)}
++                  />
++                )}
 +                {bodyEdit ? (
 +                  <BodyEditor
 +                    item={item}
 +                    edit={bodyEdit}
 +                    onEdit={setBodyEdit}
++                    canRefine={canRefine}
 +                    environmentId={environmentId}
 +                    onCancel={async () => {
 +                      if (
@@ -738,6 +759,7 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +  item,
 +  edit,
 +  onEdit,
++  canRefine,
 +  environmentId,
 +  onCancel,
 +  onSave,
@@ -745,11 +767,13 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +  item: BoardItemDetail;
 +  edit: BodyEdit;
 +  onEdit: (edit: BodyEdit) => void;
++  canRefine: boolean;
 +  environmentId: BoardScope["environmentId"];
 +  onCancel: () => Promise<void>;
 +  onSave: (body: string, version: number | undefined) => Promise<void>;
 +}) {
 +  const [saving, setSaving] = useState(false);
++  const [refining, setRefining] = useState(false);
 +  // Someone else changed the description since this edit started: saving would be refused.
 +  const theirs = item.body !== edit.base;
 +  // Another content edit (a title, a field) moved the version but left the description alone.
@@ -823,7 +847,31 @@ index 0000000000000000000000000000000000000000..e7bf49704d97c8777b49076a2147b65d
 +          }}
 +        />
 +      )}
++      {refining && (
++        <RefineDialog
++          environmentId={environmentId}
++          itemId={item.id}
++          text={edit.draft}
++          replaceLabel="Use refined text"
++          onReplace={(body) => {
++            onEdit({ ...edit, draft: body });
++            return true;
++          }}
++          onClose={() => setRefining(false)}
++        />
++      )}
 +      <div className="flex justify-end gap-2">
++        {canRefine && (
++          <Button
++            size="sm"
++            variant="ghost"
++            className="mr-auto"
++            disabled={saving || !edit.draft.trim()}
++            onClick={() => setRefining(true)}
++          >
++            <WandIcon /> Refine
++          </Button>
++        )}
 +        <Button size="sm" variant="ghost" disabled={saving} onClick={() => void onCancel()}>
 +          Cancel
 +        </Button>

@@ -12,6 +12,7 @@ import { loadSkillsGit, type SkillsGitSettings } from "./skillsgit.js";
 import type { ApiKeyRecord } from "./apikeys.js";
 import { loadCodemaps, type CodemapSettings } from "./codemaps.js";
 import { loadReviewBot, type ReviewBotSettings } from "./reviewbot.js";
+import { loadSmallModel, type SmallModelSettings } from "./smallmodel.js";
 import type { LockCatalog, PriceRule, SettingLock, Settings } from "./shared/types.js";
 
 export interface EnvRecord {
@@ -83,6 +84,8 @@ interface StoredSettings {
   codemaps: CodemapSettings;
   /** The review bot that audits board cards' pull requests (boardreview.ts). */
   reviewBot: ReviewBotSettings;
+  /** The fast, cheap model for the dashboard's quick jobs, like refining card descriptions (smallmodel.ts). */
+  smallModel: SmallModelSettings;
   /** Default container limits and the idle stop (resources.ts). */
   resources: ResourceSettings;
   /** Global skills synced from a Git repository (skillsgit.ts). */
@@ -135,6 +138,7 @@ function load(): StoredSettings {
     lockCatalog: stored.lockCatalog ?? null,
     codemaps: loadCodemaps(stored.codemaps),
     reviewBot: loadReviewBot(stored.reviewBot),
+    smallModel: loadSmallModel(stored.smallModel),
     resources: loadResources(stored.resources),
     skillsGit: loadSkillsGit(stored.skillsGit),
   };
@@ -196,6 +200,7 @@ export const settings = {
       ptero: publicPtero(current.ptero),
       mcpHubConfigured: config.mcpHubManagementKey !== "",
       resources: current.resources,
+      smallModel: { model: current.smallModel.model },
     };
   },
 };

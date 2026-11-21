@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Bot, ExternalLink, Eye, Link2, MoreHorizontal, Pencil, Play, Square, Trash2, X, Zap } from "lucide-react";
+import { AlertTriangle, Bot, ExternalLink, Eye, Link2, MoreHorizontal, Pencil, Play, Wand, Square, Trash2, X, Zap } from "lucide-react";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ACTIVE_REVIEW_STATES, BOARD_LIMITS, PRIORITIES, type Activity, type BoardDetail, type BoardItem, type BoardItemDetail, type BoardLink, type CustomValue, type ItemPatch, type ReviewInfo } from "../../../../server/shared/boards";
 import { PRIORITY_LABELS, applyItem, conflictItem, itemKey, patchItem } from "../../lib/boards";
@@ -13,6 +13,7 @@ import { Button, CopyButton, Menu, Notice, Skeleton, Spinner, StatusBadge, cx, i
 import { Avatar, DateInput, LabelChip, Markdown, PriorityIcon, Section, StatusDot, linkIcon, linkLabel } from "./bits";
 import { DepsSection, TranscriptButton, VerdictLine } from "./CardExtras";
 import { PlanSection } from "./PlanSection";
+import { RefineDialog } from "./RefineDialog";
 
 export { Markdown, Section } from "./bits";
 
@@ -28,6 +29,7 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
   const item = detail.data;
   const panelRef = useRef<HTMLDivElement>(null);
   const [editingBody, setEditingBody] = useState(false);
+  const [refining, setRefining] = useState(false);
   // Whatever had focus when the card opened (its card on the board, a table row): focus returns there.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
 
@@ -152,10 +154,36 @@ export function ItemPanel({ board, itemId, onClose }: { board: BoardDetail; item
                 </Notice>
               ))}
               <Properties board={board} item={item} onEdit={edit} />
-              <Section title="Description" action={!editingBody && <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditingBody(true)}>Edit</Button>}>
+              <Section
+                title="Description"
+                action={
+                  !editingBody && (
+                    <div className="flex items-center gap-1">
+                      {board.refine && item.body.trim() && (
+                        <Button size="sm" variant="ghost" icon={<Wand className="size-3.5" />} onClick={() => setRefining(true)} title="Tidy the wording and structure with the small model; you check it before it's used">
+                          Refine
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditingBody(true)}>
+                        Edit
+                      </Button>
+                    </div>
+                  )
+                }
+              >
+                {refining && !editingBody && (
+                  <RefineDialog
+                    itemId={item.id}
+                    text={item.body}
+                    // The version the refined text was based on: someone else's edit meanwhile answers 409.
+                    onReplace={(body) => edit({ body }, item.contentVersion)}
+                    onClose={() => setRefining(false)}
+                  />
+                )}
                 {editingBody ? (
                   <BodyEditor
                     item={item}
+                    canRefine={!!board.refine}
                     fresh={!detail.isFetching}
                     onCancel={() => setEditingBody(false)}
                     onSave={async (body, contentVersion) => {
@@ -393,11 +421,14 @@ function LabelsEditor({ labels, known, onChange }: { labels: string[]; known: st
 
 function BodyEditor({
   item,
+  canRefine,
   fresh,
   onSave,
   onCancel,
 }: {
   item: BoardItemDetail;
+  /** A small model is set up: offer Refine on the draft. */
+  canRefine: boolean;
   /** The card detail isn't being re-read right now (its body matches its contentVersion). */
   fresh: boolean;
   onSave: (body: string, contentVersion: number) => Promise<boolean>;
@@ -408,6 +439,7 @@ function BodyEditor({
   const [base, setBase] = useState({ body: item.body, version: item.contentVersion });
   const [draft, setDraft] = useState(item.body);
   const [saving, setSaving] = useState(false);
+  const [refining, setRefining] = useState(false);
   const theirs = item.body !== base.body;
   useEffect(() => {
     // Another content edit (a title, a field) moved the version but left the description alone: carry on from it.
@@ -438,7 +470,24 @@ function BodyEditor({
       <Suspense fallback={<Skeleton className="h-[320px]" />}>
         <MarkdownEditor label="Description" value={draft} onChange={setDraft} maxLength={BOARD_LIMITS.body} height={320} placeholder="What should happen, and how will you know it's done?" />
       </Suspense>
+      {refining && (
+        <RefineDialog
+          itemId={item.id}
+          text={draft}
+          replaceLabel="Use refined text"
+          onReplace={(body) => {
+            setDraft(body);
+            return true;
+          }}
+          onClose={() => setRefining(false)}
+        />
+      )}
       <div className="flex justify-end gap-2">
+        {canRefine && (
+          <Button size="sm" variant="ghost" className="mr-auto" icon={<Wand className="size-3.5" />} disabled={!draft.trim() || saving} onClick={() => setRefining(true)}>
+            Refine
+          </Button>
+        )}
         <Button size="sm" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>
