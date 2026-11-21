@@ -161,7 +161,6 @@ describe("environment scripts", () => {
       ...process.env,
       HOME: home,
       T3M_HUB_CONFIG: hubCfg,
-      T3M_SANDBOX_CONFIG: "/nonexistent",
       T3M_TOOLS_FILE: "/nonexistent",
       T3M_INSTRUCTIONS_FILE: "/nonexistent",
       T3M_CODEMAP_GUIDE: guide,

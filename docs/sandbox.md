@@ -58,6 +58,21 @@ non-interactive installs, timeouts, idle erasure, no credentials). If most of
 your repos need the same heavy toolchain, a **Default saved snapshot** with it
 preinstalled saves every agent the setup step.
 
+## Where the key lives
+
+The key is kept by the dashboard and the internal MCP hub, never in an
+environment (people have `sudo` there). The agents' `sandbox` server calls the
+hub with the environment's own hub token, and the hub enforces the limits
+above, the labels that keep environments apart, and the auto-stop time. So
+cloud sandboxes need the MCP hub (`MCP_HUB_MANAGEMENT_PASSWORD` in
+`deploy/.env`). See [`mcp-hub.md`](mcp-hub.md#sandbox-module).
+
+**Environments** picks who gets them: every environment, or only the ones
+switched on in the list (they apply right away). **Live sandboxes** lists every
+sandbox agents have right now, in every environment, with a **Stop** button.
+What agents did with them (creates, commands, deletes) is under
+**Settings → Agent activity**.
+
 ## Cleanup
 
 Nothing should outlive the work:
@@ -66,12 +81,22 @@ Nothing should outlive the work:
 2. When an agent session ends, its server deletes every sandbox it created.
 3. If that doesn't happen (the process was killed), the sandbox stops at the
    idle timeout. It's created without snapshots, so stopping erases its disk
-   and billing ends. The stopped record is deleted the next time an agent in
-   that environment creates or lists sandboxes, and doesn't count against
-   the cap.
+   and billing ends. The stopped record doesn't count against the cap.
+4. Every five minutes the MCP hub deletes stopped records and the live
+   sandboxes of environments that may no longer use sandboxes.
 
-Turning cloud sandboxes off or removing the key removes the tools, and the
-sandboxes that are left stop the same way.
+Turning cloud sandboxes off or removing the key removes the tools; the hub's
+sweep deletes the sandboxes that are left. An admin can stop any of them under
+**Live sandboxes**.
+
+## Moving the key into the MCP hub
+
+Earlier versions wrote the key into every environment
+(`/etc/t3m-sandbox/config.json`). After upgrading, the dashboard overwrites
+that file without the key in every environment and removes it from running
+ones. Environments on an older image have no sandboxes until you rebuild the
+image and **Update** them; saving the settings lists them as outdated. If the
+old key was ever exposed, revoke it at boat.dev and paste a new one.
 
 ## Moving from Daytona
 
@@ -87,8 +112,11 @@ boat.dev key, and rebuild the image so environments get the new server.
 | Symptom | Fix |
 | --- | --- |
 | No `sandbox_*` tools | Cloud sandboxes must be on with a key. Restart the agent session. In a T3 terminal, `claude mcp list` should show `sandbox … Connected` and `codex mcp list` should show it enabled. If `/opt/t3m/sandbox-mcp/server.mjs` is missing, the image is older: rebuild and **Update** |
-| "Cloud sandboxes aren't set up for this environment" | Turned off, no key, or the environment hasn't received the settings yet: **Settings → Cloud sandboxes → Apply to environments** |
-| "Can't read /etc/t3m-sandbox/config.json (permission denied)" | **Apply to environments** fixes the ownership in running environments |
+| "Cloud sandboxes aren't set up for this environment" | Turned off, no key, the environment isn't picked (access "Only the environments picked below"), or it hasn't received the settings yet: **Settings → Cloud sandboxes → Apply to environments** |
+| "This environment isn't allowed to use the Cloud sandboxes tools" | The hub doesn't list it for sandboxes: pick it, or **Apply to environments** |
+| "Couldn't reach the T3 Manager MCP hub" | The `mcp-hub` container is down or not on `t3-net`: `docker compose ps mcp-hub` |
+| "Can't read /etc/t3m-mcp/hub.json (permission denied)" | **Apply to environments** fixes the ownership in running environments |
+| Saving reports "image whose sandbox tools predate the MCP hub" | Rebuild the image (`docker compose build t3-env-image`) and **Update** those environments |
 | "The sandbox provider rejected the API key" | The key was revoked or mistyped. **Test connection** after pasting a new one |
 | "refused the request … (machine_class_plan_required)" | `xlarge` needs the $100 plan. Lower **Largest allowed size** |
 | "run out of included time or credit" | Top up the boat.dev wallet or raise the plan |
@@ -101,10 +129,14 @@ boat.dev key, and rebuild the image so environments get the new server.
 ```bash
 cd images/t3-env/sandbox-mcp
 npm ci
-npm test         # unit tests: a fake client runs the "remote" scripts in a local shell,
-                 # and the real SDK client talks to a local mock of the API
+npm test         # unit tests: a fake client runs the "remote" scripts in a local shell
 npm run build    # dist/server.mjs, the file the image ships
-SANDBOX_API_KEY=boat_… npm run test:live   # contract test against the real API (creates and deletes one small sandbox)
+
+cd ../../../services/mcp-hub
+npm ci
+npm test               # the sandbox module's rules over HTTP, and the real SDK client against a local mock of the API
+npm run test:cross     # the server's Manager against a real hub, end to end
+SANDBOX_API_KEY=boat_… npm run test:sandbox-live   # the same against the real API (creates and deletes one small sandbox)
 ```
 
 The image build runs `npm ci`, the typecheck, the tests and the build in its

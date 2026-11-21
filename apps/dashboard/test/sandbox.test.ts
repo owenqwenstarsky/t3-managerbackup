@@ -10,12 +10,14 @@ import {
   keyHint,
   keyWarning,
   publicSandbox,
-  renderSandboxConfig,
-  sandboxTarFiles,
-  SANDBOX_FIX_PERMISSIONS,
+  sandboxAllowed,
+  sandboxHubConfig,
+  sandboxTombstoneFiles,
+  SANDBOX_CLEANUP,
   testSandboxKey,
   validateSandbox,
 } from "../server/sandbox";
+import { renderHubConfig } from "../server/ptero";
 
 const LIB = path.resolve(__dirname, "../../../images/t3-env/lib");
 const CONFIGURE_MCP = path.join(LIB, "configure-mcp.sh");
@@ -58,31 +60,40 @@ describe("cloud sandbox settings", () => {
     expect(keyHint("short")).toBe("…rt");
   });
 
-  it("writes a root:dev 0640 config per environment, without the key when disabled", () => {
-    const files = sandboxTarFiles(on({ defaultSnapshot: "web-stack" }), "alice");
-    expect(files.map(({ name, mode, gid, dir }) => ({ name, mode, gid, dir }))).toEqual([
-      { name: "etc/t3m-sandbox/", mode: 0o750, gid: 1000, dir: true },
-      { name: "etc/t3m-sandbox/config.json", mode: 0o640, gid: 1000, dir: undefined },
-    ]);
-    expect(JSON.parse(files[1]!.content!)).toEqual({
-      enabled: true,
+  it("sends the key and limits to the MCP hub only while enabled with a key", () => {
+    expect(sandboxHubConfig(on({ defaultSnapshot: "web-stack", providerEnvironment: "ci" }))).toEqual({
       apiKey: "boat_0123456789abcdef",
-      envName: "alice",
       maxSandboxes: 3,
       autoStopMinutes: 15,
       maxCommandTimeoutSec: 1800,
       defaultSize: "default",
       maxSize: "large",
       defaultSnapshot: "web-stack",
+      providerEnvironment: "ci",
     });
-    const off = JSON.parse(renderSandboxConfig(on({ enabled: false }), "alice"));
-    expect(off.enabled).toBe(false);
-    expect(off.apiKey).toBe("");
-    expect(JSON.parse(renderSandboxConfig(on({ providerEnvironment: "ci" }), "alice")).providerEnvironment).toBe("ci");
+    expect(sandboxHubConfig(on({ apiUrl: "https://boat.example/api/v1" }))?.apiUrl).toBe("https://boat.example/api/v1");
+    expect(sandboxHubConfig(on({ enabled: false }))).toBeUndefined();
+    expect(sandboxHubConfig({ ...DEFAULT_SANDBOX, enabled: true })).toBeUndefined();
   });
 
-  it("removes the old Daytona config, key included, when fixing permissions", () => {
-    expect(SANDBOX_FIX_PERMISSIONS).toContain("rm -rf /etc/t3m-daytona");
+  it("gives sandboxes to every environment, or only the picked ones", () => {
+    expect(sandboxAllowed(on(), undefined)).toBe(true);
+    expect(sandboxAllowed(on({ access: "selected" }), undefined)).toBe(false);
+    expect(sandboxAllowed(on({ access: "selected" }), { sandbox: true })).toBe(true);
+    expect(sandboxAllowed(on({ enabled: false }), { sandbox: true })).toBe(false);
+    expect(validateSandbox(on({ access: "some" as never }))).toMatch(/Access is/);
+  });
+
+  it("overwrites the old key file without a key, and removes it and the Daytona one in running containers", () => {
+    const files = sandboxTombstoneFiles();
+    expect(files.map(({ name, mode, gid, dir }) => ({ name, mode, gid, dir }))).toEqual([
+      { name: "etc/t3m-sandbox/", mode: 0o750, gid: 1000, dir: true },
+      { name: "etc/t3m-sandbox/config.json", mode: 0o640, gid: 1000, dir: undefined },
+    ]);
+    const content = JSON.parse(files[1]!.content!);
+    expect(content.enabled).toBe(false);
+    expect(JSON.stringify(content)).not.toMatch(/apiKey|boat_/);
+    expect(SANDBOX_CLEANUP).toContain("rm -rf /etc/t3m-sandbox /etc/t3m-daytona");
   });
 });
 
@@ -118,12 +129,13 @@ describe("configure-mcp.sh", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "t3m-mcp-"));
     const home = path.join(dir, "home");
     mkdirSync(home);
-    const cfg = path.join(dir, "config.json");
+    const cfg = path.join(dir, "hub.json");
     const server = path.join(dir, "server.mjs");
     writeFileSync(server, "");
-    const env = { ...process.env, HOME: home, T3M_SANDBOX_CONFIG: cfg, T3M_SANDBOX_SERVER: server, T3M_NODE: "/opt/t3m/node/bin/node" };
+    const env = { ...process.env, HOME: home, T3M_HUB_CONFIG: cfg, T3M_SANDBOX_SERVER: server, T3M_NODE: "/opt/t3m/node/bin/node" };
     const run = () => execFileSync("bash", [CONFIGURE_MCP], { env, encoding: "utf8" });
-    const setEnabled = (enabled: boolean) => writeFileSync(cfg, renderSandboxConfig(on({ enabled }), "alice"));
+    // Sandboxes are on when hub.json lists the hub's sandbox module.
+    const setEnabled = (enabled: boolean) => writeFileSync(cfg, renderHubConfig("http://mcp-hub:8318", "t3mh_tok", enabled ? ["sandbox"] : []));
     const claude = () => JSON.parse(readFileSync(path.join(home, ".claude.json"), "utf8"));
     const codex = () => readFileSync(path.join(home, ".codex/config.toml"), "utf8");
     return { dir, home, env, run, setEnabled, claude, codex, server };
@@ -135,7 +147,7 @@ describe("configure-mcp.sh", () => {
     mkdirSync(path.join(t.home, ".codex"));
     writeFileSync(path.join(t.home, ".codex/config.toml"), 'model = "gpt-5"\n\n[mcp_servers.mine]\ncommand = "x"\n');
     t.setEnabled(true);
-    expect(t.run()).toBe("sandbox: registered\n");
+    expect(t.run()).toBe("sandbox: registered\nptero: not enabled\ncodemap: not enabled\n");
     const first = { claude: t.claude(), codex: t.codex() };
     expect(first.claude.numStartups).toBe(4);
     expect(first.claude.mcpServers).toEqual({
@@ -154,7 +166,7 @@ describe("configure-mcp.sh", () => {
   it("removes only its own entries when disabled, and does nothing on a fresh home", () => {
     const t = setup();
     t.setEnabled(false);
-    expect(t.run()).toBe("sandbox: not enabled\n");
+    expect(t.run()).toBe("sandbox: not enabled\nptero: not enabled\ncodemap: not enabled\n");
     expect(() => readFileSync(path.join(t.home, ".claude.json"))).toThrow();
     writeFileSync(path.join(t.home, ".claude.json"), JSON.stringify({ mcpServers: { mine: { command: "x" } } }));
     t.setEnabled(true);
@@ -169,8 +181,8 @@ describe("configure-mcp.sh", () => {
     const t = setup();
     t.setEnabled(true);
     const r = execFileSync("bash", [CONFIGURE_MCP], { env: { ...t.env, T3M_SANDBOX_SERVER: "/nonexistent.mjs" }, encoding: "utf8" });
-    expect(r).toBe("sandbox: not enabled\n");
-    const r2 = execFileSync("bash", [CONFIGURE_MCP], { env: { ...t.env, T3M_SANDBOX_CONFIG: "/nonexistent.json" }, encoding: "utf8" });
+    expect(r).toMatch(/^sandbox: not enabled\n/);
+    const r2 = execFileSync("bash", [CONFIGURE_MCP], { env: { ...t.env, T3M_HUB_CONFIG: "/nonexistent.json" }, encoding: "utf8" });
     expect(r2).toBe("sandbox: not enabled\n");
   });
 
@@ -217,10 +229,10 @@ describe("agent-guidance.sh sandbox block", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "t3m-sguide-"));
     const home = path.join(dir, "home");
     mkdirSync(home);
-    const cfg = path.join(dir, "config.json");
+    const cfg = path.join(dir, "hub.json");
     const guide = path.join(dir, "SANDBOX.md");
     writeFileSync(guide, "## Cloud sandboxes\nUse sandbox_delete.\n");
-    const env = { ...process.env, HOME: home, T3M_TOOLS_FILE: "/nonexistent", T3M_INSTRUCTIONS_FILE: "/nonexistent", T3M_SANDBOX_CONFIG: cfg, T3M_SANDBOX_GUIDE: guide };
+    const env = { ...process.env, HOME: home, T3M_TOOLS_FILE: "/nonexistent", T3M_INSTRUCTIONS_FILE: "/nonexistent", T3M_HUB_CONFIG: cfg, T3M_SANDBOX_GUIDE: guide };
     const claude = () => readFileSync(path.join(home, ".claude/CLAUDE.md"), "utf8");
     mkdirSync(path.join(home, ".claude"));
     writeFileSync(
@@ -228,7 +240,7 @@ describe("agent-guidance.sh sandbox block", () => {
       "<!-- >>> t3-manager daytona (managed: Settings → Daytona in the dashboard) -->\n## Daytona cloud sandboxes\nold\n<!-- <<< t3-manager daytona -->\n\nmy notes\n",
     );
 
-    writeFileSync(cfg, renderSandboxConfig(on(), "alice"));
+    writeFileSync(cfg, renderHubConfig("http://mcp-hub:8318", "t3mh_tok", ["sandbox"]));
     execFileSync("bash", [GUIDANCE], { env });
     execFileSync("bash", [GUIDANCE], { env });
     const text = claude();
@@ -238,7 +250,7 @@ describe("agent-guidance.sh sandbox block", () => {
     expect(text.trimEnd().endsWith("my notes")).toBe(true);
     expect(readFileSync(path.join(home, ".codex/AGENTS.md"), "utf8")).toContain("Use sandbox_delete.");
 
-    writeFileSync(cfg, renderSandboxConfig(on({ enabled: false }), "alice"));
+    writeFileSync(cfg, renderHubConfig("http://mcp-hub:8318", "t3mh_tok", []));
     execFileSync("bash", [GUIDANCE], { env });
     expect(claude()).toBe("my notes\n");
   });

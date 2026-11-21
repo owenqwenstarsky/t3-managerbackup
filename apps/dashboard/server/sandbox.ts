@@ -1,16 +1,24 @@
 /**
  * Cloud sandboxes for the agents (Settings → Cloud sandboxes), provided by
- * boat.dev.
+ * boat.dev and served by the MCP hub (services/mcp-hub, module "sandbox").
  *
- * The image ships a stdio MCP server (images/t3-env/sandbox-mcp) that Claude
- * Code and Codex start per session. The dashboard writes one file per
- * environment, /etc/t3m-sandbox/config.json (root:dev 0640), holding the
- * account API key, the limits and the environment's name (the sandboxes'
- * t3m-env label). The server reads it on every tool call, so a new key or new
- * limits apply without restarting agents. The image's configure-mcp.sh, run
- * as dev on every start and right after a save, registers or removes the
- * server in ~/.claude.json and ~/.codex/config.toml; agent-guidance.sh adds or
- * removes the usage notes in CLAUDE.md / AGENTS.md / GEMINI.md.
+ * The account key never enters an environment: agents run as dev with sudo
+ * and could read anything written there. The dashboard pushes the key and
+ * the limits to the hub (mcphub.ts), and environments that may use sandboxes
+ * get "sandbox" in their /etc/t3m-mcp/hub.json modules. The image's stdio MCP
+ * server (images/t3-env/sandbox-mcp) reaches the provider through the hub
+ * with that token; the hub enforces each environment's limits, labels and
+ * ownership, signs file transfer URLs, sweeps leftovers and lets admins list
+ * and stop every sandbox. configure-mcp.sh and agent-guidance.sh register the
+ * server and its notes from hub.json, like the other hub modules.
+ *
+ * Images from before the move read /etc/t3m-sandbox/config.json, which held
+ * the key. The dashboard overwrites that file with a keyless marker (tar
+ * can't delete) and removes the folder in running containers; those images
+ * have no sandboxes until they're updated.
+ *
+ * Access is for every environment, or only the ones an admin picks
+ * (EnvRecord.features.sandbox).
  *
  * Agent-facing text never names the provider; only this admin side does.
  */
@@ -19,9 +27,9 @@ export const SANDBOX_DIR = "/etc/t3m-sandbox";
 export const SANDBOX_CONFIG_FILE = `${SANDBOX_DIR}/config.json`;
 /** Where the Daytona integration this replaced kept its config; removed on sync. */
 export const LEGACY_DAYTONA_DIR = "/etc/t3m-daytona";
-export const CONFIGURE_MCP_SCRIPT = "/usr/local/lib/t3m/configure-mcp.sh";
-export const AGENT_GUIDANCE_SCRIPT = "/usr/local/lib/t3m/agent-guidance.sh";
 export const SANDBOX_SERVER = "/opt/t3m/sandbox-mcp/server.mjs";
+/** Present on images whose sandbox server goes through the hub. */
+export const SANDBOX_HUB_MARKER = "/usr/local/share/t3m/features/sandbox-hub";
 export const DEFAULT_SANDBOX_API_URL = "https://boat.dev/api/v1";
 const DEV_GID = 1000;
 
@@ -41,8 +49,13 @@ export const SANDBOX_LIMITS = {
   maxCommandTimeoutSec: { min: 60, max: 3600, default: 1800 },
 } as const;
 
+export const SANDBOX_ACCESS = ["all", "selected"] as const;
+export type SandboxAccess = (typeof SANDBOX_ACCESS)[number];
+
 export interface SandboxSettings {
   enabled: boolean;
+  /** "all": every environment; "selected": only those with features.sandbox. */
+  access: SandboxAccess;
   /** Never sent to the browser. */
   apiKey: string;
   /** Empty: boat.dev's API (https://boat.dev/api/v1). */
@@ -63,6 +76,7 @@ export interface SandboxSettings {
 
 export const DEFAULT_SANDBOX: SandboxSettings = {
   enabled: false,
+  access: "all",
   apiKey: "",
   apiUrl: "",
   maxSandboxes: SANDBOX_LIMITS.maxSandboxes.default,
@@ -115,6 +129,7 @@ export function validateSandbox(d: SandboxSettings): string | null {
     if (!Number.isInteger(v) || v < lim.min || v > lim.max) return `${k} must be a whole number from ${lim.min} to ${lim.max}`;
   }
   if (!SANDBOX_SIZES.includes(d.defaultSize) || !SANDBOX_SIZES.includes(d.maxSize)) return `Sizes are ${SANDBOX_SIZES.join(", ")}`;
+  if (!SANDBOX_ACCESS.includes(d.access)) return `Access is ${SANDBOX_ACCESS.join(" or ")}`;
   if (sizeRank(d.defaultSize) > sizeRank(d.maxSize)) return "The default size can't be larger than the largest allowed size";
   if (d.defaultSnapshot && !/^[A-Za-z0-9._-]{1,120}$/.test(d.defaultSnapshot)) return "Saved snapshot names use letters, digits and . _ -";
   if (d.providerEnvironment && !/^[A-Za-z0-9._-]{1,120}$/.test(d.providerEnvironment)) return "Environment names use letters, digits and . _ -";
@@ -127,53 +142,63 @@ export function keyWarning(key: string): string | undefined {
   return undefined;
 }
 
-/** The file the MCP server reads, for one environment. */
-export function renderSandboxConfig(d: SandboxSettings, envName: string): string {
-  const out = {
-    enabled: d.enabled && d.apiKey !== "",
-    apiKey: d.enabled ? d.apiKey : "",
-    apiUrl: d.apiUrl || undefined,
-    envName,
+/** True when sandboxes can be offered at all. */
+export function sandboxActive(d: SandboxSettings): boolean {
+  return d.enabled && d.apiKey !== "";
+}
+
+/** Whether one environment may use sandboxes, given its opt-in. */
+export function sandboxAllowed(d: SandboxSettings, features: { sandbox?: boolean } | undefined): boolean {
+  return sandboxActive(d) && (d.access === "all" || features?.sandbox === true);
+}
+
+/** The module config pushed to the hub (with the key), or undefined when off. */
+export function sandboxHubConfig(d: SandboxSettings): Record<string, unknown> | undefined {
+  if (!sandboxActive(d)) return undefined;
+  return {
+    apiKey: d.apiKey,
+    ...(d.apiUrl ? { apiUrl: d.apiUrl } : {}),
     maxSandboxes: d.maxSandboxes,
     autoStopMinutes: d.autoStopMinutes,
     maxCommandTimeoutSec: d.maxCommandTimeoutSec,
     defaultSize: d.defaultSize,
     maxSize: d.maxSize,
-    defaultSnapshot: d.defaultSnapshot || undefined,
-    providerEnvironment: d.providerEnvironment || undefined,
+    ...(d.defaultSnapshot ? { defaultSnapshot: d.defaultSnapshot } : {}),
+    ...(d.providerEnvironment ? { providerEnvironment: d.providerEnvironment } : {}),
   };
-  return JSON.stringify(out, null, 2) + "\n";
 }
 
-/** The managed files for a tar archive extracted at /. Disabled: the key is not written at all. */
-export function sandboxTarFiles(d: SandboxSettings, envName: string): { name: string; content?: string; mode: number; gid?: number; dir?: boolean }[] {
+/**
+ * What /etc/t3m-sandbox/config.json now holds: no key. Older images read it
+ * and report sandboxes as off; newer ones don't read it at all.
+ */
+export const SANDBOX_TOMBSTONE = `${JSON.stringify({ enabled: false, movedTo: "mcp-hub" }, null, 2)}\n`;
+
+/** Overwrites the old key file in a container (works on stopped ones too: tar can't delete). */
+export function sandboxTombstoneFiles(): { name: string; content?: string; mode: number; gid?: number; dir?: boolean }[] {
   const dir = SANDBOX_DIR.replace(/^\//, "");
   return [
     { name: `${dir}/`, dir: true, mode: 0o750, gid: DEV_GID },
-    { name: `${dir}/config.json`, content: renderSandboxConfig(d, envName), mode: 0o640, gid: DEV_GID },
+    { name: `${dir}/config.json`, content: SANDBOX_TOMBSTONE, mode: 0o640, gid: DEV_GID },
   ];
 }
 
-/**
- * Runs as root after the files are copied in: ownership by name, in case the
- * archive's ids didn't stick. Also removes the old Daytona config (and its key).
- */
-export const SANDBOX_FIX_PERMISSIONS = `set -e
-chown root:dev ${SANDBOX_DIR} ${SANDBOX_CONFIG_FILE} 2>/dev/null || chown 0:1000 ${SANDBOX_DIR} ${SANDBOX_CONFIG_FILE}
-chmod 0750 ${SANDBOX_DIR}
-chmod 0640 ${SANDBOX_CONFIG_FILE}
-rm -rf ${LEGACY_DAYTONA_DIR}`;
+/** Runs as root in a running container: the old key file and the Daytona one before it go entirely. */
+export const SANDBOX_CLEANUP = `rm -rf ${SANDBOX_DIR} ${LEGACY_DAYTONA_DIR}`;
 
-/**
- * Runs as dev in a running container: registers or removes the MCP server and
- * the CLAUDE.md / AGENTS.md notes now. Prints "missing" on images that predate
- * the sandbox server, so the dashboard can say the image needs a rebuild.
- */
-export const SANDBOX_APPLY_SCRIPT = `if [ -x ${CONFIGURE_MCP_SCRIPT} ] && [ -f ${SANDBOX_SERVER} ]; then
-  ${CONFIGURE_MCP_SCRIPT} && ${AGENT_GUIDANCE_SCRIPT} && echo applied
-else
-  echo missing
-fi`;
+export interface LiveSandbox {
+  id: string;
+  name: string;
+  env?: string;
+  session?: string;
+  state: string;
+  size?: string;
+  cpu: number;
+  memory: number;
+  disk: number;
+  createdAt?: string;
+  error?: string;
+}
 
 export interface SandboxTestResult {
   ok: boolean;

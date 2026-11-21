@@ -51,9 +51,10 @@ import { normalizeGitHost, validateGitToken, validateGitUsername } from "./git.j
 import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "./gitea.js";
 import { DEFAULT_PRICING } from "./pricing.js";
 import { HubError, HUB_NOT_SET_UP, mcpHub } from "./mcphub.js";
+import { agentActivity, startHubAudit } from "./hubaudit.js";
 import { proxy, ProxyError } from "./proxy.js";
 import { MAX_PTERO_SERVERS, normalizePanelUrl, PTERO_MODES, pteroHubConfig, pteroKeyWarning, validatePtero, type PteroSettings } from "./ptero.js";
-import { normalizeApiUrl, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type SandboxSettings } from "./sandbox.js";
+import { normalizeApiUrl, SANDBOX_ACCESS, sandboxActive, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type LiveSandbox, type SandboxSettings } from "./sandbox.js";
 import { settings } from "./settings.js";
 import { ConflictError, skillStore } from "./skillstore.js";
 import { SKILL_LIMITS } from "./skills.js";
@@ -330,7 +331,7 @@ function dropProxyKey(key: string | undefined): void {
   proxy.removeKey(key).catch((e) => console.warn(`Could not remove an API key's proxy key: ${(e as Error).message}`));
 }
 const adminOps = {
-  async createEnv(input: { name: string; ownerId?: string; tsAuthKey?: string; features?: { ptero?: boolean } }, actor: string | null) {
+  async createEnv(input: { name: string; ownerId?: string; tsAuthKey?: string; features?: { ptero?: boolean; sandbox?: boolean } }, actor: string | null) {
     const created = await envs.create({ ...input, actor: actor ?? undefined });
     // Covers an environment removed without the dashboard, whose flags were never cleared.
     await forgetDesktopEnvPrefs(input.name);
@@ -813,7 +814,7 @@ api.post("/envs", async (c) => {
       name: z.string(),
       ownerId: z.string().uuid().optional(),
       tsAuthKey: z.string().optional(),
-      features: z.object({ ptero: z.boolean().optional() }).optional(),
+      features: z.object({ ptero: z.boolean().optional(), sandbox: z.boolean().optional() }).optional(),
     }),
   );
   return c.json(await adminOps.createEnv(input, c.get("user").id), 201);
@@ -824,10 +825,26 @@ api.put("/envs/:name/owner", async (c) => {
   const { userId } = await body(c, z.object({ userId: z.string().uuid().nullable() }));
   return c.json(await envs.setOwner(name, userId, c.get("user").id));
 });
-/** Per-environment opt-ins, e.g. { ptero: true } for the Pterodactyl tools. */
+/** Per-environment opt-ins: { ptero: true } for the Pterodactyl tools, { sandbox: true } for cloud sandboxes (when access is "selected"). */
 api.put("/envs/:name/features", async (c) => {
-  const input = await body(c, z.object({ ptero: z.boolean().optional() }));
+  const input = await body(c, z.object({ ptero: z.boolean().optional(), sandbox: z.boolean().optional() }));
   return c.json(await envs.setFeatures(c.req.param("name"), input));
+});
+/** One environment's own Pterodactyl access; null goes back to the admin's server list as is. */
+api.put("/envs/:name/ptero-access", async (c) => {
+  const input = await body(
+    c,
+    z.object({
+      access: z
+        .object({
+          base: z.enum(["inherit", "read-only", "hidden"]),
+          servers: z.record(z.string().regex(/^[0-9a-f]{8}$/, "Server ids are 8 hex characters"), z.enum(["hidden", "read-only", "full"])),
+        })
+        .nullable(),
+    }),
+  );
+  if (input.access && Object.keys(input.access.servers).length > MAX_PTERO_SERVERS) throw new HttpError(400, `At most ${MAX_PTERO_SERVERS} servers`);
+  return c.json(await envs.setPteroAccess(c.req.param("name"), input.access ?? undefined));
 });
 api.get("/envs/:name", async (c) => c.json(await envs.get(envParam(c))));
 api.post("/envs/:name/:action{start|stop|restart}", async (c) => {
@@ -1231,6 +1248,7 @@ api.put("/sandbox", async (c) => {
     c,
     z.object({
       enabled: z.boolean().optional(),
+      access: z.enum(SANDBOX_ACCESS).optional(),
       /** Empty or missing: keep the saved key. */
       apiKey: z.string().max(500).optional(),
       apiUrl: z.string().max(300).optional(),
@@ -1246,6 +1264,7 @@ api.put("/sandbox", async (c) => {
   const cur = settings.raw.sandbox;
   const next: SandboxSettings = {
     enabled: input.enabled ?? cur.enabled,
+    access: input.access ?? cur.access,
     apiKey: input.apiKey?.trim() || cur.apiKey,
     apiUrl: input.apiUrl === undefined ? cur.apiUrl : normalizeApiUrl(input.apiUrl),
     maxSandboxes: input.maxSandboxes ?? cur.maxSandboxes,
@@ -1258,6 +1277,8 @@ api.put("/sandbox", async (c) => {
     updatedAt: Date.now(),
   };
   checkOrThrow(validateSandbox(next));
+  // The key lives in the MCP hub, which serves the sandboxes.
+  if (next.enabled && !mcpHub.configured) throw new HttpError(400, HUB_NOT_SET_UP);
   settings.update({ sandbox: next });
   return sandboxReply(c);
 });
@@ -1281,6 +1302,34 @@ api.post("/sandbox/test", async (c) => {
     : { apiKey: cur.apiKey, apiUrl: cur.apiUrl };
   checkOrThrow(validateSandbox({ ...cur, ...target, enabled: false }));
   return c.json(await testSandboxKey(target));
+});
+
+/** Every sandbox T3 Manager created, in every environment (from the MCP hub). */
+api.get("/sandbox/live", async (c) => {
+  if (!sandboxActive(settings.raw.sandbox)) return c.json({ sandboxes: [] as LiveSandbox[] });
+  return c.json(await mcpHub.route<{ sandboxes: LiveSandbox[] }>("sandbox", "sandboxes"));
+});
+/** The kill switch: stops and deletes one sandbox, whoever created it. */
+api.post("/sandbox/live/:id/terminate", async (c) => {
+  const id = c.req.param("id");
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new HttpError(400, "invalid sandbox id");
+  return c.json(await mcpHub.route<{ terminated: string }>("sandbox", "terminate", { id }));
+});
+
+// --- Agent activity (the MCP hub's audit log, copied into audit_log) -------
+api.get("/agent-activity", async (c) => {
+  const q = c.req.query();
+  const before = q.before ? Number(q.before) : undefined;
+  const limit = q.limit ? Number(q.limit) : undefined;
+  const rows = await agentActivity(db(), {
+    env: q.env && /^[a-z0-9][a-z0-9-]{0,62}$/.test(q.env) ? q.env : undefined,
+    module: q.module && /^[a-z][a-z0-9-]{0,31}$/.test(q.module) ? q.module : undefined,
+    outcome: q.outcome === "ok" || q.outcome === "error" ? q.outcome : undefined,
+    before: before && Number.isFinite(before) ? before : undefined,
+    limit: limit && Number.isFinite(limit) ? limit : undefined,
+  });
+  const names = new Map(directory.users().map((u) => [u.id, u.username]));
+  return c.json({ rows: rows.map((r) => ({ ...r, actorName: r.actor ? names.get(r.actor) : undefined })) });
 });
 
 // --- Pterodactyl (MCP hub module, opted in per environment) ---------------
@@ -1595,6 +1644,13 @@ function start(): void {
     }, 60_000).unref();
     startDesktopSessionSweeper(desktopDeps);
     startIdentitySweep();
+    // What agents did through the MCP hub (Pterodactyl, sandboxes): copied into audit_log.
+    startHubAudit({
+      db,
+      fetch: (after, limit) => mcpHub.audit(after, limit),
+      ownerOf: (env) => directory.ownerOf(env)?.id,
+      configured: () => mcpHub.configured,
+    });
     startGiteaSweep();
     reviewRunner.start();
     directory
@@ -1642,7 +1698,7 @@ function start(): void {
     envs
       .syncHub()
       .then((r) => {
-        if (r.hubError && (settings.raw.ptero.enabled || settings.raw.codemaps.enabled)) {
+        if (r.hubError && (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled)) {
           // The hub may still be starting: try again for a minute.
           void (async () => {
             for (let i = 0; i < 6; i++) {

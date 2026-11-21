@@ -43,7 +43,9 @@ export interface EnvSummary {
   /** The container runs an older build than the current environment image. */
   imageOutdated: boolean;
   /** Per-environment opt-ins (e.g. the Pterodactyl tools). */
-  features: { ptero: boolean };
+  features: { ptero: boolean; sandbox: boolean };
+  /** The environment's own Pterodactyl access; undefined: the admin's server list as is. */
+  pteroAccess?: { base: "inherit" | "read-only" | "hidden"; servers: Record<string, "hidden" | "read-only" | "full"> };
 }
 
 /** What an environment image contains (written at build time to /usr/local/share/t3m/toolchains.json). */
@@ -316,7 +318,7 @@ export interface SandboxSyncResult {
   applied: string[];
   /** Stopped environments: they pick the change up on their next start. */
   unchecked: string[];
-  /** Running on an image without the sandbox MCP server: rebuild the image and update the environment. */
+  /** Running on an image without what this needs (e.g. sandboxes through the hub): rebuild the image and update the environment. */
   outdated: string[];
   failed: { env: string; error: string }[];
   /** Docker itself was unreachable. */

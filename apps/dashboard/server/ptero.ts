@@ -14,7 +14,7 @@
  * Opt-in is per environment (EnvRecord.features.ptero), on top of the global
  * switch, so not everyone gets access to the game servers.
  */
-import { keyHint } from "./sandbox.js";
+import { keyHint, SANDBOX_HUB_MARKER } from "./sandbox.js";
 
 export const HUB_DIR = "/etc/t3m-mcp";
 export const HUB_CONFIG_FILE = `${HUB_DIR}/hub.json`;
@@ -158,12 +158,14 @@ chmod 0640 ${HUB_CONFIG_FILE}`;
  * the hub, so the dashboard can say the image needs a rebuild. An image that
  * knows the hub but predates a module the environment now has (code maps) is
  * still applied (its other modules, e.g. ptero, keep working) and also
- * prints "missing".
+ * prints "missing". So does an image whose sandbox server still expects the
+ * key in the environment (no features/sandbox-hub marker).
  */
 export function hubApplyScript(modules: string[]): string {
   const codemapCheck = modules.includes("codemap") ? `\n  [ -f ${CODEMAP_GUIDE} ] || echo missing` : "";
+  const sandboxCheck = modules.includes("sandbox") ? `\n  [ -f ${SANDBOX_HUB_MARKER} ] || echo missing` : "";
   return `if [ -x ${CONFIGURE_MCP_SCRIPT} ] && [ -f ${PTERO_GUIDE} ]; then
-  ${CONFIGURE_MCP_SCRIPT} && ${AGENT_GUIDANCE_SCRIPT} || exit 1${codemapCheck}
+  ${CONFIGURE_MCP_SCRIPT} && ${AGENT_GUIDANCE_SCRIPT} || exit 1${codemapCheck}${sandboxCheck}
   echo applied
 else
   echo missing

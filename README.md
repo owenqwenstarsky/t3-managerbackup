@@ -193,11 +193,13 @@ in `.env` for one version of each language instead. Once the stack is up, the da
    in to. Logins people add themselves with `gt auth login` are kept.
    **Settings → Cloud sandboxes** (optional): paste a [boat.dev](https://boat.dev)
    API key (the `ci` preset), turn it on and save. Claude Code, Codex and Gemini CLI in
-   every environment then get a `sandbox` MCP server whose `sandbox_*` tools
-   create a cloud sandbox, upload the committed branch, run builds and tests
-   there (Docker included) and delete it. Sandboxes erase themselves when idle
-   and are deleted when the agent session ends. **Test connection** checks the
-   key. See [`docs/sandbox.md`](docs/sandbox.md).
+   every environment (or the ones you pick) then get a `sandbox` MCP server whose
+   `sandbox_*` tools create a cloud sandbox, upload the committed branch, run
+   builds and tests there (Docker included) and delete it. The key stays in the
+   MCP hub (needs `MCP_HUB_MANAGEMENT_PASSWORD`). Sandboxes erase themselves
+   when idle and are deleted when the agent session ends; **Live sandboxes**
+   lists them all with a Stop button. **Test connection** checks the key. See
+   [`docs/sandbox.md`](docs/sandbox.md).
    **Settings → Pterodactyl** (optional, needs `MCP_HUB_MANAGEMENT_PASSWORD`):
    give agents tools to diagnose and manage your Pterodactyl game servers:
    status, console, logs, files with exact-string edits, uploads, power, MySQL
@@ -383,11 +385,14 @@ Chromium. There is **no Docker** inside environments.
 - Environments share the model accounts. Anyone with an environment can spend
   from them; the Usage page shows who did, and usage limits (Users page) cap
   each person's share.
-- The sandbox API key (Settings → Cloud sandboxes) is readable inside every
-  environment, because people have `sudo`. Sandbox labels keep agents in one
-  environment away from another's sandboxes, but they're cooperation, not a
-  security boundary. Use a `ci`-preset key in a separate boat.dev account or
-  organization with a spending limit.
+- The sandbox API key (Settings → Cloud sandboxes) never enters an
+  environment either: the MCP hub holds it and enforces each environment's
+  sandbox limits, labels and ownership. Still use a `ci`-preset key in a
+  separate boat.dev account or organization with a spending limit.
+- Each environment can have its own Pterodactyl access (Settings →
+  Pterodactyl → Environments): read-only everywhere, or more or less on single
+  servers. What agents change on game servers and in sandboxes is recorded
+  under Settings → Agent activity.
 - The Pterodactyl key (Settings → Pterodactyl) never enters an environment: the
   dashboard pushes it to the internal MCP hub, which enforces the server
   allowlist, read-only servers and confirmations. Environments only get a
@@ -410,7 +415,7 @@ Chromium. There is **no Docker** inside environments.
 | Card says **Needs tailnet login** | Click **Log in to Tailscale**, or save an auth key in Settings for next time |
 | Claude Code / Codex / Gemini CLI say they can't reach the model | **Accounts** needs at least one active account for that provider (Google Antigravity for Gemini CLI). Gemini CLI also needs a model those accounts serve: check `/model`. Check **Usage → Recent requests → Failed** |
 | Clone fails with `could not read Username … terminal prompts disabled` | Look for a `t3-manager:` line just above it in the error. It names the cause: no token saved for that server, token is HTTPS-only (turn on **Allow plain HTTP** for an `http://` server), or the token file isn't readable. **Settings → Git → Apply and check** rewrites the files in every environment and checks, as the `dev` user, that git gets each token. |
-| Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**). Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` / `gemini mcp list` in the environment. |
+| Agents don't have the `sandbox_*` tools | Cloud sandboxes must be on with a key (**Settings → Cloud sandboxes**), the MCP hub must be set up, and the environment must be picked if access is limited. Agent sessions started before the save need a restart. If the save reports an outdated image, rebuild it and **Update** the environment. Check with `claude mcp list` / `codex mcp list` / `gemini mcp list` in the environment. |
 | Agents don't have the `ptero_*` tools | Settings → Pterodactyl must be on, and the environment turned on (its card shows a **Pterodactyl** badge). **Test connection** shows whether the hub reaches the panel and each Wings node. Agent sessions started before the change need a restart; an outdated image needs a rebuild and **Update**. |
 | **Image t3-env:latest is not built** | `docker compose up -d --build` in `deploy/` |
 
@@ -420,9 +425,9 @@ Chromium. There is **no Docker** inside environments.
 | --- | --- |
 | `apps/dashboard` | Dashboard: Hono + dockerode server, React + Recharts UI |
 | `services/proxy` | CLIProxyAPI subtree + `t3ext` (usage analytics, subscription limits, key labels, Codex device login) |
-| `services/mcp-hub` | Internal MCP hub: serves credentialed MCP tools (Pterodactyl) to environments ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
+| `services/mcp-hub` | Internal MCP hub: holds credentials for environments' tools (Pterodactyl, code maps, the cloud sandbox key) and their audit log ([`docs/mcp-hub.md`](docs/mcp-hub.md)) |
 | `images/t3-env` | The per-environment image; `toolchains/` lists what it installs |
-| `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server (boat.dev) baked into the image (its own npm package) |
+| `images/t3-env/sandbox-mcp` | Cloud sandbox MCP server baked into the image (its own npm package); reaches the provider through the MCP hub |
 | `images/t3-env/t3code` | T3 Code as a pinned upstream commit plus one patch per changed file, built into the image and the T3 Manager desktop app ([`PATCHING.md`](images/t3-env/t3code/PATCHING.md)) |
 | `deploy` | Compose file and `.env.example` |
 | `docs/architecture.md` | How the pieces fit and why |

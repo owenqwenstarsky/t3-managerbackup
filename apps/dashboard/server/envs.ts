@@ -42,13 +42,13 @@ import {
 import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
 import { GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
 import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
-import { SANDBOX_APPLY_SCRIPT, SANDBOX_FIX_PERMISSIONS, sandboxTarFiles } from "./sandbox.js";
+import { SANDBOX_CLEANUP, sandboxTombstoneFiles } from "./sandbox.js";
 import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
 import { hubApplyScript, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
-import { settings } from "./settings.js";
+import { settings, type PteroAccess } from "./settings.js";
 import { directory, owners } from "./users.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
@@ -128,16 +128,26 @@ async function writeSkillFiles(containerId: string, skills: PackedSkills, runnin
 }
 
 /**
- * Writes the sandbox MCP server's config for one environment (running or
- * stopped): the key is readable by root and the dev group only.
+ * Overwrites the file older images kept the sandbox key in (running or
+ * stopped): sandboxes go through the MCP hub now, and the key stays there.
  */
-async function writeSandboxFiles(containerId: string, envName: string): Promise<void> {
-  await putFiles(containerId, "/", sandboxTarFiles(settings.raw.sandbox, envName));
+async function writeSandboxTombstone(containerId: string): Promise<void> {
+  await putFiles(containerId, "/", sandboxTombstoneFiles());
 }
 
 /** The MCP hub modules an environment may use right now. */
 function hubModules(envName: string): string[] {
-  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps);
+  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps, settings.raw.sandbox);
+}
+
+function hubState() {
+  return buildHubState({
+    envs: settings.raw.envs,
+    ptero: settings.raw.ptero,
+    codemaps: settings.raw.codemaps,
+    sandbox: settings.raw.sandbox,
+    publicUrl: config.mcpHubUrlForEnvs,
+  });
 }
 
 /**
@@ -157,12 +167,12 @@ function pushHubState(): Promise<void> {
       if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
     }
     if (!mcpHub.configured) {
-      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled) throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled) {
+        throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
+      }
       return;
     }
-    await mcpHub.pushState(
-      buildHubState({ envs: settings.raw.envs, ptero: settings.raw.ptero, codemaps: settings.raw.codemaps, publicUrl: config.mcpHubUrlForEnvs }),
-    );
+    await mcpHub.pushState(hubState());
   });
 }
 
@@ -310,7 +320,8 @@ async function summarize(c: Awaited<ReturnType<typeof listEnvContainers>>[number
     agentsConfigured: !!record?.proxyKey,
     image: c.Image,
     imageOutdated: !!currentImageId && inspect.Image !== currentImageId,
-    features: { ptero: !!record?.features?.ptero },
+    features: { ptero: !!record?.features?.ptero, sandbox: !!record?.features?.sandbox },
+    pteroAccess: record?.pteroAccess,
   };
 }
 
@@ -343,9 +354,8 @@ async function startEnvContainer(input: {
     // gt logs in at start (see the image's entrypoint).
     await writeGiteaFiles(container.id);
     await withSkills((skills) => writeAgentFiles(container.id, skills, false));
-    // The entrypoint registers the MCP server (configure-mcp.sh) at start.
-    await writeSandboxFiles(container.id, input.name);
-    // And the MCP hub's (e.g. Pterodactyl): only the URL and this environment's token.
+    // The MCP hub's modules (Pterodactyl, code maps, cloud sandboxes): only the URL and this
+    // environment's token. The entrypoint registers them (configure-mcp.sh) at start.
     await writeHubFiles(container.id, input.name);
     if (input.start !== false) await container.start();
     return container;
@@ -368,7 +378,7 @@ export const envs = {
     return summarize(c, await imageId(settings.raw.image));
   },
 
-  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean }; actor?: string }): Promise<EnvSummary> {
+  async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean; sandbox?: boolean }; actor?: string }): Promise<EnvSummary> {
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
     if (invalid) throw new HttpError(400, invalid);
@@ -393,7 +403,8 @@ export const envs = {
 
       // The record comes first: the container's first start reads its opt-ins.
       // Every environment gets a hub token: code maps are for all of them.
-      const features = input.features?.ptero ? { ptero: true } : undefined;
+      const picked = { ...(input.features?.ptero ? { ptero: true } : {}), ...(input.features?.sandbox ? { sandbox: true } : {}) };
+      const features = Object.keys(picked).length ? picked : undefined;
       settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken() });
       const usesHub = hubModules(name).length > 0;
       try {
@@ -569,27 +580,19 @@ export const envs = {
   },
 
   /**
-   * Pushes the cloud sandbox settings into every environment, and in running ones
-   * registers or removes the MCP server and the agents' notes right away.
-   * Agent sessions already running pick the server up when they next start.
+   * Applies the cloud sandbox settings: the key and limits go to the MCP hub
+   * with the rest of its state, and every environment gets its hub.json (with
+   * or without the "sandbox" module) and the registration. The file older
+   * images kept the key in is overwritten everywhere and removed in running
+   * containers first.
    */
   async syncSandbox(): Promise<SandboxSyncResult> {
-    const result: SandboxSyncResult = { synced: 0, applied: [], unchecked: [], outdated: [], failed: [] };
-    result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeSandboxFiles(c.Id, env);
-      result.synced++;
-      if (!inspect.State.Running) {
-        result.unchecked.push(env);
-        return;
-      }
-      const fix = await exec(c.Id, ["sh", "-c", SANDBOX_FIX_PERMISSIONS], { user: "root", timeoutMs: 15_000 });
-      if (fix.exitCode !== 0) throw new Error(`could not set permissions: ${(fix.stderr || fix.stdout).trim().slice(0, 300)}`);
-      const res = await exec(c.Id, ["sh", "-c", SANDBOX_APPLY_SCRIPT], { user: "dev", env: ["HOME=/home/dev"], timeoutMs: 20_000 });
-      if (res.stdout.includes("missing")) result.outdated.push(env);
-      else if (res.exitCode === 0 && res.stdout.includes("applied")) result.applied.push(env);
-      else throw new Error((res.stderr || res.stdout).trim().slice(0, 300) || `exit code ${res.exitCode}`);
+    const cleanupFailed = await forEachEnvContainer(async (c, _env, inspect) => {
+      await writeSandboxTombstone(c.Id);
+      if (inspect.State.Running) await exec(c.Id, ["sh", "-c", SANDBOX_CLEANUP], { user: "root", timeoutMs: 15_000 });
     });
-    for (const k of ["applied", "unchecked", "outdated"] as const) result[k].sort();
+    const result = await this.syncHub();
+    for (const f of cleanupFailed) if (!result.failed.some((x) => x.env === f.env)) result.failed.push(f);
     return result;
   },
 
@@ -664,8 +667,8 @@ export const envs = {
     });
   },
 
-  /** Turns per-environment features (the Pterodactyl tools) on or off, and applies it now. */
-  async setFeatures(name: string, features: { ptero?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
+  /** Turns per-environment features (Pterodactyl tools, cloud sandboxes) on or off, and applies it now. */
+  async setFeatures(name: string, features: { ptero?: boolean; sandbox?: boolean }): Promise<{ env: EnvSummary; sync: McpHubSyncResult }> {
     return mutateEnv(name, async () => {
       const c = await findEnvContainer(name);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -674,6 +677,23 @@ export const envs = {
       settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
       const sync = await this.syncHub(name);
       return { env: await this.get(name), sync };
+    });
+  },
+
+  /**
+   * Sets one environment's own Pterodactyl access (undefined: the admin's
+   * server list as is) and applies it now. Only the hub's state changes:
+   * the tools stay registered, the hub decides what they may reach.
+   */
+  async setPteroAccess(name: string, access: PteroAccess | undefined): Promise<{ env: EnvSummary; hubError?: string }> {
+    return mutateEnv(name, async () => {
+      if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
+      settings.patchEnv(name, { pteroAccess: access });
+      let hubError: string | undefined;
+      await pushHubState().catch((e) => {
+        hubError = (e as Error).message;
+      });
+      return { env: await this.get(name), hubError };
     });
   },
 
