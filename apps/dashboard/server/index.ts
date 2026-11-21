@@ -58,6 +58,7 @@ import { normalizeGiteaUrl, validateGiteaToken, type GiteaServer } from "./gitea
 import { DEFAULT_PRICING } from "./pricing.js";
 import { HubError, HUB_NOT_SET_UP, mcpHub } from "./mcphub.js";
 import { agentActivity, startHubAudit } from "./hubaudit.js";
+import { groupInbox, type InboxRow } from "./inbox.js";
 import { proxy, ProxyError } from "./proxy.js";
 import { MAX_PTERO_SERVERS, normalizePanelUrl, PTERO_MODES, pteroHubConfig, pteroKeyWarning, validatePtero, type PteroSettings } from "./ptero.js";
 import { normalizeApiUrl, SANDBOX_ACCESS, sandboxActive, SANDBOX_LIMITS, SANDBOX_SIZES, testSandboxKey, validateSandbox, type LiveSandbox, type SandboxSettings } from "./sandbox.js";
@@ -828,12 +829,12 @@ const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes
  * What's waiting for the signed-in person: their cards (assigned, or created
  * and unassigned) that aren't done, plans ready to approve on them, reviews
  * that stopped for a person, and comments that mention them (two weeks).
- * A card waiting on the person is left out of `mine`, so it isn't listed twice.
+ * Each card is listed once (groupInbox).
  */
 api.get("/me/inbox", async (c) => {
   const me = c.get("user");
   const u = directory.user(me.id);
-  const mine = await db().query<{ id: string; ref: string; title: string; status: string; category: string; plan_state: string; updated_at: number; verdict: string | null; review_state: string | null; blocked: number }>(
+  const mine = await db().query<InboxRow>(
     `SELECT i.id, b.key || '-' || i.number AS ref, i.title, st.name AS status, st.category, i.plan_state, i.updated_at,
             r.verdict, r.state AS review_state,
             (SELECT count(*)::int FROM board_item_deps d JOIN board_items bi ON bi.id = d.blocked_by JOIN board_statuses bs ON bs.id = bi.status_id
@@ -855,15 +856,8 @@ api.get("/me/inbox", async (c) => {
         [Date.now() - 14 * 86_400_000, handle, me.id],
       )
     : [];
-  const item = (r: (typeof mine)[number], why: string) => ({ id: r.id, ref: r.ref, title: r.title, status: r.status, why, updatedAt: new Date(Number(r.updated_at)).toISOString() });
-  // Each card appears once, in the first group that applies: plan to approve, then review for a person, then the rest.
-  const planReady = mine.filter((r) => r.plan_state === "ready");
-  const needsHuman = mine.filter((r) => r.plan_state !== "ready" && (r.verdict === "needs-human" || (r.review_state === "stopped" && r.verdict === "changes-requested")));
-  const waiting = new Set([...planReady, ...needsHuman].map((r) => r.id));
   return c.json({
-    planReady: planReady.map((r) => item(r, "Plan ready to approve")),
-    needsHuman: needsHuman.map((r) => item(r, "The review bot asked for a person")),
-    mine: mine.filter((r) => !waiting.has(r.id)).map((r) => item(r, r.blocked ? `Blocked by ${r.blocked} card${r.blocked === 1 ? "" : "s"}` : r.category === "review" ? "In review" : r.category === "in_progress" ? "In progress" : "To do")),
+    ...groupInbox(mine),
     mentions: mentions.map((m) => ({ id: m.id, ref: m.ref, title: m.title, excerpt: (m.body ?? "").slice(0, 300), at: new Date(Number(m.at)).toISOString() })),
   });
 });
