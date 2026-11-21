@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
-index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363a4796ae2 100644
+index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..4dd7c5bc428040c0e11448ba3b5189eaf620e92f 100644
 --- a/apps/web/src/components/chat/chatViewSend.ts
 +++ b/apps/web/src/components/chat/chatViewSend.ts
 @@ -2,6 +2,7 @@ import {
@@ -11,7 +11,12 @@ index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363
    type ScopedThreadRef,
    type ThreadId,
    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-@@ -39,6 +40,7 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
+@@ -35,10 +36,12 @@ import {
+ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+ import { createModelSelection } from "@t3tools/shared/model";
+ import type { ProviderInstanceEntry } from "../../providerInstances";
++import { getProviderModelCapabilities, withPlanLinkedSelections } from "../../providerModels";
+ import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
  import {
    formatOutgoingPrompt,
    getAntigravitySendBlockReason,
@@ -19,7 +24,7 @@ index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363
    cloneComposerImageForRetry,
    type ComposerSendSnapshot,
    readFileAsDataUrl,
-@@ -284,6 +286,7 @@ export function restoreComposerDraft(
+@@ -284,6 +287,7 @@ export function restoreComposerDraft(
  export interface MultipleModelTarget {
    readonly selection: ModelSelection;
    readonly text: string;
@@ -27,7 +32,7 @@ index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363
  }
  
  /**
-@@ -294,8 +297,10 @@ export function resolveMultipleModelTargets(input: {
+@@ -294,8 +298,10 @@ export function resolveMultipleModelTargets(input: {
    readonly selections: ReadonlyArray<ModelSelection>;
    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
    readonly messageText: string;
@@ -39,23 +44,40 @@ index 079e6d18d5eedd2abcb9d0bac979f763d610c6ab..06640c19cee03e13488494f548701363
    return input.selections.map((selection) => {
      const provider = input.providerInstanceEntries.find(
        (entry) => entry.instanceId === selection.instanceId,
-@@ -311,6 +316,7 @@ export function resolveMultipleModelTargets(input: {
+@@ -311,12 +317,27 @@ export function resolveMultipleModelTargets(input: {
        models: provider.models,
        modelOptions: selection.options,
        promptInjectionState: getComposerPromptInjectionState(messageText),
 +      planModeEnabled,
++    });
++    const interaction = resolveComposerInteractionMode({
++      planModeEnabled,
++      provider: provider.snapshot,
++      interactionMode: input.interactionMode,
      });
      return {
        selection: createModelSelection(
-@@ -325,6 +331,11 @@ export function resolveMultipleModelTargets(input: {
+         selection.instanceId,
+         selection.model,
+-        providerState.modelOptionsForDispatch,
++        withPlanLinkedSelections(
++          providerState.modelOptionsForDispatch,
++          getProviderModelCapabilities(
++            provider.models,
++            selection.model,
++            provider.driverKind,
++            planModeEnabled,
++          ),
++          interaction.enabled ? interaction.interactionMode : undefined,
++        ),
+       ),
+       text: formatOutgoingPrompt({
+         provider: provider.driverKind,
+@@ -325,6 +346,7 @@ export function resolveMultipleModelTargets(input: {
          effort: providerState.promptEffort,
          text: messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
        }),
-+      interactionMode: resolveComposerInteractionMode({
-+        planModeEnabled,
-+        provider: provider.snapshot,
-+        interactionMode: input.interactionMode,
-+      }).interactionMode,
++      interactionMode: interaction.interactionMode,
      };
    });
  }

@@ -1,18 +1,22 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131. With it off, an ACP agent's plan session mode is hidden like OpenCode's plan agent; with it on, either one follows the Build/Plan toggle.
 diff --git a/apps/web/src/providerModels.test.ts b/apps/web/src/providerModels.test.ts
-index 73a78d07deda82e7eb0deda05b8decd7624acb22..1e5dbb9f47cad1febf4c1336d6de010fcd184777 100644
+index 73a78d07deda82e7eb0deda05b8decd7624acb22..950de76891b40a8d429bc984dac6556a15f197e5 100644
 --- a/apps/web/src/providerModels.test.ts
 +++ b/apps/web/src/providerModels.test.ts
-@@ -5,7 +5,7 @@ import {
+@@ -5,7 +5,11 @@ import {
  } from "@t3tools/contracts";
  import { describe, expect, it } from "vite-plus/test";
  
 -import { getProviderModelCapabilities } from "./providerModels";
-+import { getProviderModelCapabilities, planLinkedSelect } from "./providerModels";
++import {
++  getProviderModelCapabilities,
++  planLinkedSelect,
++  withPlanLinkedSelections,
++} from "./providerModels";
  
  const PROVIDER = ProviderDriverKind.make("claudeAgent");
  
-@@ -62,3 +62,65 @@ describe("getProviderModelCapabilities", () => {
+@@ -62,3 +66,115 @@ describe("getProviderModelCapabilities", () => {
      );
    });
  });
@@ -60,21 +64,71 @@ index 73a78d07deda82e7eb0deda05b8decd7624acb22..1e5dbb9f47cad1febf4c1336d6de010f
 +describe("planLinkedSelect", () => {
 +  const descriptor = {
 +    id: "_t3/session-mode",
-+    options: [{ id: "default" }, { id: "autoEdit" }, { id: "plan" }],
++    options: [
++      { id: "default", isDefault: true },
++      { id: "autoEdit" },
++      { id: "plan" },
++      { id: "architect" },
++    ],
 +  };
 +
-+  it("mirrors the Build/Plan toggle on a plan session mode", () => {
-+    expect(planLinkedSelect({ descriptor, interactionMode: "plan" })?.shownValue).toBe("plan");
-+    const build = planLinkedSelect({ descriptor, interactionMode: "default" });
-+    expect(build?.shownValue).toBeUndefined();
-+    expect(build?.pick("plan")).toEqual({ interactionMode: "plan", save: false });
-+    expect(build?.pick("autoEdit")).toEqual({ interactionMode: "default", save: true });
++  it("shows Plan exactly while the composer is in plan mode", () => {
++    const shown = (interactionMode: "default" | "plan", value: string | undefined) =>
++      planLinkedSelect({ descriptor, interactionMode, value })?.shownValue;
++    expect(shown("plan", "autoEdit")).toBe("plan");
++    expect(shown("default", "autoEdit")).toBe("autoEdit");
++    expect(shown("default", "plan")).toBe("default");
++    expect(shown("default", "architect")).toBe("default");
++  });
++
++  it("switches modes for every plan choice and saves only build choices", () => {
++    const linked = planLinkedSelect({ descriptor, interactionMode: "default", value: undefined });
++    expect(linked?.pick("plan")).toEqual({ interactionMode: "plan", save: false });
++    expect(linked?.pick("architect")).toEqual({ interactionMode: "plan", save: false });
++    expect(linked?.pick("autoEdit")).toEqual({ interactionMode: "default", save: true });
 +  });
 +
 +  it("leaves other selects and legacy-off composers alone", () => {
-+    expect(planLinkedSelect({ descriptor, interactionMode: undefined })).toBeNull();
++    expect(planLinkedSelect({ descriptor, interactionMode: undefined, value: "plan" })).toBeNull();
 +    expect(
-+      planLinkedSelect({ descriptor: { ...descriptor, id: "effort" }, interactionMode: "plan" }),
++      planLinkedSelect({
++        descriptor: { ...descriptor, id: "effort" },
++        interactionMode: "plan",
++        value: "plan",
++      }),
 +    ).toBeNull();
++  });
++});
++
++describe("withPlanLinkedSelections", () => {
++  const caps: ModelCapabilities = {
++    optionDescriptors: [
++      {
++        id: "agent",
++        label: "Agent",
++        type: "select",
++        options: [
++          { id: "build", label: "Build", isDefault: true },
++          { id: "plan", label: "Plan" },
++        ],
++      },
++      { id: "variant", label: "Variant", type: "select", options: [{ id: "max", label: "Max" }] },
++    ],
++  };
++  const options = (agent: string) => [
++    { id: "agent", value: agent },
++    { id: "variant", value: "max" },
++  ];
++
++  it("leaves the plan select to the interaction mode", () => {
++    // OpenCode lets an explicit agent win over the interaction mode.
++    expect(withPlanLinkedSelections(options("build"), caps, "plan")).toEqual([
++      { id: "variant", value: "max" },
++    ]);
++    expect(withPlanLinkedSelections(options("plan"), caps, "default")).toEqual([
++      { id: "variant", value: "max" },
++    ]);
++    expect(withPlanLinkedSelections(options("build"), caps, "default")).toEqual(options("build"));
++    expect(withPlanLinkedSelections(options("plan"), caps, undefined)).toEqual(options("plan"));
 +  });
 +});

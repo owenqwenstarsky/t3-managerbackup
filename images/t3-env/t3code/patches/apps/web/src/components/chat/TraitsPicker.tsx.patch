@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
-index 48913f3730675fb626ac3b670ba4d1f45701afdc..53baede98c7c797afda6f4d4f0993afac36343cf 100644
+index 48913f3730675fb626ac3b670ba4d1f45701afdc..07dfc35f3fb5bf9cbb17d9d1d6c78b2b4d6adb8f 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
 +++ b/apps/web/src/components/chat/TraitsPicker.tsx
 @@ -10,6 +10,7 @@ import {
@@ -106,7 +106,7 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..53baede98c7c797afda6f4d4f0993afa
    triggerClassName: _triggerClassName,
    ...persistence
  }: TraitsSelectionInput) {
-@@ -340,21 +351,32 @@ export function useTraitsSelection({
+@@ -340,21 +351,46 @@ export function useTraitsSelection({
      promptUltrathink,
      modelOptions,
      allowPromptInjectedEffort,
@@ -115,6 +115,17 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..53baede98c7c797afda6f4d4f0993afa
    });
 +  const linkedInteractionMode =
 +    planModeEnabled && onInteractionModeChange ? interactionMode : undefined;
++  const linkedSelectValue = (
++    descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
++    value: string | null | undefined,
++  ) => {
++    const linked = planLinkedSelect({
++      descriptor,
++      interactionMode: linkedInteractionMode,
++      value: value ?? undefined,
++    });
++    return linked ? linked.shownValue : value;
++  };
    return {
      ...selected,
      /** The option a select shows, where an Ultrathink prompt owns the primary select. */
@@ -122,18 +133,21 @@ index 48913f3730675fb626ac3b670ba4d1f45701afdc..53baede98c7c797afda6f4d4f0993afa
        selected.ultrathinkPromptControlled && descriptor.id === selected.primarySelectDescriptor?.id
          ? "ultrathink"
 -        : (getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ?? ""),
-+        : (planLinkedSelect({ descriptor, interactionMode: linkedInteractionMode })?.shownValue ??
-+          getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ??
-+          ""),
++        : (linkedSelectValue(
++            descriptor,
++            getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection),
++          ) ?? ""),
      currentLabel: (descriptor: ProviderOptionDescriptor) =>
        getProviderOptionCurrentLabel(descriptor, modelSelection, reportedModelSelection),
      changeSelect: (
        descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
        value: string,
      ) => {
-+      const linked = planLinkedSelect({ descriptor, interactionMode: linkedInteractionMode })?.pick(
-+        value,
-+      );
++      const linked = planLinkedSelect({
++        descriptor,
++        interactionMode: linkedInteractionMode,
++        value: undefined,
++      })?.pick(value);
 +      if (linked && linked.interactionMode !== interactionMode) {
 +        onInteractionModeChange?.(linked.interactionMode);
 +      }

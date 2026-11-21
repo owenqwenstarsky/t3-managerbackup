@@ -1,6 +1,6 @@
 # Restores plan mode and the composer context window indicator (Settings → Labs → Legacy), both removed upstream in pingdotgg/t3code#33131.
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df01f6efc13 100644
+index be3144efb40b97a8d618719bda129bfbcc1aaff0..1f8aa8c5af23d385a51c074c28eb937cdbad3c20 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -30,6 +30,7 @@ import type {
@@ -51,13 +51,14 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  import {
    buildAttachmentVideoPreview,
    buildExpandedImagePreview,
-@@ -245,18 +258,25 @@ import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+@@ -245,18 +258,26 @@ import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
  import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
  import { Button } from "../ui/button";
  import { useManagedPolicy } from "../../state/managedPolicy";
 +import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
  import { hasProviderSetup } from "./ProviderStatusBanner";
  import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
++import { getProviderModelCapabilities, withPlanLinkedSelections } from "../../providerModels";
  import type { UnifiedSettings } from "@t3tools/contracts/settings";
 -import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 +import { isVideoAttachment, type SessionPhase, type Thread, type ThreadShell } from "../../types";
@@ -79,7 +80,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  import {
    resolveProviderSkillsForCwd,
    resolveProviderSlashCommandsForCwd,
-@@ -344,6 +364,8 @@ export interface ChatComposerHandle {
+@@ -344,6 +365,8 @@ export interface ChatComposerHandle {
      selectedProvider: ProviderDriverKind;
      selectedModel: string;
      selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -88,7 +89,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
    };
    validateProviderInput: (providerInput: string) => boolean;
-@@ -370,6 +392,7 @@ export interface ChatComposerProps {
+@@ -370,6 +393,7 @@ export interface ChatComposerProps {
    activeThreadId: ThreadId | null;
    activeThread: Thread | undefined;
    activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
@@ -96,7 +97,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    promptHistoryEntries: ReadonlyArray<TimelineEntry>;
    forceExpandedOnMobile: boolean;
    projectSelectionRequired: boolean;
-@@ -403,8 +426,13 @@ export interface ChatComposerProps {
+@@ -403,8 +427,13 @@ export interface ChatComposerProps {
    activePendingIsResponding: boolean;
    respondingRequestIds: RuntimeRequestId[];
  
@@ -110,7 +111,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  
    lockedProvider: ProviderDriverKind | null;
    providerStatuses: ServerProvider[];
-@@ -415,8 +443,12 @@ export interface ChatComposerProps {
+@@ -415,8 +444,12 @@ export interface ChatComposerProps {
    activeProjectId: ProjectId | null;
    projectName?: string | undefined;
  
@@ -123,7 +124,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  
    resolvedTheme: "light" | "dark";
    settings: UnifiedSettings;
-@@ -454,6 +486,7 @@ export interface ChatComposerProps {
+@@ -454,6 +487,7 @@ export interface ChatComposerProps {
    ) => void;
    onResume: () => void;
    onInterrupt: () => void;
@@ -131,7 +132,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => void;
    onAdvanceActivePendingUserInput: () => void;
    onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
-@@ -473,7 +506,9 @@ export interface ChatComposerProps {
+@@ -473,7 +507,9 @@ export interface ChatComposerProps {
    ) => void;
    onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
    getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -141,7 +142,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  
    focusComposer: () => void;
    scheduleComposerFocus: () => void;
-@@ -521,7 +556,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -521,7 +557,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      pendingUserInputs: incomingPendingUserInputs,
      activePendingIsResponding: incomingPendingIsResponding,
      respondingRequestIds,
@@ -152,7 +153,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      lockedProvider,
      providerStatuses,
      providerCatalogKnown,
-@@ -530,8 +568,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -530,8 +569,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      reportedModelSelection,
      activeProjectId,
      projectName,
@@ -165,7 +166,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      resolvedTheme,
      settings,
      keybindings,
-@@ -554,6 +596,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -554,6 +597,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      onSend,
      onResume,
      onInterrupt,
@@ -173,7 +174,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      onSelectActivePendingUserInputOption,
      onAdvanceActivePendingUserInput,
      onDismissActivePendingUserInput,
-@@ -562,7 +605,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -562,7 +606,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      onProviderModelSelect,
      onOpenProviderSetup,
      getModelDisabledReason,
@@ -183,7 +184,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      focusComposer,
      scheduleComposerFocus,
      setThreadError,
-@@ -582,6 +627,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -582,6 +628,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      activePendingUserInput: incomingPendingUserInputs[0] ?? null,
      supportsQuestionAttachments,
    });
@@ -195,7 +196,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    const primaryEnvironmentId = usePrimaryEnvironmentId();
    const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
    const {
-@@ -905,6 +955,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -905,6 +956,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
          : undefined))
      : undefined;
@@ -204,7 +205,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    // Called before the derivation below: a hook between it and its uses stops React Compiler
    // from caching the mode options, and the footer then re-renders on every keystroke.
    const managedPolicy = useManagedPolicy(environmentId);
-@@ -939,6 +991,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -939,6 +992,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          (multipleModelSelections === null ? providerSendBlockReason : null)));
    const isSendDisabled = sendDisabledReason !== null;
    const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
@@ -212,19 +213,30 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    const selectedProviderSkills = selectedProviderStatus
      ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
      : NO_PROVIDER_SKILLS;
-@@ -954,6 +1007,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -953,7 +1007,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     });
  
    const selectedPromptEffort = composerProviderState.promptEffort;
-   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
+-  const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
 +  const { enabled: planModeUiEnabled, interactionMode } = resolveComposerInteractionMode({
 +    planModeEnabled: settings.planModeEnabled,
 +    provider: selectedProviderStatus,
 +    interactionMode: requestedInteractionMode,
 +  });
++  const selectedModelOptionsForDispatch = withPlanLinkedSelections(
++    composerProviderState.modelOptionsForDispatch,
++    getProviderModelCapabilities(
++      selectedProviderModels,
++      selectedModel,
++      selectedProvider,
++      settings.planModeEnabled,
++    ),
++    planModeUiEnabled ? interactionMode : undefined,
++  );
    const selectedModelSelection: ModelSelection = createModelSelection(
      selectedInstanceId,
      selectedModel,
-@@ -979,6 +1037,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -979,6 +1047,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
    })();
  
@@ -244,7 +256,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    const [composerCursor, setComposerCursor] = useState(() => {
      const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
      return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
-@@ -1130,6 +1201,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1130,6 +1211,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      pullRequestProjectId,
      pullRequestRepository,
      threadPullRequests,
@@ -252,7 +264,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      sideChatAvailable: props.sideChatAvailable === true,
      sideChatDisabledReason: props.sideChatDisabledReason ?? null,
      freshSessionAvailable: props.onFreshSession !== undefined,
-@@ -1176,14 +1248,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1176,14 +1258,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
    const activePendingUserInput = pendingUserInputs[0] ?? null;
    const isChoiceOnlyPendingQuestion =
      activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -271,7 +283,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
  
    const editPromptFromTraits = (edit: (prompt: string) => string) => {
      const currentPrompt = getComposerDraft(composerDraftTarget)?.prompt ?? "";
-@@ -1943,6 +2017,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1943,6 +2027,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          if (applied) setComposerHighlightedItemId(null);
          return;
        }
@@ -286,7 +298,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        return;
      }
      if (item.type === "provider-slash-command") {
-@@ -2114,7 +2196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2114,7 +2206,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      if (activePendingProgress) {
        return activePendingProgress.isLastQuestion && Boolean(activePendingResolvedAnswers);
      }
@@ -295,7 +307,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    };
  
    const submitComposerRef = useRef<
-@@ -2317,6 +2399,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2317,6 +2409,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      composerContextRecords.size === 0 &&
      !isComposerApprovalState &&
      !activePendingProgress &&
@@ -303,7 +315,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
      !projectSelectionRequired &&
      !showProviderUnavailable
        ? promptSuggestion
-@@ -2332,6 +2415,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2332,6 +2425,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        canSteer,
        followUpBehavior,
        isSoftwareKeyboardOpen,
@@ -311,7 +323,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        isLiteralPendingAnswer,
        pendingUserInputs,
        promptHistoryEntries,
-@@ -2354,6 +2438,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2354,6 +2448,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        setComposerTrigger,
        setComposerHighlightedItemId,
        dismissComposerTrigger,
@@ -319,7 +331,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        nudgeComposerMenuHighlight,
        onSelectComposerItem,
        resolveActiveComposerTrigger,
-@@ -2453,9 +2538,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2453,9 +2548,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        reportedModelSelection={reportedModelSelection}
        promptUltrathink={promptUltrathink}
        onPromptEdit={editPromptFromTraitsStable}
@@ -333,7 +345,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        handleRuntimeModeChange={handleRuntimeModeChange}
        composerControlsCollapsed={composerControlsCollapsed}
        effortDisplay={settings.effortDisplay}
-@@ -2953,6 +3042,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2953,6 +3052,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      void onInterrupt();
    };
    const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
@@ -346,7 +358,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
    const scheduleComposerCollapseCheck = () => {
      if (!isMobileViewport || mobileComposerExpandInFlightRef.current) {
        return;
-@@ -3079,6 +3174,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3079,6 +3184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            reportedModelSelection,
            prompt: promptRef.current,
            cursor: readComposerSnapshotStable().expandedCursor,
@@ -354,7 +366,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
            direction,
          });
          if (!change) return;
-@@ -3227,6 +3323,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3227,6 +3333,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          selectedProvider,
          selectedModel,
          selectedProviderModels,
@@ -363,7 +375,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        }),
        setMultipleModelSelections,
        validateProviderInput: (providerInput: string) => {
-@@ -3280,6 +3378,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3280,6 +3388,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        selectedModel,
        selectedInstanceId,
        reportedModelSelection,
@@ -371,7 +383,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        selectedModelSelection,
        multipleModelSelections,
        setMultipleModelSelections,
-@@ -3289,6 +3388,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3289,6 +3398,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        selectedPromptEffort,
        selectedProvider,
        selectedProviderModels,
@@ -380,7 +392,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
        compactThreadContextStable,
      ],
    );
-@@ -3418,6 +3519,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3418,6 +3529,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onAdvance={onAdvanceActivePendingUserInput}
                      onDismiss={onDismissActivePendingUserInput}
                    />
@@ -392,7 +404,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                  ) : null}
                </ComposerBanner.Root>
              </ComposerBanner.Attachment>
-@@ -3651,11 +3757,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3651,11 +3767,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                              : activePendingProgress.activeQuestion?.options.length === 0
                                ? "Type your answer"
                                : "Type your own answer, or leave this blank to use the selected option"
@@ -411,7 +423,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                      }
                      placeholderSuffix={
                        offeredPromptSuggestion !== null ? (
-@@ -3683,6 +3791,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3683,6 +3801,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        pendingAction={pendingPrimaryAction}
                        isRunning={false}
                        canInterrupt={false}
@@ -420,7 +432,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                        isSendBusy={isSendBusy}
                        sendDisabledReason={primaryActionSendDisabledReason}
                        isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
-@@ -3691,6 +3801,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3691,6 +3811,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        preserveComposerFocusOnPointerDown
                        onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                        onInterrupt={handleInterruptPrimaryActionStable}
@@ -428,7 +440,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                      />
                    </div>
                  ) : null}
-@@ -3752,6 +3863,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3752,6 +3873,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      key={`${environmentId}:${activeThreadId ?? "new"}`}
                      compact={isComposerPrimaryActionsCompact}
                      canOperateThread={canOperateThread}
@@ -440,7 +452,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                      pendingAction={pendingPrimaryAction}
                      isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                      canInterrupt={canInterrupt}
-@@ -3773,6 +3889,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3773,6 +3899,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                          },
                        },
                      )}
@@ -451,7 +463,7 @@ index be3144efb40b97a8d618719bda129bfbcc1aaff0..5780b86d02c2b585c62f4388f55f9df0
                      voiceInputActive={voiceInputActive}
                      isSendBusy={isSendBusy}
                      sendDisabledReason={primaryActionSendDisabledReason}
-@@ -3786,10 +3906,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3786,10 +3916,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      onResume={onResume}
                      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                      onInterrupt={handleInterruptPrimaryActionStable}
