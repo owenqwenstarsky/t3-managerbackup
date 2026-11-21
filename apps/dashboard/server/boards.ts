@@ -197,6 +197,8 @@ export interface ReviewRow {
   thread_id: string | null;
   thread_url: string | null;
   link_id: string | null;
+  /** The review thread's branch (migration 15), for the worker cleanup. */
+  branch: string | null;
   head_ref: string;
   base_ref: string;
   can_push: boolean;

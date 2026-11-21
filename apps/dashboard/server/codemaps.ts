@@ -383,6 +383,12 @@ export interface CodemapDeps {
   save(next: CodemapSettings): void;
   /** Runs `script` with sh as dev in a running environment; throws if it isn't running. */
   shell(env: string, script: string, vars: Record<string, string>, timeoutMs: number): Promise<ShellResult>;
+  /**
+   * The environment for one repository's work: `choice` (mapperEnv) itself,
+   * or a worker from the pool (workers.ts), the same one for a repository
+   * while it can be. Without it, `choice` is used as is.
+   */
+  resolveEnv?(choice: string, key: string): Promise<string>;
   /** POST /admin/modules/codemap/<route> on the hub. */
   hub<T>(route: string, args: Record<string, unknown>): Promise<T>;
   /** Pushes the hub state (heads, running runs). */
@@ -517,10 +523,12 @@ export class CodemapRunner {
       const r = s.repos.find((x) => x.id === id);
       if (!r) continue;
       let res: ShellResult;
+      let env = s.mapperEnv;
       try {
-        res = await this.d.shell(s.mapperEnv, LS_REMOTE_SCRIPT, { T3M_URL: r.cloneUrl, T3M_BRANCH: r.defaultBranch ?? "" }, 45_000);
+        env = await this.envFor(s.mapperEnv, r.id);
+        res = await this.d.shell(env, LS_REMOTE_SCRIPT, { T3M_URL: r.cloneUrl, T3M_BRANCH: r.defaultBranch ?? "" }, 45_000);
       } catch (e) {
-        pollError = /not running|409/.test(errText(e)) ? `The mapper environment (${s.mapperEnv}) is stopped` : errText(e);
+        pollError = /not running|409/.test(errText(e)) ? `The mapper environment (${env}) is stopped` : errText(e);
         break;
       }
       const head = parseLsRemote(res.stdout);
@@ -564,13 +572,18 @@ export class CodemapRunner {
     return true;
   }
 
+  private envFor(choice: string, repoId: string): Promise<string> {
+    return this.d.resolveEnv ? this.d.resolveEnv(choice, repoId) : Promise.resolve(choice);
+  }
+
   private async startRun(r: CodemapRepoSetting, s: CodemapSettings): Promise<void> {
-    const env = s.mapperEnv;
+    let env = s.mapperEnv;
     const targetSha = r.headSha as string;
     const dir = repoDir(r.id);
     this.starting.add(r.id);
     let hubRun: { run: string; runId: string; rebuild?: boolean } | undefined;
     try {
+      env = await this.envFor(s.mapperEnv, r.id);
       const prep = await this.d.shell(env, PREPARE_SCRIPT, { T3M_DIR: dir, T3M_URL: r.cloneUrl, T3M_SHA: targetSha, T3M_BASE: r.mappedSha ?? "" }, 15 * 60_000);
       if (prep.exitCode !== 0) throw new Error(`Couldn't check out ${targetSha.slice(0, 12)}: ${(prep.stderr || prep.stdout).trim().slice(-400)}`);
       const wantRebuild = !!r.rebuildRequested || !r.mappedSha || !prep.stdout.includes("base ok");

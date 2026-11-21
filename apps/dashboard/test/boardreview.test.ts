@@ -263,6 +263,24 @@ describe("review runner", () => {
     expect(await comments()).toEqual([expect.stringContaining("Auditor started auditing")]);
   });
 
+  it("runs a pool review in the worker the pool picks, and records its branch for cleanup", async () => {
+    settingsNow = { ...settingsNow, env: "@workers" };
+    const asked: [string, string][] = [];
+    (runner as unknown as { d: { resolveEnv: (c: string, k: string) => Promise<string> } }).d.resolveEnv = async (choice, key) => {
+      asked.push([choice, key]);
+      return "worker-2";
+    };
+    await linkPr();
+    await runner.tick();
+    expect(asked).toEqual([["@workers", "acme/app"]]);
+    expect(created[0].env).toBe("worker-2");
+    const r = await review();
+    expect(r.env).toBe("worker-2");
+    expect(r.branch).toBe((created[0].input as { worktree: { branch: string } }).worktree.branch);
+    const link = (await store.getItem(cardId)).links.find((l) => l.kind === "thread");
+    expect(link?.env).toBe("worker-2");
+  });
+
   it("leaves cards alone that aren't in review, on other boards, or while it's off", async () => {
     await linkPr();
     settingsNow = { ...settingsNow, boards: ["OPS"] };

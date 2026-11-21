@@ -30,13 +30,15 @@ import {
   verifyWebhookSignature,
   type CodemapSettings,
   type HubMapList,
+  CODEMAP_ROOT,
 } from "./codemaps.js";
 import type { AdminDeps } from "./devapi-admin.js";
 import { createEnvLimitsApi } from "./envlimits.js";
 import { createEnvSharesApi, desktopShareRoutes, forgetIdentity, myShares, startIdentitySweep, stopShare } from "./shares.js";
 import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps } from "./boards.js";
 import { createBoardWatcher } from "./boardwatch.js";
-import { ReviewRunner, reviewRoutes } from "./boardreview.js";
+import { REVIEW_ROOT, ReviewRunner, reviewRoutes } from "./boardreview.js";
+import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./workers.js";
 import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
 import { agentRoutes } from "./boards-agent.js";
@@ -333,7 +335,7 @@ function dropProxyKey(key: string | undefined): void {
   proxy.removeKey(key).catch((e) => console.warn(`Could not remove an API key's proxy key: ${(e as Error).message}`));
 }
 const adminOps = {
-  async createEnv(input: { name: string; ownerId?: string; tsAuthKey?: string; features?: { ptero?: boolean; sandbox?: boolean } }, actor: string | null) {
+  async createEnv(input: { name: string; ownerId?: string; tsAuthKey?: string; features?: { ptero?: boolean; sandbox?: boolean }; worker?: boolean }, actor: string | null) {
     const created = await envs.create({ ...input, actor: actor ?? undefined });
     // Covers an environment removed without the dashboard, whose flags were never cleared.
     await forgetDesktopEnvPrefs(input.name);
@@ -530,10 +532,69 @@ async function envShell(env: string, script: string, vars: Record<string, string
     timeoutMs,
   });
 }
+// --- Worker environments (the review bot's and code maps' own) ---------------
+async function workerList(): Promise<WorkerInfo[]> {
+  const list = await listEnvContainers();
+  return Object.entries(settings.raw.envs)
+    .filter(([, rec]) => rec.role === "worker")
+    .map(([name]) => ({ name, running: list.some((c) => c.Labels[LABEL_NAME] === name && c.State === "running") }));
+}
+/** Reviews in flight per environment. */
+async function reviewLoad(): Promise<Map<string, number>> {
+  const rows = await db().query<{ env: string; n: number }>("SELECT env, count(*)::int AS n FROM board_reviews WHERE state IN ('auditing', 'idle', 'ending') GROUP BY env");
+  return new Map(rows.map((r) => [r.env, Number(r.n)]));
+}
+/** Mapping runs in flight per environment. */
+async function mappingLoad(): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const r of settings.raw.codemaps.repos) if (r.run) out.set(r.run.env, (out.get(r.run.env) ?? 0) + 1);
+  return out;
+}
+/** The environments the bots may use right now (the pool: every running worker). */
+async function botEnvs(choice: string): Promise<string[]> {
+  if (!choice) return [];
+  if (!isPool(choice)) return [choice];
+  return (await workerList()).filter((w) => w.running).map((w) => w.name);
+}
+/**
+ * Hourly cleanup in the environments the bots use: worktrees and branches of
+ * reviews that are over, stale review clones, clones of untracked repos.
+ */
+async function workerCleanup(): Promise<void> {
+  const reviewEnvs = settings.raw.reviewBot.env ? await botEnvs(settings.raw.reviewBot.env) : [];
+  const mapperEnvs = await botEnvs(settings.raw.codemaps.mapperEnv);
+  const tracked = settings.raw.codemaps.repos.map((r) => r.id).join("\n");
+  for (const env of new Set([...reviewEnvs, ...mapperEnvs])) {
+    try {
+      const rows = dbState().state === "ready"
+        ? await db().query<{ branch: string }>("SELECT branch FROM board_reviews WHERE env = $1 AND branch IS NOT NULL AND state IN ('auditing', 'idle', 'ending')", [env])
+        : null;
+      // Without the database we can't tell which reviews are running: leave review worktrees alone.
+      if (!rows) continue;
+      const r = await envShell(
+        env,
+        GC_SCRIPT,
+        {
+          T3M_REVIEW_ROOT: REVIEW_ROOT,
+          T3M_ACTIVE: rows.map((x) => x.branch).join("\n"),
+          T3M_CODEMAP_ROOT: mapperEnvs.includes(env) ? CODEMAP_ROOT : "",
+          T3M_TRACKED: tracked,
+        },
+        10 * 60_000,
+      );
+      const removed = r.stdout.trim().split("\n").filter(Boolean);
+      if (removed.length) console.log(`Cleanup in ${env}: ${removed.length} removed (${removed.slice(0, 5).join("; ")}${removed.length > 5 ? "; …" : ""})`);
+    } catch (e) {
+      console.warn(`Cleanup in ${env} skipped: ${(e as Error).message}`);
+    }
+  }
+}
+
 const codemapRunner = new CodemapRunner({
   load: () => settings.raw.codemaps,
   save: (next) => settings.update({ codemaps: next }),
   shell: envShell,
+  resolveEnv: (choice, key) => resolveEnv(choice, key, "code maps", { workers: workerList, load: mappingLoad }),
   hub: (route, args) => mcpHub.route("codemap", route, args),
   pushHub: () => envs.pushHubState(),
   threads,
@@ -678,6 +739,7 @@ const reviewRunner = new ReviewRunner({
   load: () => settings.raw.reviewBot,
   giteaServers: () => settings.raw.giteaServers,
   shell: envShell,
+  resolveEnv: (choice, key) => resolveEnv(choice, key, "the review bot", { workers: workerList, load: reviewLoad }),
   threads,
 });
 api.get("/review-bot", (c) => c.json({ reviewBot: settings.raw.reviewBot }));
@@ -707,7 +769,7 @@ api.put("/review-bot", async (c) => {
   );
   const cur = settings.raw.reviewBot;
   const env = input.env ?? cur.env;
-  if (env && env !== cur.env && !(await envs.list()).some((e) => e.name === env)) throw new HttpError(400, `No environment named ${env}`);
+  if (env && env !== cur.env && !isPool(env) && !(await envs.list()).some((e) => e.name === env)) throw new HttpError(400, `No environment named ${env}`);
   const enabled = input.enabled ?? cur.enabled;
   if (enabled && !env) throw new HttpError(400, "Pick the environment review threads run in first");
   settings.update({
@@ -818,6 +880,8 @@ api.post("/envs", async (c) => {
       ownerId: z.string().uuid().optional(),
       tsAuthKey: z.string().optional(),
       features: z.object({ ptero: z.boolean().optional(), sandbox: z.boolean().optional() }).optional(),
+      /** A worker for the review bot and code maps: no owner. */
+      worker: z.boolean().optional(),
     }),
   );
   return c.json(await adminOps.createEnv(input, c.get("user").id), 201);
@@ -870,8 +934,12 @@ const resourceMonitor = new ResourceMonitor({
     return new Map(rows.map((r) => [r.env_name, Number(r.ts)]));
   },
   settings: () => settings.raw.resources,
-  // Environments the dashboard's own automation runs in stay up.
-  exempt: (env) => !!settings.env(env)?.keepAwake || settings.raw.codemaps.mapperEnv === env || (settings.raw.reviewBot.enabled && settings.raw.reviewBot.env === env),
+  // Environments the dashboard's own automation runs in stay up; so do workers (the pool only picks running ones).
+  exempt: (env) =>
+    !!settings.env(env)?.keepAwake ||
+    settings.env(env)?.role === "worker" ||
+    settings.raw.codemaps.mapperEnv === env ||
+    (settings.raw.reviewBot.enabled && settings.raw.reviewBot.env === env),
   stop: (env, since) => envs.stopIdle(env, since),
   volumeSizes: async () => {
     const df = (await docker.df()) as { Volumes?: { Name: string; UsageData?: { Size?: number } }[] };
@@ -1551,7 +1619,7 @@ api.put("/codemaps", async (c) => {
   );
   const cur = settings.raw.codemaps;
   const mapperEnv = input.mapperEnv === undefined ? cur.mapperEnv : input.mapperEnv.trim();
-  if (mapperEnv && mapperEnv !== cur.mapperEnv && !(await envs.list()).some((e) => e.name === mapperEnv)) {
+  if (mapperEnv && mapperEnv !== cur.mapperEnv && !isPool(mapperEnv) && !(await envs.list()).some((e) => e.name === mapperEnv)) {
     throw new HttpError(400, `No environment named ${mapperEnv}`);
   }
   const enabled = input.enabled ?? cur.enabled;
@@ -1750,6 +1818,7 @@ function start(): void {
     });
     startGiteaSweep();
     reviewRunner.start();
+    setInterval(() => void workerCleanup(), GC_EVERY_MS).unref();
     directory
       .refresh()
       .then(() => {

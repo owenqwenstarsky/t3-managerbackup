@@ -1,3 +1,4 @@
+import { WORKER_POOL, WORKER_POOL_LABEL } from "../../../server/shared/workers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, FileText, Map as MapIcon, MoreHorizontal, Play, Plus, RefreshCw, RotateCcw, Square, Trash2, Wand2, Webhook } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -133,7 +134,12 @@ function SettingsCard({ d, hubConfigured, onReply }: { d: PublicCodemaps; hubCon
     onError: (e) => toast.error("Couldn't change the secret", errorMessage(e)),
   });
 
-  const envOptions = [{ value: "", label: "Pick an environment…" }, ...(envsQ.data ?? []).map((e) => ({ value: e.name, label: `${e.name}${e.dockerState === "running" ? "" : ` (${e.dockerState})`}` }))];
+  const workers = (envsQ.data ?? []).filter((e) => e.role === "worker");
+  const envOptions = [
+    { value: "", label: "Pick an environment…" },
+    { value: WORKER_POOL, label: `${WORKER_POOL_LABEL}${workers.length ? `: ${workers.length}` : ": none yet"}` },
+    ...(envsQ.data ?? []).map((e) => ({ value: e.name, label: `${e.name}${e.role === "worker" ? " (worker)" : ""}${e.dockerState === "running" ? "" : ` (${e.dockerState})`}` })),
+  ];
   if (mapperEnv && !envOptions.some((o) => o.value === mapperEnv)) envOptions.push({ value: mapperEnv, label: `${mapperEnv} (missing)` });
 
   return (
