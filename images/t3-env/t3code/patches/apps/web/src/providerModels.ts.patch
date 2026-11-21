@@ -1,6 +1,6 @@
 # Restores plan mode (Settings → Labs → Legacy → Plan mode), removed upstream in pingdotgg/t3code#33131. With it off, an ACP agent's plan session mode is hidden like OpenCode's plan agent; with it on, either one follows the Build/Plan toggle.
 diff --git a/apps/web/src/providerModels.ts b/apps/web/src/providerModels.ts
-index 0db7a420d8e6183be244d7156b0f7940173db92b..544aed83cd3f22dfad4eeefc1d606d1cdfd6e219 100644
+index 0db7a420d8e6183be244d7156b0f7940173db92b..eb75398efa54ab390e7666292f1122bed19d6198 100644
 --- a/apps/web/src/providerModels.ts
 +++ b/apps/web/src/providerModels.ts
 @@ -5,6 +5,8 @@ import {
@@ -12,7 +12,7 @@ index 0db7a420d8e6183be244d7156b0f7940173db92b..544aed83cd3f22dfad4eeefc1d606d1c
    type ServerProvider,
    type ServerProviderModel,
  } from "@t3tools/contracts";
-@@ -99,14 +101,105 @@ export function getProviderModelCapabilities(
+@@ -99,14 +101,92 @@ export function getProviderModelCapabilities(
    return withoutPlanAgentOption(caps);
  }
  
@@ -75,33 +75,20 @@ index 0db7a420d8e6183be244d7156b0f7940173db92b..544aed83cd3f22dfad4eeefc1d606d1c
 +}
 +
 +/**
-+ * The selections a send carries when plan choices follow the toggle. A linked select is left out
-+ * in plan mode, so the provider plans from the interaction mode (OpenCode lets an explicit agent
-+ * win over it), and a saved plan choice is left out in build mode.
++ * The selections a send carries when plan choices follow the toggle: never a saved plan choice,
++ * and no OpenCode agent in plan mode, since an explicit agent wins over the interaction mode. An
++ * ACP build mode stays; the server keeps it as the mode to restore after planning.
 + */
 +export function withPlanLinkedSelections(
 +  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-+  caps: ModelCapabilities,
 +  interactionMode: ProviderInteractionMode | undefined,
 +): ReadonlyArray<ProviderOptionSelection> | undefined {
 +  if (interactionMode === undefined || options === undefined) return options;
-+  const dropped = new Set(
-+    (caps.optionDescriptors ?? []).flatMap((descriptor) => {
-+      if (descriptor.type !== "select") return [];
-+      const saved = options.find((option) => option.id === descriptor.id)?.value;
-+      const linked = planLinkedSelect({
-+        descriptor,
-+        interactionMode,
-+        value: typeof saved === "string" ? saved : undefined,
-+      });
-+      if (!linked || saved === undefined) return [];
-+      return interactionMode === "plan" || isPlanChoice(descriptor.id, saved)
-+        ? [descriptor.id]
-+        : [];
-+    }),
++  const kept = options.filter(
++    (option) =>
++      !isPlanOptionSelection(option) && !(interactionMode === "plan" && option.id === "agent"),
 +  );
-+  if (dropped.size === 0) return options;
-+  const kept = options.filter((option) => !dropped.has(option.id));
++  if (kept.length === options.length) return options;
 +  return kept.length > 0 ? kept : undefined;
 +}
 +
