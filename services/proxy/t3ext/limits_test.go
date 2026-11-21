@@ -28,7 +28,7 @@ func TestParseClaudeUsage(t *testing.T) {
 	  "codename_feature":{"utilization":3},
 	  "extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":120,"utilization":2.4}
 	}`)
-	l, err := parseClaudeUsage(body)
+	l, err := parseClaudeUsage(body, time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,60 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 	if l.LimitReached {
 		t.Fatal("limit should not be reached")
+	}
+}
+
+func TestParseClaudeResetGrants(t *testing.T) {
+	now := time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)
+	// Shape captured from a Max account (ids removed), plus an ended grant and a
+	// spent one.
+	body := []byte(`{
+	  "five_hour":{"utilization":0,"resets_at":null},
+	  "seven_day":{"utilization":100,"resets_at":"2026-10-04T12:00:00+00:00"},
+	  "cedar_ember":{"eligible":true,"ineligible_reason":null,"at_limit":true,"exhausted":["seven_day"],
+	    "weekly_resets_at":"2026-10-04T12:00:00+00:00","cooldown_until":null,
+	    "grants":[
+	      {"label":"Claude Opus 5.5 launch: one usage-limit reset for Pro and Max","resets_total":1,"resets_left":1,
+	       "starts_at":"2026-09-22T16:00:00+00:00","ends_at":"2026-10-22T16:00:00+00:00",
+	       "clears":["five_hour","seven_day"],"paused":false,"usable_now":true,"use_requires_limit":false,"blocking":[],"arm":null},
+	      {"label":"Fable limit resets","resets_total":3,"resets_left":2,"starts_at":"2026-09-01T00:00:00+00:00","ends_at":"2026-12-01T00:00:00+00:00"},
+	      {"label":"ended","resets_total":1,"resets_left":1,"starts_at":"2026-08-01T00:00:00+00:00","ends_at":"2026-09-01T00:00:00+00:00"},
+	      {"label":"spent","resets_total":1,"resets_left":0,"starts_at":"2026-09-01T00:00:00+00:00","ends_at":"2026-12-01T00:00:00+00:00"}
+	    ]}
+	}`)
+	l, err := parseClaudeUsage(body, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := l.ResetCredits
+	if rc == nil || rc.Available != 3 || len(rc.Credits) != 2 {
+		t.Fatalf("reset credits = %+v", rc)
+	}
+	if !rc.Credits[0].ExpiresAt.Equal(time.Date(2026, 10, 22, 16, 0, 0, 0, time.UTC)) || rc.Credits[0].ID != "" {
+		t.Fatalf("first credit = %+v", rc.Credits[0])
+	}
+	if len(l.Windows) != 2 {
+		t.Fatalf("windows = %+v", l.Windows)
+	}
+
+	huge, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[{"resets_left":1e18},{"resets_left":-2},{"resets_left":"x"},{"resets_left":null},{}]}}`), now)
+	if huge.ResetCredits == nil || huge.ResetCredits.Available != claudeMaxGrantResets || len(huge.ResetCredits.Credits) != 1 {
+		t.Fatalf("bogus counts = %+v", huge.ResetCredits)
+	}
+
+	none, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[]}}`), now)
+	if none.ResetCredits == nil || none.ResetCredits.Available != 0 {
+		t.Fatalf("eligible without grants should be a real zero: %+v", none.ResetCredits)
+	}
+	for _, b := range []string{
+		`{"cedar_ember":{"eligible":false,"ineligible_reason":"surface","grants":[]}}`,
+		`{"cedar_ember":null}`,
+		`{"five_hour":{"utilization":1}}`,
+	} {
+		l, err := parseClaudeUsage([]byte(b), now)
+		if err != nil || l.ResetCredits != nil {
+			t.Fatalf("%s: reset credits = %+v, err %v", b, l.ResetCredits, err)
+		}
 	}
 }
 
