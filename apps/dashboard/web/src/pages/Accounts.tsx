@@ -72,6 +72,8 @@ const PROVIDERS: { id: Provider; name: string; blurb: string; needs: string; mat
 const providerInfo = (id: Provider) => PROVIDERS.find((p) => p.id === id)!;
 
 const isCodex = (a: Account) => providerInfo("codex").match(a.provider);
+/** ChatGPT and Claude both hand out banked usage-limit resets; only ChatGPT's can be redeemed from here. */
+const hasBankedResets = (a: Account) => isCodex(a) || providerInfo("claude").match(a.provider);
 
 function accountState(a: Account, l: AccountLimits | undefined, now: number): { tone: Tone; label: string } {
   if (a.disabled) return { tone: "neutral", label: "Disabled" };
@@ -330,7 +332,7 @@ export function AccountsPage() {
                   const { main, other } = splitWindows(lim, now);
                   const refreshing = refreshLimits.isPending && refreshLimits.variables?.id === a.id;
                   const cooling = isCoolingDown(a, now);
-                  const rc = isCodex(a) ? resetCredits(lim, now) : undefined;
+                  const rc = hasBankedResets(a) ? resetCredits(lim, now) : undefined;
                   const busy = busyFor(a);
                   return (
                     <div key={a.id} className="p-4 space-y-4">
@@ -427,7 +429,14 @@ export function AccountsPage() {
 
                       {(other.length > 0 || lim?.extra_usage?.enabled || lim?.credits?.has_credits || rc) && (
                         <div className="flex flex-wrap gap-2">
-                          {rc && <ResetCreditsChip available={rc.available} nextExpiry={rc.nextExpiry} onUse={rc.available > 0 ? () => askUseReset(a, lim) : undefined} />}
+                          {rc && (
+                            <ResetCreditsChip
+                              available={rc.available}
+                              nextExpiry={rc.nextExpiry}
+                              onUse={isCodex(a) && rc.available > 0 ? () => askUseReset(a, lim) : undefined}
+                              redeemHint={isCodex(a) ? "Redeem from the account's menu" : "Redeem with Reset for free in claude.ai Settings → Usage"}
+                            />
+                          )}
                           {other.map((v) => (
                             <span key={v.id} className="inline-flex items-center gap-1.5 rounded-md bg-surface-2 px-2 py-1 text-xs text-ink-2">
                               <span className="size-1.5 rounded-full" style={{ background: toneColor(v.tone) }} />
@@ -461,8 +470,8 @@ export function AccountsPage() {
 
       <p className="text-xs text-ink-3">
         Limits come from each provider's own usage check, made at most every {Math.round((limits.data?.ttl_seconds ?? 300) / 60)} minutes per account, and are
-        updated from every request the proxy sends in between. Token counts are what each account served through the proxy. Banked resets are ChatGPT's
-        one-time usage-limit resets; Claude and Google Antigravity have no equivalent.
+        updated from every request the proxy sends in between. Token counts are what each account served through the proxy. Banked resets are the
+        one-time usage-limit resets ChatGPT and Claude give out; ChatGPT's can be used here, Claude's from claude.ai. Google Antigravity has no equivalent.
       </p>
 
       {adding && <SignInModal provider={adding} onClose={() => setAdding(null)} onDone={invalidate} />}
@@ -493,7 +502,7 @@ function ProviderSummary({ items, limitsById, now }: { items: Account[]; limitsB
     else if (st.label === "Disabled") disabled++;
     else if (st.label === "Cooling down" || st.label === "Usage limit reached") cooling++;
     else attention++;
-    if (isCodex(a)) resets += resetCredits(limitsById.get(a.id), now)?.available ?? 0;
+    if (hasBankedResets(a)) resets += resetCredits(limitsById.get(a.id), now)?.available ?? 0;
   }
   const parts = [
     `${active} active`,
@@ -523,9 +532,23 @@ function AccountSkeleton() {
   );
 }
 
-function ResetCreditsChip({ available, nextExpiry, onUse }: { available: number; nextExpiry?: number; onUse?: () => void }) {
+function ResetCreditsChip({
+  available,
+  nextExpiry,
+  onUse,
+  redeemHint,
+}: {
+  available: number;
+  nextExpiry?: number;
+  onUse?: () => void;
+  redeemHint: string;
+}) {
   const text = `${available} banked reset${available === 1 ? "" : "s"}`;
-  const tip = nextExpiry ? `Next one expires ${new Date(nextExpiry).toLocaleString()} (${ago(nextExpiry)})` : available ? "Redeem from the account's menu" : undefined;
+  const tip = nextExpiry
+    ? `Next one expires ${new Date(nextExpiry).toLocaleString()} (${ago(nextExpiry)}). ${redeemHint}.`
+    : available
+      ? redeemHint
+      : undefined;
   return (
     <Tooltip content={tip} side="top">
       <span

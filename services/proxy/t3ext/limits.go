@@ -43,7 +43,9 @@ var (
 )
 
 const (
-	claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
+	// cedar_ember=1 adds the account's banked usage-limit resets, as Claude
+	// Code's /limit-reset asks for them; skip_spend=1 leaves out the spend block.
+	claudeUsageURL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1"
 	codexProbeUA   = "codex_cli_rs/0.154.0"
 
 	limitsTTL          = 5 * time.Minute
@@ -137,8 +139,8 @@ var claudeWindowIDs = map[string]string{
 
 // parseClaudeUsage reads the body of Anthropic's /api/oauth/usage. Each window
 // is an object {utilization: percent 0-100, resets_at: RFC 3339 | null}; a null
-// window does not apply to the account.
-func parseClaudeUsage(body []byte) (*AccountLimits, error) {
+// window does not apply to the account. cedar_ember holds the banked resets.
+func parseClaudeUsage(body []byte, now time.Time) (*AccountLimits, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, fmt.Errorf("parse Claude usage: %w", err)
@@ -156,6 +158,10 @@ func parseClaudeUsage(body []byte) (*AccountLimits, error) {
 				out.Extra = &ExtraUsage{Enabled: extra.IsEnabled, UsedPercent: extra.Utilization,
 					UsedCredits: extra.UsedCredits, MonthlyLimit: extra.MonthlyLimit}
 			}
+			continue
+		}
+		if key == "cedar_ember" {
+			out.ResetCredits = parseClaudeResetGrants(raw, now)
 			continue
 		}
 		if !strings.HasPrefix(key, "five_hour") && !strings.HasPrefix(key, "seven_day") {
@@ -191,6 +197,53 @@ func parseClaudeUsage(body []byte) (*AccountLimits, error) {
 	}
 	sortWindows(out.Windows)
 	return out, nil
+}
+
+// parseClaudeResetGrants reads the cedar_ember block of Claude's usage
+// response: {eligible, ineligible_reason, grants: [{resets_left, starts_at,
+// ends_at, ...}]}. Each grant can hold several resets; grants that have ended
+// are left out. It returns nil when the block is absent or the caller is
+// ineligible (the reasons seen, "surface" and "cli_version", are about the
+// client, not the account, so the count is unknown rather than zero). Grant ids
+// are not kept: they are what spends a reset.
+func parseClaudeResetGrants(raw json.RawMessage, now time.Time) *ResetCredits {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var ce struct {
+		Eligible *bool `json:"eligible"`
+		Grants   []struct {
+			ResetsLeft *json.Number    `json:"resets_left"`
+			StartsAt   json.RawMessage `json:"starts_at"`
+			EndsAt     json.RawMessage `json:"ends_at"`
+		} `json:"grants"`
+	}
+	if json.Unmarshal(raw, &ce) != nil || (ce.Eligible != nil && !*ce.Eligible) {
+		return nil
+	}
+	out := &ResetCredits{}
+	for _, g := range ce.Grants {
+		ends := flexTime(g.EndsAt)
+		if ends != nil && !ends.After(now) {
+			continue
+		}
+		left := 1
+		if g.ResetsLeft != nil {
+			n, err := g.ResetsLeft.Float64()
+			if err != nil {
+				continue
+			}
+			left = int(n)
+		}
+		if left <= 0 {
+			continue
+		}
+		out.Available += left
+		for i := 0; i < left; i++ {
+			out.Credits = append(out.Credits, ResetCredit{GrantedAt: flexTime(g.StartsAt), ExpiresAt: ends})
+		}
+	}
+	return out
 }
 
 type codexWindowJSON struct {
@@ -574,7 +627,9 @@ func fetchLiveLimits(ctx context.Context, cfg *config.Config, a *coreauth.Auth) 
 		}
 		req.Header.Set("Accept", "application/json, text/plain, */*")
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "axios/1.15.2")
+		// The usage endpoint answers cedar_ember only to Claude Code
+		// (ineligible_reason "surface" otherwise), so send its user agent.
+		req.Header.Set("User-Agent", helps.ResolveClaudeDeviceProfile(a, "", nil, cfg).UserAgent)
 		req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -582,7 +637,7 @@ func fetchLiveLimits(ctx context.Context, cfg *config.Config, a *coreauth.Auth) 
 		if err != nil {
 			return nil, err
 		}
-		return parseClaudeUsage(body)
+		return parseClaudeUsage(body, now)
 	case "codex":
 		client := helps.NewProxyAwareHTTPClient(ctx, cfg, a, limitsProbeTimeout)
 		req, err := newCodexRequest(ctx, http.MethodGet, codexUsageURL, token, a, nil)
