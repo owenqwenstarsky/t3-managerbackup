@@ -11,6 +11,7 @@ import { errorMessage, useToast } from "../feedback";
 import { Button, Field, Modal, Notice, Select, Skeleton, Spinner, cx, inputClass } from "../ui";
 import { Markdown, Section } from "./bits";
 import { ModelPicker } from "./ModelPicker";
+import { CloneRepoButton, PlanHistory } from "./CardExtras";
 
 interface Target {
   name: string;
@@ -143,6 +144,7 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
           </Notice>
         )}
         {item.planMd ? (
+          <>
           <details open={p.state !== "approved"} className="group rounded-xl border border-line">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] text-ink-3">
               <NotebookPen className="size-3.5" />
@@ -155,6 +157,8 @@ export function PlanSection({ board, item }: { board: BoardDetail; item: BoardIt
               <Markdown text={item.planMd} />
             </div>
           </details>
+          <PlanHistory item={item} />
+          </>
         ) : (
           <Skeleton className="h-24" />
         )}
@@ -408,7 +412,7 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
             </Field>
           </div>
           {projects.data && projects.data.projects.length === 0 && (
-            <Notice tone="warning" title={`${chosenEnv} has no projects`}>
+            <Notice tone="warning" title={`${chosenEnv} has no projects`} action={<CloneRepoButton item={item} env={chosenEnv} onCloned={setProjectId} />}>
               Add or clone {item.repo ?? "the repository"} as a project in T3 Code there, then try again.
             </Notice>
           )}
@@ -418,8 +422,8 @@ function StartDialog({ kind, item, onClose, onStarted }: { kind: "plan" | "run";
             </Notice>
           )}
           {project && !project.matches && item.repo && (
-            <Notice tone="warning" title="No project matches the card's repository">
-              Pick the right project, or clone {item.repo} in T3 Code first.
+            <Notice tone="warning" title="No project matches the card's repository" action={<CloneRepoButton item={item} env={chosenEnv} onCloned={setProjectId} />}>
+              Pick the right project, or clone {item.repo} into {chosenEnv} here.
             </Notice>
           )}
           <Field label="Permissions">

@@ -1,3 +1,4 @@
+import { ArchivePolicy } from "./CardExtras";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -142,6 +143,7 @@ function General({ board, onDeleted, draft: [draft, setDraft] }: { board: BoardD
           Also set it on the {blank} {blank === 1 ? "card that has" : "cards that have"} no repository
         </label>
       )}
+      <ArchivePolicy board={board} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
         <Button
           variant="ghost"

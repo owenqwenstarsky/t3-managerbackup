@@ -88,7 +88,9 @@ beforeEach(async () => {
   const desktopDeps = { listEnvs: async () => [], sessions: async () => [], revokeSession: async () => {}, pair: async () => { throw new Error("unused"); }, start: async () => {} } as unknown as DesktopApiDeps;
   desktopApp = new Hono();
   desktopApp.onError((e, c) => c.json({ error: e.message }, ((e as { status?: number }).status ?? 500) as 400));
-  desktopApp.route("/api/desktop/v1", DA.createDesktopApi(desktopDeps, [UI.desktopBoardRoutes(deps, planDeps)]));
+  const X = await import("../server/boards-extra");
+  const extra = X.boardExtraRoutes({ db: () => db, threads: { read: async () => { throw Object.assign(new Error("gone"), { status: 404 }); } } });
+  desktopApp.route("/api/desktop/v1", DA.createDesktopApi(desktopDeps, [UI.desktopBoardRoutes(deps, planDeps, [extra])]));
 });
 
 async function call<T = unknown>(app: Hono, method: string, url: string, token: string, body?: unknown): Promise<{ status: number; body: T }> {
@@ -118,6 +120,19 @@ describe("boards inside T3 Code", () => {
     expect((await desk("POST", "/boards/T3M/items", { title: "Forged" }, "key-a")).status).toBe(401);
     expect((await desk<BoardDetail>("GET", "/boards/T3M")).status).toBe(404);
     expect((await env<BoardDetail>("GET", "/view/boards/T3M")).body.items.map((i) => i.title)).toEqual(["Existing"]);
+  });
+
+  it("has the card extras (dependencies, archive) for the person signed in", async () => {
+    const a = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "Schema" })).body;
+    const b = (await desk<BoardItem>("POST", "/boards/T3M/items", { title: "API" })).body;
+    const r = await desk<{ item: BoardItemDetail }>("POST", `/boards/items/${b.id}/deps`, { blockedBy: a.ref });
+    expect(r.status).toBe(200);
+    expect(r.body.item.deps.blockedBy.map((d) => d.ref)).toEqual([a.ref]);
+    expect(r.body.item.activity.at(-1)).toMatchObject({ kind: "dependency", actor: { kind: "user", name: "Alice" } });
+    expect((await desk("POST", `/boards/items/${b.id}/archive`)).status).toBe(200);
+    expect((await desk<{ items: { ref: string }[] }>("GET", "/boards/T3M/archived")).body.items.map((i) => i.ref)).toEqual([b.ref]);
+    // Still only with a person's sign-in.
+    expect((await desk("POST", `/boards/items/${a.id}/archive`, undefined, "key-a")).status).toBe(401);
   });
 
   it("changes cards as the person signed in to the desktop app", async () => {

@@ -929,6 +929,53 @@ there.
   instead of using the dashboard's SSE stream, which needs a dashboard
   session.
 
+### Review verdicts, dependencies, archive, transcripts, inbox
+
+- **Review verdicts.** The review bot's summary comment starts with
+  `Verdict: approved | fixed | changes-requested | needs-human`. When its turn
+  ends, `ReviewRunner.takeVerdict` reads the line from the card's activity
+  (only that thread's comments since the turn started) into `board_reviews`
+  (`verdict`, `verdict_summary`, `verdict_sha`, `rejections`), shown on the
+  card. `needs-human` stops the review; so do `stopAfterRejections`
+  changes-requested verdicts in a row (default 3), which keeps the
+  implementing thread and the bot from going back and forth.
+- **Review settings per board** (`reviewBot.profiles[<KEY>]`): extra
+  instructions and a model for that board's cards. **Wait for CI**
+  (`waitForCi`): a review or follow-up starts once the head's Gitea commit
+  status isn't pending, and the prompt says what failed. **Review on the PR**
+  (`postPrReview`): each verdict is posted as a Gitea review (approve,
+  request changes, or comment for needs-human).
+- **Gitea webhook** (`POST /api/hooks/gitea`, signed with
+  `reviewBot.webhookSecret`): push and pull request events run the board
+  sweep and wake the review runner at once instead of at their next poll.
+- **Dependencies** (`board_item_deps`, `boards-extra.ts`): "blocked by"
+  between cards, cycles refused. Plan and Run on a card waiting for
+  unfinished cards answer 409 unless sent with `force`. When a card is done,
+  the cards that waited for it get a comment (which wakes their threads).
+  Kanban cards show their open blockers.
+- **Archive** (`board_items.archived_at`, `boards.archive_after_days`):
+  archived cards leave the board's views and keep their history; a board can
+  archive done cards N days after they closed (hourly sweep). **Archived** on
+  the board lists and restores them.
+- **Transcripts** (`GET /api/boards/items/:id/links/:linkId/transcript`):
+  anyone who can see a card can read its threads, read-only with tokens and
+  keys masked, including other people's environments and the review bot's,
+  which T3 Code can't open. Every 10 minutes settled card threads are copied
+  into `board_thread_snapshots`, which answer once the thread or its
+  environment is gone.
+- **Inbox** (`GET /api/me/inbox`, the Inbox page): plans ready to approve,
+  reviews that need a person, the person's open cards (blocked ones say so)
+  and comments that @mention them in the last two weeks.
+- **Clone on Plan/Run** (`POST /api/boards/items/:id/clone {env}`): when no
+  project in the chosen environment has the card's repository, the start
+  dialog clones it into `~/workspace/<name>` (with the environment's git
+  tokens; `owner/name` goes to the default Gitea server) and adds it as a
+  project.
+- **Plan versions**: the card panel diffs any two plan versions from the
+  card's activity.
+- The review, dependency, archive and transcript routes are also on the
+  desktop API (`/api/desktop/v1/boards/*`), with the person's own sign-in.
+
 ## Setting locks (`apps/dashboard/server/locks.ts`, T3 Code `apps/server/src/t3m/SettingLocks.ts`)
 
 Admins can hard-set T3 Code settings for every environment. A locked

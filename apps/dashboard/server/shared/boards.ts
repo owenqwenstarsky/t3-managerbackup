@@ -197,9 +197,21 @@ export interface BoardItem {
   links: BoardLink[];
   /** e.g. "2 PRs linked, expected one". */
   warnings: string[];
+  /** Refs of the unfinished cards this one waits for. */
+  blockedBy?: string[];
+  /** Archived cards are left out of the board's views (ISO time). */
+  archivedAt?: string | null;
 }
 
-export type ActivityKind = "created" | "comment" | "field_change" | "status_change" | "link" | "plan" | "plan_feedback" | "implement" | "run";
+/** A card another card depends on, or that depends on it. */
+export interface DepRef {
+  id: string;
+  ref: string;
+  title: string;
+  done: boolean;
+}
+
+export type ActivityKind = "created" | "comment" | "field_change" | "status_change" | "link" | "plan" | "plan_feedback" | "implement" | "run" | "dependency" | "archive";
 
 export interface Actor {
   kind: "user" | "agent" | "system";
@@ -227,6 +239,8 @@ export interface BoardItemDetail extends BoardItem {
   activity: Activity[];
   /** The review bot's latest review of this card's pull request, if it has one. */
   review: ReviewInfo | null;
+  /** Cards this one is blocked by, and the cards it blocks. */
+  deps: { blockedBy: DepRef[]; blocks: DepRef[] };
 }
 
 // --- review bot --------------------------------------------------------------
@@ -253,6 +267,28 @@ export interface ReviewInfo {
   canPush: boolean;
   lastError: string | null;
   updatedAt: string;
+  /** The bot's last verdict (the "Verdict:" line of its summary comment). */
+  verdict: ReviewVerdict | null;
+}
+
+export const REVIEW_VERDICTS = ["approved", "fixed", "changes-requested", "needs-human"] as const;
+export type ReviewVerdictKind = (typeof REVIEW_VERDICTS)[number];
+
+export interface ReviewVerdict {
+  kind: ReviewVerdictKind;
+  /** The rest of the summary comment, cut short. */
+  summary: string;
+  at: string;
+  /** The head commit it was given for. */
+  sha: string | null;
+}
+
+/** One board's own review settings, on top of the bot's. */
+export interface ReviewBoardProfile {
+  /** Added to the bot's instructions for this board's cards. */
+  instructions?: string;
+  /** Instead of the bot's model. */
+  model?: ThreadModel;
 }
 
 /** settings.json → reviewBot (admin-only; nothing secret). */
@@ -274,6 +310,19 @@ export interface ReviewBotSettings {
   debounceSeconds: number;
   /** One audit turn may run this long. */
   turnTimeoutMinutes: number;
+  /**
+   * Audits in a row that end in changes-requested before the bot stops and
+   * asks for a person (implementer and reviewer going back and forth). 0: never.
+   */
+  stopAfterRejections: number;
+  /** Wait for the PR's CI to finish before auditing, and tell the bot how it went. */
+  waitForCi: boolean;
+  /** Post each verdict on the PR as a Gitea review (approve or request changes). */
+  postPrReview: boolean;
+  /** Per board key. */
+  profiles: Record<string, ReviewBoardProfile>;
+  /** Signs Gitea's push and pull request webhooks (POST /api/hooks/gitea). */
+  webhookSecret: string;
 }
 
 /** The bot, when it reviews cards on `boardKey`. */
@@ -307,6 +356,8 @@ export interface BoardDetail {
   statuses: BoardStatus[];
   fields: BoardField[];
   items: BoardItem[];
+  /** Done cards are archived this many days after they last changed; null: never. */
+  archiveAfterDays: number | null;
   /** Active users, for assignee pickers. */
   users: BoardUser[];
   /** The review bot, when it audits this board's PRs. */

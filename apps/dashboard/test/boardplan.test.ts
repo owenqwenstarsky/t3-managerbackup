@@ -34,6 +34,7 @@ let created: ReturnType<typeof vi.fn>;
 let sent: ReturnType<typeof vi.fn>;
 let configured: ReturnType<typeof vi.fn>;
 let capabilities: ReturnType<typeof vi.fn>;
+let cloned: ReturnType<typeof vi.fn>;
 let localBranches: ReturnType<typeof vi.fn>;
 
 beforeAll(async () => {
@@ -74,6 +75,7 @@ beforeEach(async () => {
   configured = vi.fn(async () => undefined);
   capabilities = vi.fn(async () => CAPABILITIES);
   localBranches = vi.fn(async (): Promise<string[]> => []);
+  cloned = vi.fn(async () => undefined);
   planDeps = {
     threads: {
       projects: async () => [
@@ -93,7 +95,10 @@ beforeEach(async () => {
     envOwners: () => U.directory.owners(),
     userName: (id) => U.directory.user(id)?.displayName,
     defaultGiteaServer: () => "https://git.example.com",
+    assertUnblocked: async (id, force) => (await import("../server/boards-extra")).assertUnblocked(db, id, force),
+    cloneRepo: cloned as unknown as NonNullable<PlanDeps["cloneRepo"]>,
   };
+  (planDeps.threads as PlanDeps["threads"]).createProject = async (_env, input) => ({ id: "proj-new", title: input.title, workspaceRoot: input.workspaceRoot });
   const { api } = B.createBoardsApi(deps, {}, [P.planRoutes(planDeps)]);
   const wrap = new Hono<AuthEnv>();
   wrap.use("*", async (c, next) => {
@@ -265,6 +270,25 @@ describe("plan → implement", () => {
     // Only in environments you may use.
     const other = await newItem("Other");
     expect((await req("POST", `/items/${other.id}/plan`, { env: "bob-env", projectId: "proj-1" })).status).toBe(404);
+  });
+
+  it("won't start a card that waits for an unfinished card, unless forced", async () => {
+    const first = await newItem("Schema");
+    const second = await newItem("API");
+    await db.query("INSERT INTO board_item_deps (item_id, blocked_by, created_at) VALUES ($1, $2, 0)", [second.id, first.id]);
+    const refused = await req<{ error: string }>("POST", `/items/${second.id}/run`, { env: "alice-env", projectId: "proj-1" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/blocked by T3M-1/);
+    expect((await req("POST", `/items/${second.id}/run`, { env: "alice-env", projectId: "proj-1", force: true })).status).toBe(200);
+  });
+
+  it("clones the card's repository into the environment as a new project", async () => {
+    const item = await newItem("Clone me", { repo: "BloxBlast/new-plugin" });
+    const r = await req<{ project: { id: string; workspaceRoot: string } }>("POST", `/items/${item.id}/clone`, { env: "alice-env" });
+    expect(r.status).toBe(200);
+    expect(cloned).toHaveBeenCalledWith("alice-env", "https://git.example.com/BloxBlast/new-plugin.git", "new-plugin");
+    expect(r.body.project).toMatchObject({ id: "proj-new", workspaceRoot: "/home/dev/workspace/new-plugin" });
+    expect((await req("POST", `/items/${item.id}/clone`, { env: "bob-env" })).status).toBe(404);
   });
 
   it("starts on the next free branch when the card's branch already exists", async () => {

@@ -26,6 +26,8 @@ const sha = (c: string) => c.repeat(40);
 let pull: { state: "open" | "closed"; merged: boolean; head: string; fork?: boolean; headRef?: string };
 let compare: { sha: string; message: string; parents: string[] }[] | "missing";
 let settingsNow: ReviewBotSettings;
+let ciStatus: { state: string; statuses: { status: string; context: string; description: string; target_url: string }[] };
+let posted: { url: string; body: unknown }[];
 let now: number;
 let thread: Partial<ApiThread> & { gone?: boolean };
 let created: { env: string; input: Record<string, unknown> }[];
@@ -45,6 +47,7 @@ const fetcher = async (url: string) => {
       head: { ref: pull.headRef ?? "t3m-1-banner", sha: pull.head, repo: { id: pull.fork ? 2 : 1 } },
       base: { ref: "master", repo: { id: 1, clone_url: "https://git.example.com/acme/app.git" } },
     });
+  if (url.includes("/status")) return ok(ciStatus);
   if (url.includes("/compare/")) {
     if (compare === "missing") return { ok: false, status: 404, json: async () => ({}) };
     return ok({ commits: compare.map((c) => ({ sha: c.sha, commit: { message: c.message }, parents: c.parents.map((p) => ({ sha: p })) })) });
@@ -94,6 +97,8 @@ beforeEach(async () => {
   const admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
   alice = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);
   pull = { state: "open", merged: false, head: sha("a") };
+  ciStatus = { state: "success", statuses: [{ status: "success", context: "ci/build", description: "", target_url: "" }] };
+  posted = [];
   compare = [];
   now = 1_000_000;
   thread = { status: "running", activeRunId: "run-1" };
@@ -133,6 +138,10 @@ beforeEach(async () => {
     fetcher,
     now: () => now,
     log: () => undefined,
+    poster: async (url, init) => {
+      posted.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, status: 201 };
+    },
     shell: async (_env, _script, vars) => {
       shellCalls.push(vars);
       return { exitCode: 0, stdout: "ok\n", stderr: "" };
@@ -279,6 +288,81 @@ describe("review runner", () => {
     expect(r.branch).toBe((created[0].input as { worktree: { branch: string } }).worktree.branch);
     const link = (await store.getItem(cardId)).links.find((l) => l.kind === "thread");
     expect(link?.env).toBe("worker-2");
+  });
+
+  it("records the verdict of each audit and stops after changes are asked for too many times in a row", async () => {
+    settingsNow = { ...settingsNow, stopAfterRejections: 2, postPrReview: true, profiles: {} };
+    const verdict = async (body: string) => {
+      await store.comment(cardId, body, { kind: "agent", userId: null, env: "reviewer", threadId: "review-1" });
+    };
+    await linkPr();
+    await runner.tick();
+    thread = { status: "idle", activeRunId: null };
+    await verdict("Verdict: changes-requested\nThe null check is missing.");
+    now += R.TURN_GRACE_MS + 1;
+    await runner.tick();
+    let r = await review();
+    expect(r).toMatchObject({ state: "idle", verdict: "changes-requested", rejections: 1, verdict_sha: sha("a") });
+    expect(r.verdict_summary).toBe("The null check is missing.");
+    expect(posted[0]).toMatchObject({ url: "https://git.example.com/api/v1/repos/acme/app/pulls/12/reviews", body: { event: "REQUEST_CHANGES", commit_id: sha("a") } });
+    expect((await store.getItem(cardId)).review?.verdict).toMatchObject({ kind: "changes-requested", summary: "The null check is missing." });
+
+    // New commits, a second audit that again asks for changes: the bot stops for a person.
+    pull.head = sha("b");
+    compare = [{ sha: sha("b"), message: "Fix", parents: [sha("a")] }];
+    now += 10 * 60_000;
+    await runner.tick(); // sees the new head
+    now += 61_000;
+    await runner.tick(); // past the debounce: the follow-up
+    expect(sent).toHaveLength(1);
+    thread = { status: "idle", activeRunId: null };
+    now += 1000;
+    await verdict("**Verdict: changes-requested** Still missing.");
+    now += R.TURN_GRACE_MS + 1;
+    await runner.tick();
+    r = await review();
+    expect(r.rejections).toBe(2);
+    expect(["ending", "stopped"]).toContain(r.state);
+    expect(r.verdict).toBe("needs-human");
+    expect((await comments()).join("\n")).toMatch(/2 audits in a row asked for changes/);
+  });
+
+  it("resets the count on approval and posts an approving review", async () => {
+    settingsNow = { ...settingsNow, stopAfterRejections: 2, postPrReview: true, profiles: {} };
+    await linkPr();
+    await runner.tick();
+    thread = { status: "idle", activeRunId: null };
+    await store.comment(cardId, "verdict: Approved\nLooks good.", { kind: "agent", userId: null, env: "reviewer", threadId: "review-1" });
+    now += R.TURN_GRACE_MS + 1;
+    await runner.tick();
+    expect(await review()).toMatchObject({ state: "idle", verdict: "approved", rejections: 0 });
+    expect(posted[0]?.body).toMatchObject({ event: "APPROVED" });
+  });
+
+  it("stops when the bot asks for a person", async () => {
+    await linkPr();
+    await runner.tick();
+    thread = { status: "idle", activeRunId: null };
+    await store.comment(cardId, "Verdict: needs-human\nShould this be behind a flag?", { kind: "agent", userId: null, env: "reviewer", threadId: "review-1" });
+    now += R.TURN_GRACE_MS + 1;
+    await runner.tick();
+    expect(["ending", "stopped"]).toContain((await review()).state);
+  });
+
+  it("waits for CI before auditing and tells the bot how it went", async () => {
+    settingsNow = { ...settingsNow, waitForCi: true, profiles: { T3M: { instructions: "Check migrations twice." } } };
+    ciStatus = { state: "pending", statuses: [{ status: "pending", context: "ci/build", description: "", target_url: "" }] };
+    await linkPr();
+    await runner.tick();
+    expect(created).toHaveLength(0);
+    ciStatus = { state: "failure", statuses: [{ status: "failure", context: "ci/build", description: "tests failed", target_url: "https://ci/1" }] };
+    await runner.tick();
+    expect(created).toHaveLength(1);
+    const message = (created[0]!.input as { message: string }).message;
+    expect(message).toContain("CI failed on this commit");
+    expect(message).toContain("- ci/build: tests failed (https://ci/1)");
+    expect(message).toContain("For T3M cards:\nCheck migrations twice.");
+    expect(message).toContain("Verdict: changes-requested");
   });
 
   it("leaves cards alone that aren't in review, on other boards, or while it's off", async () => {

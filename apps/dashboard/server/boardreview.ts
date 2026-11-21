@@ -23,7 +23,19 @@
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import type { AuthEnv } from "./auth.js";
-import { fetchGiteaCompare, fetchGiteaPull, parseGiteaLink, type Fetcher, type GiteaCommit, type GiteaPull } from "./boardgitea.js";
+import {
+  fetchGiteaCompare,
+  fetchGiteaPull,
+  fetchGiteaStatus,
+  parseGiteaLink,
+  postGiteaReview,
+  type Fetcher,
+  type GiteaCiStatus,
+  type GiteaCommit,
+  type GiteaPull,
+  type GiteaReviewEvent,
+  type ParsedGiteaLink,
+} from "./boardgitea.js";
 import { REVIEW_FIX_TRAILER, reviewFollowUpPrompt, reviewPrompt, type ReviewPromptInput } from "./boardprompts.js";
 import type { BoardRoutes, BoardStore, ReviewRow } from "./boards.js";
 import { threadGone } from "./boardwatch.js";
@@ -32,8 +44,8 @@ import type { Queryable } from "./db.js";
 import { reviewBranch } from "./workers.js";
 import type { GiteaServer } from "./gitea.js";
 import { HttpError } from "./httperror.js";
-import { modelOptions } from "./reviewbot.js";
-import { reviewBotFor, type BoardItemDetail, type ReviewBotSettings, type ReviewState } from "./shared/boards.js";
+import { modelOptions, parseVerdict, reviewSettingsFor } from "./reviewbot.js";
+import { boardKeyOfRef, reviewBotFor, type BoardItemDetail, type ReviewBotSettings, type ReviewState, type ReviewVerdictKind } from "./shared/boards.js";
 import type { ApiProject, ApiThreadPage } from "./shared/types.js";
 import { threadIdle } from "./threadlogic.js";
 import type { CreateThreadInput } from "./threads.js";
@@ -55,6 +67,8 @@ export interface ReviewDeps {
   load(): ReviewBotSettings;
   giteaServers(): GiteaServer[];
   fetcher?: Fetcher;
+  /** Posts PR reviews (postPrReview); defaults to fetch. */
+  poster?: Parameters<typeof postGiteaReview>[2];
   /** Runs a script as dev in an environment (git uses the tokens from Settings → Git). */
   shell(env: string, script: string, vars: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /**
@@ -280,6 +294,13 @@ export class ReviewRunner {
       if (opts.manual) throw new HttpError(409, `The pull request is ${pr.state}.`);
       return;
     }
+    // The board's own instructions and model, if it has a profile.
+    s = reviewSettingsFor(s, boardKeyOfRef(item.ref));
+    const ci = await this.ciFor(parsed, pr.headSha, s);
+    if (ci?.state === "pending") {
+      if (opts.manual) throw new HttpError(409, "The pull request's CI is still running; the bot starts once it has finished.");
+      return; // tried again on the next tick
+    }
     const now = this.now();
     const id = existing?.id ?? randomUUID();
     const rounds = 1;
@@ -316,7 +337,7 @@ export class ReviewRunner {
       if (prep.exitCode !== 0) throw new Error(`Couldn't fetch the pull request in ${env}: ${(prep.stderr || prep.stdout).trim().slice(-400)}`);
       const projectId = await this.projectFor(env, dir, `${parsed.owner}/${parsed.repo}`);
       const baseRef = pr.sameRepo && pr.headRef ? `origin/${pr.headRef}` : `origin/pr/${parsed.number}`;
-      const input = this.promptInput(item, s, pr, prUrl);
+      const input = { ...this.promptInput(item, s, pr, prUrl), ci };
       const branch = reviewBranch(item.ref, pr.headSha, this.now());
       await this.d.db().query("UPDATE board_reviews SET branch = $2 WHERE id = $1", [id, branch]);
       const thread = await this.d.threads.create(env, {
@@ -423,8 +444,11 @@ export class ReviewRunner {
       if (now - started < TURN_GRACE_MS) return;
       await this.update(row.id, "auditing", { state: "idle" });
       row = { ...row, state: "idle" };
+      // The turn is over: what did it conclude?
+      if (await this.takeVerdict(row, s, parsed, pr.headSha, started)) return;
     }
     if (!s.enabled) return;
+    s = reviewSettingsFor(s, boardKeyOfRef(await this.refOf(row.item_id)));
     const decision = await decideFollowUp(row, pr.headSha, await this.refOf(row.item_id), s, now, (base, head) => fetchGiteaCompare(parsed, base, head, this.d.fetcher));
     if (decision.kind === "wait") {
       if (decision.seen) await this.update(row.id, row.state, { seen_sha: decision.seen.sha, seen_at: decision.seen.at });
@@ -437,12 +461,68 @@ export class ReviewRunner {
     if (decision.kind === "stop") {
       return this.beginEnd(row, "stopped", `New commits landed, but the bot already audited this PR ${row.rounds} times (the limit in its settings), so it stopped. Run review audits it again.`);
     }
-    await this.sendFollowUp(row, s, pr, { commits: decision.commits });
+    const ci = await this.ciFor(parsed, pr.headSha, s);
+    if (ci?.state === "pending") return; // audited once CI has finished
+    await this.sendFollowUp(row, s, pr, { commits: decision.commits, ci });
   }
 
-  private async sendFollowUp(row: ReviewRow, s: ReviewBotSettings, pr: GiteaPull, opts: { commits: GiteaCommit[] | null; manual?: boolean }): Promise<void> {
+  /** The PR head's CI result, when the bot waits for CI (undefined otherwise, or when it can't be read). */
+  private async ciFor(link: ParsedGiteaLink, sha: string, s: ReviewBotSettings): Promise<GiteaCiStatus | undefined> {
+    if (!s.waitForCi) return undefined;
+    try {
+      return await fetchGiteaStatus(link, sha, this.d.fetcher);
+    } catch (e) {
+      this.log(`couldn't read CI of ${sha.slice(0, 12)}: ${errText(e)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Reads the verdict line of the bot's last summary comment since the turn
+   * started, records it, posts it on the PR (postPrReview), and stops the
+   * review when it needs a person. Returns whether the review stopped.
+   */
+  private async takeVerdict(row: ReviewRow, s: ReviewBotSettings, link: ParsedGiteaLink, headSha: string, since: number): Promise<boolean> {
+    const comments = await this.d.db().query<{ data: unknown; at: number }>(
+      `SELECT data, at FROM board_activity WHERE item_id = $1 AND kind = 'comment' AND actor_kind = 'agent' AND actor_env = $2 AND actor_thread_id = $3 AND at >= $4
+       ORDER BY seq DESC LIMIT 10`,
+      [row.item_id, row.env, row.thread_id, since],
+    );
+    let verdict: { kind: ReviewVerdictKind; summary: string } | null = null;
+    for (const c of comments) {
+      const d = (typeof c.data === "string" ? JSON.parse(c.data) : c.data) as { body?: unknown };
+      verdict = typeof d?.body === "string" ? parseVerdict(d.body) : null;
+      if (verdict) break;
+    }
+    if (!verdict) return false;
+    const rejections = verdict.kind === "changes-requested" ? row.rejections + 1 : verdict.kind === "needs-human" ? row.rejections : 0;
+    await this.update(row.id, row.state, { verdict: verdict.kind, verdict_summary: verdict.summary, verdict_at: this.now(), verdict_sha: headSha, rejections });
+    if (s.postPrReview && link.kind === "pull_request") {
+      const event: GiteaReviewEvent = verdict.kind === "changes-requested" ? "REQUEST_CHANGES" : verdict.kind === "needs-human" ? "COMMENT" : "APPROVED";
+      const bot = s.name.trim() || "Review bot";
+      await postGiteaReview(link, { event, body: `**${bot}: ${verdict.kind}**\n\n${verdict.summary}`.slice(0, 60_000), commitId: headSha }, this.d.poster).catch((e) =>
+        this.setError(row.id, `Couldn't post the review on the PR: ${errText(e)}`),
+      );
+    }
+    if (verdict.kind === "needs-human") {
+      await this.beginEnd(row, "stopped", "The bot asked for a person to decide (see its last comment), so it stopped following the PR. Run review starts it again.");
+      return true;
+    }
+    if (s.stopAfterRejections > 0 && rejections >= s.stopAfterRejections) {
+      await this.update(row.id, row.state, { verdict: "needs-human" });
+      await this.beginEnd(
+        row,
+        "stopped",
+        `${rejections} audits in a row asked for changes, so the bot stopped to keep the implementing thread and itself from going back and forth. A person should look at its last comments; Run review starts it again.`,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  private async sendFollowUp(row: ReviewRow, s: ReviewBotSettings, pr: GiteaPull, opts: { commits: GiteaCommit[] | null; manual?: boolean; ci?: GiteaCiStatus }): Promise<void> {
     const item = await this.d.store.getItem(row.item_id);
-    const message = reviewFollowUpPrompt({ ...this.promptInput(item, s, pr, row.pr_url), fromSha: row.audited_sha, commits: opts.commits, manual: opts.manual });
+    const message = reviewFollowUpPrompt({ ...this.promptInput(item, s, pr, row.pr_url), ci: opts.ci, fromSha: row.audited_sha, commits: opts.commits, manual: opts.manual });
     await this.d.threads.send(row.env, row.thread_id!, { message, mode: "queue", clientRequestId: `review-${row.id}-${pr.headSha.slice(0, 12)}-${row.rounds + 1}` });
     const now = this.now();
     await this.update(row.id, row.state, { state: "auditing", audited_sha: pr.headSha, seen_sha: null, seen_at: null, rounds: row.rounds + 1, turn_started_at: now, last_error: null });

@@ -54,15 +54,35 @@ function Form({ saved, onClose, closeRef }: { saved: Settings; onClose: () => vo
   const envsQ = useQuery({ queryKey: ["envs"], queryFn: () => api<EnvSummary[]>("/envs") });
   const boardsQ = useQuery({ queryKey: ["boards"], queryFn: () => api<BoardSummary[]>("/boards") });
   const [d, setD] = useState<Settings>(saved);
-  const [numbers, setNumbers] = useState(() => ({ maxRounds: String(saved.maxRounds), debounceSeconds: String(saved.debounceSeconds), turnTimeoutMinutes: String(saved.turnTimeoutMinutes) }));
+  const [numbers, setNumbers] = useState(() => ({ maxRounds: String(saved.maxRounds), debounceSeconds: String(saved.debounceSeconds), turnTimeoutMinutes: String(saved.turnTimeoutMinutes), stopAfterRejections: String(saved.stopAfterRejections ?? 3) }));
+  const [profileBoard, setProfileBoard] = useState("");
   useEffect(() => {
     setD(saved);
-    setNumbers({ maxRounds: String(saved.maxRounds), debounceSeconds: String(saved.debounceSeconds), turnTimeoutMinutes: String(saved.turnTimeoutMinutes) });
+    setNumbers({ maxRounds: String(saved.maxRounds), debounceSeconds: String(saved.debounceSeconds), turnTimeoutMinutes: String(saved.turnTimeoutMinutes), stopAfterRejections: String(saved.stopAfterRejections ?? 3) });
   }, [saved]);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setD((x) => ({ ...x, [k]: v }));
   const setModel = <K extends keyof Settings["model"]>(k: K, v: Settings["model"][K]) => setD((x) => ({ ...x, model: { ...x.model, [k]: v } }));
 
-  const draft: Settings = { ...d, maxRounds: Number(numbers.maxRounds), debounceSeconds: Number(numbers.debounceSeconds), turnTimeoutMinutes: Number(numbers.turnTimeoutMinutes) };
+  const draft: Settings = {
+    ...d,
+    maxRounds: Number(numbers.maxRounds),
+    debounceSeconds: Number(numbers.debounceSeconds),
+    turnTimeoutMinutes: Number(numbers.turnTimeoutMinutes),
+    stopAfterRejections: Number(numbers.stopAfterRejections),
+  };
+  const profileKey = profileBoard || (boardsQ.data ?? [])[0]?.key || "";
+  const profile = d.profiles?.[profileKey] ?? {};
+  const setProfileInstructions = (text: string) =>
+    setD((x) => {
+      const profiles = { ...(x.profiles ?? {}) };
+      if (text.trim()) profiles[profileKey] = { ...profiles[profileKey], instructions: text };
+      else {
+        const { instructions: _drop, ...rest } = profiles[profileKey] ?? {};
+        if (Object.keys(rest).length) profiles[profileKey] = rest;
+        else delete profiles[profileKey];
+      }
+      return { ...x, profiles };
+    });
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   useUnsavedChangesGuard(dirty, "Your review bot changes aren't saved. Discard them?");
 
@@ -187,7 +207,54 @@ function Form({ saved, onClose, closeRef }: { saved: Settings; onClose: () => vo
         <Field label="Turn time limit (minutes)" hint="A longer audit is interrupted.">
           <input className={inputClass} type="number" min={10} max={480} value={numbers.turnTimeoutMinutes} onChange={(e) => setNumbers((n) => ({ ...n, turnTimeoutMinutes: e.target.value }))} />
         </Field>
+        <Field label="Stop after changes asked in a row" hint="Audits that each ask for changes, before the bot stops for a person (0: never). Keeps the bot and the implementing thread from going back and forth.">
+          <input className={inputClass} type="number" min={0} max={20} value={numbers.stopAfterRejections} onChange={(e) => setNumbers((n) => ({ ...n, stopAfterRejections: e.target.value }))} />
+        </Field>
       </div>
+
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-medium">Wait for CI</div>
+            <div className="text-xs text-ink-3">Audit a commit once its Gitea CI has finished, and tell the bot what failed.</div>
+          </div>
+          <Toggle checked={!!d.waitForCi} onChange={(v) => set("waitForCi", v)} label="Wait for CI" />
+        </div>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-medium">Review on the PR</div>
+            <div className="text-xs text-ink-3">Post each verdict as a Gitea review: approve, or request changes, with the bot's summary. The Gitea CLI token's user is the reviewer.</div>
+          </div>
+          <Toggle checked={!!d.postPrReview} onChange={(v) => set("postPrReview", v)} label="Post reviews on the PR" />
+        </div>
+      </div>
+
+      {(boardsQ.data ?? []).length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="text-[13px] font-medium">Instructions for one board</div>
+            <Select value={profileKey} onChange={setProfileBoard} label="Board" options={(boardsQ.data ?? []).map((b) => ({ value: b.key, label: `${b.key}: ${b.title}${d.profiles?.[b.key]?.instructions ? " ✓" : ""}` }))} />
+          </div>
+          <textarea
+            className={`${inputClass} h-24 py-2 text-[13px]`}
+            value={profile.instructions ?? ""}
+            maxLength={8000}
+            onChange={(e) => setProfileInstructions(e.target.value)}
+            placeholder={`Added to the audits of ${profileKey} cards, e.g. what this repository's reviews should focus on.`}
+          />
+        </div>
+      )}
+
+      {saved.webhookSecret && (
+        <details className="text-xs text-ink-3">
+          <summary className="cursor-pointer">Gitea webhook (start reviews and follow-ups at once)</summary>
+          <p className="mt-2">
+            In the repository (or organization) settings, add a webhook for push and pull request events to{" "}
+            <span className="font-mono text-ink-2">{`${window.location.origin}/api/hooks/gitea`}</span> with this secret:{" "}
+            <span className="font-mono text-ink-2 break-all">{saved.webhookSecret}</span>. Without it the bot checks every 30 seconds.
+          </p>
+        </details>
+      )}
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
         <Button onClick={() => void close()}>{dirty ? "Cancel" : "Close"}</Button>

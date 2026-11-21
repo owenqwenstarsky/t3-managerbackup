@@ -48,6 +48,9 @@ import {
   type PlanState,
   type Priority,
   type ReviewBotSettings,
+  type ReviewVerdict,
+  type DepRef,
+  REVIEW_VERDICTS,
   type ReviewInfo,
   type ReviewState,
   type SelectOption,
@@ -119,6 +122,7 @@ interface BoardRow {
   automation: Partial<BoardAutomation>;
   default_repo: string | null;
   thread_models: Partial<ThreadModels> | null;
+  archive_after_days?: number | null;
   created_at: number;
 }
 
@@ -166,6 +170,7 @@ export interface ItemRow {
   created_at: number;
   updated_at: number;
   closed_at: number | null;
+  archived_at?: number | null;
   body_hash: string;
   board_key: string;
 }
@@ -213,6 +218,13 @@ export interface ReviewRow {
   last_error: string | null;
   created_at: number;
   updated_at: number;
+  /** The last verdict (migration 16). */
+  verdict: string | null;
+  verdict_summary: string | null;
+  verdict_at: number | null;
+  verdict_sha: string | null;
+  /** Audits in a row that ended in changes-requested. */
+  rejections: number;
 }
 
 export function toReview(r: ReviewRow, bot: string): ReviewInfo {
@@ -228,6 +240,10 @@ export function toReview(r: ReviewRow, bot: string): ReviewInfo {
     canPush: r.can_push,
     lastError: r.last_error,
     updatedAt: iso(r.updated_at),
+    verdict:
+      r.verdict && (REVIEW_VERDICTS as readonly string[]).includes(r.verdict)
+        ? { kind: r.verdict as ReviewVerdict["kind"], summary: r.verdict_summary ?? "", at: iso(Number(r.verdict_at ?? r.updated_at)), sha: r.verdict_sha }
+        : null,
   };
 }
 
@@ -258,7 +274,7 @@ const CONTENT_COLUMNS = ["title", "body", "custom", "repo"];
 /** Card columns without the large text ones; `body_hash` drives "changed since plan". */
 const ITEM_COLUMNS = `i.id, i.board_id, i.number, i.title, i.status_id, i.assignee_user_id, i.priority, i.labels, i.repo, i.rank,
   i.custom, i.version, i.content_version, i.plan_version, i.plan_state, i.plan_body_hash, i.plan_updated_at, i.plan_source_id, i.manual_move_at, i.created_by,
-  i.created_at, i.updated_at, i.closed_at, md5(i.body) AS body_hash, b.key AS board_key`;
+  i.created_at, i.updated_at, i.closed_at, i.archived_at, md5(i.body) AS body_hash, b.key AS board_key`;
 
 function toStatus(r: StatusRow): BoardStatus {
   return { id: r.id, name: r.name, color: r.color, category: r.category, position: r.position };
@@ -309,7 +325,42 @@ export function toItem(r: ItemRow, links: LinkRow[]): BoardItem {
     },
     links: links.sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.created_at - b.created_at).map(toLink),
     warnings: prs > 1 ? [`${prs} PRs linked, expected one`] : [],
+    ...(r.archived_at ? { archivedAt: iso(Number(r.archived_at)) } : {}),
   };
+}
+
+/** Cards a set of cards wait for that aren't done yet, as refs, per card. */
+export async function openBlockers(q: Queryable, ids: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!ids.length) return out;
+  const rows = await q.query<{ item_id: string; ref: string }>(
+    `SELECT d.item_id, b.key || '-' || i.number AS ref
+     FROM board_item_deps d
+     JOIN board_items i ON i.id = d.blocked_by
+     JOIN boards b ON b.id = i.board_id
+     JOIN board_statuses st ON st.id = i.status_id
+     WHERE d.item_id = ANY($1) AND st.category <> 'done' AND i.archived_at IS NULL
+     ORDER BY b.key, i.number`,
+    [ids],
+  );
+  for (const r of rows) out.set(r.item_id, [...(out.get(r.item_id) ?? []), r.ref]);
+  return out;
+}
+
+/** One card's dependencies in both directions. */
+export async function depsOf(q: Queryable, id: string): Promise<{ blockedBy: DepRef[]; blocks: DepRef[] }> {
+  const rows = await q.query<{ dir: string; id: string; ref: string; title: string; done: boolean }>(
+    `SELECT 'by' AS dir, i.id, b.key || '-' || i.number AS ref, i.title, st.category = 'done' AS done
+     FROM board_item_deps d JOIN board_items i ON i.id = d.blocked_by JOIN boards b ON b.id = i.board_id JOIN board_statuses st ON st.id = i.status_id
+     WHERE d.item_id = $1
+     UNION ALL
+     SELECT 'blocks', i.id, b.key || '-' || i.number, i.title, st.category = 'done'
+     FROM board_item_deps d JOIN board_items i ON i.id = d.item_id JOIN boards b ON b.id = i.board_id JOIN board_statuses st ON st.id = i.status_id
+     WHERE d.blocked_by = $1`,
+    [id],
+  );
+  const pick = (dir: string) => rows.filter((r) => r.dir === dir).map((r) => ({ id: r.id, ref: r.ref, title: r.title, done: r.done === true }));
+  return { blockedBy: pick("by"), blocks: pick("blocks") };
 }
 
 function automationOf(r: Pick<BoardRow, "automation">): BoardAutomation {
@@ -654,9 +705,10 @@ export function createBoardStore(deps: BoardDeps) {
       const [statuses, fields, items] = await Promise.all([
         statusesOf(q, b.id),
         fieldsOf(q, b.id),
-        q.query<ItemRow>(`SELECT ${ITEM_COLUMNS} FROM board_items i JOIN boards b ON b.id = i.board_id WHERE i.board_id = $1 ORDER BY ${RANK_ORDER}`, [b.id]),
+        q.query<ItemRow>(`SELECT ${ITEM_COLUMNS} FROM board_items i JOIN boards b ON b.id = i.board_id WHERE i.board_id = $1 AND i.archived_at IS NULL ORDER BY ${RANK_ORDER}`, [b.id]),
       ]);
       const links = await linksFor(q, items.map((i) => i.id));
+      const blockers = await openBlockers(q, items.map((i) => i.id));
       await deps.directory.ensureLoaded();
       return {
         id: b.id,
@@ -668,7 +720,8 @@ export function createBoardStore(deps: BoardDeps) {
         automation: automationOf(b),
         statuses: statuses.map(toStatus),
         fields: fields.map(toField),
-        items: items.map((i) => toItem(i, links.get(i.id) ?? [])),
+        items: items.map((i) => ({ ...toItem(i, links.get(i.id) ?? []), ...(blockers.has(i.id) ? { blockedBy: blockers.get(i.id) } : {}) })),
+        archiveAfterDays: b.archive_after_days ?? null,
         users: deps.directory
           .users()
           .filter((u) => !u.disabled)
@@ -884,6 +937,7 @@ export function createBoardStore(deps: BoardDeps) {
         planMd: r.plan_md ?? null,
         activity: activity.map((a) => toActivity(a, reviewers)),
         review: rev ? toReview(rev, botName()) : null,
+        deps: await depsOf(q, id),
       };
     },
 

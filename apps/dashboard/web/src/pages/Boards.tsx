@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bot, KanbanSquare, Plus, Search, Settings2, WifiOff } from "lucide-react";
+import { Archive, ArrowLeft, Bot, KanbanSquare, Plus, Search, Settings2, WifiOff } from "lucide-react";
+import { ArchivedCards } from "../components/boards/CardExtras";
 import { useState } from "react";
 import { BOARD_LIMITS, PRIORITIES, type BoardDetail, type BoardItem, type BoardSummary, type Priority } from "../../../server/shared/boards";
 import { Markdown } from "../components/boards/bits";
@@ -185,6 +186,7 @@ function BoardPage({
   const confirm = useConfirm();
   const board = useBoard(boardKey);
   const [settings, setSettings] = useState(false);
+  const [archived, setArchived] = useState(false);
   const [adding, setAdding] = useState(false);
   useDocumentTitle(board.data?.title ?? "Board");
   const view = params.get("view") === "table" ? "table" : "board";
@@ -260,6 +262,9 @@ function BoardPage({
             { value: "table", label: "Table" },
           ]}
         />
+        <Button icon={<Archive className="size-4" />} onClick={() => setArchived(true)}>
+          Archived
+        </Button>
         {me.role === "admin" && (
           <Button icon={<Settings2 className="size-4" />} onClick={() => setSettings(true)}>
             Settings
@@ -333,6 +338,7 @@ function BoardPage({
         />
       )}
       {settings && <BoardSettings board={b} onClose={() => setSettings(false)} onDeleted={() => { setSettings(false); setParams(boardParamsPatch()); }} />}
+      {archived && <ArchivedCards board={b} onClose={() => setArchived(false)} onOpen={(id) => { setArchived(false); setParams({ item: id }); }} />}
     </div>
   );
 }

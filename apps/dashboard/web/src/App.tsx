@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, Boxes, KanbanSquare, Map as MapIcon, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff } from "lucide-react";
+import { BarChart3, Boxes, KanbanSquare, Map as MapIcon, CircleUserRound, Gauge, KeyRound, LogOut, Moon, RefreshCw, Settings as SettingsIcon, Sparkles, Sun, UserRound, Users as UsersIcon, WifiOff, Inbox as InboxIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PublicUser, SessionInfo } from "../../server/shared/types";
 import { errorMessage, useConfirm, useToast } from "./components/feedback";
@@ -20,11 +20,13 @@ import { ChangePasswordScreen, DatabaseUnavailable, Login, PasswordForm } from "
 import { SkillsPage } from "./pages/Skills";
 import { UsagePage } from "./pages/Usage";
 import { UsersPage } from "./pages/Users";
+import { InboxPage } from "./pages/Inbox";
 
-type Page = "envs" | "boards" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
+type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
 const NAV: { id: Page; label: string; short: string; icon: ReactNode; admin?: boolean; userOnly?: boolean }[] = [
   { id: "envs", label: "Environments", short: "Envs", icon: <Boxes className="size-4" /> },
   { id: "boards", label: "Boards", short: "Boards", icon: <KanbanSquare className="size-4" /> },
+  { id: "inbox", label: "Inbox", short: "Inbox", icon: <InboxIcon className="size-4" /> },
   // Admins see everyone's limits on the Users page.
   { id: "my-usage", label: "My usage", short: "Usage", icon: <Gauge className="size-4" />, userOnly: true },
   { id: "account", label: "Account", short: "Account", icon: <CircleUserRound className="size-4" /> },
@@ -271,6 +273,7 @@ export function App() {
         <MeContext.Provider value={me}>
           {current === "envs" && <EnvironmentsPage onOpenUsage={(env) => void go("usage", { env })} />}
           {current === "boards" && <BoardsPage />}
+          {current === "inbox" && <InboxPage />}
           {current === "my-usage" && <MyUsagePage />}
           {current === "account" && <AccountPage />}
           {current === "accounts" && <AccountsPage />}
