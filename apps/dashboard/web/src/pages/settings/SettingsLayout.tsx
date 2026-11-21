@@ -75,7 +75,7 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Settings" description="Stored on the host in the dashboard's data volume." />
+      <PageHeader title="Settings" description="Stored in the dashboard's database. Secrets are encrypted and never shown again after saving." />
       <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
         <nav aria-label="Settings sections" className="mb-4 lg:sticky lg:top-6 lg:mb-0 lg:self-start">
           <Select

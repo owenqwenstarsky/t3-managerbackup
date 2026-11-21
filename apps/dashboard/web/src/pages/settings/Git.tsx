@@ -76,7 +76,7 @@ function GitCard({ s }: { s: SettingsResponse }) {
     <Card className="p-5 space-y-6" id="section-git">
       <SectionTitle
         title="Git"
-        subtitle="Pushed into every environment, existing and new: HTTPS tokens for your git servers, and a commit author that names the environment, so every commit can be traced back to where it was made."
+        subtitle="Every environment, existing and new, reaches your git servers through T3 Manager, which adds these credentials on the way out; the tokens themselves never enter an environment. The commit author names the environment, so every commit can be traced back to where it was made."
         action={
           <Button size="sm" variant="ghost" loading={sync.isPending} onClick={() => sync.mutate()}>
             Apply and check
