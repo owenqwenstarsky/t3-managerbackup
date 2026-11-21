@@ -73,7 +73,7 @@ func TestParseClaudeResetGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := l.ResetCredits
-	if rc == nil || rc.Available != 3 || len(rc.Credits) != 3 {
+	if rc == nil || rc.Available != 3 || len(rc.Credits) != 2 {
 		t.Fatalf("reset credits = %+v", rc)
 	}
 	if !rc.Credits[0].ExpiresAt.Equal(time.Date(2026, 10, 22, 16, 0, 0, 0, time.UTC)) || rc.Credits[0].ID != "" {
@@ -81,6 +81,11 @@ func TestParseClaudeResetGrants(t *testing.T) {
 	}
 	if len(l.Windows) != 2 {
 		t.Fatalf("windows = %+v", l.Windows)
+	}
+
+	huge, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[{"resets_left":1e18},{"resets_left":-2},{"resets_left":"x"}]}}`), now)
+	if huge.ResetCredits == nil || huge.ResetCredits.Available != claudeMaxGrantResets || len(huge.ResetCredits.Credits) != 1 {
+		t.Fatalf("bogus counts = %+v", huge.ResetCredits)
 	}
 
 	none, _ := parseClaudeUsage([]byte(`{"cedar_ember":{"eligible":true,"grants":[]}}`), now)

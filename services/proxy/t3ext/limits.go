@@ -201,11 +201,14 @@ func parseClaudeUsage(body []byte, now time.Time) (*AccountLimits, error) {
 
 // parseClaudeResetGrants reads the cedar_ember block of Claude's usage
 // response: {eligible, ineligible_reason, grants: [{resets_left, starts_at,
-// ends_at, ...}]}. Each grant can hold several resets; grants that have ended
-// are left out. It returns nil when the block is absent or the caller is
+// ends_at, ...}]}. Each grant can hold several resets; available sums them,
+// and credits has one entry per grant. Grants that have ended are left out. It returns nil when the block is absent or the caller is
 // ineligible (the reasons seen, "surface" and "cli_version", are about the
 // client, not the account, so the count is unknown rather than zero). Grant ids
 // are not kept: they are what spends a reset.
+// claudeMaxGrantResets caps one grant's count so a bogus value can't overflow.
+const claudeMaxGrantResets = 1000
+
 func parseClaudeResetGrants(raw json.RawMessage, now time.Time) *ResetCredits {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
@@ -213,7 +216,7 @@ func parseClaudeResetGrants(raw json.RawMessage, now time.Time) *ResetCredits {
 	var ce struct {
 		Eligible *bool `json:"eligible"`
 		Grants   []struct {
-			ResetsLeft *json.Number    `json:"resets_left"`
+			ResetsLeft json.RawMessage `json:"resets_left"`
 			StartsAt   json.RawMessage `json:"starts_at"`
 			EndsAt     json.RawMessage `json:"ends_at"`
 		} `json:"grants"`
@@ -228,20 +231,16 @@ func parseClaudeResetGrants(raw json.RawMessage, now time.Time) *ResetCredits {
 			continue
 		}
 		left := 1
-		if g.ResetsLeft != nil {
-			n, err := g.ResetsLeft.Float64()
-			if err != nil {
+		if count := strings.Trim(strings.TrimSpace(string(g.ResetsLeft)), `"`); count != "" && count != "null" {
+			n, err := strconv.ParseFloat(count, 64)
+			if err != nil || math.IsNaN(n) || n < 1 {
 				continue
 			}
-			left = int(n)
-		}
-		if left <= 0 {
-			continue
+			left = int(math.Min(n, claudeMaxGrantResets))
 		}
 		out.Available += left
-		for i := 0; i < left; i++ {
-			out.Credits = append(out.Credits, ResetCredit{GrantedAt: flexTime(g.StartsAt), ExpiresAt: ends})
-		}
+		// One entry per grant: the dashboard only reads the expiries.
+		out.Credits = append(out.Credits, ResetCredit{GrantedAt: flexTime(g.StartsAt), ExpiresAt: ends})
 	}
 	return out
 }
