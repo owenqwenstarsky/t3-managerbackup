@@ -117,6 +117,11 @@ export async function applySnapshot(store: BoardStore, deps: BoardDeps, env: str
         // Implementation is running, even when the link never left "running" (so no run transition below).
         // Only with a live run: switching the composer out of plan mode alone starts nothing.
         if (snap.state === "running") events.push({ kind: "run", mode: "default" });
+      } else if (snap.mode === "default" && planState === "ready") {
+        // The thread left plan mode before the card saw it: a thread that planned first and created
+        // or linked its card after Implement. Its plan is already approved, not waiting for a person.
+        set.plan_state = "approved";
+        activity.push({ kind: "implement", data: { version: (set.plan_version as number | undefined) ?? row.plan_version, via: "T3 Code" } });
       }
       // Started planning in T3 Code on a linked thread.
       if (snap.mode === "plan" && snap.state === "running" && planState === "none") set.plan_state = "planning";

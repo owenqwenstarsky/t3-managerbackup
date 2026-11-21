@@ -828,6 +828,7 @@ const boards = createBoardsApi(defaultBoardDeps, {}, [planRoutes(), reviewRoutes
  * What's waiting for the signed-in person: their cards (assigned, or created
  * and unassigned) that aren't done, plans ready to approve on them, reviews
  * that stopped for a person, and comments that mention them (two weeks).
+ * A card waiting on the person is left out of `mine`, so it isn't listed twice.
  */
 api.get("/me/inbox", async (c) => {
   const me = c.get("user");
@@ -855,10 +856,14 @@ api.get("/me/inbox", async (c) => {
       )
     : [];
   const item = (r: (typeof mine)[number], why: string) => ({ id: r.id, ref: r.ref, title: r.title, status: r.status, why, updatedAt: new Date(Number(r.updated_at)).toISOString() });
+  // Each card appears once, in the first group that applies: plan to approve, then review for a person, then the rest.
+  const planReady = mine.filter((r) => r.plan_state === "ready");
+  const needsHuman = mine.filter((r) => r.plan_state !== "ready" && (r.verdict === "needs-human" || (r.review_state === "stopped" && r.verdict === "changes-requested")));
+  const waiting = new Set([...planReady, ...needsHuman].map((r) => r.id));
   return c.json({
-    planReady: mine.filter((r) => r.plan_state === "ready").map((r) => item(r, "Plan ready to approve")),
-    needsHuman: mine.filter((r) => r.verdict === "needs-human" || (r.review_state === "stopped" && r.verdict === "changes-requested")).map((r) => item(r, "The review bot asked for a person")),
-    mine: mine.map((r) => item(r, r.blocked ? `Blocked by ${r.blocked} card${r.blocked === 1 ? "" : "s"}` : r.category === "review" ? "In review" : r.category === "in_progress" ? "In progress" : "To do")),
+    planReady: planReady.map((r) => item(r, "Plan ready to approve")),
+    needsHuman: needsHuman.map((r) => item(r, "The review bot asked for a person")),
+    mine: mine.filter((r) => !waiting.has(r.id)).map((r) => item(r, r.blocked ? `Blocked by ${r.blocked} card${r.blocked === 1 ? "" : "s"}` : r.category === "review" ? "In review" : r.category === "in_progress" ? "In progress" : "To do")),
     mentions: mentions.map((m) => ({ id: m.id, ref: m.ref, title: m.title, excerpt: (m.body ?? "").slice(0, 300), at: new Date(Number(m.at)).toISOString() })),
   });
 });
