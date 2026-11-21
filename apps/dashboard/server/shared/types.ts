@@ -401,6 +401,10 @@ export interface SkillSummary {
   updatedAt: number;
   /** Problems agents would have with it (missing SKILL.md, name, description…). */
   issues: string[];
+  /** SKILL.md's t3m-scope tags; undefined: every environment. */
+  scope?: string[];
+  /** Synced from a Git repository (Skills → Sync from Git): edits here are overwritten. */
+  source?: "git";
 }
 
 export interface SkillsUsage {

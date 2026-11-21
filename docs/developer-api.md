@@ -7,7 +7,8 @@ Scripts, bots and CI can work with T3 Manager over HTTP:
 - **Environments:** read their status and logs; start, stop, restart and
   update them.
 - **Models:** call models through the account pool with OpenAI- and
-  Anthropic-compatible endpoints (`/cpa/openai`, `/cpa/anthropic`).
+  Anthropic-compatible endpoints (`/cpa/openai`, `/cpa/anthropic`), and the
+  Gemini API (`/cpa/google`).
 - **Administration (management keys):** create and delete environments, and
   manage users, usage limits and the model proxy.
 
@@ -64,7 +65,9 @@ A write scope includes the matching read scope.
 | `envs:control` | Start, stop, restart and update them | both |
 | `threads:read` | Projects, threads, their timelines and event streams | both |
 | `threads:write` | Start threads and send messages | both |
-| `models` | `/cpa/openai` and `/cpa/anthropic` | both |
+| `models` | `/cpa/openai`, `/cpa/anthropic` and `/cpa/google` | both |
+| `boards:read` · `boards:write` | Boards and cards · create cards, change them and comment | both |
+| `codemaps:read` | Tracked repositories and their code maps | both |
 | `usage:read` | Your own 5-hour and weekly windows (`GET /usage`) | user |
 | `envs:admin` | Create environments (keys covering every environment only), delete them, change owners and features | management |
 | `users:read` · `users:write` | List users · create, update, disable and delete them, reset passwords | management |
@@ -75,7 +78,9 @@ A write scope includes the matching read scope.
 
 - **User keys:** *Full access* (everything), *Agents* (`envs:read`,
   `threads:*`), *Models only* (`models`, `usage:read`), *Read only*
-  (`envs:read`, `threads:read`, `usage:read`).
+  (`envs:read`, `threads:read`, `usage:read`, `boards:read`, `codemaps:read`).
+  Keys made before boards and code maps were in the API keep their scopes;
+  edit them to add these.
 - **Management keys:** *Full admin* (everything), *Operations* (`envs:*`,
   `threads:*`), *Monitoring* (every `:read` scope), *Models only* (`models`),
   *Threads* (`envs:read`, `threads:*`).
@@ -304,18 +309,20 @@ proxy the stream through your own backend.
 ## Models (CLIProxyAPI)
 
 `models` scope. The dashboard forwards these to the model proxy, which spreads
-requests over the pool's Claude and ChatGPT accounts:
+requests over the pool's Claude, ChatGPT and Antigravity accounts:
 
 | Base URL | Compatible with | Routes |
 | --- | --- | --- |
 | `$T3M/cpa/openai` | OpenAI SDKs and tools | `GET models`, `GET models/:id`, `POST chat/completions`, `completions`, `responses`, `responses/compact`, `images/generations`, `images/edits`, `audio/speech` |
 | `$T3M/cpa/anthropic` | Anthropic SDKs, Claude Code | `GET v1/models`, `GET v1/models/:id`, `POST v1/messages`, `v1/messages/count_tokens` |
+| `$T3M/cpa/google` | Gemini API SDKs, Gemini CLI | `GET v1beta/models`, `GET v1beta/models/:id`, `POST v1beta/models/:id:generateContent`, `:streamGenerateContent`, `:countTokens`, `:embedContent`, `:batchEmbedContents` |
 
-- **The `v1/` prefix is optional** on both, so tools that add it, and tools
-  that don't, both work.
+- **The version prefix is optional** (`v1/`, or `v1beta/` for Gemini), so
+  tools that add it, and tools that don't, both work.
 - **Authentication:** `Authorization: Bearer t3mk_…`. On these routes,
-  `x-api-key: t3mk_…` also works, which is what the Anthropic SDK and Claude
-  Code send.
+  `x-api-key: t3mk_…` (the Anthropic SDK and Claude Code), `x-goog-api-key:
+  t3mk_…` and `?key=t3mk_…` (Gemini clients) also work. None of them is
+  passed on to the proxy.
 - **Streaming:** request and response bodies stream both ways, so
   `"stream": true` arrives token by token.
 - **Usage:** every API key has its own client key in the proxy. A user key's
@@ -364,6 +371,38 @@ page: percentages and reset times (dollar amounts only for admins).
 
 Spend through a user key shows up as `api:<key name>` next to your
 environments.
+
+## Boards
+
+`boards:read` / `boards:write`, both kinds of key. The same store and rules
+as the Boards page: automation, activity and card watches all apply. Changes
+are recorded as the key's user (a management key: the admin who made it).
+
+- `GET /boards`: every board, with counts.
+- `GET /boards/:key`: one board with its statuses, fields and cards.
+- `GET /boards/items/:ref`: one card (`T3M-12`) with links, plan and activity.
+- `POST /boards/:key/items` `{ title, body?, status?, priority?, labels?, repo? }`:
+  a new card. `status` is a status name or a category (`todo`,
+  `in_progress`, `review`, `done`); the board's first status otherwise.
+- `PATCH /boards/items/:ref` `{ title?, body?, status?, priority?, labels?, repo?, contentVersion? }`:
+  changes a card. Without `contentVersion`, a title, body or repository change
+  applies on top of the card as it is now; with it, a card changed since
+  answers 409 with the current card.
+- `POST /boards/items/:ref/comments` `{ body }`: a comment.
+
+```bash
+curl -s -X POST "$T3M/boards/T3M/items" -H "Authorization: Bearer $T3M_KEY" \
+  -H 'content-type: application/json' -d '{"title":"Nightly build failed","body":"See CI run 412","labels":["ci"]}'
+```
+
+## Code maps
+
+`codemaps:read`, both kinds of key.
+
+- `GET /codemaps`: the tracked repositories, with their branch head, mapped
+  commit and status.
+- `GET /codemaps/:id?part=<name>`: a map's text (or one of its parts), with
+  `commit`, `revision` and the list of `parts`.
 
 ## Administration (management keys)
 

@@ -42,6 +42,10 @@ const MARKER = ".t3m-managed";
 export const TMP_SUFFIX = ".t3m-tmp";
 /** A generation's file list, next to its skill folders (not a skill itself). */
 export const GENERATION_FILES = ".files";
+/** In each generation: "<skill>\t<tags>" per scoped skill (see parseScope). */
+export const SCOPES_FILE = ".scopes";
+/** Per environment: its tags, one per line, for agent-guidance.sh to match against. */
+export const ENV_SCOPE_FILE = "/etc/t3m-agent/scope";
 
 export function validateSkillName(name: string): string | null {
   if (!name) return "Enter a name";
@@ -114,6 +118,22 @@ export interface Frontmatter {
   body: string;
   name?: string;
   description?: string;
+  /** `t3m-scope:` (T3 Manager's own key): who gets the skill. */
+  scope?: string;
+}
+
+/**
+ * Who a skill is for, from SKILL.md's `t3m-scope:` (comma- or space-separated
+ * tags). An environment gets the skill when it has any of the tags; without
+ * the key, every environment does. Tags: env:<name>, owner:<username>,
+ * role:person or role:worker, feature:ptero, feature:sandbox, feature:codemap.
+ */
+export const SCOPE_TAG = /^(env|owner|role|feature):[a-z0-9._-]{1,63}$/;
+
+export function parseScope(fm: Pick<Frontmatter, "scope">): { tags: string[]; invalid: string[] } | null {
+  if (fm.scope === undefined || !fm.scope.trim()) return null;
+  const all = fm.scope.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean);
+  return { tags: [...new Set(all.filter((t) => SCOPE_TAG.test(t)))], invalid: all.filter((t) => !SCOPE_TAG.test(t)) };
 }
 
 const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n?---[ \t]*(?:\r?\n|$)/;
@@ -125,7 +145,7 @@ export function parseFrontmatter(text: string): Frontmatter {
   const head = m[1];
   const body = text.replace(/^﻿/, "").slice(m[0].length);
   const fields = readTopLevel(head);
-  return { head, body, name: fields.get("name"), description: fields.get("description") };
+  return { head, body, name: fields.get("name"), description: fields.get("description"), scope: fields.get("t3m-scope") };
 }
 
 /** Top-level `key: value` blocks of simple YAML (plain, quoted and block scalars). */
@@ -246,6 +266,9 @@ export function skillIssues(folder: string, skillMd: string | undefined): string
   else if (fm.name !== folder) issues.push(`The name in SKILL.md ("${fm.name}") doesn't match the folder name`);
   if (!fm.description) issues.push("SKILL.md has no description, which agents use to decide when to load it");
   else if (fm.description.length > SKILL_LIMITS.maxDescriptionLength) issues.push(`The description is over ${SKILL_LIMITS.maxDescriptionLength} characters`);
+  const scope = parseScope(fm);
+  if (scope?.invalid.length) issues.push(`t3m-scope has tags T3 Manager doesn't know: ${scope.invalid.join(", ")} (use env:, owner:, role: or feature:)`);
+  if (scope && !scope.tags.length) issues.push("t3m-scope has no valid tags, so no environment gets this skill");
   return issues;
 }
 

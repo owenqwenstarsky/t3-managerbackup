@@ -174,3 +174,25 @@ if grep -Fxq '[mcp_servers.sandbox]' "$HOME/.codex/config.toml"; then exit 1; fi
 jq -e '.mcpServers | has("sandbox") | not' "$HOME/.gemini/settings.json" >/dev/null
 if grep -q 't3-manager sandbox' "$HOME/.claude/CLAUDE.md"; then exit 1; fi
 echo "ok: sandboxes are removed when the environment loses the hub's sandbox module"
+
+# Scoped global skills: installed only where the environment has one of the skill's tags.
+gen="$T3M_GLOBAL_SKILLS/g1"
+for s in everyone reviewers alice-only; do
+  mkdir -p "$gen/$s"
+  printf -- '---\nname: %s\ndescription: x\n---\n' "$s" >"$gen/$s/SKILL.md"
+done
+printf 'reviewers\trole:worker,feature:ptero\nalice-only\towner:alice\n' >"$gen/.scopes"
+echo g1 >"$T3M_GLOBAL_SKILLS/current"
+export T3M_SCOPE_FILE="$fixture/scope"
+printf 'env:dev\nrole:person\nowner:bob\n' >"$T3M_SCOPE_FILE"
+bash "$lib/agent-guidance.sh" >/dev/null
+[ -s "$HOME/.claude/skills/everyone/SKILL.md" ]
+[ ! -e "$HOME/.claude/skills/reviewers" ] && [ ! -e "$HOME/.claude/skills/alice-only" ]
+printf 'env:dev\nrole:person\nowner:alice\nfeature:ptero\n' >"$T3M_SCOPE_FILE"
+bash "$lib/agent-guidance.sh" >/dev/null
+[ -s "$HOME/.codex/skills/reviewers/SKILL.md" ] && [ -s "$HOME/.gemini/skills/alice-only/SKILL.md" ]
+# Losing the tag removes the skill again.
+printf 'env:dev\nrole:person\nowner:alice\n' >"$T3M_SCOPE_FILE"
+bash "$lib/agent-guidance.sh" >/dev/null
+[ ! -e "$HOME/.claude/skills/reviewers" ] && [ -s "$HOME/.claude/skills/alice-only/SKILL.md" ]
+echo "ok: scoped global skills follow the environment's tags"

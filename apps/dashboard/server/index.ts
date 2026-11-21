@@ -39,6 +39,7 @@ import { ConflictError as BoardConflictError, createBoardsApi, defaultBoardDeps 
 import { createBoardWatcher } from "./boardwatch.js";
 import { REVIEW_ROOT, ReviewRunner, reviewRoutes } from "./boardreview.js";
 import { GC_EVERY_MS, GC_SCRIPT, isPool, resolveEnv, type WorkerInfo } from "./workers.js";
+import { SkillsGitSync, validateSkillsGit } from "./skillsgit.js";
 import { setCodemapLookup } from "./boardprompts.js";
 import { REVIEW_BOT_LIMITS, REVIEW_EFFORTS } from "./reviewbot.js";
 import { createEnvBoardsApi } from "./boards-env.js";
@@ -649,6 +650,17 @@ const codemapRunner = new CodemapRunner({
  * repo: the payload (and its commit) is ignored, so a forged body can't
  * choose what gets mapped. Signed with the webhook secret (Code maps page).
  */
+/** A push to the skills repository (Gitea webhook, signed with Skills → Sync from Git's secret): sync now. */
+app.post("/api/hooks/skills", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
+  const s = settings.raw.skillsGit;
+  const raw = Buffer.from(await c.req.arrayBuffer());
+  const sig = c.req.header("x-gitea-signature") ?? c.req.header("x-hub-signature-256");
+  if (!verifyWebhookSignature(s.webhookSecret, raw, sig)) return c.json({ error: "bad signature" }, 401);
+  if (!s.enabled) return c.json({ ok: true, ignored: "skill sync is off" }, 202);
+  void skillsGit.sync().catch(() => undefined);
+  return c.json({ ok: true }, 202);
+});
+
 app.post("/api/hooks/codemap/:repoId", bodyLimit({ maxSize: 25 * 1024 * 1024, onError: jsonTooLarge }), async (c) => {
   const s = settings.raw.codemaps;
   const raw = Buffer.from(await c.req.arrayBuffer());
@@ -1362,9 +1374,25 @@ async function syncSkills(): Promise<AgentSyncResult> {
     return { synced: 0, applied: [], unchecked: [], outdated: [], failed: [], error: `Saved, but environments weren't updated: ${why}. They'll be updated when the dashboard next starts with Docker available.` };
   }
 }
+// Skills from a Git repository (Skills → Sync from Git).
+skillStore.gitManaged = () => (settings.raw.skillsGit.url ? settings.raw.skillsGit.managed : []);
+const skillsGit = new SkillsGitSync({
+  load: () => settings.raw.skillsGit,
+  save: (patch) => settings.update({ skillsGit: { ...settings.raw.skillsGit, ...patch } }),
+  shell: envShell,
+  resolveEnv: (choice) => resolveEnv(choice, "skills", "skills from Git", { workers: workerList, load: async () => new Map() }),
+  store: skillStore,
+  push: () => syncSkills(),
+  log: (msg) => console.log(msg),
+});
 const skillsState = () => {
   const skills = skillStore.list();
-  return { skills, usage: skillStore.usage(skills) };
+  const g = settings.raw.skillsGit;
+  return {
+    skills,
+    usage: skillStore.usage(skills),
+    git: { enabled: g.enabled, url: g.url, branch: g.branch, path: g.path, env: g.env, managed: g.managed, lastSha: g.lastSha, lastSyncAt: g.lastSyncAt, lastError: g.lastError, webhookSecret: g.webhookSecret },
+  };
 };
 /** After a change: the new state, and where it went. */
 const skillsReply = async (c: Context, extra: Record<string, unknown> = {}) => c.json({ ...skillsState(), ...extra, sync: await syncSkills() });
@@ -1381,6 +1409,38 @@ api.post("/skills", async (c) => {
   return skillsReply(c);
 });
 api.post("/skills/sync", (c) => skillsReply(c));
+api.put("/skills/git", async (c) => {
+  const input = await body(
+    c,
+    z.object({ enabled: z.boolean().optional(), url: z.string().trim().max(500).optional(), branch: z.string().trim().max(200).optional(), path: z.string().trim().max(200).optional(), env: z.string().trim().max(63).optional() }),
+  );
+  const cur = settings.raw.skillsGit;
+  const next = { ...cur, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
+  next.path = next.path.replace(/^\/+|\/+$/g, "");
+  checkOrThrow(validateSkillsGit(next));
+  if (next.env && next.env !== cur.env && !isPool(next.env) && !(await envs.list()).some((e) => e.name === next.env)) throw new HttpError(400, `No environment named ${next.env}`);
+  // A different repository or folder: what the old one synced is no longer Git's to delete.
+  const moved = next.url !== cur.url || next.path !== cur.path;
+  settings.update({ skillsGit: { ...next, ...(moved ? { managed: [], lastSha: undefined, lastError: undefined } : {}) } });
+  if (next.enabled) void skillsGit.sync(true).catch(() => undefined);
+  return c.json(skillsState());
+});
+/** Syncs now, even when the branch hasn't moved. */
+api.post("/skills/git/sync", async (c) => {
+  const s = settings.raw.skillsGit;
+  if (!s.url || !s.env) throw new HttpError(409, "Set up the repository and environment first");
+  let result: Awaited<ReturnType<typeof skillsGit.sync>> | undefined;
+  try {
+    result = await skillsGit.sync(true);
+  } catch (e) {
+    throw new HttpError(502, `Sync failed: ${(e as Error).message}`);
+  }
+  return c.json({ ...skillsState(), result });
+});
+api.post("/skills/git/webhook-secret", (c) => {
+  settings.update({ skillsGit: { ...settings.raw.skillsGit, webhookSecret: newWebhookSecret() } });
+  return c.json(skillsState());
+});
 api.post(
   "/skills/import",
   // Base64 grows the upload by a third.
@@ -1862,6 +1922,7 @@ function start(): void {
     });
     startGiteaSweep();
     reviewRunner.start();
+    skillsGit.start();
     setInterval(() => void workerCleanup(), GC_EVERY_MS).unref();
     directory
       .refresh()

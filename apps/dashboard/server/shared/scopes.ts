@@ -43,9 +43,6 @@ export const SCOPE_INFO: ScopeInfo[] = [
   { scope: "threads:read", group: "Threads", label: "Read threads", description: "Projects, threads, their timelines and live event streams.", kinds: ["user", "management"] },
   { scope: "threads:write", group: "Threads", label: "Run agents", description: "Start threads and send messages. Agents run with full access in the environment.", kinds: ["user", "management"] },
   { scope: "models", group: "Models", label: "Call models", description: "The OpenAI-, Anthropic- and Gemini-compatible model endpoints (/cpa).", kinds: ["user", "management"] },
-  { scope: "boards:read", group: "Boards", label: "Read boards", description: "Boards, their cards and activity.", kinds: ["user", "management"] },
-  { scope: "boards:write", group: "Boards", label: "Edit cards", description: "Create cards, change them and comment, as on the Boards page.", kinds: ["user", "management"] },
-  { scope: "codemaps:read", group: "Code maps", label: "Read code maps", description: "The tracked repositories and their maps.", kinds: ["user", "management"] },
   { scope: "usage:read", group: "Usage", label: "Read my usage", description: "Your 5-hour and weekly usage windows.", kinds: ["user"] },
   { scope: "users:read", group: "Users", label: "Read users", description: "List users and their environments.", kinds: ["management"] },
   { scope: "users:write", group: "Users", label: "Manage users", description: "Create, update, disable and delete users, and reset passwords.", kinds: ["management"] },
@@ -53,6 +50,9 @@ export const SCOPE_INFO: ScopeInfo[] = [
   { scope: "limits:write", group: "Limits", label: "Manage usage limits", description: "Reset users' windows and change the limit policy.", kinds: ["management"] },
   { scope: "proxy:read", group: "Model proxy", label: "Read model proxy", description: "Pool accounts, subscription limits, routing and usage statistics.", kinds: ["management"] },
   { scope: "proxy:write", group: "Model proxy", label: "Manage model proxy", description: "Disable, refresh, verify and remove accounts, reset cooldowns, redeem resets, change routing.", kinds: ["management"] },
+  { scope: "boards:read", group: "Boards", label: "Read boards", description: "Boards, their cards and activity.", kinds: ["user", "management"] },
+  { scope: "boards:write", group: "Boards", label: "Edit cards", description: "Create cards, change them and comment, as on the Boards page.", kinds: ["user", "management"] },
+  { scope: "codemaps:read", group: "Code maps", label: "Read code maps", description: "The tracked repositories and their maps.", kinds: ["user", "management"] },
 ];
 
 /** Scopes that come with another one. */
@@ -114,7 +114,7 @@ export const PRESETS: Record<ApiKeyKind, ScopePreset[]> = {
   management: [
     { id: "admin", label: "Full admin", description: "Everything, including users, limits and the model proxy.", scopes: scopesFor("management") },
     { id: "ops", label: "Operations", description: "Create, control and delete environments, and run agents in them.", scopes: normalizeScopes("management", ["envs:admin", "envs:control", "threads:write"]) },
-    { id: "monitor", label: "Monitoring", description: "Read everything: environments, threads, users, limits and the proxy.", scopes: readScopes("management") },
+    { id: "monitor", label: "Monitoring", description: "Read everything: environments, threads, users, limits, the proxy, boards and code maps.", scopes: readScopes("management") },
     { id: "models", label: "Models only", description: "Call models through the pool. Counted in usage statistics, never limited.", scopes: ["models"] },
     { id: "threads", label: "Threads", description: "Start and follow threads in the key's environments.", scopes: normalizeScopes("management", ["envs:read", "threads:write"]) },
   ],

@@ -24,6 +24,8 @@ import {
   TMP_SUFFIX,
   validateSkillName,
   withFrontmatter,
+  parseScope,
+  SCOPES_FILE,
 } from "./skills.js";
 import type { SkillFileInfo, SkillSummary, SkillsUsage } from "./shared/types.js";
 import { readZip, writeZip, ZipError, type ZipEntry } from "./zip.js";
@@ -85,6 +87,9 @@ export function looksLikeText(buf: Buffer): boolean {
 }
 
 export class SkillStore {
+  /** Skills that Git sync owns (skillsgit.ts sets it), so the page can say so. */
+  gitManaged: () => string[] = () => [];
+
   constructor(readonly root: string) {}
 
   private dir(name: string): string {
@@ -140,9 +145,12 @@ export class SkillStore {
     const text = skillMd ? readFileSync(skillMd.full, "utf8") : undefined;
     const fm = text !== undefined ? parseFrontmatter(text) : undefined;
     const infos: SkillFileInfo[] = files.map((f) => ({ path: f.path, size: f.size, updatedAt: Math.round(f.mtime), text: isTextPath(f.path) }));
+    const scope = fm ? parseScope(fm) : null;
     return {
       name,
       description: fm?.description,
+      ...(scope ? { scope: scope.tags } : {}),
+      ...(this.gitManaged().includes(name) ? { source: "git" as const } : {}),
       files: infos,
       size: files.reduce((n, f) => n + f.size, 0),
       updatedAt: Math.round(Math.max(0, ...files.map((f) => f.mtime))),
@@ -478,6 +486,13 @@ export class SkillStore {
         return { path: f.path, data };
       }),
     }));
+    // Who each skill is for (SKILL.md's t3m-scope), for agent-guidance.sh: "<skill>\t<tag>,<tag>".
+    const scopes: string[] = [];
+    for (const s of skills) {
+      const md = s.files.find((f) => f.path === SKILL_FILE);
+      const scope = md ? parseScope(parseFrontmatter(md.data.toString("utf8"))) : null;
+      if (scope) scopes.push(`${s.name}\t${scope.tags.join(",")}`);
+    }
     const gen = h.digest("hex").slice(0, 16);
     const base = SKILLS_DIR.replace(/^\//, "");
     const out: TarFile[] = [
@@ -501,6 +516,7 @@ export class SkillStore {
       out.push(...files);
     }
     out.push({ name: `${base}/${gen}/${GENERATION_FILES}`, content: paths.map((p) => `${p}\n`).join(""), mode: 0o644 });
+    out.push({ name: `${base}/${gen}/${SCOPES_FILE}`, content: scopes.map((l) => `${l}\n`).join(""), mode: 0o644 });
     // Last, so the pointer only moves once the generation is in place.
     out.push({ name: `${base}/current`, content: `${gen}\n`, mode: 0o644 });
     return { gen, files: out, paths };
