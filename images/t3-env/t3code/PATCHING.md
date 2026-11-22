@@ -112,6 +112,7 @@ redo the other side's change in `.build/t3code`, then run `npm run save`.
 | `npm run upgrade -- <ref> [--force]` | Move the pin and 3-way merge the patches |
 | `npm run build [-- --force]` | `sync`, then upstream's release build, then unpack into `dist/` |
 | `npm run build:desktop [-- --platform linux\|win\|mac] [--arch x64\|arm64] [--no-cloud] [--force]` | `sync`, then the T3 Manager desktop installers into `dist-desktop/<platform>-<arch>/` (see [Desktop builds](#desktop-builds)) |
+| `npm run digest` | Print the build digest (pin, patches, shared packages) a build bakes in; the desktop updater compares it |
 | `npm run clean` | Remove `.build/`, `dist/` and `dist-desktop/` |
 | `npm test` | Tests for these scripts |
 
@@ -157,12 +158,14 @@ its "Build desktop artifact" step).
 
 `npm run build:desktop` builds the patched checkout into a desktop app named
 **T3 Manager**. It behaves like official T3 Code with our patches, installs
-next to it, and never auto-updates.
+next to it, and updates itself by rebuilding from this repo (see
+[Desktop updates](#desktop-updates)).
 
 | Platform | Command | Host | Output in `dist-desktop/<platform>-<arch>/` |
 | --- | --- | --- | --- |
 | Linux | `npm run build:desktop` | Linux, same arch | `T3-Manager-<version>-<arch>.AppImage` and `.deb` (package `t3manager`) |
 | Windows | `npm run build:desktop -- --platform win` | Linux x64 (cross-build) | `T3-Manager-<version>-x64.exe` (NSIS installer) |
+| Windows | `npm run build:desktop` | Windows, same arch (native) | `T3-Manager-<version>-<arch>.exe`, without the WSL runtime |
 | macOS | `npm run build:desktop` | a Mac | `T3-Manager-<version>-<arch>.dmg` and `.zip` |
 
 Each output folder also has `t3m-build.json`: commit, patch digest, target,
@@ -176,6 +179,7 @@ right-click → Open (or `xattr -dr com.apple.quarantine "/Applications/T3 Manag
 - **Linux:** git, cargo, cc, make, python3, pkg-config with `libsecret-1-dev`, ImageMagick, the host's Rust target, and Electron's runtime libraries (`libgtk-3-0t64 libnss3 libasound2t64 libgbm1`), because packaging runs the built app once to warm its compile cache.
 - **Windows:** also everything `npm run build` needs (patchelf, ldd, tar), since it embeds the Linux CLI archive as its WSL runtime, plus `cargo install --locked cargo-xwin` and `rustup target add x86_64-pc-windows-msvc`. cargo-xwin downloads the MSVC CRT and Windows SDK on first use.
 - **macOS:** Xcode command line tools (clang, sips, iconutil) and the Rust target for the arch.
+- **Windows (native):** Git for Windows, Rust with the MSVC target (`rustup target add x86_64-pc-windows-msvc`), Python 3, and Visual Studio Build Tools with the C++ workload (node-gyp). Upstream's exact Node comes from `mise`, or put that version on PATH. A native build leaves out the WSL runtime (the Linux CLI archive), which upstream treats as optional: the T3 Manager app never runs a local environment, in WSL or not.
 
 The build checks them all before the long JS build, and names what's missing.
 It also downloads Electron and electron-builder's packaging tools.
@@ -195,12 +199,12 @@ gets there. The build therefore points `ELECTRON_BUILDER_NSIS_DIR` at
 the long `app-builder-lib` path for a short symlink in `/tmp`
 (`prepareNsis` in `scripts/lib/desktop.ts`).
 
-**No auto-update.** Upstream writes an update feed (`app-update.yml`) only when
-the build sees `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`.
+**No release feed.** Upstream writes an electron-updater feed (`app-update.yml`)
+only when the build sees `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`.
 `desktopBuildEnv` in `scripts/lib/desktop.ts` clears those, plus every signing
 variable. After packaging, the build fails if any `latest*.yml` or
-`app-update.yml` was written, or if the deb contains one. With no feed the app
-shows "Updates unavailable".
+`app-update.yml` was written, or if the deb contains one. The app updates
+through [Desktop updates](#desktop-updates) instead.
 
 ### Identity patches
 
@@ -246,6 +250,44 @@ The callback is loopback rather than `t3code://` because that scheme is shared
 with official T3 Code. Environments are added through upstream's own
 `connectPairing`, so they're ordinary saved environments; hiding one is
 upstream's enable switch.
+
+### Desktop updates
+
+The app updates itself from this repo instead of a release feed. The build bakes in
+its digest (`T3M_PATCHES_SHA256`, the same value `npm run digest` prints) and the repo
+and branch to follow: `T3M_UPDATE_REPO` (default
+`https://git.taile67276.ts.net/BloxBlast/t3-manager.git`) and `T3M_UPDATE_BRANCH`
+(default `master`). Set either variable when you build to point the app elsewhere.
+A rebuilt app keeps following the same source.
+
+- **Check** (15 seconds after launch, then every 6 hours, or from Settings or the menu):
+  keeps a shallow clone in `<T3 home>/updater/t3-manager` (`~/.t3manager/updater`), fetches the
+  branch, runs `npm run digest` there and offers an update when it differs from the app's.
+- **Download** (only when clicked) runs `node scripts/t3code.ts build-desktop` in that clone.
+  Upstream's progress bar follows the build's `[n/total]` steps. The output is in
+  `<T3 home>/logs/desktop-update-build.log`. The clone keeps `.build/` (the upstream
+  clone, `node_modules`) between updates, so it takes several GB.
+- **Restart to update** installs what the build made. On Windows it runs the NSIS installer
+  silently, which starts the app again. On macOS a script swaps the `.app` once the app has
+  quit, then reopens it. On Linux it replaces the running AppImage, or runs
+  `pkexec dpkg -i` for a deb install. Anything else is left for you to install by hand.
+
+Each machine needs the [desktop build tools](#desktop-builds) for its platform, plus Node 24
+or newer on PATH. The Gitea token goes in Settings → Connections → T3 Manager → Desktop app
+updates. It is stored encrypted with safeStorage in `<T3 home>/t3manager-updater.json`
+(it isn't saved without a keyring). It is sent only to the clone and fetch, as an
+`Authorization: token` header scoped to the repo's origin through `GIT_CONFIG_*`
+variables. It never goes in argv, the remote URL, `.git/config` or the build.
+
+| Patch | Does |
+| --- | --- |
+| `apps/desktop/src/t3manager/T3ManagerUpdates.ts` (new) | The updater: a replacement for upstream's `DesktopUpdates` service, so upstream's update button, sidebar pill and menu item drive it |
+| `apps/desktop/src/main.ts` | Uses `T3ManagerUpdates.layer` instead of upstream's `DesktopUpdates.layer` |
+| `apps/desktop/vite.config.ts` | Bakes the digest, repo and branch into the main process |
+| `ipc/methods/t3Manager.ts`, `preload.ts`, `packages/contracts/src/ipc.ts`, `apps/web/src/t3manager/T3ManagerAccountSection.tsx` | The token ops (`getUpdaterToken` returns only whether one is saved) and the Settings row |
+
+When merging upstream, keep `T3ManagerUpdates` matching upstream's `DesktopUpdates`
+service interface.
 
 ### Local environment
 

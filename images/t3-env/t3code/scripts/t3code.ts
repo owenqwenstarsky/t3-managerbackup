@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { build } from "./lib/build.ts";
+import { build, patchesDigest } from "./lib/build.ts";
 import { buildDesktop, parseDesktopArgs } from "./lib/desktop.ts";
 import { GitError } from "./lib/git.ts";
 import { c, UserError } from "./lib/report.ts";
@@ -19,6 +19,7 @@ const USAGE = `usage: npm run <command> [-- options]
   build [--force]           sync, build upstream's CLI archive, and unpack it into dist/
   build-desktop [--platform linux|win|mac] [--arch x64|arm64] [--no-cloud] [--force]
                             sync and build the T3 Manager desktop installers into dist-desktop/
+  digest                    print the build digest (pin + patches + shared packages) a build bakes in
   clean                     remove .build/, dist/ and dist-desktop/
 
 See PATCHING.md for the workflow.`;
@@ -58,6 +59,11 @@ function main(): boolean {
     case "build-desktop":
       // Takes option values (--platform win), which the flag set above can't hold.
       return buildDesktop(ctx, parseDesktopArgs(rest, { platform: process.platform, arch: process.arch }));
+    case "digest":
+      // The desktop app's updater compares this with its own baked-in digest (T3ManagerUpdates.ts).
+      allow();
+      console.log(patchesDigest(ctx).sha);
+      return true;
     case "clean":
       allow();
       for (const d of [".build", "dist", "dist-desktop"]) fs.rmSync(path.join(root, d), { recursive: true, force: true });

@@ -1,0 +1,29 @@
+# Desktop updates (see PATCHING.md → Desktop updates): swaps upstream's release-feed DesktopUpdates layer for T3ManagerUpdates, which rebuilds from the repo.
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 9c79b66d06ad978c03cab38d163fbc2e0cd79abe..d5c3d75b963ea3ab64a6f737784c3b29214e0d71 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -67,8 +67,7 @@ import * as DesktopState from "./app/DesktopState.ts";
+ import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
+ import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
+ import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
+-import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
+-import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
++import * as T3ManagerUpdates from "./t3manager/T3ManagerUpdates.ts";
+ import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
+ import * as LinuxBrowserSecret from "./preview/BrowserImport/LinuxBrowserSecret.ts";
+ import * as BrowserSession from "./preview/BrowserSession.ts";
+@@ -218,11 +217,8 @@ const layerDesktopApplication = Layer.mergeAll(
+ ).pipe(
+   Layer.provideMerge(layerDesktopSnapShot),
+   Layer.provideMerge(
+-    DesktopUpdates.layer.pipe(
+-      Layer.provide(DesktopUpdatePolicy.layer),
+-      // The same layer as the foundation's, so the policy is still read once.
+-      Layer.provide(DesktopManagedPolicy.layer),
+-    ),
++    // T3 Manager updates by rebuilding from its repo, not from upstream's release feed.
++    T3ManagerUpdates.layer,
+   ),
+   // Updates closes the same tunnels the SSH IPC opens before quitAndInstall.
+   Layer.provideMerge(layerDesktopSsh),

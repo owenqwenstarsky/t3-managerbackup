@@ -25,28 +25,71 @@ export interface Toolchain {
 
 export const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
 
+/** Windows looks up `pnpm` as pnpm.cmd and so on; elsewhere the name is the file. */
+function executableNames(cmd: string, env: NodeJS.ProcessEnv): string[] {
+  if (process.platform !== "win32" || path.extname(cmd)) return [cmd];
+  const exts = (pathValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  return exts.map((ext) => `${cmd}${ext.toLowerCase()}`);
+}
+
+/** Windows env keys are case-insensitive, but a copied env object isn't: read PATH as Path too. */
+function pathValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (env[key] !== undefined) return env[key];
+  const found = Object.keys(env).find((k) => k.toUpperCase() === key);
+  return found === undefined ? undefined : env[found];
+}
+
+/** Sets PATH, dropping any other spelling (Path) so a child on Windows sees exactly one. */
+export function setPath(env: NodeJS.ProcessEnv, value: string): void {
+  for (const k of Object.keys(env)) if (k.toUpperCase() === "PATH") delete env[k];
+  env.PATH = value;
+}
+
 export function which(cmd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const dir of (env.PATH ?? "").split(path.delimiter)) {
-    const p = path.join(dir, cmd);
-    try {
-      fs.accessSync(p, fs.constants.X_OK);
-      return p;
-    } catch {
-      /* keep looking */
+  for (const dir of (pathValue(env, "PATH") ?? "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of executableNames(cmd, env)) {
+      const p = path.join(dir, name);
+      try {
+        fs.accessSync(p, fs.constants.X_OK);
+        if (fs.statSync(p).isFile()) return p;
+      } catch {
+        /* keep looking */
+      }
     }
   }
   return null;
 }
 
+/** Quotes one argument for cmd.exe (our arguments are flags and paths). */
+export function cmdQuote(arg: string): string {
+  return /^[\w@+=:,./\\-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '""')}"`;
+}
+
+/**
+ * The file and arguments to spawn. On Windows, npm-style shims (pnpm.cmd, vp.cmd) can only run
+ * through cmd.exe, so those go through `cmd /d /s /c` with quoted arguments.
+ */
+export function spawnTarget(cmd: string, args: string[], env: NodeJS.ProcessEnv): { file: string; args: string[]; verbatim: boolean } {
+  if (process.platform !== "win32") return { file: cmd, args, verbatim: false };
+  const resolved = path.isAbsolute(cmd) ? cmd : (which(cmd, env) ?? cmd);
+  if (!/\.(cmd|bat)$/i.test(resolved)) return { file: resolved, args, verbatim: false };
+  const line = [resolved, ...args].map(cmdQuote).join(" ");
+  return { file: pathValue(env, "COMSPEC") ?? "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
+}
+
 export function capture(cmd: string, args: string[], env?: NodeJS.ProcessEnv): { ok: boolean; out: string } {
-  const r = spawnSync(cmd, args, { env: env ?? process.env, encoding: "utf8" });
+  const e = env ?? process.env;
+  const t = spawnTarget(cmd, args, e);
+  const r = spawnSync(t.file, t.args, { env: e, encoding: "utf8", windowsVerbatimArguments: t.verbatim });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
 }
 
 /** Runs one build command with live output; a failure names the step and the command. */
 export function run(step: string, cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): void {
   console.log(c.dim(`$ ${[cmd, ...args].join(" ")}`));
-  const r = spawnSync(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: "inherit" });
+  const t = spawnTarget(cmd, args, opts.env);
+  const r = spawnSync(t.file, t.args, { cwd: opts.cwd, env: opts.env, stdio: "inherit", windowsVerbatimArguments: t.verbatim });
   if (r.error) throw new UserError(`${step}: couldn't run ${cmd}: ${r.error.message}`);
   if (r.status !== 0) {
     throw new UserError(`${step} failed: \`${[cmd, ...args].join(" ")}\` exited with ${r.status ?? r.signal}`, [
@@ -69,7 +112,11 @@ function nodeBinDir(version: string): string {
       if (install.status !== 0) throw new UserError(`\`mise install node@${version}\` failed`);
       where = capture("mise", ["where", `node@${version}`]);
     }
-    if (where.ok) return path.join(where.out.split("\n").pop()!.trim(), "bin");
+    // mise's Windows Node has node.exe at the top of the install; elsewhere it's in bin/.
+    if (where.ok) {
+      const dir = where.out.split("\n").pop()!.trim();
+      return process.platform === "win32" ? dir : path.join(dir, "bin");
+    }
   }
   throw new UserError(`upstream builds its executable with exactly Node ${version}, but this is Node ${process.versions.node}`, [
     `run \`mise exec node@${version} -- npm run build\`, or put Node ${version} on PATH`,
@@ -120,19 +167,15 @@ export function toolchain(ctx: Ctx, opts: ToolchainOptions): Toolchain {
   }
   const nodeBin = nodeBinDir(node);
   const tools = path.join(ctx.root, ".build", "tools");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: [path.join(tools, "node_modules", ".bin"), path.join(ctx.checkout, "node_modules", ".bin"), nodeBin, process.env.PATH].join(path.delimiter),
-    CI: "true",
-    T3CODE_TELEMETRY_CHANNEL: "dev",
-  };
+  const env: NodeJS.ProcessEnv = { ...process.env, CI: "true", T3CODE_TELEMETRY_CHANNEL: "dev" };
+  setPath(env, [path.join(tools, "node_modules", ".bin"), path.join(ctx.checkout, "node_modules", ".bin"), nodeBin, pathValue(process.env, "PATH")].join(path.delimiter));
   delete env.npm_config_prefix;
 
   // pnpm at upstream's exact version, installed under .build/tools (Corepack left Node in v25).
   const pnpmPkg = path.join(tools, "node_modules", "pnpm", "package.json");
   if (!fs.existsSync(pnpmPkg) || readJson(pnpmPkg).version !== pnpm) {
     fs.mkdirSync(tools, { recursive: true });
-    run("installing pnpm", path.join(nodeBin, "npm"), ["install", "--prefix", tools, "--no-save", "--no-audit", "--no-fund", "--loglevel=error", `pnpm@${pnpm}`], { cwd: tools, env });
+    run("installing pnpm", path.join(nodeBin, process.platform === "win32" ? "npm.cmd" : "npm"), ["install", "--prefix", tools, "--no-save", "--no-audit", "--no-fund", "--loglevel=error", `pnpm@${pnpm}`], { cwd: tools, env });
   }
 
   return { env, node, pnpm };

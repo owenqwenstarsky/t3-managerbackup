@@ -1,17 +1,19 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): Settings → Environments account section (new file).
+# Desktop updates (see PATCHING.md → Desktop updates): the Gitea token row.
 diff --git a/apps/web/src/t3manager/T3ManagerAccountSection.tsx b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c92095b95c75c2cb22c4017b4676088a854fcc6
+index 0000000000000000000000000000000000000000..d27d7cb58828f9ee58e62c9df4768f4f555ba1c9
 --- /dev/null
 +++ b/apps/web/src/t3manager/T3ManagerAccountSection.tsx
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,234 @@
 +import type { T3ManagerEnv } from "@t3tools/contracts";
-+import { type ReactNode, useSyncExternalStore } from "react";
++import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 +
 +import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 +import { useSearchableSetting } from "../components/settings/settingsSearch";
 +import { Badge } from "../components/ui/badge";
 +import { Button } from "../components/ui/button";
++import { Input } from "../components/ui/input";
 +import { formatRelativeElapsed } from "../timestampFormat";
 +import {
 +  hideAllNotMine,
@@ -61,6 +63,7 @@ index 0000000000000000000000000000000000000000..1c92095b95c75c2cb22c4017b4676088
 +        <div className="max-w-md px-3 py-3 sm:px-4">
 +          <T3ManagerSignInForm size="compact" />
 +        </div>
++        <UpdaterTokenRow />
 +      </SettingsSection>
 +    );
 +  }
@@ -133,6 +136,7 @@ index 0000000000000000000000000000000000000000..1c92095b95c75c2cb22c4017b4676088
 +          {renderRows(hidden)}
 +        </>
 +      )}
++      <UpdaterTokenRow />
 +    </SettingsSection>
 +  );
 +}
@@ -149,5 +153,90 @@ index 0000000000000000000000000000000000000000..1c92095b95c75c2cb22c4017b4676088
 +      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
 +      {children}
 +    </div>
++  );
++}
++
++/** The Gitea token the desktop app clones its repo with to build updates. */
++function UpdaterTokenRow() {
++  const bridge = t3ManagerBridge();
++  const [saved, setSaved] = useState<boolean | null>(null);
++  const [draft, setDraft] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads whether the desktop main process has a token saved.
++  useEffect(() => {
++    let live = true;
++    void bridge?.getUpdaterToken?.().then((result) => {
++      if (live && result.ok) setSaved(result.value.saved);
++    });
++    return () => {
++      live = false;
++    };
++  }, [bridge]);
++
++  const setUpdaterToken = bridge?.setUpdaterToken;
++  if (!setUpdaterToken) return null;
++
++  const save = async (token: string | null) => {
++    setBusy(true);
++    setError(null);
++    const result = await setUpdaterToken(token);
++    setBusy(false);
++    if (!result.ok) {
++      setError(result.error);
++      return;
++    }
++    setSaved(result.value.saved);
++    setDraft("");
++  };
++
++  return (
++    <SettingsRow
++      title="Desktop app updates"
++      description={
++        <>
++          A Gitea access token with read access to the T3 Manager repo. The app clones it to build
++          updates. {saved ? "A token is saved." : "No token saved."}
++          {error ? <span className="block text-destructive">{error}</span> : null}
++        </>
++      }
++      control={
++        <form
++          className="flex flex-wrap items-center gap-1"
++          onSubmit={(event) => {
++            event.preventDefault();
++            if (draft.trim()) void save(draft);
++          }}
++        >
++          <div className="w-44">
++            <Input
++              size="compact"
++              type="password"
++              value={draft}
++              placeholder={saved ? "Replace token" : "Gitea token"}
++              autoComplete="off"
++              spellCheck={false}
++              disabled={busy}
++              aria-label="Gitea token"
++              onChange={(event) => setDraft(event.target.value)}
++            />
++          </div>
++          <Button size="xs" variant="outline" type="submit" disabled={busy || !draft.trim()}>
++            Save
++          </Button>
++          {saved ? (
++            <Button
++              size="xs"
++              variant="ghost-destructive"
++              disabled={busy}
++              onClick={() => void save(null)}
++            >
++              Remove
++            </Button>
++          ) : null}
++        </form>
++      }
++    />
 +  );
 +}

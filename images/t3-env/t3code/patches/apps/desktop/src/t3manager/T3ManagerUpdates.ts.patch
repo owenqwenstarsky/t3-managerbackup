@@ -1,0 +1,801 @@
+# Desktop updates (see PATCHING.md → Desktop updates): the updater that clones the t3-manager repo, compares build digests, runs build-desktop and installs the result (new file).
+diff --git a/apps/desktop/src/t3manager/T3ManagerUpdates.ts b/apps/desktop/src/t3manager/T3ManagerUpdates.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dfa2b5730bd25ade8dea6aba4710bcbb4fea9e37
+--- /dev/null
++++ b/apps/desktop/src/t3manager/T3ManagerUpdates.ts
+@@ -0,0 +1,794 @@
++// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- git and the build are long child processes; the updater core is plain TypeScript, like T3ManagerAccount.
++// Stands in for upstream's DesktopUpdates: instead of a release feed, it compares the t3-manager
++// repo branch's build digest (`npm run digest`) with this build's, rebuilds with the repo's own
++// `build-desktop` on request, and installs that, so upstream's update UI drives it unchanged.
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++import * as NodeFSP from "node:fs/promises";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import type {
++  DesktopUpdateActionResult,
++  DesktopUpdateCheckResult,
++  DesktopUpdateState,
++} from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as PubSub from "effect/PubSub";
++import * as Ref from "effect/Ref";
++import * as Schedule from "effect/Schedule";
++import * as Stream from "effect/Stream";
++
++import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
++import * as DesktopState from "../app/DesktopState.ts";
++import * as ElectronApp from "../electron/ElectronApp.ts";
++import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
++import * as ElectronWindow from "../electron/ElectronWindow.ts";
++import * as IpcChannels from "../ipc/channels.ts";
++import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
++import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
++
++declare const __T3M_PATCHES_SHA256__: string | undefined;
++declare const __T3M_UPDATE_REPO__: string | undefined;
++declare const __T3M_UPDATE_BRANCH__: string | undefined;
++
++const FIRST_CHECK_DELAY = "15 seconds";
++const CHECK_INTERVAL = "6 hours";
++const PATCH_TREE = NodePath.join("images", "t3-env", "t3code");
++export const TOKEN_HINT = "Add a Gitea token in Settings → Connections → T3 Manager.";
++
++export interface UpdateSource {
++  /** Build digest of this app (pin + patches + shared packages); empty in dev builds. */
++  readonly digest: string;
++  readonly repo: string;
++  readonly branch: string;
++}
++
++export function bakedUpdateSource(): UpdateSource {
++  return {
++    digest: typeof __T3M_PATCHES_SHA256__ === "string" ? __T3M_PATCHES_SHA256__ : "",
++    repo: typeof __T3M_UPDATE_REPO__ === "string" ? __T3M_UPDATE_REPO__ : "",
++    branch:
++      typeof __T3M_UPDATE_BRANCH__ === "string" && __T3M_UPDATE_BRANCH__
++        ? __T3M_UPDATE_BRANCH__
++        : "master",
++  };
++}
++
++const ANSI = /\u001b\[[0-9;]*m/g;
++
++/** `[n/total] title` step headers from the patch tree's build scripts (scripts/lib/build.ts stepper). */
++export function parseStepLine(line: string): { step: number; total: number; title: string } | null {
++  const m = /^\s*\[(\d+)\/(\d+)\]\s+(.+?)\s*$/.exec(line.replace(ANSI, ""));
++  if (!m) return null;
++  const step = Number(m[1]);
++  const total = Number(m[2]);
++  return step >= 1 && total >= step ? { step, total, title: m[3]! } : null;
++}
++
++/** The build's own `error: …` line, which names what went wrong (scripts/t3code.ts). */
++export function lastErrorLine(output: string): string | null {
++  const lines = output
++    .replace(ANSI, "")
++    .split(/\r?\n/)
++    .map((l) => l.trim());
++  for (let i = lines.length - 1; i >= 0; i--) {
++    if (/^(error|git failed):/.test(lines[i]!)) return lines[i]!;
++  }
++  return null;
++}
++
++/**
++ * Git config for one command through the environment: the token goes in an Authorization header
++ * scoped to the repo's origin, so it never appears in argv, the remote URL or .git/config.
++ */
++export function gitAuthEnv(repo: string, token: string | null): Record<string, string> {
++  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
++  if (!token) return env;
++  const origin = new URL(repo).origin;
++  return {
++    ...env,
++    GIT_CONFIG_COUNT: "1",
++    GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
++    GIT_CONFIG_VALUE_0: `Authorization: token ${token}`,
++  };
++}
++
++export function isAuthFailure(output: string): boolean {
++  return /authentication failed|could not read username|terminal prompts disabled|invalid username or password|\b(401|403)\b/i.test(
++    output,
++  );
++}
++
++export function redactToken(text: string, token: string | null): string {
++  return token ? text.split(token).join("[token]") : text;
++}
++
++export type InstallPlan =
++  | { readonly kind: "windows"; readonly installer: string }
++  | { readonly kind: "mac"; readonly zip: string; readonly app: string }
++  | { readonly kind: "appimage"; readonly source: string; readonly target: string }
++  | { readonly kind: "deb"; readonly deb: string }
++  | { readonly kind: "manual"; readonly folder: string; readonly reason: string };
++
++export interface InstallHost {
++  readonly platform: NodeJS.Platform;
++  readonly execPath: string;
++  /** $APPIMAGE: the running AppImage file. */
++  readonly appImage: string | undefined;
++  /** Installed from the .deb (resources/package-type says so). */
++  readonly isDeb: boolean;
++  readonly writable: (dir: string) => boolean;
++}
++
++/** How this copy of the app gets replaced by the files `build-desktop` wrote. */
++export function planInstall(artifacts: readonly string[], host: InstallHost): InstallPlan {
++  const find = (ext: string) => artifacts.find((f) => f.toLowerCase().endsWith(ext));
++  const folder = artifacts[0] ? NodePath.dirname(artifacts[0]) : "";
++  const manual = (reason: string): InstallPlan => ({ kind: "manual", folder, reason });
++  switch (host.platform) {
++    case "win32": {
++      const installer = find(".exe");
++      return installer
++        ? { kind: "windows", installer }
++        : manual("the build made no .exe installer");
++    }
++    case "darwin": {
++      const zip = find(".zip");
++      const app = NodePath.resolve(host.execPath, "..", "..", "..");
++      if (!zip) return manual("the build made no .zip");
++      if (!app.endsWith(".app")) return manual("this app isn't running from an .app bundle");
++      if (!host.writable(NodePath.dirname(app)))
++        return manual(`${NodePath.dirname(app)} isn't writable`);
++      return { kind: "mac", zip, app };
++    }
++    default: {
++      const appImage = find(".appimage");
++      const deb = find(".deb");
++      if (host.appImage && appImage) {
++        if (!host.writable(NodePath.dirname(host.appImage)))
++          return manual(`${NodePath.dirname(host.appImage)} isn't writable`);
++        return { kind: "appimage", source: appImage, target: host.appImage };
++      }
++      if (host.isDeb && deb) return { kind: "deb", deb };
++      return manual("this app wasn't installed as an AppImage or from the .deb");
++    }
++  }
++}
++
++const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
++
++/** Waits for the app to quit, swaps the bundle (putting the old one back on failure), reopens it. */
++export function macInstallScript(pid: number, zip: string, app: string): string {
++  const a = shQuote(app);
++  const old = shQuote(`${app}.t3m-old`);
++  return `#!/bin/sh
++while kill -0 ${pid} 2>/dev/null; do sleep 0.5; done
++tmp=$(mktemp -d) || { open ${a}; exit 1; }
++ditto -x -k ${shQuote(zip)} "$tmp" || { open ${a}; exit 1; }
++new=$(find "$tmp" -maxdepth 1 -name '*.app' | head -n 1)
++[ -n "$new" ] || { open ${a}; exit 1; }
++rm -rf ${old}
++mv ${a} ${old} || { open ${a}; exit 1; }
++if ditto "$new" ${a}; then rm -rf ${old}; else rm -rf ${a}; mv ${old} ${a}; fi
++rm -rf "$tmp"
++open ${a}
++`;
++}
++
++export interface TokenFileDeps {
++  readonly filePath: string;
++  readonly encrypt: (value: string) => Promise<Uint8Array | null>;
++  readonly decrypt: (value: Uint8Array) => Promise<string | null>;
++}
++
++/** The Gitea token, encrypted with safeStorage; never stored in plaintext. */
++export class UpdaterTokenFile {
++  private readonly deps: TokenFileDeps;
++
++  constructor(deps: TokenFileDeps) {
++    this.deps = deps;
++  }
++
++  async read(): Promise<string | null> {
++    let raw: Buffer;
++    try {
++      raw = await NodeFSP.readFile(this.deps.filePath);
++    } catch {
++      return null;
++    }
++    const token = await this.deps.decrypt(new Uint8Array(raw));
++    return token ? token : null;
++  }
++
++  async saved(): Promise<boolean> {
++    return (await this.read()) !== null;
++  }
++
++  async write(token: string | null): Promise<void> {
++    const value = token?.trim() ?? "";
++    if (!value) {
++      await NodeFSP.rm(this.deps.filePath, { force: true });
++      return;
++    }
++    if (/\s/.test(value)) throw new Error("A token can't contain spaces.");
++    const encrypted = await this.deps.encrypt(value);
++    if (!encrypted) {
++      throw new Error(
++        "This system has no secure storage (keyring), so the token can't be saved safely.",
++      );
++    }
++    await NodeFSP.mkdir(NodePath.dirname(this.deps.filePath), { recursive: true, mode: 0o700 });
++    const tmp = `${this.deps.filePath}.${NodeOS.hostname()}.tmp`;
++    await NodeFSP.writeFile(tmp, encrypted, { mode: 0o600 });
++    await NodeFSP.rename(tmp, this.deps.filePath);
++  }
++}
++
++interface Run {
++  readonly code: number | null;
++  readonly output: string;
++}
++
++export interface UpdaterDeps {
++  readonly source: UpdateSource;
++  /** Why updates are off for this build, or null. */
++  readonly disabledReason: string | null;
++  readonly initialState: DesktopUpdateState;
++  /** `<stateDir>/updater`: the clone lives in t3-manager/ below it. */
++  readonly workDir: string;
++  readonly logFile: string;
++  /** Read at every spawn: the login shell's PATH is applied to process.env after startup. */
++  readonly env: () => NodeJS.ProcessEnv;
++  readonly readToken: () => Promise<string | null>;
++  readonly installHost: () => InstallHost;
++  readonly pid: number;
++  readonly onState: (state: DesktopUpdateState) => void;
++  /** Quits, optionally relaunching `execPath` (the AppImage) first. */
++  readonly quit: (relaunch: { readonly execPath?: string } | null) => Promise<void>;
++  readonly now?: () => Date;
++}
++
++export class T3ManagerUpdater {
++  private state: DesktopUpdateState;
++  private checking: Promise<DesktopUpdateCheckResult> | null = null;
++  private action: "download" | "install" | null = null;
++  private remoteDigest: string | null = null;
++  private built: { digest: string; artifacts: string[] } | null = null;
++  private readonly deps: UpdaterDeps;
++
++  constructor(deps: UpdaterDeps) {
++    this.deps = deps;
++    this.state = deps.disabledReason
++      ? { ...deps.initialState, enabled: false, status: "disabled", message: deps.disabledReason }
++      : { ...deps.initialState, enabled: true, status: "idle", message: null };
++  }
++
++  get current(): DesktopUpdateState {
++    return this.state;
++  }
++
++  get busy(): boolean {
++    return this.checking !== null || this.action !== null;
++  }
++
++  get installing(): boolean {
++    return this.action === "install";
++  }
++
++  private get clone(): string {
++    return NodePath.join(this.deps.workDir, "t3-manager");
++  }
++
++  private set(patch: Partial<DesktopUpdateState>): DesktopUpdateState {
++    this.state = { ...this.state, ...patch };
++    this.deps.onState(this.state);
++    return this.state;
++  }
++
++  private exec(
++    cmd: string,
++    args: string[],
++    opts: {
++      cwd: string;
++      env?: Record<string, string>;
++      onLine?: (line: string) => void;
++      log?: NodeFS.WriteStream;
++    },
++  ): Promise<Run> {
++    return new Promise((resolve) => {
++      let output = "";
++      let pending = "";
++      const child = NodeChildProcess.spawn(cmd, args, {
++        cwd: opts.cwd,
++        env: { ...this.deps.env(), ...opts.env },
++        stdio: ["ignore", "pipe", "pipe"],
++        windowsHide: true,
++      });
++      const onData = (chunk: Buffer) => {
++        const text = chunk.toString("utf8");
++        output = (output + text).slice(-64_000);
++        opts.log?.write(text);
++        if (!opts.onLine) return;
++        pending += text;
++        const lines = pending.split(/\r?\n/);
++        pending = lines.pop() ?? "";
++        for (const line of lines) opts.onLine(line);
++      };
++      child.stdout.on("data", onData);
++      child.stderr.on("data", onData);
++      child.on("error", (error) => resolve({ code: null, output: `${output}\n${error.message}` }));
++      child.on("close", (code) => resolve({ code, output }));
++    });
++  }
++
++  /** Clones the branch, or moves the clone to its tip; keeps the gitignored build cache. */
++  private async syncClone(): Promise<void> {
++    const { repo, branch } = this.deps.source;
++    const token = await this.deps.readToken();
++    const auth = gitAuthEnv(repo, token);
++    const git = async (args: string[], cwd: string) => {
++      const r = await this.exec("git", ["-c", "core.autocrlf=false", ...args], { cwd, env: auth });
++      if (r.code === 0) return;
++      const output = redactToken(r.output, token).trim();
++      if (r.code === null && /ENOENT/.test(output))
++        throw new Error("Git isn't installed (or isn't on PATH).");
++      if (isAuthFailure(output)) {
++        throw new Error(
++          token
++            ? `The Gitea token was refused. ${TOKEN_HINT}`
++            : `The update repo needs a sign-in. ${TOKEN_HINT}`,
++        );
++      }
++      throw new Error(`git ${args[0]} failed: ${output.split("\n").pop() ?? output}`);
++    };
++    await NodeFSP.mkdir(this.deps.workDir, { recursive: true });
++    if (!NodeFS.existsSync(NodePath.join(this.clone, ".git"))) {
++      await NodeFSP.rm(this.clone, { recursive: true, force: true });
++      await git(
++        [
++          "clone",
++          "--depth",
++          "1",
++          "--branch",
++          branch,
++          "--config",
++          "core.autocrlf=false",
++          repo,
++          this.clone,
++        ],
++        this.deps.workDir,
++      );
++      return;
++    }
++    await git(["remote", "set-url", "origin", repo], this.clone);
++    await git(["fetch", "--depth", "1", "origin", branch], this.clone);
++    await git(["reset", "--hard", "FETCH_HEAD"], this.clone);
++    // No -x: .build/ (the upstream clone, node_modules) is reused by the next build.
++    await git(["clean", "-fd"], this.clone);
++  }
++
++  private async node(
++    args: string[],
++    opts: { onLine?: (line: string) => void; log?: NodeFS.WriteStream } = {},
++  ): Promise<Run> {
++    return this.exec("node", args, { cwd: NodePath.join(this.clone, PATCH_TREE), ...opts });
++  }
++
++  private async describeRemote(): Promise<{ digest: string; label: string }> {
++    const r = await this.node(["scripts/t3code.ts", "digest"]);
++    if (r.code === null)
++      throw new Error("Node.js 24 or newer is needed to update (node isn't on PATH).");
++    const digest = r.output.trim().split(/\s+/).pop() ?? "";
++    if (r.code !== 0 || !/^[0-9a-f]{64}$/.test(digest)) {
++      throw new Error(
++        `Couldn't read the update's version: ${lastErrorLine(r.output) ?? r.output.trim().split("\n").pop()}`,
++      );
++    }
++    const sha = (
++      await this.exec("git", ["rev-parse", "--short=10", "HEAD"], { cwd: this.clone })
++    ).output.trim();
++    let version = this.state.currentVersion;
++    try {
++      const upstream = JSON.parse(
++        await NodeFSP.readFile(NodePath.join(this.clone, PATCH_TREE, "upstream.json"), "utf8"),
++      );
++      if (typeof upstream.version === "string" && upstream.version) version = upstream.version;
++    } catch {
++      /* keep the running version */
++    }
++    return { digest, label: /^[0-9a-f]+$/.test(sha) ? `${version} (${sha})` : version };
++  }
++
++  check(_reason: string): Promise<DesktopUpdateCheckResult> {
++    if (!this.state.enabled || this.action !== null)
++      return Promise.resolve({ checked: false, state: this.state });
++    this.checking ??= this.runCheck().finally(() => {
++      this.checking = null;
++    });
++    return this.checking;
++  }
++
++  private async runCheck(): Promise<DesktopUpdateCheckResult> {
++    const before = this.state;
++    this.set({ status: "checking", message: null, errorContext: null });
++    try {
++      await this.syncClone();
++      const remote = await this.describeRemote();
++      this.remoteDigest = remote.digest;
++      const checkedAt = (this.deps.now?.() ?? new Date()).toISOString();
++      if (remote.digest === this.deps.source.digest) {
++        this.built = null;
++        return {
++          checked: true,
++          state: this.set({
++            status: "up-to-date",
++            availableVersion: null,
++            downloadedVersion: null,
++            downloadPercent: null,
++            checkedAt,
++            canRetry: false,
++          }),
++        };
++      }
++      if (this.built?.digest === remote.digest) {
++        return {
++          checked: true,
++          state: this.set({
++            status: "downloaded",
++            availableVersion: remote.label,
++            downloadedVersion: remote.label,
++            checkedAt,
++            canRetry: true,
++          }),
++        };
++      }
++      this.built = null;
++      return {
++        checked: true,
++        state: this.set({
++          status: "available",
++          availableVersion: remote.label,
++          downloadedVersion: null,
++          downloadPercent: null,
++          checkedAt,
++          canRetry: true,
++        }),
++      };
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error);
++      return {
++        checked: true,
++        state: this.set({
++          status: "error",
++          errorContext: "check",
++          message,
++          canRetry: true,
++          availableVersion: before.availableVersion,
++          downloadedVersion: before.downloadedVersion,
++        }),
++      };
++    }
++  }
++
++  /** Builds the checked-out branch with the repo's own `build-desktop`; resolves when it's done. */
++  async download(): Promise<DesktopUpdateActionResult> {
++    if (this.checking) await this.checking;
++    const s = this.state;
++    const offered =
++      s.status === "available" || (s.status === "error" && s.errorContext === "download");
++    if (!s.enabled || this.action !== null || !offered || this.remoteDigest === null) {
++      return { accepted: false, completed: false, state: s };
++    }
++    this.action = "download";
++    const digest = this.remoteDigest;
++    try {
++      this.set({
++        status: "downloading",
++        downloadPercent: 0,
++        message: "Starting the build",
++        errorContext: null,
++      });
++      const version = await this.exec("node", ["--version"], { cwd: this.deps.workDir });
++      const major = Number(/^v(\d+)\./.exec(version.output.trim())?.[1] ?? 0);
++      if (version.code !== 0 || major < 24) {
++        throw new Error(
++          `Building an update needs Node.js 24 or newer on PATH (found ${version.code === 0 ? version.output.trim() : "none"}).`,
++        );
++      }
++      await NodeFSP.mkdir(NodePath.dirname(this.deps.logFile), { recursive: true });
++      const log = NodeFS.createWriteStream(this.deps.logFile, { flags: "w" });
++      const r = await this.node(["scripts/t3code.ts", "build-desktop", "--force"], {
++        log,
++        onLine: (line) => {
++          const step = parseStepLine(line);
++          if (step)
++            this.set({
++              downloadPercent: Math.round(((step.step - 1) / step.total) * 100),
++              message: step.title,
++            });
++        },
++      }).finally(() => log.end());
++      if (r.code !== 0) {
++        throw new Error(
++          `${lastErrorLine(r.output) ?? "The build failed."} The full output is in ${this.deps.logFile}.`,
++        );
++      }
++      const artifacts = await this.findArtifacts(digest);
++      if (!artifacts.length)
++        throw new Error(
++          `The build finished but its installers weren't found. See ${this.deps.logFile}.`,
++        );
++      this.built = { digest, artifacts };
++      return {
++        accepted: true,
++        completed: true,
++        state: this.set({
++          status: "downloaded",
++          downloadedVersion: s.availableVersion,
++          downloadPercent: 100,
++          message: null,
++          canRetry: true,
++        }),
++      };
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error);
++      return {
++        accepted: true,
++        completed: false,
++        state: this.set({
++          status: "error",
++          errorContext: "download",
++          downloadPercent: null,
++          message,
++          canRetry: true,
++        }),
++      };
++    } finally {
++      this.action = null;
++    }
++  }
++
++  /** dist-desktop/<platform>-<arch>/t3m-build.json of the build of `digest`. */
++  private async findArtifacts(digest: string): Promise<string[]> {
++    const dist = NodePath.join(this.clone, PATCH_TREE, "dist-desktop");
++    for (const entry of await NodeFSP.readdir(dist).catch(() => [] as string[])) {
++      try {
++        const info = JSON.parse(
++          await NodeFSP.readFile(NodePath.join(dist, entry, "t3m-build.json"), "utf8"),
++        );
++        if (info.patchesSha256 !== digest || !Array.isArray(info.artifacts)) continue;
++        return info.artifacts
++          .map((a: { name?: unknown }) =>
++            typeof a.name === "string" ? NodePath.join(dist, entry, a.name) : null,
++          )
++          .filter((f: string | null): f is string => f !== null && !f.endsWith(".json"));
++      } catch {
++        /* not a finished build */
++      }
++    }
++    return [];
++  }
++
++  async install(
++    expectedVersion?: string,
++  ): Promise<DesktopUpdateActionResult & { failed: boolean }> {
++    const s = this.state;
++    const ready =
++      s.status === "downloaded" || (s.status === "error" && s.errorContext === "install");
++    if (
++      !ready ||
++      this.action !== null ||
++      !this.built ||
++      (expectedVersion !== undefined && expectedVersion !== s.downloadedVersion)
++    ) {
++      return { accepted: false, completed: false, failed: false, state: s };
++    }
++    this.action = "install";
++    try {
++      const plan = planInstall(this.built.artifacts, this.deps.installHost());
++      await this.runInstall(plan);
++      return { accepted: true, completed: false, failed: false, state: s };
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error);
++      return {
++        accepted: true,
++        completed: false,
++        failed: true,
++        state: this.set({ status: "error", errorContext: "install", message, canRetry: true }),
++      };
++    } finally {
++      this.action = null;
++    }
++  }
++
++  private async runInstall(plan: InstallPlan): Promise<void> {
++    const detached = (cmd: string, args: string[]) => {
++      const child = NodeChildProcess.spawn(cmd, args, {
++        detached: true,
++        stdio: "ignore",
++        windowsHide: false,
++      });
++      child.unref();
++    };
++    switch (plan.kind) {
++      case "windows":
++        // electron-builder's one-click NSIS: silent, and starts the app again when it's done.
++        detached(plan.installer, ["/S", "--force-run"]);
++        return this.deps.quit(null);
++      case "mac": {
++        const script = NodePath.join(this.deps.workDir, "install-update.sh");
++        await NodeFSP.writeFile(script, macInstallScript(this.deps.pid, plan.zip, plan.app), {
++          mode: 0o755,
++        });
++        detached("/bin/sh", [script]);
++        return this.deps.quit(null);
++      }
++      case "appimage": {
++        const tmp = `${plan.target}.t3m-new`;
++        await NodeFSP.copyFile(plan.source, tmp);
++        await NodeFSP.chmod(tmp, 0o755);
++        await NodeFSP.rename(tmp, plan.target);
++        return this.deps.quit({ execPath: plan.target });
++      }
++      case "deb": {
++        const r = await this.exec("pkexec", ["dpkg", "-i", plan.deb], { cwd: this.deps.workDir });
++        if (r.code !== 0)
++          throw new Error(
++            `Installing the .deb failed: ${r.output.trim().split("\n").pop() ?? `exit ${r.code}`}. You can install ${plan.deb} yourself.`,
++          );
++        return this.deps.quit({});
++      }
++      case "manual":
++        throw new Error(`Install the new build yourself from ${plan.folder} (${plan.reason}).`);
++    }
++  }
++}
++
++export const make = Effect.gen(function* () {
++  const environment = yield* DesktopEnvironment.DesktopEnvironment;
++  const desktopState = yield* DesktopState.DesktopState;
++  const electronWindow = yield* ElectronWindow.ElectronWindow;
++  const electronApp = yield* ElectronApp.ElectronApp;
++  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
++  const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
++  const configured = yield* Ref.make(false);
++  const run = Effect.runPromiseWith(yield* Effect.context<never>());
++
++  const source = bakedUpdateSource();
++  const disabledReason = !environment.isPackaged
++    ? "Updates work only in an installed T3 Manager build."
++    : !source.digest || !source.repo
++      ? "This build has no update source; build it with npm run build:desktop."
++      : null;
++  const tokenFile = updaterTokenFile(environment, safeStorage);
++  const isDeb =
++    environment.platform === "linux" &&
++    NodeFS.existsSync(environment.path.join(environment.resourcesPath, "package-type")) &&
++    NodeFS.readFileSync(
++      environment.path.join(environment.resourcesPath, "package-type"),
++      "utf8",
++    ).trim() === "deb";
++
++  const proc = process;
++  const updater = new T3ManagerUpdater({
++    source,
++    disabledReason,
++    initialState: createInitialDesktopUpdateState(
++      environment.appVersion,
++      environment.runtimeInfo,
++      "latest",
++    ),
++    workDir: environment.path.join(environment.stateDir, "updater"),
++    logFile: environment.path.join(environment.logDir, "desktop-update-build.log"),
++    env: () => ({
++      ...proc.env,
++      // The build bakes these into the new app, so it keeps following the same repo and branch.
++      T3M_UPDATE_REPO: source.repo,
++      T3M_UPDATE_BRANCH: source.branch,
++    }),
++    readToken: () => tokenFile.read(),
++    installHost: () => ({
++      platform: environment.platform,
++      execPath: proc.execPath,
++      appImage: proc.env.APPIMAGE,
++      isDeb,
++      writable: (dir) => {
++        try {
++          NodeFS.accessSync(dir, NodeFS.constants.W_OK);
++          return true;
++        } catch {
++          return false;
++        }
++      },
++    }),
++    pid: proc.pid,
++    onState: (state) => {
++      void run(
++        PubSub.publish(stateChanges, state).pipe(
++          Effect.andThen(electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
++        ),
++      );
++    },
++    quit: (relaunch) =>
++      run(
++        Ref.set(desktopState.quitting, true).pipe(
++          Effect.andThen(
++            relaunch
++              ? electronApp.relaunch(
++                  relaunch.execPath ? { execPath: relaunch.execPath, args: [] } : {},
++                )
++              : Effect.void,
++          ),
++          Effect.andThen(electronApp.quit),
++        ),
++      ),
++  });
++
++  const getState = Effect.sync(() => updater.current);
++
++  return DesktopUpdates.DesktopUpdates.of({
++    getState,
++    isActionActive: Effect.sync(() => updater.busy),
++    isInstallActive: Effect.sync(() => updater.installing),
++    subscribe: Effect.gen(function* () {
++      const subscription = yield* PubSub.subscribe(stateChanges);
++      return { latest: updater.current, changes: Stream.fromSubscription(subscription) };
++    }),
++    emitState: getState.pipe(
++      Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
++    ),
++    disabledReason: Effect.sync(() => Option.fromNullishOr(disabledReason)),
++    configure: Effect.gen(function* () {
++      if (yield* Ref.getAndSet(configured, true)) return;
++      yield* Ref.set(desktopState.canInstallUpdates, disabledReason === null);
++      if (disabledReason !== null) return;
++      yield* Effect.promise(() => updater.check("poll")).pipe(
++        Effect.repeat(Schedule.spaced(CHECK_INTERVAL)),
++        Effect.delay(FIRST_CHECK_DELAY),
++        Effect.forkScoped,
++      );
++    }),
++    // One track: whatever the repo's branch holds.
++    setChannel: Effect.fn("T3ManagerUpdates.setChannel")(function* () {
++      return yield* getState;
++    }),
++    check: Effect.fn("T3ManagerUpdates.check")(function* (reason: string) {
++      return yield* Effect.promise(() => updater.check(reason));
++    }),
++    download: Effect.promise(() => updater.download()),
++    install: Effect.promise(() => updater.install()).pipe(
++      Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
++    ),
++    installPrepared: Effect.fn("T3ManagerUpdates.installPrepared")(function* (
++      expectedVersion: string,
++    ) {
++      return yield* Effect.promise(() => updater.install(expectedVersion));
++    }),
++  });
++});
++
++/** The token file at `<stateDir>/t3manager-updater.json`, shared by the updater and the IPC that sets it. */
++export function updaterTokenFile(
++  environment: DesktopEnvironment.DesktopEnvironment["Service"],
++  safeStorage: ElectronSafeStorage.ElectronSafeStorage["Service"],
++): UpdaterTokenFile {
++  return new UpdaterTokenFile({
++    filePath: environment.path.join(environment.stateDir, "t3manager-updater.json"),
++    encrypt: (value) =>
++      Effect.runPromise(
++        safeStorage.isEncryptionAvailable.pipe(
++          Effect.flatMap((available) =>
++            available ? safeStorage.encryptString(value) : Effect.succeed(null),
++          ),
++          Effect.orElseSucceed(() => null),
++        ),
++      ),
++    decrypt: (value) =>
++      Effect.runPromise(safeStorage.decryptString(value).pipe(Effect.orElseSucceed(() => null))),
++  });
++}
++
++export const layer = Layer.effect(DesktopUpdates.DesktopUpdates, make);

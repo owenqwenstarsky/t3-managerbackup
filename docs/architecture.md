@@ -1522,10 +1522,13 @@ Linux; dmg on a Mac) in `dist-desktop/`. It runs upstream's
 `build-desktop-artifact.ts` after the same JS build. Two things keep a patched
 desktop app from turning into stock T3 Code or fighting it:
 
-- **No update feed.** Upstream writes `app-update.yml` only when the build sees
-  `GITHUB_REPOSITORY` or `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The build clears
-  them, then fails if any feed file was produced. Without a feed the app shows
-  "Updates unavailable" instead of updating to upstream's release.
+- **No release feed; it rebuilds itself instead.** Upstream writes
+  `app-update.yml` only when the build sees `GITHUB_REPOSITORY` or
+  `T3CODE_DESKTOP_UPDATE_REPOSITORY`. The build clears them, then fails if any
+  feed file was produced, so the app never updates to upstream's release. In its
+  place, a `T3ManagerUpdates` patch keeps a clone of this repo, offers an update
+  when `master`'s build digest differs from its own, runs `build:desktop` there
+  when asked and installs the result (PATCHING.md → Desktop updates).
 - **Its own identity.** A handful of patches change the app id
   (`com.bloxblast.t3manager`), product name, Electron profile and T3 home
   (`~/.t3manager`), Linux desktop entry and deb package name. Sharing `~/.t3`
