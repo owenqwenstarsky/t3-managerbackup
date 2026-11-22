@@ -78,7 +78,9 @@ func (g *guard) containerList(w http.ResponseWriter, r *http.Request) {
 	result := []object{}
 	seen := map[string]bool{}
 	// Docker ANDs label predicates. Preserve all caller predicates on both branches.
-	for _, label := range []string{"t3m.env=1", "t3m.probe=1"} {
+	// The gateway branch lets the dashboard find mcp-hub to attach to environment
+	// networks; it exposes only that container's list entry.
+	for _, label := range []string{"t3m.env=1", "t3m.probe=1", "t3m.role=gateway"} {
 		f["label"] = append(append([]string{}, original...), label)
 		encoded, _ := json.Marshal(f)
 		query.Set("filters", string(encoded))
@@ -89,7 +91,8 @@ func (g *guard) containerList(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, item := range items {
 			id := stringField(item, "Id")
-			if managed(labels(item)) && !seen[id] {
+			l := labels(item)
+			if (managed(l) || l["t3m.role"] == "gateway") && !seen[id] {
 				seen[id] = true
 				result = append(result, item)
 			}

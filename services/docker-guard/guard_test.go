@@ -94,7 +94,7 @@ func newFixture(t *testing.T, custom http.HandlerFunc) *fixture {
 			f.listQueries = append(f.listQueries, q)
 			f.mu.Unlock()
 			// Intentionally include foreign objects: guard also filters the response.
-			writeJSON(w, 200, []map[string]any{{"Id": "env", "Labels": map[string]string{"t3m.env": "1"}}, {"Id": "probe", "Labels": map[string]string{"t3m.probe": "1"}}, {"Id": "foreign", "Labels": map[string]string{}}})
+			writeJSON(w, 200, []map[string]any{{"Id": "env", "Labels": map[string]string{"t3m.env": "1"}}, {"Id": "probe", "Labels": map[string]string{"t3m.probe": "1"}}, {"Id": "gateway", "Labels": map[string]string{"t3m.role": "gateway"}}, {"Id": "foreign", "Labels": map[string]string{}}})
 			return
 		}
 		if path == "/networks" {
@@ -231,18 +231,18 @@ func TestNetworkCreate(t *testing.T) {
 func TestLists(t *testing.T) {
 	f := newFixture(t, nil)
 	status, body := f.request(t, "GET", `/v1.47/containers/json?all=1&filters=%7B%22label%22:%5B%22t3m.env%3D1%22,%22t3m.name%3Dalice%22%5D,%22status%22:%5B%22running%22%5D%7D`, "")
-	if status != 200 || strings.Contains(body, "foreign") {
+	if status != 200 || strings.Contains(body, "foreign") || !strings.Contains(body, `"gateway"`) {
 		t.Fatalf("%d %s", status, body)
 	}
 	f.mu.Lock()
 	queries := append([]filters{}, f.listQueries...)
 	f.mu.Unlock()
-	if len(queries) != 2 {
+	if len(queries) != 3 {
 		t.Fatalf("queries: %v", queries)
 	}
 	for i, q := range queries {
 		labels := strings.Join(q["label"], ",")
-		required := []string{"t3m.env=1", "t3m.probe=1"}[i]
+		required := []string{"t3m.env=1", "t3m.probe=1", "t3m.role=gateway"}[i]
 		if !strings.Contains(labels, required) || !strings.Contains(labels, "t3m.name=alice") || len(q["status"]) != 1 {
 			t.Fatal(q)
 		}
