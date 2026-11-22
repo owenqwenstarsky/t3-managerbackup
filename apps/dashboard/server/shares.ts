@@ -28,7 +28,7 @@ export interface Deps extends EnvKeyDeps {
 export const defaultShareDeps: Deps = {
   db,
   directory,
-  envKeys: () => Object.entries(settings.raw.envs).flatMap(([env, r]) => r.proxyKey ? [{ env, key: r.proxyKey }] : []),
+  envKeys: () => settings.envKeys(),
   baseUrlFor: async (name) => {
     const e = (await envs.list()).find((e) => e.name === name);
     const dns = e?.tailnet?.dnsName?.replace(/\.$/, "");
@@ -88,12 +88,7 @@ export async function forgetIdentity(env: string, deps: Pick<Deps, "db"> = defau
 
 /** Pins running environments early, so a new environment can't claim an id first. */
 export function startIdentitySweep(deps: Deps = defaultShareDeps, everyMs = 5 * 60_000): () => void {
-  const sweep = async () => {
-    for (const env of await deps.runningEnvs().catch(() => [])) {
-      // A starting T3 server doesn't answer yet; the next sweep or the first share pins it.
-      await pinIdentity(env, deps).catch(() => undefined);
-    }
-  };
+  const sweep = () => sweepIdentities(deps);
   void sweep();
   const timer = setInterval(() => void sweep(), everyMs);
   timer.unref?.();
@@ -283,4 +278,11 @@ export async function stopShare(id: string, user: { id: string; role: string }, 
     return endShares(q, "id = $1", [id], "stopped", deps.now(), user.id);
   });
   await revokeShareSessions(sessions, deps.revokeSession);
+}
+
+export async function sweepIdentities(deps: Deps = defaultShareDeps): Promise<void> {
+    for (const env of await deps.runningEnvs().catch(() => [])) {
+      // A starting T3 server doesn't answer yet; the next sweep or the first share pins it.
+      await pinIdentity(env, deps).catch(() => undefined);
+    }
 }

@@ -1,14 +1,16 @@
 /**
- * t3m MCP hub: one internal service on the Docker network (t3-net) that hosts
+ * t3m MCP hub: one internal service on the control and environment networks that hosts
  * every T3 Manager MCP endpoint. Environments reach the agent port with their
  * own token; the dashboard manages it on the admin port. Credentials (like the
  * Pterodactyl key) live only here, never in environments.
  *
  * Env: MCP_HUB_MANAGEMENT_PASSWORD (required for the admin API), DATA_DIR
  * (/data), AGENT_PORT (8318), ADMIN_PORT (8319), HOST (0.0.0.0),
- * MCP_HUB_PUBLIC_URL (http://mcp-hub:8318, until the dashboard pushes one).
+ * MCP_HUB_PUBLIC_URL (http://mcp-hub:8318, until the dashboard pushes one),
+ * GATEWAY_{PROXY,DASHBOARD}_{PORT,UPSTREAM} (see gateway/index.ts).
  */
 import { createServer, type Server } from "node:http";
+import { startGateways } from "./gateway/index.js";
 import { createHub } from "./app.js";
 import { builtinModules } from "./modules/index.js";
 import { VERSION } from "./version.js";
@@ -45,6 +47,7 @@ async function main(): Promise<void> {
   agent.headersTimeout = 60_000;
   await listen(agent, agentPort, host);
   await listen(admin, adminPort, host);
+  const gateways = await startGateways(process.env, host, log);
   log(`v${VERSION} listening: agents on ${host}:${agentPort}, admin on ${host}:${adminPort}; ${hub.store.get().envs.length} environment(s) known`);
 
   let stopping = false;
@@ -54,11 +57,15 @@ async function main(): Promise<void> {
     log(`${signal}: shutting down`);
     const force = setTimeout(() => process.exit(0), 10_000);
     force.unref();
-    await hub.close();
-    agent.close();
-    admin.close();
-    agent.closeAllConnections();
-    admin.closeAllConnections();
+    const hubClosed = hub.close(); // Marks readiness false synchronously.
+    const servers = [agent, admin, ...gateways];
+    const closed = servers.map((server) => new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections();
+    }));
+    await hubClosed;
+    for (const gateway of gateways) gateway.closeAllConnections();
+    await Promise.all(closed);
     process.exit(0);
   };
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void stop(sig));

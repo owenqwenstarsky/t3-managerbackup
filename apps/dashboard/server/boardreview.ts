@@ -1,3 +1,5 @@
+import type { RuntimeSupervisor } from "./runtime/supervisor.js";
+import { allow, defineRoutes } from "./http/policy.js";
 /**
  * The review bot: audits the pull request of every board card that's In review.
  *
@@ -175,24 +177,39 @@ export class ReviewRunner {
   /** Ticks and manual actions run one at a time. */
   private chain: Promise<unknown> = Promise.resolve();
   private ticking = false;
+  private supervisor?: RuntimeSupervisor;
+  private cancelLoop?: () => void;
+  private initialTimer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
 
   constructor(private readonly d: ReviewDeps) {
     this.now = d.now ?? Date.now;
     this.log = d.log ?? ((m) => console.log(`[review-bot] ${m}`));
   }
 
-  start(everyMs = REVIEW_TICK_MS): void {
-    if (this.timer) return;
+  start(everyMs = REVIEW_TICK_MS, supervisor?: RuntimeSupervisor): void {
+    if (this.timer || this.cancelLoop) return;
+    this.supervisor = supervisor;
+    this.stopped = false;
+    if (supervisor) {
+      this.cancelLoop = supervisor.loop({ name: "review-runner", everyMs, initialDelayMs: 5_000, run: () => this.tick() });
+      return;
+    }
     this.timer = setInterval(() => void this.tickSoon(0), everyMs);
     this.timer.unref?.();
     void this.tickSoon(5_000);
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.cancelLoop?.();
+    this.cancelLoop = undefined;
+    if (this.initialTimer) clearTimeout(this.initialTimer);
     if (this.timer) clearInterval(this.timer);
     if (this.kickTimer) clearTimeout(this.kickTimer);
     this.timer = null;
     this.kickTimer = null;
+    await this.chain;
   }
 
   /**
@@ -200,14 +217,16 @@ export class ReviewRunner {
    * review starts at once. Only discovery: active reviews are followed by the regular tick.
    */
   kick(): void {
-    if (!this.timer || this.kickTimer) return;
+    if (this.stopped || (!this.timer && !this.cancelLoop) || this.kickTimer) return;
     this.kickTimer = setTimeout(() => {
       this.kickTimer = null;
       if (this.ticking) return;
-      void this.exclusive(async () => {
+      const work = this.exclusive(async () => {
         const s = this.d.load();
         if (s.enabled && s.env) await this.discover(s);
-      }).catch((e) => this.log(`discovery failed: ${errText(e)}`));
+      });
+      if (this.supervisor) void this.supervisor.run("review-discovery", () => work);
+      else void work.catch((e) => this.log(`discovery failed: ${errText(e)}`));
     }, 2_000);
     this.kickTimer.unref?.();
   }
@@ -218,7 +237,8 @@ export class ReviewRunner {
       void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`));
     };
     if (delay <= 0) return run();
-    setTimeout(run, delay).unref?.();
+    this.initialTimer = setTimeout(run, delay);
+    this.initialTimer.unref?.();
   }
 
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -661,11 +681,11 @@ export function reviewRoutes(runner: () => ReviewRunner | null): BoardRoutes {
       if (!r) throw new HttpError(409, "The review bot isn't available");
       return r;
     };
-    api.post("/items/:id/review", async (c) => {
+    defineRoutes(api).post("/items/:id/review", allow("user"), async (c) => {
       await get().run(c.req.param("id"));
       return c.json(await store.getItem(c.req.param("id")));
     });
-    api.post("/items/:id/review/stop", async (c) => {
+    defineRoutes(api).post("/items/:id/review/stop", allow("user"), async (c) => {
       await get().stopReview(c.req.param("id"));
       return c.json(await store.getItem(c.req.param("id")));
     });

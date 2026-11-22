@@ -1,3 +1,4 @@
+import type { RuntimeSupervisor } from "./runtime/supervisor.js";
 /**
  * Code maps: one shared map per tracked repository, kept current by the
  * dashboard and served to every agent by the MCP hub's codemap module.
@@ -420,7 +421,9 @@ export interface HubMapList {
 
 export interface CodemapDeps {
   load(): CodemapSettings;
-  save(next: CodemapSettings): void;
+  save(next: CodemapSettings): void | Promise<void>;
+  patchRepo?(id:string,change:(repo:CodemapRepoSetting)=>CodemapRepoSetting):Promise<CodemapRepoSetting|undefined>;
+  patchState?(patch:Pick<Partial<CodemapSettings>,"pollError"|"lastPollAt">):Promise<void>;
   /** Runs `script` with sh as dev in a running environment; throws if it isn't running. */
   shell(env: string, script: string, vars: Record<string, string>, timeoutMs: number): Promise<ShellResult>;
   /**
@@ -458,6 +461,10 @@ export function repoStatus(r: CodemapRepoSetting): "mapping" | "current" | "pend
 }
 
 export class CodemapRunner {
+  private supervisor?: RuntimeSupervisor;
+  private stopped = false;
+  private cancelLoop?: () => void;
+  private readonly kicks = new Set<NodeJS.Timeout>();
   private ticking: Promise<void> | null = null;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
@@ -475,23 +482,43 @@ export class CodemapRunner {
     this.log = d.log ?? ((m) => console.log(`[codemaps] ${m}`));
   }
 
-  start(): void {
-    if (this.timer) return;
+  start(supervisor?: RuntimeSupervisor): void {
+    if (this.timer || this.cancelLoop) return;
+    this.stopped = false;
+    this.supervisor = supervisor;
+    if (supervisor) {
+      this.cancelLoop = supervisor.loop({ name: "codemap-runner", everyMs: TICK_MS, run: () => this.tick() });
+      this.kick({ poll: true });
+      return;
+    }
     this.timer = setInterval(() => void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)), TICK_MS);
     this.timer.unref();
     this.kick({ poll: true });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.cancelLoop?.();
+    this.cancelLoop = undefined;
+    for (const timer of this.kicks) clearTimeout(timer);
+    this.kicks.clear();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    await this.ticking;
   }
 
   /** Runs a tick soon; `poll` re-reads the heads first (all repos, or `repo`). */
   kick(opts: { poll?: boolean; repo?: string } = {}): void {
+    if (this.stopped || this.supervisor?.signal.aborted) return;
     if (opts.repo) this.pollNow.add(opts.repo);
     else if (opts.poll) this.pollAll = true;
-    setTimeout(() => void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)), 0).unref();
+    if (this.supervisor) {
+      this.supervisor.timeout({ name: "codemap-kick", delayMs: 0, run: () => this.tick() });
+    } else {
+      const timer = setTimeout(() => { this.kicks.delete(timer); if (!this.stopped) void this.tick().catch((e) => this.log(`tick failed: ${errText(e)}`)); }, 0);
+      this.kicks.add(timer);
+      timer.unref();
+    }
   }
 
   /** One pass: poll heads when due, check running maps, start runs that are due. Never overlaps itself. */
@@ -504,26 +531,28 @@ export class CodemapRunner {
       do {
         this.again = false;
         await this.pass();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     })().finally(() => {
       this.ticking = null;
     });
     return this.ticking;
   }
 
-  private patch(id: string, fn: (r: CodemapRepoSetting) => CodemapRepoSetting): CodemapRepoSetting | undefined {
+  private async patch(id: string, fn: (r: CodemapRepoSetting) => CodemapRepoSetting): Promise<CodemapRepoSetting | undefined> {
+    if (this.d.patchRepo) return this.d.patchRepo(id,fn);
     const s = this.d.load();
     const i = s.repos.findIndex((r) => r.id === id);
     if (i < 0) return undefined;
     const next = fn(s.repos[i] as CodemapRepoSetting);
     const repos = s.repos.slice();
     repos[i] = next;
-    this.d.save({ ...s, repos });
+    await this.d.save({ ...s, repos });
     return next;
   }
 
-  private patchSettings(p: Partial<CodemapSettings>): void {
-    this.d.save({ ...this.d.load(), ...p });
+  private async patchSettings(p: Partial<CodemapSettings>): Promise<void> {
+    if (this.d.patchState) await this.d.patchState(p);
+    else await this.d.save({ ...this.d.load(), ...p });
   }
 
   private async pass(): Promise<void> {
@@ -554,7 +583,7 @@ export class CodemapRunner {
   private async poll(ids: string[], full: boolean): Promise<boolean> {
     const s = this.d.load();
     if (!s.mapperEnv) {
-      this.patchSettings({ pollError: "Pick a mapper environment", lastPollAt: this.now() });
+      await this.patchSettings({ pollError: "Pick a mapper environment", lastPollAt: this.now() });
       return false;
     }
     let changed = false;
@@ -575,10 +604,10 @@ export class CodemapRunner {
       const now = this.now();
       if (!head) {
         const why = res.stdout.includes("nohead") ? `Branch ${r.defaultBranch || "HEAD"} wasn't found on the remote` : (res.stderr || res.stdout).trim().slice(-300) || `git ls-remote exited ${res.exitCode}`;
-        this.patch(id, (x) => ({ ...x, lastError: `Couldn't read the branch head: ${why}`, lastErrorAt: now }));
+        await this.patch(id, (x) => ({ ...x, lastError: `Couldn't read the branch head: ${why}`, lastErrorAt: now }));
         continue;
       }
-      this.patch(id, (x) => {
+      await this.patch(id, (x) => {
         const moved = x.headSha !== head.sha;
         if (moved) changed = true;
         return {
@@ -591,8 +620,8 @@ export class CodemapRunner {
         };
       });
     }
-    if (full || pollError) this.patchSettings({ pollError, lastPollAt: this.now() });
-    else if (!pollError && this.d.load().pollError) this.patchSettings({ pollError: undefined });
+    if (full || pollError) await this.patchSettings({ pollError, lastPollAt: this.now() });
+    else if (!pollError && this.d.load().pollError) await this.patchSettings({ pollError: undefined });
     return changed;
   }
 
@@ -603,7 +632,7 @@ export class CodemapRunner {
     const fixUp = !!r.fixPaths && r.fixPaths.commit === r.mappedSha;
     if (r.mappedSha === r.headSha && !r.rebuildRequested && !fixUp) {
       // Map now on a current map: nothing to do, and the next push shouldn't skip the debounce because of it.
-      if (r.forceNext) this.patch(r.id, (x) => ({ ...x, forceNext: false }));
+      if (r.forceNext) await this.patch(r.id, (x) => ({ ...x, forceNext: false }));
       return false;
     }
     if (r.failures >= MAX_FAILURES && r.failedSha === r.headSha && !r.forceNext) return false;
@@ -633,7 +662,7 @@ export class CodemapRunner {
       if (!projectId || !(await this.d.threads.projects(env)).some((p) => p.id === projectId)) {
         const existing = (await this.d.threads.projects(env)).find((p) => p.workspaceRoot.replace(/\/+$/, "") === dir);
         projectId = existing?.id ?? (await this.d.threads.createProject(env, { title: `Code map: ${r.title}`, workspaceRoot: dir })).id;
-        this.patch(r.id, (x) => ({ ...x, projectId, projectEnv: env }));
+        await this.patch(r.id, (x) => ({ ...x, projectId, projectEnv: env }));
       }
 
       // The repo may have been removed (or its run cancelled) while the checkout ran.
@@ -665,11 +694,11 @@ export class CodemapRunner {
       });
       const run: CodemapRunRecord = { runId: hubRun.runId, threadId: thread.threadId, threadUrl: thread.url, env, targetSha, baseSha, rebuild, startedAt: this.now() };
       // Cancelled or stopped tracking while the run was being set up: end the hub's run so the thread's token stops working.
-      const saved = this.cancelledStarts.has(r.id) ? undefined : this.patch(r.id, (x) => ({ ...x, run, rebuildRequested: false, forceNext: false, lastError: undefined, lastErrorAt: undefined }));
+      const saved = this.cancelledStarts.has(r.id) ? undefined : await this.patch(r.id, (x) => ({ ...x, run, rebuildRequested: false, forceNext: false, lastError: undefined, lastErrorAt: undefined }));
       if (!saved) {
         await this.d.hub("cancel-run", { repo: r.id, runId: hubRun.runId }).catch(() => undefined);
         const at = this.now();
-        this.patch(r.id, (x) => ({
+        await this.patch(r.id, (x) => ({
           ...x,
           runs: [{ targetSha, env, threadId: thread.threadId, threadUrl: thread.url, result: "cancelled" as const, at, rebuild }, ...x.runs].slice(0, RUN_HISTORY),
         }));
@@ -678,10 +707,10 @@ export class CodemapRunner {
       this.log(`${r.id}: mapping ${targetSha.slice(0, 12)} in ${env} (${rebuild ? "full map" : `from ${baseSha?.slice(0, 12)}`})`);
     } catch (e) {
       if (hubRun) await this.d.hub("cancel-run", { repo: r.id, runId: hubRun.runId }).catch(() => undefined);
-      if (!this.cancelledStarts.has(r.id)) this.fail(r.id, targetSha, env, errText(e), { rebuild: !!r.rebuildRequested });
+      if (!this.cancelledStarts.has(r.id)) await this.fail(r.id, targetSha, env, errText(e), { rebuild: !!r.rebuildRequested });
       else {
         const at = this.now();
-        this.patch(r.id, (x) => ({ ...x, runs: [{ targetSha, env, result: "cancelled" as const, at, rebuild: !!r.rebuildRequested }, ...x.runs].slice(0, RUN_HISTORY) }));
+        await this.patch(r.id, (x) => ({ ...x, runs: [{ targetSha, env, result: "cancelled" as const, at, rebuild: !!r.rebuildRequested }, ...x.runs].slice(0, RUN_HISTORY) }));
       }
     } finally {
       this.starting.delete(r.id);
@@ -704,7 +733,7 @@ export class CodemapRunner {
       missing = missingPaths(cited.paths, res.stdout.split("\n"));
     }
     const now = this.now();
-    this.patch(id, (x) => {
+    await this.patch(id, (x) => {
       const queue = missing.length > 0 && x.fixedPathsFor !== commit && x.mappedSha === commit;
       return {
         ...x,
@@ -715,9 +744,9 @@ export class CodemapRunner {
     if (missing.length) this.log(`${id}: ${missing.length} of ${cited.paths.length} cited paths don't exist at ${commit.slice(0, 12)}`);
   }
 
-  private fail(id: string, targetSha: string, env: string, detail: string, extra: { threadId?: string; threadUrl?: string; rebuild?: boolean } = {}): void {
+  private async fail(id: string, targetSha: string, env: string, detail: string, extra: { threadId?: string; threadUrl?: string; rebuild?: boolean } = {}): Promise<void> {
     const now = this.now();
-    this.patch(id, (x) => {
+    await this.patch(id, (x) => {
       const failures = x.failedSha === targetSha ? x.failures + 1 : 1;
       return {
         ...x,
@@ -743,7 +772,7 @@ export class CodemapRunner {
     const extra = { threadId: run.threadId, threadUrl: run.threadUrl, rebuild: run.rebuild };
     if (status.state === "published") {
       const now = this.now();
-      this.patch(r.id, (x) => ({
+      await this.patch(r.id, (x) => ({
         ...x,
         run: undefined,
         mappedSha: status.commit ?? run.targetSha,
@@ -760,12 +789,12 @@ export class CodemapRunner {
       return true;
     }
     if (status.state !== "running") {
-      this.fail(r.id, run.targetSha, run.env, status.state === "expired" ? "The run's token expired before it published" : "The run ended without publishing", extra);
+      await this.fail(r.id, run.targetSha, run.env, status.state === "expired" ? "The run's token expired before it published" : "The run ended without publishing", extra);
       return true;
     }
     if (this.now() - run.startedAt > s.runTimeoutMinutes * 60_000) {
       await this.d.hub("cancel-run", { repo: r.id, runId: run.runId }).catch(() => undefined);
-      this.fail(r.id, run.targetSha, run.env, `Timed out after ${s.runTimeoutMinutes} minutes without publishing`, extra);
+      await this.fail(r.id, run.targetSha, run.env, `Timed out after ${s.runTimeoutMinutes} minutes without publishing`, extra);
       return true;
     }
     if (!run.threadId || this.now() - run.startedAt < START_GRACE_MS) return false;
@@ -781,7 +810,7 @@ export class CodemapRunner {
       const again = await this.d.hub<RunStatus>("run-status", { runId: run.runId });
       if (again.state === "published") return this.check(r);
       await this.d.hub("cancel-run", { repo: r.id, runId: run.runId }).catch(() => undefined);
-      this.fail(r.id, run.targetSha, run.env, `The mapping thread stopped (${t.status}) without publishing`, extra);
+      await this.fail(r.id, run.targetSha, run.env, `The mapping thread stopped (${t.status}) without publishing`, extra);
       return true;
     }
     return false;
@@ -813,15 +842,15 @@ export class CodemapRunner {
       if (!done.has(key) && this.now() - p.since > SETTLE_GIVE_UP_MS) done.add(key);
     }
     if (!done.size) return;
-    this.patch(id, (x) => {
+    await this.patch(id, (x) => {
       const left = (x.toSettle ?? []).filter((p) => !done.has(`${p.env}/${p.threadId}`));
       return { ...x, toSettle: left.length ? left : undefined };
     });
   }
 
   /** Map now: poll this repo and start without waiting for the debounce (and after earlier failures). */
-  mapNow(id: string, rebuild: boolean): CodemapRepoSetting | undefined {
-    const r = this.patch(id, (x) => ({ ...x, forceNext: true, ...(rebuild ? { rebuildRequested: true } : {}), failures: 0 }));
+  async mapNow(id: string, rebuild: boolean): Promise<CodemapRepoSetting | undefined> {
+    const r = await this.patch(id, (x) => ({ ...x, forceNext: true, ...(rebuild ? { rebuildRequested: true } : {}), failures: 0 }));
     this.kick({ repo: id });
     return r;
   }
@@ -833,7 +862,7 @@ export class CodemapRunner {
       // A run being set up right now: it's ended as soon as the hub has it, and not counted as a failure.
       if (r && this.starting.has(id)) {
         this.cancelledStarts.add(id);
-        this.patch(id, (x) => ({
+        await this.patch(id, (x) => ({
           ...x,
           forceNext: false,
           failures: MAX_FAILURES,
@@ -847,7 +876,7 @@ export class CodemapRunner {
     const run = r.run;
     await this.d.hub("cancel-run", { repo: id, runId: run.runId }).catch(() => undefined);
     const now = this.now();
-    this.patch(id, (x) => ({
+    await this.patch(id, (x) => ({
       ...x,
       run: undefined,
       forceNext: false,

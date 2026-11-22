@@ -1,0 +1,119 @@
+# Why: Supplies native T3 primitives and navigation to the shared Boards frontend.
+diff --git a/apps/web/src/t3manager/boards/kit.tsx b/apps/web/src/t3manager/boards/kit.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbd054473e9fa55589716ba6426afb90307a31f2
+--- /dev/null
++++ b/apps/web/src/t3manager/boards/kit.tsx
+@@ -0,0 +1,112 @@
++import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { useNavigate } from "@tanstack/react-router";
++import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
++import { CopyIcon, Loader2Icon } from "lucide-react";
++import type { BoardsKit, ButtonProps, ConfirmOptions, ModalProps, RouteUpdate, SelectProps } from "@t3m/boards-ui";
++import ChatMarkdown from "../../components/ChatMarkdown";
++import { Button as NativeButton } from "../../components/ui/button";
++import { Badge } from "../../components/ui/badge";
++import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
++import { Sheet, SheetPopup } from "../../components/ui/sheet";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../components/ui/select";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
++import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
++import { Switch } from "../../components/ui/switch";
++import { Skeleton } from "../../components/ui/skeleton";
++import { toastManager } from "../../components/ui/toast";
++import { cn } from "../../lib/utils";
++import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
++import { dashboardCardUrl, threadCardsEnv, type BoardsAccess } from "./api";
++import type { BoardsSearch } from "./BoardsPage";
++
++function Button({ variant = "secondary", size = "md", loading, icon, children, ...props }: ButtonProps) {
++  return <NativeButton {...props} variant={variant === "primary" ? "default" : variant === "danger" ? "destructive" : variant === "ghost" ? "ghost" : "outline"} size={size === "sm" ? "xs" : "sm"} disabled={props.disabled || loading} aria-busy={loading || undefined}>{loading ? <Loader2Icon className="size-4 animate-spin" /> : icon}{children}</NativeButton>;
++}
++function Modal({ open, onClose, title, subtitle, children, footer, width }: ModalProps) {
++  return <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}><DialogPopup className={cn("t3m-boards", width)} showCloseButton>
++    <DialogHeader><DialogTitle>{title}</DialogTitle>{subtitle && <DialogDescription>{subtitle}</DialogDescription>}</DialogHeader>
++    <div className="max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>{footer && <DialogFooter>{footer}</DialogFooter>}
++  </DialogPopup></Dialog>;
++}
++function Pick<T extends string>({ value, onChange, options, label, className, disabled }: SelectProps<T>) {
++  const none = "__t3m_default__";
++  const current = options.find((o) => o.value === value);
++  return <Select value={value || none} disabled={disabled} onValueChange={(next) => { if (typeof next === "string") onChange((next === none ? "" : next) as T); }}>
++    <SelectTrigger aria-label={label} size="xs" className={className}><SelectValue>{() => current?.label ?? value}</SelectValue></SelectTrigger>
++    <SelectPopup alignItemWithTrigger={false} matchTriggerWidth>{options.map((o) => <SelectItem key={o.value || none} value={o.value || none}>{o.label}</SelectItem>)}</SelectPopup>
++  </Select>;
++}
++function CopyButton({ text, label = "Copy", size = "sm" }: ComponentProps<BoardsKit["CopyButton"]>) {
++  const { copyToClipboard } = useCopyToClipboard({ onCopy: () => toast.success("Copied"), onError: () => toast.error("Could not copy") });
++  return <Button size={size} aria-label={label} onClick={() => copyToClipboard(text, undefined)}><CopyIcon className="size-3.5" /></Button>;
++}
++function RelativeTime(time: number | string | undefined): string {
++  if (!time) return "–";
++  const seconds = Math.round((Date.now() - (typeof time === "number" ? time : Date.parse(time))) / 1_000);
++  if (Math.abs(seconds) < 45) return "just now";
++  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
++  const days = Math.abs(seconds) >= 86_400;
++  const hours = Math.abs(seconds) >= 3_600;
++  return formatter.format(-Math.round(seconds / (days ? 86_400 : hours ? 3_600 : 60)), days ? "day" : hours ? "hour" : "minute");
++}
++const toastFor = (type: "success" | "error" | "info" | "warning") => (title: string, description?: ReactNode) => { toastManager.add({ type, title, description }); };
++const toast = { success: toastFor("success"), error: toastFor("error"), info: toastFor("info"), warning: toastFor("warning") } satisfies BoardsKit["toast"];
++
++/** Native T3 primitives, routing and thread opening around the shared board components. */
++export function useBoardsKit(environmentId: EnvironmentId, search: BoardsSearch, onSearch: (next: BoardsSearch) => void, access: BoardsAccess): { kit: BoardsKit; dialogs: ReactNode } {
++  const navigate = useNavigate();
++  const [pending, setPending] = useState<(ConfirmOptions & { resolve: (value: boolean) => void }) | null>(null);
++  const confirm = useCallback((options: ConfirmOptions) => new Promise<boolean>((resolve) => {
++    setPending((previous) => { previous?.resolve(false); return { ...options, resolve }; });
++  }), []);
++  const useBoardRoute: BoardsKit["useBoardRoute"] = () => {
++      const current = search;
++      const params = new URLSearchParams();
++      for (const [key, value] of Object.entries(current)) if (value) params.set(key === "board" ? "b" : key === "card" ? "item" : key, value);
++      const update: RouteUpdate = (patch) => {
++        const next = { ...search } as Record<string, string | undefined>;
++        for (const [key, value] of Object.entries(patch)) {
++          const field = key === "b" ? "board" : key === "item" ? "card" : key;
++          if (value === undefined || value === null || value === "") delete next[field];
++          else next[field] = String(value);
++        }
++        onSearch(next as BoardsSearch);
++      };
++      return [params, update];
++    };
++  const primitives = useMemo<Omit<BoardsKit, "useBoardRoute" | "openCard">>(() => ({
++    Button,
++    IconButton: ({ label, ...props }) => <Button aria-label={label} {...props} />,
++    Modal,
++    Sheet: ({ onRequestClose, ...props }) => <Sheet open onOpenChange={(next) => { if (!next) onRequestClose(); }}><SheetPopup {...props} ref={props.ref as ComponentProps<typeof SheetPopup>["ref"]} showCloseButton={false} className={cn(props.className, "t3m-boards relative inset-auto h-full w-full max-w-[680px]")} /></Sheet>,
++    Select: Pick,
++    Segmented: ({ value, onChange, options, label }) => <div role="radiogroup" aria-label={label} className="flex gap-1">{options.map((o) => <Button key={o.value} size="sm" variant={o.value === value ? "secondary" : "ghost"} role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>{o.label}</Button>)}</div>,
++    Tooltip: ({ children, content, side, align, hidden, className }) => hidden ? <>{children}</> : <Tooltip><TooltipTrigger render={<span className={className} />}>{children}</TooltipTrigger><TooltipPopup side={side} align={align}>{content}</TooltipPopup></Tooltip>,
++    Badge: ({ label, icon, tone }) => <Badge variant={tone === "good" ? "success" : tone === "critical" ? "error" : tone === "warning" || tone === "serious" ? "warning" : "secondary"}>{icon}{label}</Badge>,
++    Card: ({ children, className, id }) => <div id={id} className={cn("rounded-xl border bg-card", className)}>{children}</div>,
++    PageHeader: ({ title, description, actions, meta }) => <header className="flex flex-wrap items-center gap-3"><div className="min-w-0 flex-1"><h1 className="text-xl font-semibold">{title}</h1>{description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}{meta}</div>{actions}</header>,
++    Notice: ({ title, children, tone, action, onDismiss }) => <div role={tone === "critical" ? "alert" : "status"} className={cn("rounded-lg border bg-card p-3 text-sm", tone === "critical" && "text-destructive-foreground")}><p className="font-medium">{title}</p>{children}{action}{onDismiss && <Button onClick={onDismiss}>Dismiss</Button>}</div>,
++    Field: ({ label, hint, children }) => <label className="block space-y-1.5 text-sm"><span className="font-medium">{label}</span>{children}{hint && <span className="block text-xs text-muted-foreground">{hint}</span>}</label>,
++    Toggle: ({ checked, onChange, label, disabled, pending }) => <Switch checked={checked} onCheckedChange={onChange} aria-label={label} disabled={disabled || pending} />,
++    CopyButton,
++    Spinner: ({ label = "Loading", className }) => <Loader2Icon role="status" aria-label={label} className={cn("size-4 animate-spin", className)} />,
++    Skeleton,
++    EmptyState: ({ icon, title, children, action }) => <div className="rounded-xl border border-dashed p-8 text-center"><div className="flex justify-center">{icon}</div><h2 className="mt-3 font-medium">{title}</h2><div className="mt-2 text-sm text-muted-foreground">{children}</div>{action && <div className="mt-3">{action}</div>}</div>,
++    Menu: ({ label, icon, items, side, align }) => <Menu><MenuTrigger render={<NativeButton variant="ghost-muted" size="icon-xs" aria-label={label} />}>{icon}</MenuTrigger><MenuPopup side={side} align={align}>{items.map((item, i) => item && <MenuItem key={i} disabled={item.disabled} onClick={item.onClick}>{item.icon}{item.label}</MenuItem>)}</MenuPopup></Menu>,
++    Markdown: ({ text }) => <ChatMarkdown text={text} cwd={undefined} environmentId={environmentId} />,
++    MarkdownEditor: ({ label, value, onChange, maxLength, height, placeholder }) => <textarea aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} maxLength={maxLength} placeholder={placeholder} style={{ minHeight: height }} className="w-full rounded-lg border bg-background p-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring" />,
++    confirm,
++    toast,
++    relativeTime: RelativeTime,
++    dateTime: (time) => new Date(time).toLocaleString(),
++    useUnsavedChangesGuard: () => {}, // Shared package registers beforeunload and panel guards.
++    cardHref: (board, id) => access.dashboardUrl ? dashboardCardUrl(access.dashboardUrl, board, id ?? "") : `/boards?board=${encodeURIComponent(board)}${id ? `&card=${encodeURIComponent(id)}` : ""}`,
++    canOpenThread: (link) => !!link.threadId && link.env === threadCardsEnv(environmentId) && link.state !== "deleted",
++    openThread: (link) => { if (link.threadId) void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId: link.threadId as ThreadId } }); },
++    panelHandlesEscape: true,
++    modelPlaceholder: false,
++  }), [environmentId, access.dashboardUrl, navigate, confirm]);
++  const kit: BoardsKit = { ...primitives, useBoardRoute, openCard: (board, card) => onSearch({ ...search, inbox: undefined, board, card }) };
++  const answer = (value: boolean) => { pending?.resolve(value); setPending(null); };
++  return { kit, dialogs: pending && <Modal open title={pending.title} onClose={() => answer(false)} footer={<><Button onClick={() => answer(false)}>{pending.cancelLabel ?? "Cancel"}</Button><Button variant={pending.danger ? "danger" : "primary"} onClick={() => answer(true)}>{pending.confirmLabel ?? "Continue"}</Button></>}>{pending.body}</Modal> };
++}

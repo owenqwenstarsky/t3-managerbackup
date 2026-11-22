@@ -5,7 +5,19 @@ import tar from "tar-stream";
 import { config } from "./config.js";
 import type { ImageInfo, ImageToolchains } from "./shared/types.js";
 
-export const docker = new Docker({ socketPath: config.dockerSocket });
+export function dockerOptions(host = config.dockerHost): Docker.DockerOptions {
+  if (!host) return { socketPath: config.dockerSocket };
+  const url = new URL(host);
+  if (url.protocol !== "tcp:" || !url.hostname || !url.port || url.username || url.password || url.pathname || url.search || url.hash) {
+    throw new Error("DOCKER_HOST must be tcp://host:port");
+  }
+  return { host: url.hostname, port: Number(url.port), protocol: "http" };
+}
+export const docker = new Docker(dockerOptions());
+export const ENV_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SETPCAP", "NET_BIND_SERVICE", "AUDIT_WRITE"];
+export const ENV_SECURITY_OPT = ["seccomp=builtin", "apparmor=docker-default"];
+export const envNetworkName = (name: string) => `t3env-${name}-net`;
+export const GATEWAY_ALIASES = ["t3m-gateway", "proxy", "dashboard", "mcp-hub"];
 
 export const LABEL = "t3m.env";
 export const LABEL_NAME = "t3m.name";
@@ -203,11 +215,78 @@ export function demuxBuffer(buf: Buffer): string {
   return out;
 }
 
-export async function ensureNetwork(name: string): Promise<void> {
-  const nets = await docker.listNetworks({ filters: { name: [name] } });
-  if (!nets.some((n) => n.Name === name)) {
-    await docker.createNetwork({ Name: name, Driver: "bridge", Labels: { "t3m.network": "1" } });
+function cidrRange(cidr: string): [number, number, number] {
+  const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(cidr);
+  if (!match) throw new Error(`Invalid IPv4 subnet: ${cidr}`);
+  const octets = match.slice(1, 5).map(Number);
+  const prefix = Number(match[5]);
+  if (octets.some((n) => n > 255) || prefix > 32) throw new Error(`Invalid IPv4 subnet: ${cidr}`);
+  const size = 2 ** (32 - prefix);
+  const ip = octets.reduce((n, octet) => n * 256 + octet, 0);
+  if (ip % size) throw new Error(`Subnet is not aligned: ${cidr}`);
+  return [ip, ip + size, prefix];
+}
+
+export function allocateEnvSubnet(pool: string, existing: string[]): string {
+  const [start, end, prefix] = cidrRange(pool);
+  if (prefix > 28) throw new Error("ENV_SUBNET_POOL must contain at least one /28");
+  const used = existing.map(cidrRange);
+  for (let ip = start; ip + 16 <= end; ip += 16) {
+    if (used.some(([a, b]) => ip < b && ip + 16 > a)) continue;
+    return `${[24, 16, 8, 0].map((shift) => Math.floor(ip / 2 ** shift) % 256).join(".")}/28`;
   }
+  throw new Error("ENV_SUBNET_POOL is exhausted");
+}
+
+// Serialize allocations so concurrent creates cannot pick the same /28.
+let networkWork: Promise<unknown> = Promise.resolve();
+export function ensureEnvNetwork(name: string): Promise<string> {
+  const work = networkWork.then(async () => {
+    const nets = await docker.listNetworks({ filters: { label: [`${LABEL}=1`] } });
+    const network = envNetworkName(name);
+    if (nets.some((n) => n.Name === network)) return network;
+    const subnet = allocateEnvSubnet(config.envSubnetPool, nets.flatMap((n) => (n.IPAM?.Config ?? []).flatMap((c) => c.Subnet ? [c.Subnet] : [])));
+    await docker.createNetwork({ Name: network, Driver: "bridge", Labels: { [LABEL]: "1", [LABEL_NAME]: name }, IPAM: { Config: [{ Subnet: subnet }] } });
+    return network;
+  });
+  networkWork = work.catch(() => undefined);
+  return work;
+}
+
+async function gateways() {
+  return docker.listContainers({ all: true, filters: { label: ["t3m.role=gateway"] } });
+}
+export async function removeEnvNetwork(name: string): Promise<void> {
+  const networks = await docker.listNetworks({ filters: { name: [envNetworkName(name)], label: [`${LABEL}=1`] } });
+  for (const n of networks.filter((n) => n.Name === envNetworkName(name))) {
+    const network = docker.getNetwork(n.Id);
+    const info = await network.inspect();
+    for (const gateway of await gateways()) {
+      if (info.Containers?.[gateway.Id]) await network.disconnect({ Container: gateway.Id, Force: true });
+    }
+    await network.remove();
+  }
+}
+
+/** Converges networks without replacing containers or interrupting their processes. */
+export async function reconcileEnvNetworks(names: string[] = []): Promise<void> {
+  const containers = await listEnvContainers();
+  const gateway = (await gateways())[0];
+  if (!gateway && (names.length || containers.length)) throw new Error("Gateway container (t3m.role=gateway) not found");
+  const errors: unknown[] = [];
+  for (const name of new Set([...names, ...containers.map((c) => c.Labels[LABEL_NAME]).filter((n): n is string => !!n)])) {
+    try {
+      const network = docker.getNetwork(await ensureEnvNetwork(name));
+      const info = await network.inspect();
+      if (gateway && !info.Containers?.[gateway.Id]) await network.connect({ Container: gateway.Id, EndpointConfig: { Aliases: GATEWAY_ALIASES } });
+      for (const container of containers.filter((c) => c.Labels[LABEL_NAME] === name)) {
+        const attached = (await docker.getContainer(container.Id).inspect()).NetworkSettings.Networks;
+        if (!attached[envNetworkName(name)]) await network.connect({ Container: container.Id });
+        if (attached[config.dockerNetwork]) await docker.getNetwork(config.dockerNetwork).disconnect({ Container: container.Id, Force: true });
+      }
+    } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors, `Environment network reconciliation failed: ${errors.map(String).join("; ")}`);
 }
 
 export async function imageExists(image: string): Promise<boolean> {
@@ -245,7 +324,11 @@ export async function createEnvContainer(input: {
   for (const vol of [homeVolume(input.name), tsVolume(input.name)]) {
     await docker.createVolume({ Name: vol, Labels: { [LABEL]: "1", [LABEL_NAME]: input.name } });
   }
-  await ensureNetwork(config.dockerNetwork);
+  const network = await ensureEnvNetwork(input.name);
+  const gateway = (await gateways())[0];
+  if (!gateway) throw new Error("Gateway container (t3m.role=gateway) not found");
+  const net = docker.getNetwork(network);
+  if (!(await net.inspect()).Containers?.[gateway.Id]) await net.connect({ Container: gateway.Id, EndpointConfig: { Aliases: GATEWAY_ALIASES } });
   return docker.createContainer({
     name: containerName(input.name),
     Image: input.image,
@@ -256,9 +339,11 @@ export async function createEnvContainer(input: {
       [LABEL_NAME]: input.name,
       ...(input.owner ? { [LABEL_OWNER]: input.owner } : {}),
     },
+    NetworkingConfig: { EndpointsConfig: { [network]: {} } },
     HostConfig: {
       RestartPolicy: { Name: "unless-stopped" },
-      NetworkMode: config.dockerNetwork,
+      NetworkMode: network,
+      CapDrop: ["ALL"], CapAdd: ENV_CAPS, SecurityOpt: ENV_SECURITY_OPT,
       Binds: [`${homeVolume(input.name)}:/home/dev`, `${tsVolume(input.name)}:/var/lib/tailscale`],
       Init: false,
       ...input.limits,
@@ -273,6 +358,7 @@ export async function removeEnvContainer(name: string, purgeVolumes: boolean): P
     if (found.State === "running") await c.stop({ t: 10 }).catch(() => undefined);
     await c.remove({ force: true });
   }
+  await removeEnvNetwork(name);
   if (purgeVolumes) {
     for (const vol of [homeVolume(name), tsVolume(name)]) {
       try {
@@ -353,7 +439,7 @@ const toolchainsCache = new Map<string, ImageToolchains | null>();
 
 /** Reads a file from an image without running it: a created (never started) container. */
 async function readImageFile(image: string, path: string): Promise<string | null> {
-  const c = await docker.createContainer({ Image: image, Entrypoint: ["/bin/true"], Cmd: [], NetworkDisabled: true, Labels: { "t3m.probe": "1" } });
+  const c = await docker.createContainer({ Image: image, Entrypoint: ["/bin/true"], Cmd: [], NetworkDisabled: true, HostConfig: { CapDrop: ["ALL"], CapAdd: ENV_CAPS, SecurityOpt: ENV_SECURITY_OPT }, Labels: { "t3m.probe": "1" } });
   try {
     const archive = (await c.getArchive({ path })) as NodeJS.ReadableStream;
     return await readTarEntry(archive, path.split("/").pop()!);

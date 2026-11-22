@@ -1,3 +1,6 @@
+import { db } from "./db.js";
+import { envOperations } from "./runtime/operations.js";
+export { envOperations } from "./runtime/operations.js";
 import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { config } from "./config.js";
@@ -43,14 +46,14 @@ import { AGENT_APPLY_SCRIPT, agentTarFiles } from "./agents.js";
 import { ENV_SCOPE_FILE, GENERATION_FILES, SKILLS_APPLY_SCRIPT, SKILLS_DIR, SKILLS_PRUNE_SCRIPT } from "./skills.js";
 import { serialQueue, skillStore, staleGenerationFiles, type SkillBundle } from "./skillstore.js";
 import { SANDBOX_CLEANUP, sandboxTombstoneFiles } from "./sandbox.js";
-import { buildHubState, mcpHub, modulesFor, newMcpToken } from "./mcphub.js";
+import { buildHubState, mcpHub, modulesFor, newMcpToken, giteaGatewayUrl } from "./mcphub.js";
 import { hubApplyScript, HUB_FIX_PERMISSIONS, hubTarFiles } from "./ptero.js";
 import { GITEA_FIX_PERMISSIONS, GITEA_SYNC_FILE, giteaTarFiles, parseGiteaSync, type GiteaSyncOutput } from "./gitea.js";
 import { HttpError } from "./httperror.js";
 import { proxy } from "./proxy.js";
-import { settings, type PteroAccess } from "./settings.js";
+import { settings, settingsWriteContext, type PteroAccess } from "./settings.js";
 import { currentLimits, effectiveLimits, hostConfigFor, liveUpdate, type ResourceLimits, type ResourceOverride } from "./resources.js";
-import { directory, owners } from "./users.js";
+import { audit, directory, owners } from "./users.js";
 import type { AgentSyncResult, EnvSummary, GiteaSyncResult, GitSyncResult, McpHubSyncResult, PairLink, PairedSession, SandboxSyncResult } from "./shared/types.js";
 
 /** Who an environment is for: its owner's display name, else the old free-text owner. */
@@ -63,7 +66,12 @@ function ownerName(env: string, label?: string): string | undefined {
  * token file is readable by root and the dev group only.
  */
 async function writeGitFiles(containerId: string, vars: GitVars): Promise<void> {
-  await putFiles(containerId, "/", gitTarFiles(settings.raw, vars));
+  const gitCredentials = [...settings.raw.gitCredentials];
+  for (const server of settings.raw.giteaServers) {
+    const url = new URL(server.url);
+    if (!gitCredentials.some((c) => c.host === url.host)) gitCredentials.push({host: url.host, token: server.token, allowHttp: url.protocol === "http:", updatedAt: server.updatedAt});
+  }
+  await putFiles(containerId, "/", gitTarFiles({ ...settings.raw, gitCredentials }, vars, config.mcpHubUrlForEnvs));
 }
 
 /**
@@ -77,7 +85,7 @@ async function checkGit(containerId: string): Promise<{ host: string; protocol: 
   if (!creds.length) return [];
   const res = await exec(containerId, ["sh", "-c", GIT_CHECK_SCRIPT], {
     user: "dev",
-    env: ["HOME=/home/dev", `T3M_CHECKS=${gitCheckInput(creds)}`],
+    env: ["HOME=/home/dev", `T3M_CHECKS=${gitCheckInput(creds)}`, `T3M_GATEWAY=${new URL(config.mcpHubUrlForEnvs).protocol.slice(0,-1)} ${new URL(config.mcpHubUrlForEnvs).host}`],
     timeoutMs: 20_000,
   });
   const checks = parseGitCheck(res.stdout);
@@ -163,7 +171,7 @@ async function writeSandboxTombstone(containerId: string): Promise<void> {
 
 /** The MCP hub modules an environment may use right now. */
 function hubModules(envName: string): string[] {
-  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps, settings.raw.sandbox);
+  return modulesFor(settings.env(envName), settings.raw.ptero, settings.raw.codemaps, settings.raw.sandbox, settings.raw);
 }
 
 function hubState() {
@@ -173,6 +181,8 @@ function hubState() {
     codemaps: settings.raw.codemaps,
     sandbox: settings.raw.sandbox,
     publicUrl: config.mcpHubUrlForEnvs,
+    gitCredentials: settings.raw.gitCredentials, giteaServers: settings.raw.giteaServers, gitAccess: settings.raw.gitAccess,
+    owners: Object.fromEntries(Object.keys(settings.raw.envs).flatMap((name) => { const id = directory.ownerOf(name)?.id; return id ? [[name, id]] : []; })),
   });
 }
 
@@ -202,11 +212,13 @@ const queueHubPush = serialQueue();
 /** Sends snapshots in order so an older push cannot undo a later change. */
 function pushHubState(): Promise<void> {
   return queueHubPush(async () => {
+    // Ownership must be loaded before the first boot-time policy push.
+    await directory.refresh();
     for (const [name, rec] of Object.entries(settings.raw.envs)) {
-      if (!rec.mcpToken && hubModules(name).length) settings.patchEnv(name, { mcpToken: newMcpToken() });
+      if (!rec.mcpToken && hubModules(name).length) await settings.patchEnv(name, { mcpToken: newMcpToken() });
     }
     if (!mcpHub.configured) {
-      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled) {
+      if (settings.raw.ptero.enabled || settings.raw.codemaps.enabled || settings.raw.sandbox.enabled || settings.raw.gitCredentials.length || settings.raw.giteaServers.length) {
         throw new Error("MCP_HUB_MANAGEMENT_PASSWORD isn't set (deploy/.env)");
       }
       return;
@@ -216,8 +228,8 @@ function pushHubState(): Promise<void> {
 }
 
 /** Writes the Gitea CLI server list and login script into a container (running or stopped). */
-async function writeGiteaFiles(containerId: string): Promise<void> {
-  await putFiles(containerId, "/", giteaTarFiles(settings.raw));
+async function writeGiteaFiles(containerId: string, name: string): Promise<void> {
+  await putFiles(containerId, "/", giteaTarFiles(settings.raw, settings.env(name)?.mcpToken, Object.fromEntries(settings.raw.giteaServers.map((s) => [s.url, giteaGatewayUrl(s.url)]))));
 }
 
 /**
@@ -237,8 +249,8 @@ async function loginGitea(containerId: string): Promise<GiteaSyncOutput> {
   if (!out.skipped) {
     // A server missing from the output means the script itself broke.
     for (const s of servers) {
-      if (!out.checks.some((k) => k.url === s.url)) {
-        out.checks.push({ url: s.url, ok: false, detail: (res.stderr || res.stdout).trim().slice(0, 300) || "no result" });
+      if (!out.checks.some((k) => k.url === giteaGatewayUrl(s.url))) {
+        out.checks.push({ url: giteaGatewayUrl(s.url), ok: false, detail: (res.stderr || res.stdout).trim().slice(0, 300) || "no result" });
       }
     }
   }
@@ -397,8 +409,9 @@ async function wakeOnce(name: string): Promise<void> {
     if (c.State !== "running") {
       console.log(`Waking ${name} (stopped while idle) for work`);
       await docker.getContainer(c.Id).start();
+      await audit(db(),null,"env.start",name,{reason:"work"});
     }
-    settings.patchEnv(name, { idleStoppedAt: undefined });
+    await settings.patchEnv(name, { idleStoppedAt: undefined });
     return c.Id;
   });
   const inspect = await docker.getContainer(id).inspect();
@@ -440,7 +453,7 @@ async function startEnvContainer(input: {
     if (files.length) await putFiles(container.id, "/etc/t3m", files);
     await writeGitFiles(container.id, { env: input.name, owner: input.owner, hostname: input.hostname });
     // gt logs in at start (see the image's entrypoint).
-    await writeGiteaFiles(container.id);
+    await writeGiteaFiles(container.id, input.name);
     await withSkills((skills) => writeAgentFiles(container.id, skills, false, input.name));
     // The MCP hub's modules (Pterodactyl, code maps, cloud sandboxes): only the URL and this
     // environment's token. The entrypoint registers them (configure-mcp.sh) at start.
@@ -467,6 +480,7 @@ export const envs = {
   },
 
   async create(input: { name: string; ownerId?: string; tsAuthKey?: string; image?: string; features?: { ptero?: boolean; sandbox?: boolean }; worker?: boolean; actor?: string }): Promise<EnvSummary> {
+    return envOperations.track(async () => {
     if (input.worker && input.ownerId) throw new HttpError(400, "A worker environment belongs to no one: leave the owner empty");
     const name = input.name.trim().toLowerCase();
     const invalid = validateEnvName(name);
@@ -494,7 +508,7 @@ export const envs = {
       // Every environment gets a hub token: code maps are for all of them.
       const picked = { ...(input.features?.ptero ? { ptero: true } : {}), ...(input.features?.sandbox ? { sandbox: true } : {}) };
       const features = Object.keys(picked).length ? picked : undefined;
-      settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken(), ...(input.worker ? { role: "worker" as const } : {}) });
+      await settings.setEnv(name, { proxyKey, createdAt: Date.now(), features, mcpToken: newMcpToken(), ...(input.worker ? { role: "worker" as const } : {}) });
       const usesHub = hubModules(name).length > 0;
       try {
         // Owners come before the proxy key is used, so the first request is metered to them.
@@ -503,12 +517,14 @@ export const envs = {
         await startEnvContainer({ name, image, hostname, owner, proxyKey, tsAuthKey });
       } catch (e) {
         if (proxyKey) await proxy.removeKey(proxyKey).catch(() => undefined);
-        settings.deleteEnv(name);
+        await settings.deleteEnv(name);
         if (ownerUser) await owners.set(name, null, input.actor ?? null).catch(() => undefined);
         if (usesHub) await pushHubState().catch(() => undefined);
         throw e;
       }
+      await audit(db(),input.actor ?? null,"env.create",name,null);
       return this.get(name);
+    });
     });
   },
 
@@ -518,6 +534,7 @@ export const envs = {
    * stopped) until the new one has started, and put back if anything fails.
    */
   async update(name: string): Promise<EnvSummary> {
+    return envOperations.track(async () => {
     return mutateEnv(name, async () => {
       const c = await findEnvContainer(name, true);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -568,13 +585,16 @@ export const envs = {
         throw new HttpError(500, `Could not update ${name}: ${(e as Error).message}`);
       }
       await old.remove({ force: true }).catch((e) => console.warn(`Could not remove backup container ${c.Id}: ${e.message}`));
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,"env.update",name,null);
       return summary;
+    });
     });
   },
 
   /** Pushes the current git credentials and author into every environment. */
   async syncGit(): Promise<GitSyncResult> {
-    const result: GitSyncResult = { synced: 0, failed: [], checks: [], unchecked: [] };
+    const hub = await this.syncHub();
+    const result: GitSyncResult = { synced: 0, failed: [], checks: [], unchecked: [], ...(hub.hubError ? { error: `Saved, but the Git gateway wasn't updated: ${hub.hubError}` } : {}) };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
       await writeGitFiles(c.Id, {
         env,
@@ -598,9 +618,10 @@ export const envs = {
    * has gt log in to them. Stopped ones log in when they next start.
    */
   async syncGitea(): Promise<GiteaSyncResult> {
-    const result: GiteaSyncResult = { synced: 0, failed: [], checks: [], skipped: [], warnings: [], unchecked: [] };
+    const hub = await this.syncHub();
+    const result: GiteaSyncResult = { synced: 0, failed: [], checks: [], skipped: [], warnings: [], unchecked: [], ...(hub.hubError ? { error: `Saved, but the Gitea gateway wasn't updated: ${hub.hubError}` } : {}) };
     result.failed = await forEachEnvContainer(async (c, env, inspect) => {
-      await writeGiteaFiles(c.Id);
+      await writeGiteaFiles(c.Id, env);
       result.synced++;
       if (!inspect.State.Running) {
         result.unchecked.push(env);
@@ -755,6 +776,7 @@ export const envs = {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
       if (userId && settings.env(name)?.role === "worker") throw new HttpError(400, `${name} is a worker environment, which belongs to no one`);
       await owners.set(name, userId, actor);
+      await pushHubState();
       void this.syncGit().catch(() => undefined);
       // The owner is one of the tags scoped skills match (owner:<username>).
       void this.syncSkills().catch(() => undefined);
@@ -769,7 +791,7 @@ export const envs = {
       if (!c) throw new HttpError(404, `No environment named ${name}`);
       const rec = settings.env(name);
       const next = { ...rec?.features, ...features };
-      settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
+      await settings.patchEnv(name, { features: next, ...(!rec?.mcpToken ? { mcpToken: newMcpToken() } : {}) });
       const sync = await this.syncHub(name);
       return { env: await this.get(name), sync };
     });
@@ -783,7 +805,7 @@ export const envs = {
   async setPteroAccess(name: string, access: PteroAccess | undefined): Promise<{ env: EnvSummary; hubError?: string }> {
     return mutateEnv(name, async () => {
       if (!(await findEnvContainer(name))) throw new HttpError(404, `No environment named ${name}`);
-      settings.patchEnv(name, { pteroAccess: access });
+      await settings.patchEnv(name, { pteroAccess: access });
       let hubError: string | undefined;
       await pushHubState().catch((e) => {
         hubError = (e as Error).message;
@@ -793,6 +815,7 @@ export const envs = {
   },
 
   async action(name: string, action: "start" | "stop" | "restart"): Promise<void> {
+    return envOperations.track(async () => {
     await mutateEnv(name, async () => {
       const c = await findEnvContainer(name);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
@@ -802,7 +825,9 @@ export const envs = {
       if (action === "stop") await container.stop({ t: 15 });
       if (action === "restart") await container.restart({ t: 15 });
       // Started (or stopped) by someone on purpose: no longer "stopped while idle".
-      if (settings.env(name)?.idleStoppedAt) settings.patchEnv(name, { idleStoppedAt: undefined });
+      if (settings.env(name)?.idleStoppedAt) await settings.patchEnv(name, { idleStoppedAt: undefined });
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,`env.${action}`,name,null);
+    });
     });
   },
 
@@ -813,7 +838,8 @@ export const envs = {
       if (!c || c.State !== "running") return;
       tsCache.delete(c.Id);
       await docker.getContainer(c.Id).stop({ t: 30 });
-      settings.patchEnv(name, { idleStoppedAt: Date.now() });
+      await settings.patchEnv(name, { idleStoppedAt: Date.now() });
+      await audit(db(),null,"env.stop",name,{reason:"idle"});
       console.log(`Stopped ${name}: idle since ${new Date(idleSince).toISOString()}`);
     });
   },
@@ -828,7 +854,7 @@ export const envs = {
       const c = await findEnvContainer(name);
       if (!c) throw new HttpError(404, `No environment named ${name}`);
       const rec = settings.env(name);
-      settings.patchEnv(name, {
+      await settings.patchEnv(name, {
         ...(input.override !== undefined ? { resources: input.override && Object.keys(input.override).length ? input.override : undefined } : {}),
         ...(input.keepAwake !== undefined ? { keepAwake: input.keepAwake || undefined } : {}),
         ...(!rec ? { createdAt: Date.now() } : {}),
@@ -851,19 +877,22 @@ export const envs = {
   },
 
   async remove(name: string, purge: boolean): Promise<void> {
+    return envOperations.track(async () => {
     await mutateEnv(name, async () => {
       const record = settings.env(name);
       // Take the Pterodactyl tools away before anything else (they can change game servers).
       if (record?.mcpToken && record.features?.ptero) {
-        settings.patchEnv(name, { features: { ...record.features, ptero: false } });
+        await settings.patchEnv(name, { features: { ...record.features, ptero: false } });
         await pushHubState();
       }
       if (record?.proxyKey) await proxy.removeKey(record.proxyKey);
       await removeEnvContainer(name, purge);
       if (directory.ownerOf(name)) await owners.set(name, null, null);
-      settings.deleteEnv(name);
+      await settings.deleteEnv(name);
       // Other modules (code maps) were still on for it until the record went.
       if (record?.mcpToken) await pushHubState().catch((e) => console.warn(`MCP hub not updated after removing ${name}: ${(e as Error).message}`));
+      await audit(db(),settingsWriteContext.getStore()?.actor ?? null,"env.delete",name,{purge});
+    });
     });
   },
 

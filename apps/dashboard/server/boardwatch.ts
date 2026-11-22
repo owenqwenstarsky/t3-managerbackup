@@ -173,6 +173,7 @@ export function threadGone(e: unknown): boolean {
 }
 
 export function createBoardWatcher(deps: BoardWatchDeps) {
+  let disposed = false;
   const quietMs = deps.quietMs ?? WATCH_QUIET_MS;
   const maxWaitMs = deps.maxWaitMs ?? WATCH_MAX_WAIT_MS;
   const pending = new Map<string, Pending>();
@@ -181,12 +182,14 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
   /** Card lookups and buffering, in the order changes commit. Fast: no environment calls. */
   let chain: Promise<void> = Promise.resolve();
   const enqueue = (fn: () => Promise<void>) => {
+    if (disposed) return Promise.resolve();
     chain = chain.then(fn).catch((e: unknown) => console.error("[boards] card watch failed:", e));
     return chain;
   };
   /** Sends, one queue per thread: a hung environment only holds up its own threads. */
   const sends = new Map<string, Promise<void>>();
   const enqueueSend = (k: string, fn: () => Promise<void>) => {
+    if (disposed) return Promise.resolve();
     const next = (sends.get(k) ?? Promise.resolve())
       .then(fn)
       .catch((e: unknown) => console.error("[boards] card watch send failed:", e));
@@ -265,6 +268,7 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
   function schedule(k: string, p: Pending, now: number): void {
     if (p.timer) clearTimeout(p.timer);
     const wait = Math.max(0, Math.min(quietMs, p.first + maxWaitMs - now));
+    if (disposed) return;
     p.timer = setTimeout(() => void enqueue(async () => flushOne(k)), wait);
     p.timer.unref?.();
   }
@@ -328,6 +332,16 @@ export function createBoardWatcher(deps: BoardWatchDeps) {
       await enqueue(async () => {
         for (const k of [...pending.keys()]) flushOne(k);
       });
+      await allSends();
+    },
+
+    async dispose(): Promise<void> {
+      disposed = true;
+      for (const p of pending.values()) if (p.timer) clearTimeout(p.timer);
+      pending.clear();
+      await chain;
+      for (const p of pending.values()) if (p.timer) clearTimeout(p.timer);
+      pending.clear();
       await allSends();
     },
 

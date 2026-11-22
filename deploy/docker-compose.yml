@@ -5,7 +5,7 @@ name: t3-manager
 
 services:
   # Users, sessions and usage limits. Only the dashboard can reach it: it sits
-  # on its own internal network, never on t3-net with the environments.
+  # on its own internal network, separate from environments.
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -23,6 +23,11 @@ services:
       retries: 20
 
   proxy:
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8317/t3/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     build:
       context: ../services/proxy
       dockerfile: Dockerfile.t3
@@ -34,8 +39,11 @@ services:
       T3EXT_HOURLY_RETENTION_DAYS: ${USAGE_HOURLY_RETENTION_DAYS:-800}
     volumes:
       - proxy-data:/data
-    networks: [t3-net]
-    # No published ports: only the dashboard and environments reach it.
+    networks:
+      t3-control:
+        aliases: [proxy-control]
+      t3-egress: {}
+    # No published ports.
 
   # Internal MCP hub: serves the agents' MCP tools that need credentials
   # (Settings → Pterodactyl), so keys never enter environments. Environments
@@ -45,6 +53,11 @@ services:
   # panels and Wings nodes on the tailnet; everything else goes over the
   # host's network. Nothing on the tailnet can connect to it.
   mcp-hub:
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8318/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     build:
       context: ../services/mcp-hub
     image: t3m-mcp-hub:latest
@@ -55,13 +68,26 @@ services:
       MCP_HUB_TAILSCALE: ${MCP_HUB_TAILSCALE:-true}
       MCP_HUB_HOSTNAME: ${MCP_HUB_HOSTNAME:-t3-mcp-hub}
       MCP_HUB_NO_PROXY: ${MCP_HUB_NO_PROXY:-}
+      GATEWAY_PROXY_PORT: 8317
+      GATEWAY_PROXY_UPSTREAM: http://proxy-control:8317
+      GATEWAY_DASHBOARD_PORT: 8080
+      GATEWAY_DASHBOARD_UPSTREAM: http://dashboard-control:8081
     volumes:
       - mcp-hub-data:/data
       - mcp-hub-tailscale:/var/lib/tailscale
-    networks: [t3-net]
+    labels:
+      t3m.role: gateway
+    networks: [t3-control, t3-egress]
     # No published ports.
 
   dashboard:
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     build:
       context: ..
       dockerfile: apps/dashboard/Dockerfile
@@ -69,10 +95,12 @@ services:
     restart: unless-stopped
     depends_on:
       proxy:
-        condition: service_started
+        condition: service_healthy
       mcp-hub:
-        condition: service_started
+        condition: service_healthy
       postgres:
+        condition: service_healthy
+      docker-guard:
         condition: service_healthy
     environment:
       # The bundled database (the dashboard percent-encodes the password into a
@@ -82,25 +110,53 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       # Only unlocks the one-time setup wizard after upgrading; unused afterwards.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      PROXY_URL: http://proxy:8317
+      PROXY_URL: http://proxy-control:8317
+      PROXY_URL_FOR_ENVS: http://t3m-gateway:8317
       PROXY_MANAGEMENT_PASSWORD: ${PROXY_MANAGEMENT_PASSWORD}
       MCP_HUB_URL: http://mcp-hub:8319
-      MCP_HUB_URL_FOR_ENVS: http://mcp-hub:8318
-      DASHBOARD_URL_FOR_ENVS: http://dashboard:8080
+      MCP_HUB_URL_FOR_ENVS: http://t3m-gateway:8318
+      DASHBOARD_URL_FOR_ENVS: http://t3m-gateway:8080
       MCP_HUB_MANAGEMENT_PASSWORD: ${MCP_HUB_MANAGEMENT_PASSWORD:-}
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       DASHBOARD_TAILSCALE: ${DASHBOARD_TAILSCALE:-true}
       DASHBOARD_HOSTNAME: ${DASHBOARD_HOSTNAME:-t3-manager}
       ENV_HOSTNAME_PREFIX: ${ENV_HOSTNAME_PREFIX:-t3-}
       T3_IMAGE: t3-env:latest
-      DOCKER_NETWORK: t3-net
+      DOCKER_HOST: tcp://docker-guard:2375
+      ENV_API_PORT: 8081
+      ENV_SUBNET_POOL: ${ENV_SUBNET_POOL:-10.231.0.0/16}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      T3M_MASTER_KEY: ${T3M_MASTER_KEY:-}
+      T3M_MASTER_KEY_ID: ${T3M_MASTER_KEY_ID:-1}
+      T3M_MASTER_KEYS_OLD: ${T3M_MASTER_KEYS_OLD:-}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
       - dashboard-data:/data
       - dashboard-tailscale:/var/lib/tailscale
     ports:
       - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8080}:8080"
-    networks: [t3-net, t3-db]
+    networks:
+      t3-control:
+        aliases: [dashboard-control]
+      t3-egress: {}
+      t3-db: {}
+      t3-docker: {}
+
+  docker-guard:
+    build:
+      context: ../services/docker-guard
+    image: t3m-docker-guard:latest
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [t3-docker]
+    healthcheck:
+      test: ["CMD", "/docker-guard", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
   # Builds the image every environment runs (all languages and tools; see
   # docs/toolchains.md). It exits immediately; the dashboard starts real
@@ -109,6 +165,8 @@ services:
   t3-env-image:
     build:
       context: ../images/t3-env
+      additional_contexts:
+        t3m-packages: ../packages
       args:
         TOOLCHAINS: ${TOOLCHAINS:-full}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-latest}
@@ -120,8 +178,14 @@ services:
     network_mode: none
 
 networks:
-  t3-net:
-    name: t3-net
+  t3-control:
+    name: t3-control
+    internal: true
+  t3-egress:
+    name: t3-egress
+  t3-docker:
+    name: t3-docker
+    internal: true
   # Postgres and the dashboard only; internal: no route to the internet.
   t3-db:
     name: t3-db

@@ -139,7 +139,7 @@ describe("model keys", () => {
     const D = await import("../server/db");
     db = await D.pgliteDb();
     await D.migrate(db);
-    D.useDb(db);
+    D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
     U = await import("../server/users");
     MK = await import("../server/modelkeys");
     K = await import("../server/apikeys");
@@ -172,6 +172,16 @@ describe("model keys", () => {
         { key: kb, userId: b.id, env: "dashboard" },
       ]),
     );
+  });
+
+  it("finishes concurrent refreshes and key creation, returning one encrypted key", async () => {
+    const user = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, null);
+    const [first, second] = await Promise.all([MK.modelKeys.forUser(user.id), MK.modelKeys.forUser(user.id), MK.modelKeys.reload()]);
+    expect(first).toBe(second);
+    expect(MK.modelKeys.of(user.id)).toBe(first);
+    const [row] = await db.query<{proxy_key:null;proxy_key_ref:string}>("SELECT * FROM user_model_keys");
+    expect(row.proxy_key).toBeNull();
+    expect(row.proxy_key_ref).toBe(`modelkey/${user.id}`);
   });
 
   it("drops a deleted person's key with them", async () => {

@@ -148,14 +148,14 @@ export function onDbReady(fn: () => void): void {
  * database may still be starting), then keeps trying in the background while
  * the dashboard reports the database as unavailable.
  */
-export async function connectDb(url: string, log = console): Promise<void> {
+export async function connectDb(url: string, log = console, signal?: AbortSignal): Promise<void> {
   if (!url) {
     status = { state: "unavailable", error: "DATABASE_URL is not set" };
     log.error("DATABASE_URL is not set: sign-in is unavailable. See deploy/.env.example.");
     return;
   }
   const started = Date.now();
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1; !signal?.aborted; attempt++) {
     try {
       const d = await openDb(url);
       try {
@@ -165,6 +165,7 @@ export async function connectDb(url: string, log = console): Promise<void> {
         await d.close().catch(() => undefined);
         throw e;
       }
+      if (signal?.aborted) { await d.close(); return; }
       useDb(d);
       return;
     } catch (e) {
@@ -174,7 +175,12 @@ export async function connectDb(url: string, log = console): Promise<void> {
         if (status.state !== "unavailable") log.error(`Database unavailable (${msg}); still retrying every 15 s`);
         status = { state: "unavailable", error: msg };
       }
-      await new Promise((ok) => setTimeout(ok, waited > 60_000 ? 15_000 : Math.min(1000 * attempt, 5000)));
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+        const timer = setTimeout(done, waited > 60_000 ? 15_000 : Math.min(1000 * attempt, 5000));
+        signal?.addEventListener("abort", done, { once: true });
+        if (signal?.aborted) done();
+      });
     }
   }
 }

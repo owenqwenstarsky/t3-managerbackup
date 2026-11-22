@@ -6,6 +6,6 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "dev": "pnpm --filter @t3m/dashboard dev"
+    "dev": "pnpm --filter @t3m/boards-core build && pnpm --filter @t3m/dashboard dev"
   }
 }

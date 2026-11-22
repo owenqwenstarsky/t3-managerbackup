@@ -1,3 +1,5 @@
+import { defaultGitUsername, validRepoGlobs, DEFAULT_GIT_ACCESS, type GitAccess, type GitCredential } from "./git.js";
+import { normalizeGiteaUrl, type GiteaServer } from "./gitea.js";
 /**
  * Client for the MCP hub's management API (services/mcp-hub, admin port).
  * The dashboard is the hub's source of truth: it pushes the whole desired
@@ -12,6 +14,14 @@ import type { PteroSettings } from "./ptero.js";
 import { codemapHubConfig, type CodemapSettings } from "./codemaps.js";
 import { sandboxAllowed, sandboxHubConfig, type SandboxSettings } from "./sandbox.js";
 
+export function giteaServerId(url: string): string {
+  const normalized = normalizeGiteaUrl(url);
+  if ("error" in normalized) throw new Error(normalized.error);
+  return createHash("sha256").update(normalized.url).digest("hex").slice(0, 12);
+}
+export function giteaGatewayUrl(url: string, hubUrl = config.mcpHubUrlForEnvs): string {
+  return `${hubUrl.replace(/\/$/, "")}/gitea/${giteaServerId(url)}`;
+}
 export class HubError extends Error {
   constructor(
     message: string,
@@ -70,8 +80,10 @@ export function modulesFor(
   ptero: PteroSettings,
   codemaps?: Pick<CodemapSettings, "enabled">,
   sandbox?: SandboxSettings,
+  git?: { gitCredentials: GitCredential[]; giteaServers: GiteaServer[] },
 ): string[] {
   const out: string[] = [];
+  if (git && (git.gitCredentials.length || git.giteaServers.length)) out.push("git");
   if (rec?.features?.ptero && pteroActive(ptero)) out.push("ptero");
   if (codemaps?.enabled) out.push("codemap");
   if (sandbox && sandboxAllowed(sandbox, rec?.features)) out.push("sandbox");
@@ -109,8 +121,28 @@ export function buildHubState(input: {
   codemaps?: CodemapSettings;
   sandbox?: SandboxSettings;
   publicUrl: string;
+  gitCredentials?: GitCredential[];
+  giteaServers?: GiteaServer[];
+  gitAccess?: GitAccess;
+  owners?: Record<string, string>;
 }): HubState {
   const modules: Record<string, unknown> = {};
+  const git = { gitCredentials: input.gitCredentials ?? [], giteaServers: input.giteaServers ?? [] };
+  const access = input.gitAccess ?? DEFAULT_GIT_ACCESS;
+  // A Gitea token can also authenticate Git HTTP; explicit Git credentials win.
+  const hosts = [...git.gitCredentials];
+  for (const server of git.giteaServers) {
+    const url = new URL(server.url);
+    if (!hosts.some((g) => g.host === url.host)) hosts.push({ host: url.host, token: server.token, allowHttp: url.protocol === "http:", updatedAt: server.updatedAt });
+  }
+  if (hosts.length || git.giteaServers.length) modules.git = {
+    hosts: hosts.map((g) => ({ host: g.host, scheme: g.allowHttp ? "http" : "https", auth: g.kind === "github-app"
+      ? { kind: g.kind, appId: g.appId, installationId: g.installationId, privateKey: g.privateKey, ...(g.apiUrl ? {apiUrl:g.apiUrl} : {}) }
+      : { kind: "token", username: g.username || defaultGitUsername(g.host), token: g.token } })),
+    gitea: git.giteaServers.map((g) => ({ id: giteaServerId(g.url), url: g.url, token: g.token })),
+    protectedBranches: ["master", "main"],
+    defaultAllow: validRepoGlobs(access.defaultAllow) ? access.defaultAllow : [],
+  };
   const ptero = pteroHubConfig(input.ptero);
   if (ptero) modules.ptero = ptero;
   // Pushed even while off, so the dashboard can still show and manage stored maps.
@@ -118,12 +150,17 @@ export function buildHubState(input: {
   const sandbox = input.sandbox ? sandboxHubConfig(input.sandbox) : undefined;
   if (sandbox) modules.sandbox = sandbox;
   const envs = Object.entries(input.envs)
-    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero, input.codemaps, input.sandbox) }))
+    .map(([name, rec]) => ({ name, rec, modules: modulesFor(rec, input.ptero, input.codemaps, input.sandbox, git) }))
     .filter((e) => e.rec.mcpToken && e.modules.length)
     .map((e) => {
       const entry: HubEnvEntry = { name: e.name, tokenHash: tokenHash(e.rec.mcpToken as string), modules: e.modules };
       const scope = e.modules.includes("ptero") ? pteroScope(e.rec.pteroAccess, input.ptero) : undefined;
       if (scope) entry.scopes = { ptero: scope };
+      if (e.modules.includes("git")) {
+        const owner = e.rec.role === "worker" ? undefined : input.owners?.[e.name];
+        const repos = owner && Object.hasOwn(access.users, owner) ? access.users[owner] : access.defaultAllow;
+        entry.scopes = { ...entry.scopes, git: { repos: validRepoGlobs(repos) ? repos : [] } };
+      }
       return entry;
     })
     .sort((a, b) => a.name.localeCompare(b.name));

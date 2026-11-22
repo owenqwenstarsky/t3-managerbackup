@@ -1,9 +1,9 @@
 # Build stamp: defines the patch digest and build time the T3 Manager build scripts pass in (T3M_PATCHES_SHA256, T3M_BUILT_AT).
 diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
-index 073fca7943d3e0008739612e97f90647d039b3ed..7da7ce73d852ea20a7662f2b073a2dee0d364fbc 100644
+index 073fca7943d3e0008739612e97f90647d039b3ed..01a4b4b6b994033745eb252fa67c21efcbd394b4 100644
 --- a/apps/web/vite.config.ts
 +++ b/apps/web/vite.config.ts
-@@ -373,6 +373,11 @@ export default defineConfig(({ command }) => {
+@@ -373,10 +373,15 @@ export default defineConfig(({ command }) => {
        "import.meta.env.T3CODE_FEATURE_SECRETS": JSON.stringify(configuredFeatureSecrets),
        "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
        "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
@@ -15,3 +15,8 @@ index 073fca7943d3e0008739612e97f90647d039b3ed..7da7ce73d852ea20a7662f2b073a2dee
      },
      resolve: {
        tsconfigPaths: true,
+-      dedupe: ["react", "react-dom"],
++      dedupe: ["react", "react-dom", "@tanstack/react-query"],
+     },
+     experimental: {
+       bundledDev,

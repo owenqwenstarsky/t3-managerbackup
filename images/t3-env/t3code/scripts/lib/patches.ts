@@ -330,6 +330,7 @@ export function ignoredSourceFiles(checkout: string): string[] {
     for (let dir = path.posix.dirname(file); dir !== "." && !trackedDirs.has(dir); dir = path.posix.dirname(dir)) trackedDirs.add(dir);
   }
   return entries
+    .filter((entry) => !/^packages\/t3m-boards-(core|ui)(?:\/|$)/.test(entry))
     .filter((entry) => !isGenerated(entry) && trackedDirs.has(entry.replace(/\/$/, "").split("/").slice(0, -1).join("/")))
     .sort();
 }

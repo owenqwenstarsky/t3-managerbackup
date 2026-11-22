@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../../../packages/boards-ui/src";
 
 /* Theme tokens. Dark values are selected steps, not an automatic flip.
    Chart palette: the validated reference categorical order (dataviz skill). */

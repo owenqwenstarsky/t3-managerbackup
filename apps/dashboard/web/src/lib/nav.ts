@@ -2,11 +2,11 @@
  * The dashboard's pages and how the sidebar groups them. Plain data (icons are
  * components, not elements) so it can be tested without a DOM.
  */
-import { BarChart3, Boxes, CircleUserRound, Gauge, Inbox, KanbanSquare, KeyRound, Map as MapIcon, Settings, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Boxes, CircleUserRound, Gauge, Inbox, KanbanSquare, KeyRound, Map as MapIcon, ScrollText, Settings, Sparkles, Users, type LucideIcon } from "lucide-react";
 import type { PublicUser } from "../../../server/shared/types";
 import { splitHash } from "./hooks";
 
-export type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "settings";
+export type Page = "envs" | "boards" | "inbox" | "my-usage" | "account" | "accounts" | "usage" | "skills" | "codemaps" | "users" | "audit" | "settings";
 
 /** `main` and `admin` are sidebar sections; `account` is reached from the user block at the bottom. */
 export type NavGroup = "main" | "admin" | "account";
@@ -33,6 +33,7 @@ export const NAV: readonly NavItem[] = [
   { id: "skills", label: "Skills", icon: Sparkles, group: "admin", admin: true },
   { id: "codemaps", label: "Code maps", icon: MapIcon, group: "admin", admin: true },
   { id: "users", label: "Users", icon: Users, group: "admin", admin: true },
+  { id: "audit", label: "Audit log", icon: ScrollText, group: "admin", admin: true },
   { id: "settings", label: "Settings", icon: Settings, group: "admin", admin: true },
   { id: "account", label: "Account", icon: CircleUserRound, group: "account" },
 ];
@@ -61,9 +62,43 @@ export const AUTHORIZE_DESKTOP = "authorize-desktop";
 /** A NAV page, or the desktop app's sign-in prompt. */
 export type Route = Page | typeof AUTHORIZE_DESKTOP;
 
+/** Where a location hash points: the route, plus a sub-page within it (`#/settings/git`). */
+export interface RouteInfo {
+  route: Route;
+  /** The sub-path after the page (`git` for `#/settings/git`), or null when there is none. */
+  section: string | null;
+  /**
+   * Set when the hash uses an old form that should be swapped for the new one in place
+   * (history replace, not push): `#/settings?section=git` becomes `#/settings/git`.
+   */
+  redirect: string | null;
+}
+
+/** Reads a location hash. Unknown pages are the Environments page, without a section. */
+export function parseRoute(hash: string): RouteInfo {
+  const { path, params } = splitHash(hash);
+  const [head = "", ...rest] = path.replace(/^\/+/, "").split("/");
+  if (head === AUTHORIZE_DESKTOP) return { route: AUTHORIZE_DESKTOP, section: null, redirect: null };
+  if (!NAV.some((n) => n.id === head)) return { route: "envs", section: null, redirect: null };
+  const page = head as Page;
+  const sub = rest.filter(Boolean).join("/");
+  if (sub) return { route: page, section: decodeURIComponent(sub), redirect: null };
+  // Links from before sections were sub-pages put the section in the query string.
+  const legacy = params.get("section");
+  if (legacy) {
+    params.delete("section");
+    const q = params.toString();
+    return { route: page, section: legacy, redirect: `#/${page}/${encodeURIComponent(legacy)}${q ? `?${q}` : ""}` };
+  }
+  return { route: page, section: null, redirect: null };
+}
+
 /** The route a location hash points at; anything unknown is the Environments page. */
 export function readRoute(hash: string): Route {
-  const h = splitHash(hash).path.replace(/^\//, "");
-  if (h === AUTHORIZE_DESKTOP) return AUTHORIZE_DESKTOP;
-  return NAV.some((n) => n.id === h) ? (h as Page) : "envs";
+  return parseRoute(hash).route;
+}
+
+/** The hash for a page's sub-page, e.g. `#/settings/git`. */
+export function sectionHash(page: Page, section: string): string {
+  return `#/${page}/${encodeURIComponent(section)}`;
 }

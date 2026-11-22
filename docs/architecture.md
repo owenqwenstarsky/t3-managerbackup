@@ -150,42 +150,114 @@ environment's T3 Code reads the pool from the dashboard instead, and
   hides a local provider's failed check when a source reports that provider's
   accounts. Otherwise Codex would show "couldn't read usage" next to the pool.
 
-## Git setup (`apps/dashboard/server/git.ts`)
+## Trust boundaries and networks
 
-The dashboard keeps git tokens (one per `host[:port]`) and an author template
-in its settings file. The API only ever returns hosts. On every change, on
-environment creation and on dashboard start, it writes three files into each
-environment container through the Docker archive API. That works whether the
-container is running or stopped:
+Environments are untrusted: people and agents have `sudo` in them. So an
+environment can reach only what it needs, through one gateway, and holds no
+shared secret.
+
+| Network | Members | Why |
+| --- | --- | --- |
+| `t3-control` (internal) | dashboard (`dashboard-control`), proxy (`proxy-control`), mcp-hub | Management traffic: the proxy's management API, the hub's admin port, the dashboard's environment API on 8081 |
+| `t3-egress` | dashboard, proxy, mcp-hub | Internet access for the services (model providers, git hosts, Tailscale) |
+| `t3-db` (internal) | dashboard, postgres | The database |
+| `t3-docker` (internal) | dashboard, docker-guard | The Docker API |
+| `t3env-<name>-net`, one per environment | that environment, mcp-hub | The environment's only route to T3 Manager; a /28 from `ENV_SUBNET_POOL` |
+
+- **No route between environments.** Each environment has its own bridge
+  network. A single shared network with `enable_icc=false` would also cut
+  environments off from the gateway, so it isn't used.
+- **The hub is the gateway** (`services/mcp-hub/src/gateway/`). On every
+  environment network it answers as `t3m-gateway` (and, for older images, as
+  `proxy`, `dashboard` and `mcp-hub`):
+  - `:8317` forwards only the model routes (`/v1/`, `/v1beta/`,
+    `/backend-api/codex/`, `/openai/v1/`) to the proxy. Its management API,
+    OAuth callbacks and `/t3/v1` answer 403.
+  - `:8080` forwards only `/api/env/*` to the dashboard's environment
+    listener (`ENV_API_PORT`, 8081). The dashboard's UI, login, setup and
+    webhooks aren't reachable from environments.
+  - `:8318` is the hub itself: MCP, the sandbox helper API, and the git and
+    Gitea brokers.
+- **Network upkeep.** `reconcileEnvNetworks` (a supervisor loop, every 30 s
+  and at boot) creates missing environment networks, attaches the hub
+  (compose label `t3m.role=gateway`) to each, and moves containers still on
+  the old `t3-net` to their own network without an Update. A recreated hub
+  container loses its attachments until the next run.
+- **docker-guard** (`services/docker-guard`) is the only service that mounts
+  `/var/run/docker.sock`. The dashboard reaches it at
+  `DOCKER_HOST=tcp://docker-guard:2375`. It allows operations only on
+  T3 Manager's own objects (label `t3m.env=1` or `t3m.probe=1`), checks every
+  container create (no privileged mode, host mounts, devices or host
+  namespaces; capabilities from a fixed list), and lets only the gateway join
+  environment networks. Its README has the full policy.
+- **Hardened containers.** Environments run with `CapDrop: ["ALL"]` plus
+  `ENV_CAPS` (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `SETGID`,
+  `SETUID`, `SETPCAP`, `NET_BIND_SERVICE`, `AUDIT_WRITE`) and the default
+  seccomp and AppArmor profiles. That drops `NET_RAW`, `MKNOD`, `SYS_CHROOT`
+  and `SETFCAP` from Docker's defaults while sudo, `setpriv` and userspace
+  tailscaled keep working; CI's image smoke test runs with these flags.
+  `no-new-privileges` is not set because it would break sudo.
+
+## Git setup (`apps/dashboard/server/git.ts`, hub module `git`)
+
+The dashboard keeps git credentials (one per `host[:port]`: a token, or a
+GitHub App) and an author template in its settings, encrypted (see
+"Settings and secrets"). **No upstream credential is written into
+environments.** Git traffic goes through the hub's git broker
+(`services/mcp-hub/src/modules/git/`), which authenticates the environment by
+its own hub token and adds the real credential on the way out.
+
+On every change, on environment creation and on dashboard start, the
+dashboard writes into each environment container through the Docker archive
+API (running or stopped):
 
 | File | Owner, mode | Purpose |
 | --- | --- | --- |
-| `/etc/gitconfig` | root, 0644 | System-scope `user.name`/`user.email` from the template, and `credential.helper` |
-| `/etc/t3m-git/credential-helper` | root, 0755 | Answers git's `get` with the token for an exact host, over HTTPS (also HTTP when that server allows it). Ignores `store`/`erase`, so a failed push can't delete it |
-| `/etc/t3m-git/credentials` | root:dev, 0640 | `host<TAB>username<TAB>token<TAB>https\|any` |
+| `/etc/gitconfig` | root, 0644 | `user.name`/`user.email` from the template; `url."http://t3m-gateway:8318/git/<host>/".insteadOf "https://<host>/"` per configured host; `credential.helper` |
+| `/etc/t3m-git/credential-helper` | root, 0755 | Answers git's `get` only for the gateway, with username `t3m` and the environment's hub token from `/etc/t3m-mcp/hub.json` |
+| `/etc/t3m-git/credentials` | root:dev, 0640 | Empty; older versions kept org tokens here |
 
-After writing them, the dashboard sets the token file's owner by name
-(`root:dev`) inside each running container. It then runs
-`git credential fill` as `dev` with prompts disabled, which is what a clone
-does, and reports per environment and server whether git got a token (the
-token itself never leaves the container). When the helper declines, it says
-why on stderr, and git shows that in the clone error.
+Remotes keep their normal `https://<host>/…` URLs; git rewrites them on the
+fly. The broker:
+
+- serves git smart HTTP at `/git/<host>/<path>`, streaming both ways;
+- checks the repository (`owner/repo`) against the person's allowlist
+  (Settings → Git → Repository access: a default list of globs plus per-user
+  lists; workers use the default; `GET/PUT /api/git/access`);
+- reads the commands at the start of every push and refuses updates or
+  deletes of `refs/heads/master`, `refs/heads/main` and the repository's
+  default branch, with a normal `[remote rejected]` message. There is no
+  override; changes reach those branches through pull requests;
+- for a GitHub App credential, mints installation tokens itself (cached under
+  50 minutes), so nothing long-lived exists anywhere but the hub;
+- records every push as `git.push` in its audit log, which the dashboard
+  copies into `audit_log` as `hub.git.push` with the environment's owner.
 
 Using system scope leaves `~/.gitconfig` to the person. The author shows on
-each environment card ("commits as …").
+each environment card ("commits as …"). The dashboard's own server-side Gitea
+calls (boards, review bot, code maps) still use the stored tokens directly;
+they never leave the dashboard.
 
 ## Gitea CLI setup (`apps/dashboard/server/gitea.ts`)
 
-`gt`, Gitea's official CLI (it replaces `tea`), is set up the same way:
-Gitea servers (instance URL, token, one default) live in the settings file,
-and the API only returns URLs. gt has no system-wide config: its logins live
-in `~/.config/gitea-cli`. So instead of writing gt's files, the dashboard
-writes the server list and a login script, and gt writes its own config:
+`gt`, Gitea's official CLI (it replaces `tea`), logs in to the hub's Gitea
+broker, not to the instance: `http://t3m-gateway:8318/gitea/<id>`, where
+`<id>` is the first 12 hex characters of the sha256 of the instance URL. Its
+token is the environment's hub token. The broker swaps it for the server
+token, applies the same repository allowlist, refuses merges, writes to
+protected branches through the API (contents, diffpatch, merge-upstream),
+deleting or renaming a protected branch, branch-protection changes,
+repository edits, deletes and transfers, `/admin/*`, and token, key, hook and
+collaborator changes, and audits every non-GET call as `gitea.<METHOD>`.
+
+gt has no system-wide config: its logins live in `~/.config/gitea-cli`. So
+instead of writing gt's files, the dashboard writes the server list and a
+login script, and gt writes its own config:
 
 | File | Owner, mode | Purpose |
 | --- | --- | --- |
-| `/etc/t3m-gitea/servers` | root:dev, 0640 | `url<TAB>token<TAB>default\|-` |
-| `/etc/t3m-gitea/sync` | root, 0755 | Runs as `dev`. Pipes each token into `gt auth login --with-token --credential-store file --yes --no-input` (`--yes` replaces the login gt already has for that server, e.g. after a token change), logs out of servers it logged in to before that are no longer listed (it keeps those in `~/.config/gitea-cli/.t3m-managed`), and sets `default_host` |
+| `/etc/t3m-gitea/servers` | root:dev, 0640 | `gateway-url<TAB>hub-token<TAB>default\|-` |
+| `/etc/t3m-gitea/sync` | root, 0755 | Runs as `dev`. Logs out of every login it made before (kept in `~/.config/gitea-cli/.t3m-managed`, including old direct instance URLs), pipes the hub token into `gt auth login --with-token --credential-store file --yes --no-input` for each gateway URL, and sets `default_host` |
 
 The dashboard runs the script in every running container on each change and
 on dashboard start, and reports per environment and server whether gt could
@@ -216,7 +288,7 @@ an image older than this feature are reported as needing a rebuild.
 The **Skills** page is a file manager for skills that every environment gets
 for Claude Code, Codex and Gemini CLI: folders with a `SKILL.md` (name and description in
 its frontmatter) plus any reference files and scripts. They live on the host in
-`<DATA_DIR>/skills/<name>/…`, not in `settings.json`. The page edits
+`<DATA_DIR>/skills/<name>/…`, not in Postgres. The page edits
 `SKILL.md` as name/description fields plus a markdown body (or raw), other
 markdown in the markdown editor and other text in a code editor; binary files
 can be uploaded and downloaded. Uploads take zips, folders and loose files: in
@@ -348,7 +420,7 @@ the admin side know it.
 
 Some agent tools need credentials that mustn't sit in environments, where
 people have `sudo`. These tools are served by the **MCP hub**: one internal
-service on `t3-net` (no published ports; on the tailnet outbound only, to reach
+service on `t3-control` and `t3-egress`, and the gateway on every environment network (no published ports; on the tailnet outbound only, to reach
 panels there) that hosts every
 such MCP endpoint, one module each: `ptero` (Pterodactyl game servers),
 `codemap` (shared code maps) and `sandbox` (the cloud sandbox key and rules).
@@ -394,7 +466,7 @@ the map itself never passes through it.
   optional branch) and the settings: on/off, the **mapper environment**
   runs happen in, the model (Claude with fast mode by default: T3's
   `modelSelection.options` `fastMode`), the poll interval, the debounce and the
-  run timeout. Settings live in `settings.json` (`codemaps`).
+  run timeout. Settings live in the `codemaps` settings domain; repositories and run history in `codemap_repos` and `codemap_runs`.
 - **Finding new commits.** Every `pollMinutes` (5) the runner runs `git
   ls-remote` as dev in the mapper environment, so the tokens from Settings →
   Git apply to any host. A Gitea webhook (`POST /api/hooks/codemap/<id>`,
@@ -435,16 +507,95 @@ the map itself never passes through it.
   to CLAUDE.md/AGENTS.md: call `codemap_get` before exploring, read only the
   diff since the map's commit, and hand the map to subagents.
 
+## Settings and secrets (`apps/dashboard/server/settings.ts`, `secrets/`)
+
+All dashboard state is in Postgres, so one `pg_dump` (plus the master key)
+backs up the control plane. Only global skills (`DATA_DIR/skills/`) stay on
+disk.
+
+- **`app_settings`**: one row per domain (core, image, pricing, git, gitea,
+  gitAccess, agents, sandbox, ptero, locks, codemaps, reviewBot, smallModel,
+  resources, skillsGit, audit), each with a `version`. Writes run in a
+  transaction, check the version they started from (409 when someone saved
+  in between; cookie requests may send it as `If-Match`), and add an
+  `audit_log` row `settings.<domain>` naming the changed keys with secrets
+  redacted. The server keeps an in-memory snapshot, loaded before it serves
+  anything, so reads stay synchronous.
+- **Records and runtime state** have their own tables so frequent updates
+  touch one row: `environments` (owner, role, features, Pterodactyl access,
+  resources, idle stop; `env_owners` is now a read-only view over it),
+  `management_api_keys`, `codemap_repos`, `codemap_runs`, `codemap_state`,
+  `skills_git_runs` and `lock_catalog`.
+- **Secrets** are never stored in plaintext. A setting's secret field holds
+  `{"$secret": "<ref>"}`, and the `secrets` table holds an envelope per ref:
+  a random 256-bit data key encrypts the value with AES-256-GCM, the master
+  key wraps the data key (also AES-256-GCM), and the ref is the additional
+  authenticated data of both, so a ciphertext can't be moved to another slot.
+  This covers git and Gitea credentials, provider keys, webhook secrets, the
+  session secret, every environment's proxy key, hub token and API session,
+  and management, user and model proxy keys. Proxy keys are found by a hash
+  column when an environment authenticates.
+- **The master key** is `T3M_MASTER_KEY` (base64, 32 bytes) with key id
+  `T3M_MASTER_KEY_ID`. Without it the dashboard uses `DATA_DIR/master.key`,
+  generating it (0600, with a warning) only while no secret exists yet. If
+  secrets exist and their key is missing, `/readyz` says so and nothing is
+  overwritten. To rotate: set the new key and id, list the old ones in
+  `T3M_MASTER_KEYS_OLD` (`<id>:<base64>,…`), run
+  `node dist/server/cli.js rotate-secrets`, then drop the old keys.
+- **Upgrading from `settings.json`.** On the first start after migrations,
+  the dashboard imports `DATA_DIR/settings.json` in one transaction
+  (encrypting every secret), then renames it to
+  `settings.json.migrated.<timestamp>` (0600). A corrupt file is left alone
+  and `/readyz` reports it instead of the dashboard crashing.
+
+## Runtime, health and metrics (`apps/dashboard/server/main.ts`, `runtime/`)
+
+- **Entry points.** `app.ts` builds the app (`createApp`) without starting
+  anything; `main.ts` connects the database, runs migrations, loads the
+  keyring and settings, starts the supervisor and both listeners (`PORT`
+  8080, `ENV_API_PORT` 8081). Routes live in `routes/`.
+- **RuntimeSupervisor.** Every background loop (meter, key refresh, desktop
+  cleanup, identity sweep, hub audit import, Gitea board sweep, archive and
+  transcript sweeps, skills Git, worker GC, code maps, review bot, board
+  watches, resource monitor, environment networks, audit retention) runs
+  under one supervisor with one abort signal and per-worker counters.
+- **Graceful shutdown.** On `SIGTERM`/`SIGINT`: readiness turns false, both
+  listeners stop accepting, SSE streams and lock long-polls are closed, the
+  supervisor aborts and waits for running ticks and environment operations
+  (create, update, delete, start, stop), then the database closes. After
+  30 s it exits anyway; compose allows 40 s.
+- **Probes.** `/healthz` answers 200 while the process runs. `/readyz` answers
+  200 only when the database is migrated, settings and the keyring are
+  loaded, Docker answers and the last network reconcile succeeded; otherwise
+  503 with the reasons. Compose healthchecks use them for the dashboard, the
+  proxy (`/t3/v1/health`), the hub and docker-guard.
+- **`/metrics`** (Prometheus text; an admin session or
+  `Authorization: Bearer $METRICS_TOKEN`): `t3m_worker_runs_total`,
+  `t3m_worker_errors_total`, `t3m_worker_last_success_seconds`,
+  `t3m_worker_running` per worker, `t3m_meter_lag_seconds`,
+  `t3m_containers{state}`, `t3m_sse_connections` and
+  `t3m_http_request_duration_seconds` by matched route.
+
+## Audit log (`apps/dashboard/server/audit.ts`, web `pages/Audit.tsx`)
+
+`audit_log` records admin and security events (sign-ins and failed sign-ins,
+users, setup, settings changes, environment lifecycle, git and Gitea
+credentials, API keys, desktop grants, shares, boards, limits) and, copied
+from the hub, agent actions (`hub.*`, including `hub.git.push` and
+`hub.gitea.*`). Admins browse it on the Audit log page (`GET /api/audit`,
+filters by category prefix, actor (`system` for none), target and time).
+`app_settings.audit.retentionDays` (default 365, 0 keeps everything) drives
+an hourly job that deletes older rows in batches of 5,000.
+
 ## Users and sessions (`apps/dashboard/server/users.ts`, `auth.ts`, `setup.ts`)
 
 The dashboard has user accounts with two roles. They live in **Postgres**
-(`db.ts`, migrations in `migrations.ts`), next to environment owners and usage
-limits. Everything else (git, Gitea, sandboxes, Pterodactyl, skills, pricing,
-each environment's infrastructure record) stays in `settings.json`.
+(`db.ts`, migrations in `migrations.ts`), like all other dashboard state (see
+"Settings and secrets"). Only global skills stay on disk.
 
 - **Database.** Compose runs `postgres:17-alpine` on its own `internal`
   network, `t3-db`. Only the dashboard joins it; environments, which have
-  `sudo`, are on `t3-net` and can't reach it.
+  `sudo`, are on their own networks and can't reach it.
   - `DATABASE_URL` can point at an external server instead. The bundled
     container still starts, since the dashboard waits for it to be healthy.
   - Without `DATABASE_URL`, the dashboard builds the URL from
@@ -460,8 +611,11 @@ each environment's infrastructure record) stays in `settings.json`.
   - **Admins** can do everything there was before.
   - **Users** see only the environments they own. They can start, stop,
     restart, update, pair, and see logs and paired devices.
-  - Routes are admin-only unless they're on a short allow-list in `index.ts`
-    (`USER_ROUTES`), so a new route is safe by default.
+  - Every cookie route declares its policy where it's defined
+    (`server/http/policy.ts`: `allow("user")`, `allow("admin")`,
+    `allowEnvOwner()`). When the app is built, a check walks every route and
+    refuses to start if one has no policy, so a forgotten route fails closed.
+    `test/rbac.test.ts` keeps the table of user-reachable routes.
   - Environment routes also check ownership (`assertEnvAccess`). Someone
     else's environment answers 404, as if it didn't exist.
 - **Owners.** `env_owners` maps an environment to a user. `users.directory`
@@ -496,7 +650,7 @@ Until there is an active admin, every API route answers
   - on an upgrade, the old `ADMIN_PASSWORD`.
 
   Passing either sets a two-hour `t3m_setup` cookie.
-- **Upgrade vs fresh.** It counts as an upgrade when `settings.json` has
+- **Upgrade vs fresh.** It counts as an upgrade when the stored settings have
   environments or `ADMIN_PASSWORD` is set. On an upgrade, the wizard groups
   every environment by its old free-text owner (the record, or the
   container's `t3m.owner` label). Each group goes to the new admin or to a new
@@ -666,7 +820,7 @@ so this feature is **Boards** and its items are **cards** (`KEY-12`).
   (`shared/boards.ts → rankBetween`), so a move writes one row. Ties sort by
   card number.
 - **Access.** Every signed-in user may read boards and create, edit, comment on
-  and link cards (the `/api/boards…` entries in `USER_ROUTES`). Creating,
+  and link cards (the `/api/boards…` routes with `allow("user")`). Creating,
   deleting and configuring boards is admin-only, checked by the allow-list and
   again in `boards.ts`. Only a card's creator or an admin may delete it.
 - **Live updates.** `boardstream.ts` is in-process pub/sub with one sequence
@@ -795,7 +949,7 @@ wakes a thread that watches a pull request.
 ### Review bot (`boardreview.ts`, `reviewbot.ts`)
 
 One admin-configured bot audits the pull request of every card that's in a
-review-category status. Settings live in `settings.json → reviewBot`
+review-category status. Settings live in the `reviewBot` settings domain
 (`GET/PUT /api/review-bot`, admin-only); reviews in the `board_reviews` table,
 one per card and PR URL.
 
@@ -930,6 +1084,17 @@ there.
   - Both read one cached `/view/threads` map per environment, refreshed every
     15 s by a single shared timer (every 5 s for the open thread's
     environment, and on focus), and right after a change made here.
+- **Shared UI.** The boards list, board view, Kanban, Table, card panel and
+  Inbox are the dashboard's own components from `packages/boards-ui`
+  (`@t3m/boards-ui`, logic in `@t3m/boards-core`). T3 Code's patches only add
+  thin adapters in `apps/web/src/t3manager/boards/`: `client.ts` (reads
+  through `t3m.boards.call`, writes through the desktop app, polling for
+  updates) and `kit.tsx` (T3 Code's own buttons, dialogs and sheets), so the
+  view looks like T3 Code. `npm run sync` and the builds copy both packages
+  into the checkout as `packages/t3m-boards-*` (excluded from patches), and
+  the env image gets them through the `t3m-packages` BuildKit context. The
+  Inbox shows when the desktop app is signed in
+  (`/api/desktop/v1/me/inbox`).
 - **Not live.** The view polls (the board every 5 s, an open card every 5 s)
   instead of using the dashboard's SSE stream, which needs a dashboard
   session.
@@ -983,7 +1148,7 @@ there.
 
 ### Refine a description and the small model (`smallmodel.ts`, `modelkeys.ts`, `boards-refine.ts`)
 
-- **Small model** (`settings.json` → `smallModel.model`, Settings → Small
+- **Small model** (`smallModel` settings domain → `model`, Settings → Small
   model, `GET/PUT /api/small-model`, admin-only): one fast, cheap pool model
   for quick jobs the dashboard does itself. Refining card descriptions is the
   first. Calls go to the proxy's OpenAI-compatible `/v1/chat/completions`,
@@ -1194,7 +1359,7 @@ The session cookie doesn't work there, and the keys don't work anywhere else.
   For each HTTP request the dashboard runs `socat - TCP:127.0.0.1:<T3_PORT>`
   with `docker exec` (stdin attached, as `dev`), wraps the exec's stdio in a
   Duplex (`docker.openExecStream`) and gives it to Node's HTTP client as the
-  socket. This works without the tailnet, and nothing new listens on `t3-net`.
+  socket. This works without the tailnet, and nothing new listens on an environment network.
 - **Credentials.** `/mcp` only accepts *MCP client* sessions; tokens from
   `t3 auth session issue` are rejected, and they couldn't carry a runtime-mode
   ceiling anyway. So the dashboard signs in the way any MCP client does, through

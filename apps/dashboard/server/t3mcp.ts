@@ -156,7 +156,7 @@ export interface Credentials {
   /** A bearer token for /mcp (issued on first use). */
   get(): Promise<string>;
   /** Called when T3 rejected `token`; the next get() must return a new one. */
-  invalidate(token: string): void;
+  invalidate(token: string): void | Promise<void>;
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -187,7 +187,7 @@ export class McpClient {
           continue;
         }
         if (attempt === 0 && e instanceof T3AuthError) {
-          this.creds.invalidate(session.token);
+          await this.creds.invalidate(session.token);
           this.session = null;
           continue;
         }
@@ -223,7 +223,7 @@ export class McpClient {
         params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: this.clientName, version: "1" } },
       });
       if (reply.status === 401 && attempt === 0) {
-        this.creds.invalidate(token);
+        await this.creds.invalidate(token);
         continue;
       }
       if (reply.status === 401) throw new T3AuthError("T3 Code rejected the dashboard's credential");

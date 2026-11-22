@@ -1,6 +1,6 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..3f6bdbadccfbcfb567f8caf3f14f28e8bd9cdf1c 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..c1637607f68fc3edf9577483a6cbb685b55059ae 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1222,6 +1222,8 @@ export interface DesktopBridge {
@@ -12,7 +12,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..3f6bdbadccfbcfb567f8caf3f14f28e8
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1423,3 +1425,142 @@ export interface LocalApi {
+@@ -1423,3 +1425,149 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -106,7 +106,11 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..3f6bdbadccfbcfb567f8caf3f14f28e8
 +  | "archive"
 +  | "unarchive"
 +  | "transcript"
-+  | "refine";
++  | "refine"
++  | "clone"
++  | "archived"
++  | "archivePolicy"
++  | "inbox";
 +
 +/**
 + * Sharing as the signed-in person (T3 Manager's /api/desktop/v1/shares): the people to share
@@ -124,6 +128,9 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..3f6bdbadccfbcfb567f8caf3f14f28e8
 +  | {
 +      readonly ok: false;
 +      readonly error: string;
++      /** Version conflicts preserve the current card across Electron IPC. */
++      readonly status?: number;
++      readonly data?: unknown;
 +      /** `signed_out` when there is no account or it was just revoked; `cancelled` for sign-in. */
 +      readonly code: string;
 +    };

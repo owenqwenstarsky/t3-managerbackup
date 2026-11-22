@@ -1,10 +1,10 @@
 # Boards (see PATCHING.md → Boards): board RPC calls and the per-environment thread → card cache (new file).
 diff --git a/apps/web/src/t3manager/boards/api.ts b/apps/web/src/t3manager/boards/api.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c0f16655f
+index 0000000000000000000000000000000000000000..5cb2973f3525664f2b00adb0d8ad602c2078f8df
 --- /dev/null
 +++ b/apps/web/src/t3manager/boards/api.ts
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,361 @@
 +import type { BoardsCallOp, EnvironmentId, T3ManagerBoardsOp } from "@t3tools/contracts";
 +import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -21,208 +21,12 @@ index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c
 +  type BoardsEnvironments,
 +} from "./environments.logic";
 +
-+// The dashboard's board shapes (apps/dashboard/server/shared/boards.ts), as far as this view uses them.
-+export type StatusCategory = "todo" | "in_progress" | "review" | "done";
-+export type PlanState = "none" | "planning" | "ready" | "revising" | "approved";
-+export type Priority = "none" | "low" | "medium" | "high" | "urgent";
-+export type FieldKind = "text" | "number" | "select" | "date";
-+export type CustomValue = string | number | null;
-+export interface BoardStatus {
-+  id: string;
-+  name: string;
-+  color: string;
-+  category: StatusCategory;
-+  position: number;
-+}
-+export interface SelectOption {
-+  id: string;
-+  name: string;
-+  color: string;
-+}
-+export interface BoardField {
-+  id: string;
-+  name: string;
-+  kind: FieldKind;
-+  options: SelectOption[];
-+  position: number;
-+}
-+/** A board thread's model; `effort` "" is the provider's default. */
-+export interface ThreadModel {
-+  provider: string;
-+  model: string;
-+  effort: string;
-+  fastMode: boolean;
-+}
-+/** Planning, then implementing (also Run without plan). null: the environment's default. */
-+export interface ThreadModels {
-+  plan: ThreadModel | null;
-+  implement: ThreadModel | null;
-+}
-+/** An environment's providers and models, read by T3 Manager from its T3 Code. */
-+export interface ModelCatalog {
-+  providers: {
-+    id: string;
-+    driverKind: string;
-+    label: string;
-+    unavailable?: string;
-+    models: {
-+      id: string;
-+      label: string;
-+      efforts: string[];
-+      effortDefault?: string;
-+      fastMode: boolean;
-+    }[];
-+  }[];
-+  /** Set when the environment couldn't be read; pickers fall back to typed fields. */
-+  error?: string;
-+}
-+export interface BoardLink {
-+  id: string;
-+  kind: "thread" | "pull_request" | "issue";
-+  primary: boolean;
-+  env: string | null;
-+  threadId: string | null;
-+  url: string | null;
-+  title: string;
-+  state: string;
-+  mode: "plan" | "default" | null;
-+  /** Thread links: T3 Code wakes the thread when someone else changes the card. */
-+  watching?: boolean;
-+  /** Thread links started from the board: the models chosen for planning and implementing. */
-+  models?: ThreadModels;
-+  /** The review bot's thread on the card's PR. */
-+  role?: "reviewer";
-+}
-+export interface BoardItem {
-+  id: string;
-+  ref: string;
-+  number: number;
-+  title: string;
-+  statusId: string;
-+  assigneeId: string | null;
-+  priority: Priority;
-+  labels: string[];
-+  repo: string | null;
-+  rank: string;
-+  custom?: Record<string, CustomValue>;
-+  version: number;
-+  /** Sent back with title/description edits so they don't overwrite someone else's. */
-+  contentVersion?: number;
-+  createdBy?: string | null;
-+  createdAt?: string;
-+  updatedAt?: string;
-+  plan: { state: PlanState; version: number; stale: boolean; updatedAt?: string | null };
-+  links: BoardLink[];
-+  warnings: string[];
-+  /** Unfinished cards this one waits for, by ref. */
-+  blockedBy?: string[];
-+  archivedAt?: string;
-+}
-+export interface BoardActor {
-+  kind: "user" | "agent" | "system" | string;
-+  userId?: string | null;
-+  name: string;
-+  env?: string | null;
-+}
-+export interface BoardActivity {
-+  id: string;
-+  kind: string;
-+  actor: BoardActor;
-+  data: Record<string, unknown>;
-+  at: string;
-+}
-+export interface BoardItemDetail extends BoardItem {
-+  /** The T3 Manager environment asking, to tell whether the card's thread is here. */
-+  viewerEnv: string;
-+  body: string;
-+  planMd: string | null;
-+  activity: BoardActivity[];
-+  /** Older dashboards don't send these. */
-+  review?: BoardReview | null;
-+  deps?: { blockedBy: BoardDep[]; blocks: BoardDep[] };
-+}
-+export interface BoardDep {
-+  id: string;
-+  ref: string;
-+  title: string;
-+  done: boolean;
-+}
-+export type ReviewVerdictKind = "approved" | "fixed" | "changes-requested" | "needs-human";
-+export interface BoardReview {
-+  bot: string;
-+  state: "auditing" | "idle" | "ending" | "settled" | "closed" | "stopped" | "failed";
-+  prUrl: string;
-+  env: string;
-+  rounds: number;
-+  canPush: boolean;
-+  lastError: string | null;
-+  updatedAt: string;
-+  verdict: { kind: ReviewVerdictKind; summary: string; at: string; sha: string | null } | null;
-+}
-+/** A card thread, read-only and with secrets masked; a copy once the thread is gone. */
-+export interface BoardTranscript {
-+  title: string;
-+  status: string;
-+  live: boolean;
-+  entries: { type: string; title: string | null; text: string; at: string }[];
-+  truncated: boolean;
-+  takenAt?: string;
-+}
++import { BoardsError as SharedBoardsError } from "@t3m/boards-ui/client";
++import type { StatusCategory } from "@t3m/boards-core";
++export type { BoardDetail, BoardItem, BoardItemDetail, BoardLink, BoardSummary } from "@t3m/boards-core";
 +
-+/** An activity's actor, as a person reads it: an agent is never shown as its environment's owner. */
-+export function actorName(actor: BoardActor): string {
-+  if (actor.kind === "system") return "Automation";
-+  return actor.kind === "agent" ? `${actor.name}'s agent` : actor.name;
-+}
-+export interface BoardSummary {
-+  id: string;
-+  key: string;
-+  title: string;
-+  description?: string;
-+  openCount: number;
-+  itemCount: number;
-+}
-+export interface BoardAutomation {
-+  runToInProgress: boolean;
-+  prToReview: boolean;
-+  mergedToDone: boolean;
-+  closedToInProgress: boolean;
-+  settledToDone: boolean;
-+}
-+export interface BoardUser {
-+  id: string;
-+  username: string;
-+  displayName: string;
-+}
-+export interface BoardDetail {
-+  id: string;
-+  key: string;
-+  title: string;
-+  description?: string;
-+  /** New cards start with this repository. Missing from older dashboards. */
-+  defaultRepo?: string | null;
-+  /** Default models for the board's threads. Missing from older dashboards. */
-+  threadModels?: ThreadModels;
-+  automation?: BoardAutomation;
-+  statuses: BoardStatus[];
-+  fields?: BoardField[];
-+  items: BoardItem[];
-+  users: BoardUser[];
-+  /** A small model is set up, so descriptions can be refined. Missing from older dashboards. */
-+  refine?: boolean;
-+}
-+export interface ThreadCard {
-+  itemId: string;
-+  ref: string;
-+  title: string;
-+  boardKey: string;
-+  status: string;
-+  category: StatusCategory;
-+  color: string;
-+  planState: PlanState;
-+  primary: boolean;
-+  watching?: boolean;
-+}
++export type { ThreadCard } from "@t3m/boards-core";
++import type { ThreadCard } from "@t3m/boards-core";
 +
 +/** Reads a board through the environment's server (which can only read). */
 +export async function callBoards<T>(
@@ -252,7 +56,7 @@ index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c
 +  const bridge = t3ManagerBridge();
 +  if (!bridge) throw new Error(READ_ONLY_REASON.browser);
 +  const result = await bridge.boards(op, args);
-+  if (!result.ok) throw new Error(result.error);
++  if (!result.ok) throw new SharedBoardsError(result.error, result.status ?? (result.code === "http_409" ? 409 : 500), result.code, result.data);
 +  if (op !== "projects" && op !== "targets" && op !== "models" && op !== "refine") {
 +    refreshThreadCards(environmentId);
 +  }
@@ -351,25 +155,6 @@ index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c
 +    loading: key !== null && (!current || (state.data === null && state.error === null)),
 +    refresh,
 +  };
-+}
-+
-+/**
-+ * The providers and models `env` offers, for the model pickers. A failure comes back as a catalog
-+ * with `error` (the pickers switch to typed fields).
-+ */
-+export function useModelCatalog(
-+  environmentId: EnvironmentId,
-+  boardKey: string,
-+  env: string | null | undefined,
-+) {
-+  return usePolled<ModelCatalog>(
-+    env ? `models:${environmentId}:${boardKey}:${env}` : null,
-+    () =>
-+      changeBoards<ModelCatalog>(environmentId, "models", { key: boardKey, env }).catch(
-+        (error: unknown) => ({ providers: [], error: boardsErrorMessage(error) }),
-+      ),
-+    300_000,
-+  );
 +}
 +
 +interface CardsEntry {
@@ -580,10 +365,4 @@ index 0000000000000000000000000000000000000000..c3f12a061d14e3b74c5714b02b7af39c
 +  done: "border-success bg-success",
 +};
 +
-+export const PLAN_LABEL: Record<PlanState, string | null> = {
-+  none: null,
-+  planning: "Planning…",
-+  ready: "Plan ready",
-+  revising: "Revising plan…",
-+  approved: null,
-+};
++export { PLAN_LABEL } from "@t3m/boards-core";

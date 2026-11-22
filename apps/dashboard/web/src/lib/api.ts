@@ -8,10 +8,11 @@ export class ApiError extends Error {
 /** Answers that mean the session changed (signed out, setup pending, new password needed): App re-reads it. */
 const SESSION_CODES = new Set(["setup_required", "password_change_required", "db_unavailable"]);
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+  const headers = { ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}), ...init.headers };
   const res = await fetch(`/api${path}`, {
     method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
-    headers: init.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     credentials: "same-origin",
   });

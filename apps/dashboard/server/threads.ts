@@ -47,8 +47,8 @@ class EnvCredentials implements Credentials {
     return this.issuing;
   }
 
-  invalidate(token: string): void {
-    if (settings.env(this.env)?.apiSession?.token === token) settings.patchEnv(this.env, { apiSession: undefined });
+  async invalidate(token: string): Promise<void> {
+    if (settings.env(this.env)?.apiSession?.token === token) await settings.patchEnv(this.env, { apiSession: undefined });
   }
 
   /** Pairing code (t3 CLI) → T3's MCP OAuth flow → session; then revokes our older sessions. */
@@ -64,7 +64,7 @@ class EnvCredentials implements Credentials {
     if (res.exitCode !== 0) throw new HttpError(502, `Could not sign in to T3 Code in ${this.env}: ${(res.stderr || res.stdout).trim().slice(-300)}`);
     const { credential } = parsePairingOutput(res.stdout);
     const issued = await exchangePairingCode(link, { code: credential, clientName: API_CLIENT_NAME, access: API_ACCESS });
-    settings.patchEnv(this.env, { apiSession: { token: issued.token, expiresAt: issued.expiresAt, issuedAt: Date.now() } });
+    await settings.patchEnv(this.env, { apiSession: { token: issued.token, expiresAt: issued.expiresAt, issuedAt: Date.now() } });
     void revokeOlderSessions(id).catch((e) => console.warn(`Could not revoke old API sessions in ${this.env}: ${(e as Error).message}`));
     return issued.token;
   }

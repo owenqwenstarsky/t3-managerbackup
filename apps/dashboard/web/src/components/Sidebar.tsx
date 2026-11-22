@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type 
 import type { PublicUser } from "../../../server/shared/types";
 import { buildHash } from "../lib/hooks";
 import { NAV, navGroups, type NavItem, type Page } from "../lib/nav";
-import { inboxActionCount, useInbox } from "../pages/Inbox";
+import { inboxActionCount, useInbox } from "../lib/inbox";
 import { Menu, Spinner, Tooltip, cx, useDialog } from "./ui";
 
 const COLLAPSE_KEY = "t3m-sidebar";

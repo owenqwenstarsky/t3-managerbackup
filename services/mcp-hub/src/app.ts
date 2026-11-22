@@ -141,6 +141,7 @@ export function createHub(opts: HubOptions): Hub {
     log,
   });
   const audit = new AuditLog(opts.dataDir, opts.now, log);
+  let shuttingDown = false;
   const modules = new Map(opts.modules.map((m) => [m.id, m]));
   const describeForAdmin = (m: HubModule<unknown>, e: unknown) =>
     m.describeError ? m.describeError(e, "admin") : e instanceof Error ? e.message : String(e);
@@ -150,6 +151,16 @@ export function createHub(opts: HubOptions): Hub {
     if (raw === undefined) return undefined;
     const parsed = m.configSchema.safeParse(raw);
     return parsed.success ? parsed.data : undefined;
+  }
+
+  function readiness(res: ServerResponse): void {
+    const reasons: string[] = [];
+    if (shuttingDown) reasons.push("shutting down");
+    if (!store.pushed) reasons.push("state has not been loaded or pushed");
+    for (const m of modules.values()) {
+      if (store.get().modules[m.id] !== undefined && configFor(m, store.get()) === undefined) reasons.push(`invalid ${m.id} config`);
+    }
+    sendJson(res, reasons.length ? 503 : 200, { ready: reasons.length === 0, reasons });
   }
 
   /** The config one environment sees (its scope applied). undefined: none, or the scope can't apply. */
@@ -240,6 +251,22 @@ export function createHub(opts: HubOptions): Hub {
       const pathname = requestPath(req);
       const parts = pathname.split("/").filter(Boolean);
       if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      if (pathname === "/readyz") return readiness(res);
+      for (const m of modules.values()) {
+        for (const raw of m.agentRaw ?? []) {
+          if (pathname !== raw.prefix && !pathname.startsWith(`${raw.prefix}/`)) continue;
+          const auth = authorize(req, m, (status, error) => {
+            if (status === 401) res.setHeader("WWW-Authenticate", 'Basic realm="T3 Manager"');
+            sendJson(res, status, { error });
+          });
+          if (!auth) return;
+          return await raw.handle({
+            env: auth.env.name, config: auth.config,
+            log: (msg) => log(`[${m.id}] [${auth.env.name}] ${msg}`),
+            audit: (entry) => recordAudit({ ...entry, env: auth.env.name, module: m.id }),
+          }, req, res, pathname.slice(raw.prefix.length));
+        }
+      }
       if (parts[0] === "transfer" && parts.length === 2 && parts[1]) return await transfers.serve(req, res, parts[1]);
       if (parts[0] === "api" && parts.length === 3 && parts[1] && parts[2]) {
         const m = modules.get(parts[1]);
@@ -309,6 +336,7 @@ export function createHub(opts: HubOptions): Hub {
       const pathname = requestPath(req);
       const parts = pathname.split("/").filter(Boolean);
       if (pathname === "/healthz") return sendJson(res, 200, { ok: true, version: VERSION });
+      if (pathname === "/readyz") return readiness(res);
       if (!opts.managementKey) {
         req.resume();
         return sendJson(res, 503, { error: "The hub has no management password: set MCP_HUB_MANAGEMENT_PASSWORD for the dashboard and the hub (deploy/.env)." });
@@ -426,6 +454,7 @@ export function createHub(opts: HubOptions): Hub {
     agent,
     admin,
     async close() {
+      shuttingDown = true;
       for (const stop of stops) stop();
       await Promise.allSettled(opts.modules.map((m) => m.shutdown?.()));
     },

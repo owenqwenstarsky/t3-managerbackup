@@ -200,6 +200,13 @@ export const SAMPLE_EVERY_MS = 60_000;
 const VOLUME_EVERY_MS = 10 * 60_000;
 
 export class ResourceMonitor {
+  private runningCount = 0;
+  private counts: Record<string, number> = {};
+  observeContainers(states: string[]): void {
+    this.counts = {};
+    for (const state of states) this.counts[state] = (this.counts[state] ?? 0) + 1;
+  }
+  containerCounts(): Record<string, number> { return { ...this.counts, running: this.runningCount }; }
   private readonly samples = new Map<string, EnvUsageSample>();
   /** Last time each environment showed activity the monitor saw (CPU or an API call). */
   private readonly activeAt = new Map<string, number>();
@@ -248,6 +255,7 @@ export class ResourceMonitor {
     try {
       const now = this.now();
       const envs = await this.deps.running();
+      this.runningCount = envs.length;
       const live = new Set(envs.map((e) => e.env));
       for (const env of [...this.samples.keys()]) if (!live.has(env)) this.samples.delete(env);
       const hostMem = os.totalmem();

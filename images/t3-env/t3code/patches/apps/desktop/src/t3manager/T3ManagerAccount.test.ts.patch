@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): tests for the account store (new file).
 diff --git a/apps/desktop/src/t3manager/T3ManagerAccount.test.ts b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..dad88d8f1e3c2f545d53609c121c824f79d7af65
+index 0000000000000000000000000000000000000000..1ba724972ab1f10c450c3dc5ae769445e95d481f
 --- /dev/null
 +++ b/apps/desktop/src/t3manager/T3ManagerAccount.test.ts
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,432 @@
 +// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Drives the real loopback listener with a fake browser.
 +import * as NodeFSP from "node:fs/promises";
 +import * as NodeOS from "node:os";
@@ -195,6 +195,13 @@ index 0000000000000000000000000000000000000000..dad88d8f1e3c2f545d53609c121c824f
 +});
 +
 +describe("boardsRequest", () => {
++  it("maps shared Inbox, archive and clone calls to signed-in fixed routes", () => {
++    expect(boardsRequest("inbox", {})).toEqual({ method: "GET", path: "/me/inbox" });
++    expect(boardsRequest("clone", { id: "card", env: "dev" })).toEqual({ method: "POST", path: "/boards/items/card/clone", body: { env: "dev" } });
++    expect(boardsRequest("archived", { key: "TM", q: "old card" })).toEqual({ method: "GET", path: "/boards/TM/archived?q=old%20card" });
++    expect(boardsRequest("archivePolicy", { key: "TM", days: 30 })).toEqual({ method: "PUT", path: "/boards/TM/archive-policy", body: { days: 30 } });
++  });
++
 +  it("maps each board change to a fixed dashboard route, escaping ids", () => {
 +    expect(boardsRequest("update", { id: "a/../b", patch: { statusId: "s2" } })).toEqual({
 +      method: "PATCH",
@@ -415,4 +422,18 @@ index 0000000000000000000000000000000000000000..dad88d8f1e3c2f545d53609c121c824f
 +    expect(() => locksRequest("set", { scope: "device", key: "a" })).toThrow("scope");
 +    expect(() => locksRequest("set", { scope: "client", key: "a".repeat(201) })).toThrow("key");
 +  });
++});
++
++
++it("preserves the current card on a version conflict for the desktop IPC result", async () => {
++  const current = { id: "card", title: "Someone else's title", contentVersion: 3 };
++  const fetchImpl = (async (input: string | URL | Request) => {
++    if (new URL(String(input)).pathname === "/api/desktop/token") return json(200, { token: "t3md_x", expiresAt: 0, me: { user: USER, dashboardUrl: "https://dashboard.example", grantId: "g1" } });
++    return json(409, { error: "Someone else changed TM-15", item: current });
++  }) as typeof fetch;
++  const { store, dir } = await makeStore(fetchImpl, approvingBrowser({}));
++  try {
++    await store.signIn("dashboard.example");
++    await expect(store.boards("update", { id: "card", patch: { contentVersion: 1, title: "My draft" } })).rejects.toMatchObject({ status: 409, code: "http_409", data: { item: current } });
++  } finally { await NodeFSP.rm(dir, { recursive: true, force: true }); }
 +});

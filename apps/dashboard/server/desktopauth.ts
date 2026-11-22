@@ -1,3 +1,8 @@
+import { readInbox } from "./routes/inbox.js";
+import type { RuntimeSupervisor } from "./runtime/supervisor.js";
+let runtimeSupervisor: RuntimeSupervisor | undefined;
+export function superviseDesktopCleanup(supervisor: RuntimeSupervisor): void { runtimeSupervisor = supervisor; }
+import { allow, defineRoutes } from "./http/policy.js";
 /** Desktop authorization codes, hashed grants and the cookie-free bearer API. */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -123,12 +128,17 @@ export function sweepDesktopSessions(deps: DesktopSessionDeps): Promise<void> {
 }
 
 function sweepSoon(deps: DesktopSessionDeps): void {
-  void sweepDesktopSessions(deps).catch((e) => console.warn("Desktop session cleanup failed:", (e as Error).message));
+  const work = sweepDesktopSessions(deps);
+  if (runtimeSupervisor) runtimeSupervisor.track(work);
+  void work.catch((e) => console.warn("Desktop session cleanup failed:", (e as Error).message));
 }
 
 /** After an environment starts, retry its pending cleanup before the periodic sweep would. */
 export function sweepAfterStart(deps: DesktopSessionDeps): void {
-  for (const ms of SWEEP_AFTER_START_MS) setTimeout(() => sweepSoon(deps), ms).unref?.();
+  for (const ms of SWEEP_AFTER_START_MS) {
+    if (runtimeSupervisor) runtimeSupervisor.timeout({ name: "desktop-retry", delayMs: ms, run: () => sweepDesktopSessions(deps) });
+    else setTimeout(() => sweepSoon(deps), ms).unref?.();
+  }
 }
 
 /** The periodic sweep picks up environments that started without going through the dashboard. */
@@ -225,7 +235,7 @@ export function createDesktopAuth(deps: DesktopApiDeps) {
   const now = deps.now ?? Date.now;
   const codes = new Map<string, AuthorizationCode>();
   const cookieApi = new Hono<AuthEnv>();
-  cookieApi.post("/authorize", async (c) => {
+  defineRoutes(cookieApi).post("/authorize", allow("user"), async (c) => {
     const input = await json(c, authorizeSchema);
     const user = c.get("user");
     const t = now();
@@ -245,13 +255,13 @@ export function createDesktopAuth(deps: DesktopApiDeps) {
     // Preserve the exact redirect URI, including an explicit :80 port.
     return c.json({ redirect: `${input.redirectUri}${redirect.search}` });
   });
-  cookieApi.get("/grants", async (c) => {
+  defineRoutes(cookieApi).get("/grants", allow("user"), async (c) => {
     await purgeExpired(deps);
     const rows = await db().query<GrantRow>("SELECT * FROM desktop_grants WHERE user_id = $1 ORDER BY created_at DESC, id", [c.get("user").id]);
     return c.json(rows.map((r): DesktopGrant => ({ id: r.id, deviceName: r.device_name, platform: r.platform, appVersion: r.app_version,
       createdAt: Number(r.created_at), lastUsedAt: r.last_used_at === null ? null : Number(r.last_used_at), expiresAt: Number(r.expires_at) })));
   });
-  cookieApi.delete("/grants/:id", async (c) => {
+  defineRoutes(cookieApi).delete("/grants/:id", allow("user"), async (c) => {
     await revokeGrant(c.req.param("id"), c.get("user").id, deps);
     return c.json({ ok: true });
   });
@@ -344,6 +354,7 @@ export function createDesktopApi(deps: DesktopApiDeps, extra: ((api: Hono<Deskto
     return name;
   }
   api.get("/me", (c) => c.json(me(c, c.get("desktop"))));
+  api.get("/me/inbox", async (c) => c.json(await readInbox(c.get("desktop").user.id)));
   api.get("/envs", async (c) => {
     const { user } = c.get("desktop");
     const prefs = new Map((await db().query<{ env_name: string; hidden: boolean }>("SELECT env_name, hidden FROM desktop_env_prefs WHERE user_id = $1", [user.id])).map((p) => [p.env_name, p.hidden]));

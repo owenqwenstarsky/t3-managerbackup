@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_GIT_AUTHOR,
   GIT_CREDENTIALS_FILE,
+  GIT_HUB_CONFIG_FILE,
   GIT_CHECK_SCRIPT,
   GIT_CREDENTIAL_HELPER,
   gitCheckInput,
@@ -60,16 +61,8 @@ describe("git credentials", () => {
     expect(validateGitToken("a b")).not.toBeNull();
     expect(validateGitToken("a\nb")).not.toBeNull();
   });
-  it("renders one sorted line per host", () => {
-    expect(
-      renderGitCredentials([
-        { host: "gitlab.com", token: "glpat-1", updatedAt: 0 },
-        { host: "github.com", token: "ghp_2", username: "me", updatedAt: 0 },
-      ]),
-    ).toBe("github.com\tme\tghp_2\thttps\ngitlab.com\toauth2\tglpat-1\thttps\n");
-    expect(renderGitCredentials([{ host: "10.77.0.11:3000", token: "t", allowHttp: true, updatedAt: 0 }])).toBe(
-      "10.77.0.11:3000\tgit\tt\tany\n",
-    );
+  it("overwrites upstream credentials with an empty tombstone", () => {
+    expect(renderGitCredentials([{host:"github.com", token:"org-secret", updatedAt:0}])).toBe("");
   });
 });
 
@@ -93,95 +86,45 @@ describe("git author", () => {
 });
 
 describe("generated files with real git", () => {
-  // Point the generated helper and config at a temp dir, then ask git itself.
   const dir = mkdtempSync(path.join(tmpdir(), "t3m-git-"));
-  const credFile = path.join(dir, "credentials");
+  const hub = path.join(dir, "hub.json");
   const helper = path.join(dir, "credential-helper");
   const sysConfig = path.join(dir, "gitconfig");
-  writeFileSync(helper, GIT_CREDENTIAL_HELPER.replaceAll(GIT_CREDENTIALS_FILE, credFile), { mode: 0o755 });
-  writeFileSync(
-    credFile,
-    renderGitCredentials([
-      { host: "github.com", token: "ghp_secret", updatedAt: 0 },
-      { host: "git.example.com:8443", token: "tok2", username: "deploy", updatedAt: 0 },
-      { host: "10.77.0.11:3000", token: "gitea_tok", allowHttp: true, updatedAt: 0 },
-    ]),
-  );
-  writeFileSync(
-    sysConfig,
-    renderGitConfig(gitAuthorFor(DEFAULT_GIT_AUTHOR, { env: "alice", owner: 'Al "Q"', hostname: "t3-alice" })).replace(
-      GIT_HELPER_FILE,
-      helper,
-    ),
-  );
-  const env = { ...process.env, GIT_CONFIG_SYSTEM: sysConfig, GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", HOME: dir };
-  const git = (args: string[], input?: string) =>
-    execFileSync("git", args, { env, input, cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-  const fill = (url: string) => {
-    try {
-      return git(["credential", "fill"], `url=${url}\n\n`);
-    } catch (e) {
-      return `failed: ${(e as { stderr?: string }).stderr ?? ""}`;
+  const token = "t3mh_environment-secret";
+  writeFileSync(hub, JSON.stringify({url:"http://t3m-gateway:8318", token, modules:["git"]}));
+  writeFileSync(helper, GIT_CREDENTIAL_HELPER.replaceAll(GIT_HUB_CONFIG_FILE, hub), {mode:0o755});
+  writeFileSync(sysConfig, renderGitConfig({name:"alice",email:"alice@t3.invalid"}, [{host:"github.com"},{host:"git.lan:3000",allowHttp:true}]).replace(GIT_HELPER_FILE,helper));
+  const env = {...process.env, GIT_CONFIG_SYSTEM:sysConfig,GIT_CONFIG_GLOBAL:"/dev/null",GIT_TERMINAL_PROMPT:"0",HOME:dir};
+  function git(args: string[], input?: string) {
+    return execFileSync("git", args, {env,input,cwd:dir,encoding:"utf8",stdio:["pipe","pipe","pipe"]});
+  }
+  function fill(url: string) { try {return git(["credential","fill"],`url=${url}\n\n`);} catch {return "failed";} }
+  it("serves only the env token at the gateway's exact scheme, host and port", () => {
+    expect(fill("http://t3m-gateway:8318/git/github.com/a/b.git")).toContain(`username=t3m\npassword=${token}`);
+    for (const url of ["https://github.com/a/b.git","http://evil:8318/a/b.git","http://t3m-gateway:8319/a/b.git","https://t3m-gateway:8318/a/b.git"]) expect(fill(url)).not.toContain("password=");
+  });
+  it("rewrites remotes through the gateway, with HTTP opt-in", () => {
+    git(["init", "--quiet"]);
+    for (const [remote, expected] of [["https://github.com/a/b.git","http://t3m-gateway:8318/git/github.com/a/b.git"],["http://git.lan:3000/a/b.git","http://t3m-gateway:8318/git/git.lan:3000/a/b.git"],["http://github.com/a/b.git","http://github.com/a/b.git"]]) {
+      git(["config","remote.origin.url",remote!]);
+      expect(git(["remote","get-url","origin"]).trim()).toBe(expected);
     }
-  };
-
-  it("serves the token for a configured host over https", () => {
-    const out = fill("https://github.com/org/repo.git");
-    expect(out).toContain("username=x-access-token");
-    expect(out).toContain("password=ghp_secret");
-    expect(fill("https://GIT.example.com:8443/x.git")).toContain("username=deploy\npassword=tok2");
   });
-  it("gives nothing for other hosts, other ports or plain http", () => {
-    expect(fill("https://gitlab.com/x.git")).not.toContain("password=");
-    expect(fill("https://git.example.com/x.git")).not.toContain("password=");
-    expect(fill("http://github.com/x.git")).not.toContain("password=");
+  it("ignores credential store and erase", () => {
+    git(["credential","reject"],"protocol=http\nhost=t3m-gateway:8318\n\n");
+    expect(fill("http://t3m-gateway:8318/x")).toContain(token);
   });
-  it("serves plain HTTP only for servers saved with it allowed", () => {
-    expect(fill("http://10.77.0.11:3000/owner/bloxblast.git")).toContain("username=git\npassword=gitea_tok");
-    expect(fill("https://10.77.0.11:3000/owner/bloxblast.git")).toContain("password=gitea_tok");
-    expect(fill("http://10.77.0.11:3001/x.git")).not.toContain("password=");
+  it("checks gateway credentials and never prints the token", () => {
+    const out = execFileSync("sh",["-c",GIT_CHECK_SCRIPT],{env:{...env,T3M_GATEWAY:"http t3m-gateway:8318",T3M_CHECKS:gitCheckInput([{host:"github.com"}])},encoding:"utf8"});
+    expect(out).not.toContain(token);
+    expect(parseGitCheck(out)).toEqual([{host:"github.com",protocol:"https",ok:true}]);
   });
-  it("explains on stderr why it gave no token", () => {
-    expect(fill("http://github.com/x.git")).toContain("only sent over HTTPS. Turn on Allow plain HTTP");
-    expect(fill("https://gitlab.com/x.git")).toContain("no git token is saved for gitlab.com");
-  });
-  it("ignores store and erase", () => {
-    git(["credential", "reject"], "protocol=https\nhost=github.com\nusername=x-access-token\npassword=ghp_secret\n\n");
-    expect(fill("https://github.com/x.git")).toContain("password=ghp_secret");
-  });
-  it("checks every server the way a clone does, without printing tokens", () => {
-    const checks = gitCheckInput([
-      { host: "github.com" },
-      { host: "10.77.0.11:3000", allowHttp: true },
-      { host: "gitlab.com" },
-    ]);
-    const out = execFileSync("sh", ["-c", GIT_CHECK_SCRIPT], { env: { ...env, T3M_CHECKS: checks }, cwd: dir, encoding: "utf8" });
-    expect(out).not.toContain("ghp_secret");
-    expect(out).not.toContain("gitea_tok");
-    const parsed = parseGitCheck(out);
-    expect(parsed.map((c) => [c.protocol, c.host, c.ok])).toEqual([
-      ["https", "github.com", true],
-      ["http", "10.77.0.11:3000", true],
-      ["https", "gitlab.com", false],
-    ]);
-    expect(parsed[2]!.detail).toContain("terminal prompts disabled");
-    expect(parsed[2]!.detail).toContain("credential-helper");
-  });
-  it("reports an unreadable token file as a failure", () => {
-    const locked = path.join(dir, "locked-helper");
-    writeFileSync(locked, GIT_CREDENTIAL_HELPER.replaceAll(GIT_CREDENTIALS_FILE, path.join(dir, "missing")), { mode: 0o755 });
-    const lockedConfig = path.join(dir, "locked-gitconfig");
-    writeFileSync(lockedConfig, renderGitConfig(null).replace(GIT_HELPER_FILE, locked));
-    const out = execFileSync("sh", ["-c", GIT_CHECK_SCRIPT], {
-      env: { ...env, GIT_CONFIG_SYSTEM: lockedConfig, T3M_CHECKS: "https github.com" },
-      cwd: dir,
-      encoding: "utf8",
-    });
-    expect(parseGitCheck(out)).toMatchObject([{ host: "github.com", ok: false }]);
-  });
-  it("sets the author", () => {
-    expect(git(["config", "user.name"]).trim()).toBe("alice (T3)");
-    expect(git(["config", "user.email"]).trim()).toBe("alice@t3.invalid");
+  it("fails closed if the token file is unreadable or Git is disabled", () => {
+    for (const content of ["{}","not JSON"]) {
+      writeFileSync(hub,content);
+      expect(fill("http://t3m-gateway:8318/x")).not.toContain("password=");
+    }
+    writeFileSync(hub,JSON.stringify({url:"http://t3m-gateway:8318",token,modules:["git"]}));
   });
 });
 

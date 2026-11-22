@@ -15,7 +15,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   K = await import("../server/apikeys");
   S = await import("../server/settings");
@@ -24,10 +24,10 @@ afterAll(async () => {
   await db.close();
 });
 beforeEach(async () => {
-  await db.exec("DELETE FROM api_keys; DELETE FROM env_owners; DELETE FROM sessions; DELETE FROM audit_log; DELETE FROM users;");
+  await db.exec("DELETE FROM api_keys; DELETE FROM environments; DELETE FROM sessions; DELETE FROM audit_log; DELETE FROM users;");
   await U.directory.refresh();
   await K.userKeys.reload();
-  S.settings.update({ apiKeys: [] });
+  await S.settings.update({ apiKeys: [] });
 });
 
 const state = (id: string): "active" | "disabled" | "missing" => {
@@ -48,9 +48,11 @@ describe("user API keys", () => {
     const created = await K.userKeys.create(a.id, { name: " laptop ", envs: "*", scopes: ["threads:write", "models"] }, ["alice-env"]);
     expect(created.key).toMatch(/^t3mk_/);
     expect(created.apiKey).toMatchObject({ kind: "user", name: "laptop", envs: "*", scopes: ["threads:read", "threads:write", "models"] });
-    const [row] = await db.query<{ hash: string; proxy_key: string }>("SELECT hash, proxy_key FROM api_keys");
+    const [row] = await db.query<{ hash: string; proxy_key: string | null; proxy_key_ref: string }>("SELECT hash, proxy_key, proxy_key_ref FROM api_keys");
+    const proxyKey=await (await import("../server/secrets/store.js")).getSecret(row.proxy_key_ref,db);
     expect(row.hash).toBe(K.hashApiKey(created.key));
-    expect(row.proxy_key).toMatch(/^t3m-api-/);
+    expect(row.proxy_key).toBeNull();
+    expect(proxyKey).toMatch(/^t3m-api-/);
 
     const auth = K.authenticateApiKey(created.key, state);
     expect(auth).toMatchObject({ ok: true, principal: { kind: "user", id: created.apiKey.id, userId: a.id, scopes: ["threads:read", "threads:write", "models"] } });
@@ -61,14 +63,14 @@ describe("user API keys", () => {
     // Only its own user can revoke it through the user route.
     await expect(K.userKeys.revoke(created.apiKey.id, admin.id)).rejects.toMatchObject({ status: 404 });
     const gone = await K.userKeys.revoke(created.apiKey.id, a.id, 1_000_000);
-    expect(gone.proxyKey).toBe(row.proxy_key);
+    expect(gone.proxyKey).toBe(proxyKey);
     expect(K.authenticateApiKey(created.key, state)).toBeUndefined();
     expect(K.apiKeyActive(created.apiKey.id, state)).toBe(false);
     expect(K.currentPrincipal(created.apiKey.id, state)).toBeUndefined();
     expect(K.userKeys.of(a.id)).toEqual([]);
     await expect(K.userKeys.revoke(created.apiKey.id, a.id)).rejects.toMatchObject({ status: 404 });
     // Its usage is still charged while requests may be running, then it's forgotten.
-    expect(K.userKeys.attribution().map((k) => k.proxyKey)).toEqual([row.proxy_key]);
+    expect(K.userKeys.attribution().map((k) => k.proxyKey)).toEqual([proxyKey]);
     await K.userKeys.prune(1_000_000 + K.REVOKED_KEY_RETENTION_MS - 1);
     expect(K.userKeys.attribution()).toHaveLength(1);
     await K.userKeys.prune(1_000_000 + K.REVOKED_KEY_RETENTION_MS + 1);
@@ -119,21 +121,30 @@ describe("user API keys", () => {
 });
 
 describe("management keys", () => {
+  it("merges concurrent management edits and issues a legacy proxy key only once", async () => {
+    const legacyKey=K.newApiKey();
+    await S.settings.update({apiKeys:[{id:"legacy",name:"Old",hash:K.hashApiKey(legacyKey),hint:"abcd",envs:"*",createdAt:1}]});
+    const [first,second]=await Promise.all([K.apiKeys.proxyKey("legacy"),K.apiKeys.proxyKey("legacy")]);
+    expect(first).toBe(second);
+    await Promise.all([K.apiKeys.update("legacy",{name:"Renamed"}),K.apiKeys.update("legacy",{scopes:["models"]})]);
+    expect(K.apiKeys.list()[0]).toMatchObject({name:"Renamed",scopes:["models"]});
+  });
+
   it("default to the legacy scopes, take scopes, and get a proxy key on first use", async () => {
     const legacyKey = K.newApiKey();
-    S.settings.update({ apiKeys: [{ id: "old", name: "old", hash: K.hashApiKey(legacyKey), hint: "abcd", envs: ["dev"], createdAt: 1 }] });
+    await S.settings.update({ apiKeys: [{ id: "old", name: "old", hash: K.hashApiKey(legacyKey), hint: "abcd", envs: ["dev"], createdAt: 1 }] });
     expect(K.authenticateApiKey(legacyKey, state)).toMatchObject({ ok: true, principal: { kind: "management", envs: ["dev"], scopes: ["envs:read", "threads:read", "threads:write"] } });
     expect(K.apiKeys.list()[0]).toMatchObject({ kind: "management", scopes: ["envs:read", "threads:read", "threads:write"] });
-    const pk = K.apiKeys.proxyKey("old");
+    const pk = await K.apiKeys.proxyKey("old");
     expect(pk).toMatch(/^t3m-api-/);
-    expect(K.apiKeys.proxyKey("old")).toBe(pk);
+    expect(await K.apiKeys.proxyKey("old")).toBe(pk);
 
-    const created = K.apiKeys.create({ name: "ops", envs: "*", scopes: ["envs:admin", "proxy:write"] }, "admin-id");
+    const created = await K.apiKeys.create({ name: "ops", envs: "*", scopes: ["envs:admin", "proxy:write"] }, "00000000-0000-4000-8000-000000000001");
     if (typeof created === "string") throw new Error(created);
     expect(created.apiKey.scopes).toEqual(["envs:read", "envs:admin", "proxy:read", "proxy:write"]);
-    expect(K.authenticateApiKey(created.key, state)).toMatchObject({ ok: true, principal: { createdBy: "admin-id" } });
-    expect(K.apiKeys.create({ name: "x", envs: "*", scopes: ["usage:read"] })).toMatch(/usage:read/);
-    expect(K.apiKeys.update(created.apiKey.id, { scopes: ["models"] })).toMatchObject({ scopes: ["models"] });
-    expect(K.apiKeys.update("nope", { name: "x" })).toBe("No such key");
+    expect(K.authenticateApiKey(created.key, state)).toMatchObject({ ok: true, principal: { createdBy: "00000000-0000-4000-8000-000000000001" } });
+    expect(await K.apiKeys.create({ name: "x", envs: "*", scopes: ["usage:read"] })).toMatch(/usage:read/);
+    expect(await K.apiKeys.update(created.apiKey.id, { scopes: ["models"] })).toMatchObject({ scopes: ["models"] });
+    expect(await K.apiKeys.update("nope", { name: "x" })).toBe("No such key");
   });
 });

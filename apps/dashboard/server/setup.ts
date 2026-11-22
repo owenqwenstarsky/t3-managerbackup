@@ -140,7 +140,7 @@ export async function completeSetup(input: SetupInput, extra?: (q: Queryable, ad
       owners.push({ env: a.env, userId: entry.row.id });
     }
     for (const o of owners) {
-      await q.query("INSERT INTO env_owners (env_name, user_id) VALUES ($1, $2) ON CONFLICT (env_name) DO UPDATE SET user_id = EXCLUDED.user_id", [o.env, o.userId]);
+      await q.query("INSERT INTO environments (name, owner_id, created_at) VALUES ($1, $2, 0) ON CONFLICT (name) DO UPDATE SET owner_id = EXCLUDED.owner_id,version=environments.version+1", [o.env, o.userId]);
     }
     if (extra) await extra(q, admin);
     return {

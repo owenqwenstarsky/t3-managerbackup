@@ -1,23 +1,28 @@
 /**
- * Git setup pushed into every environment: HTTPS credentials (one per server)
+ * Git setup pushed into every environment: gateway rewrites (one per server)
  * and the commit author, so commits can be traced back to the environment.
  *
  * Files written into each container (see envs.syncGit):
  *   /etc/gitconfig                      system git config: author + credential helper
- *   /etc/t3m-git/credential-helper      read-only helper, answers `get` for known hosts
- *   /etc/t3m-git/credentials            host<TAB>username<TAB>token<TAB>https|any, root:dev 0640
+ *   /etc/t3m-git/credential-helper      read-only helper, answers `get` for the gateway
+ *   /etc/t3m-git/credentials            empty tombstone for older upstream credentials
  */
 
-export interface GitCredential {
+interface GitCredentialBase {
   host: string;
-  /** Empty means the default for the host (see defaultGitUsername). */
-  username?: string;
-  token: string;
-  /** Also send the token to http:// remotes on this server (unencrypted). */
   allowHttp?: boolean;
   updatedAt: number;
 }
+export type GitCredential = GitCredentialBase & (
+  | { kind?: "token"; username?: string; token: string }
+  | { kind: "github-app"; appId: string; installationId: string; privateKey: string; apiUrl?: string; username?: never; token?: never }
+);
 
+export interface GitAccess { defaultAllow: string[]; users: Record<string, string[]> }
+export const DEFAULT_GIT_ACCESS: GitAccess = { defaultAllow: ["*"], users: {} };
+export function validRepoGlobs(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 1000 && value.every((g) => typeof g === "string" && (g === "*" || /^[a-z0-9_.-]+\/(?:[a-z0-9_.-]+|\*)$/.test(g)) && !g.includes(".."));
+}
 export interface GitAuthorSettings {
   enabled: boolean;
   /** Templates; {env}, {owner} and {hostname} are replaced. */
@@ -90,13 +95,8 @@ export function validateGitUsername(username: string): string | null {
   return null;
 }
 
-export function renderGitCredentials(creds: GitCredential[]): string {
-  return creds
-    .slice()
-    .sort((a, b) => a.host.localeCompare(b.host))
-    .map((c) => `${c.host}\t${c.username || defaultGitUsername(c.host)}\t${c.token}\t${c.allowHttp ? "any" : "https"}\n`)
-    .join("");
-}
+/** Tombstone for the upstream token file written by older releases. */
+export function renderGitCredentials(_creds: GitCredential[]): string { return ""; }
 
 /** Fills an author template. Control characters are dropped so the value stays on one line. */
 export function fillTemplate(template: string, vars: { env: string; owner?: string; hostname: string }): string {
@@ -123,24 +123,28 @@ export function gitAuthorFor(
   return { name, email };
 }
 
-export function renderGitConfig(author: { name: string; email: string } | null): string {
+export function renderGitConfig(author: { name: string; email: string } | null, hosts: Pick<GitCredential, "host" | "allowHttp">[] = [], hubUrl = "http://t3m-gateway:8318"): string {
   const lines = [
     "# Managed by T3 Manager (Settings → Git). This file is rewritten on every change.",
     "# Override per repository with `git config user.name ...` if you need to.",
   ];
   if (author) lines.push("[user]", `\tname = ${gitQuote(author.name)}`, `\temail = ${gitQuote(author.email)}`);
-  lines.push("[credential]", `\thelper = ${GIT_HELPER_FILE}`);
+  lines.push("[credential]", "\thelper =", `\thelper = ${GIT_HELPER_FILE}`);
+  for (const host of hosts) {
+    lines.push(`[url ${gitQuote(`${hubUrl.replace(/\/$/, "")}/git/${host.host}/`)}]`, `\tinsteadOf = ${gitQuote(`https://${host.host}/`)}`);
+    if (host.allowHttp) lines.push(`\tinsteadOf = ${gitQuote(`http://${host.host}/`)}`);
+  }
   return `${lines.join("\n")}\n`;
 }
 
 /**
  * git credential helper protocol: git writes key=value lines on stdin and reads
- * username/password back. Only `get` is answered, and only over HTTPS unless the
- * server was saved with plain HTTP allowed; `store`/`erase` are ignored so a
+ * username/password back. Only `get` is answered for the configured gateway; `store`/`erase` are ignored so a
  * failed push can't remove the managed credential.
  */
+export const GIT_HUB_CONFIG_FILE = "/etc/t3m-mcp/hub.json";
 export const GIT_CREDENTIAL_HELPER = `#!/bin/sh
-# Managed by T3 Manager: serves the git tokens set in the dashboard (read-only).
+# Managed by T3 Manager. The upstream credential stays in the hub.
 [ "$1" = get ] || exit 0
 protocol=
 host=
@@ -151,26 +155,16 @@ while IFS= read -r line; do
     host=*) host=\${line#host=} ;;
   esac
 done
-case "$protocol" in https | http) ;; *) exit 0 ;; esac
-# Git shows a helper's stderr, so say why no token was given.
-if [ ! -r ${GIT_CREDENTIALS_FILE} ]; then
-  echo "t3-manager: git tokens can't be read as $(id -un) (${GIT_CREDENTIALS_FILE}). Open Settings > Git and use Apply and check." >&2
-  exit 0
-fi
-host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-tab=$(printf '\\t')
-while IFS="$tab" read -r h u p mode; do
-  if [ "$h" = "$host" ]; then
-    if [ "$protocol" = http ] && [ "$mode" != any ]; then
-      echo "t3-manager: the token for $host is only sent over HTTPS. Turn on Allow plain HTTP for it in Settings > Git." >&2
-      exit 0
-    fi
-    printf 'username=%s\\npassword=%s\\n' "$u" "$p"
-    exit 0
-  fi
-done < ${GIT_CREDENTIALS_FILE}
-echo "t3-manager: no git token is saved for $host (Settings > Git)." >&2
-exit 0
+export T3M_GIT_PROTOCOL="$protocol" T3M_GIT_HOST="$host"
+node --input-type=commonjs -e '
+try {
+  const cfg = JSON.parse(require("node:fs").readFileSync("${GIT_HUB_CONFIG_FILE}", "utf8"));
+  const url = new URL(cfg.url);
+  if (["http:", "https:"].includes(url.protocol) && url.protocol === process.env.T3M_GIT_PROTOCOL + ":" && url.host === process.env.T3M_GIT_HOST && typeof cfg.token === "string" && /^t3mh_[A-Za-z0-9_-]+$/.test(cfg.token) && cfg.modules?.includes("git")) {
+    process.stdout.write("username=t3m\\npassword=" + cfg.token + "\\n");
+  }
+} catch { process.stderr.write("t3-manager: gateway credential is unavailable\\n"); }
+'
 `;
 
 /** gid of the `dev` user in the t3-env image (the base image's `node` user). */
@@ -186,13 +180,14 @@ export interface GitVars {
 export function gitTarFiles(
   s: { gitAuthor: GitAuthorSettings; gitCredentials: GitCredential[] },
   vars: GitVars,
+  hubUrl = "http://t3m-gateway:8318",
 ): { name: string; content?: string; mode: number; gid?: number; dir?: boolean }[] {
   const dir = GIT_DIR.replace(/^\//, "");
   return [
-    { name: "etc/gitconfig", content: renderGitConfig(gitAuthorFor(s.gitAuthor, vars)), mode: 0o644 },
+    { name: "etc/gitconfig", content: renderGitConfig(gitAuthorFor(s.gitAuthor, vars), s.gitCredentials, hubUrl), mode: 0o644 },
     { name: `${dir}/`, dir: true, mode: 0o755 },
     { name: `${dir}/credential-helper`, content: GIT_CREDENTIAL_HELPER, mode: 0o755 },
-    // The token file: root and the dev group only.
+    // Remove tokens written by older dashboard versions.
     { name: `${dir}/credentials`, content: renderGitCredentials(s.gitCredentials), mode: 0o640, gid: DEV_GID },
   ];
 }
@@ -212,7 +207,9 @@ chmod 0644 /etc/gitconfig`;
  */
 export const GIT_CHECK_SCRIPT = `printf '%s\\n' "$T3M_CHECKS" | while read -r proto host; do
   [ -n "$host" ] || continue
-  out=$(printf 'protocol=%s\\nhost=%s\\n\\n' "$proto" "$host" | GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' git credential fill 2>&1)
+  gateway_proto=\${T3M_GATEWAY%% *}
+  gateway_host=\${T3M_GATEWAY#* }
+  out=$(printf 'protocol=%s\\nhost=%s\\n\\n' "\${gateway_proto:-$proto}" "\${gateway_host:-$host}" | GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' git credential fill 2>&1)
   if printf '%s\\n' "$out" | grep -q '^password=.'; then
     echo "ok $proto $host"
   else

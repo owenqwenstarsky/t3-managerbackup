@@ -138,14 +138,14 @@ describe("environment locks API", () => {
     expect((await dreq("DELETE", "/other/a")).status).toBe(400);
     expect(deps.audit).not.toHaveBeenCalled();
   });
-  it("accepts catalog reports from any authenticated env and replaces only equal or newer versions", async () => {
+  it("accepts catalog reports from any authenticated env and replaces only newer versions", async () => {
     owner!.role = "user";
     expect((await req("POST", "/catalog", catalog("0.9.0"))).status).toBe(204);
     await req("POST", "/catalog", catalog("0.10.0"));
     await req("POST", "/catalog", catalog("0.9.0", "older"));
     expect(store.lockCatalog?.entries[0].key).toBe("chatWidth");
     await req("POST", "/catalog", catalog("0.10.0", "equal"));
-    expect(store.lockCatalog?.entries[0].key).toBe("equal");
+    expect(store.lockCatalog?.entries[0].key).toBe("chatWidth");
     expect((await req("POST", "/catalog", { entries: [] })).status).toBe(400);
     expect((await req("POST", "/catalog", { ...catalog(), padding: "a".repeat(1024 * 1024) })).status).toBe(400);
     for (const version of ["", "x1", "1".repeat(65), "1 2"]) expect((await req("POST", "/catalog", catalog(version))).status).toBe(400);
@@ -239,7 +239,7 @@ describe("session-authenticated admin lock routes and settings persistence", () 
   let userCookie: string;
   beforeAll(async () => {
     const D = await import("../server/db");
-    db = await D.pgliteDb(); await D.migrate(db); D.useDb(db);
+    db = await D.pgliteDb(); await D.migrate(db); D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
     U = await import("../server/users");
     const admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);
     const user = await U.users.create({ username: "alice", displayName: "Alice", password: "password-1", role: "user" }, admin.id);
@@ -247,13 +247,13 @@ describe("session-authenticated admin lock routes and settings persistence", () 
     adminCookie = `t3m_sid=${(await U.sessions.create(admin.id)).token}`;
     userCookie = `t3m_sid=${(await U.sessions.create(user.id)).token}`;
     S = await import("../server/settings");
-    S.settings.patchEnv("root-env", { proxyKey: "real-env-key" });
+    await S.settings.patchEnv("root-env", { proxyKey: "real-env-key" });
     await U.owners.set("root-env", admin.id, admin.id);
     const { envs } = await import("../server/envs");
     vi.spyOn(envs, "list").mockResolvedValue([]);
     realApp = (await import("../server/index")).app as unknown as Hono;
   }, 60_000);
-  beforeEach(async () => { if (db) { S.settings.update({ settingLocks: [], lockOrganization: "T3 Manager", lockCatalog: null }); await db.exec("DELETE FROM audit_log"); } });
+  beforeEach(async () => { if (db) { await S.settings.update({ settingLocks: [], lockOrganization: "T3 Manager", lockCatalog: null }); await db.exec("DELETE FROM audit_log"); } });
   afterAll(async () => { vi.restoreAllMocks(); if (db) await db.close(); });
   const adminReq = (method: string, url: string, body?: unknown, cookie = adminCookie) => realApp.request(url, { method, headers: { Cookie: cookie, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   it("requires sessions and admin role", async () => {
@@ -275,11 +275,11 @@ describe("session-authenticated admin lock routes and settings persistence", () 
     await adminReq("PUT", "/api/settings", { settingLocks: [], lockOrganization: "Clobbered", lockCatalog: null });
     expect(S.settings.raw.lockOrganization).toBe("BloxBlast");
     expect(S.settings.raw.settingLocks).toHaveLength(1);
-    const saved = JSON.parse(readFileSync(path.join(process.env.DATA_DIR!, "settings.json"), "utf8"));
+    const saved = (await db.query<{value: {settingLocks: {value:unknown}[]}}>("SELECT value FROM app_settings WHERE domain='locks'"))[0].value;
     expect(saved.settingLocks[0].value).toBe(0);
     await adminReq("DELETE", "/api/settings/locks/client/chatWidth");
     await adminReq("DELETE", "/api/settings/locks/client/chatWidth");
-    const records = await db.query<{ actor: string; action: string; target: string; detail: unknown }>("SELECT actor, action, target, detail FROM audit_log ORDER BY id");
+    const records = await db.query<{ actor: string; action: string; target: string; detail: unknown }>("SELECT actor, action, target, detail FROM audit_log WHERE action LIKE 'lock.%' ORDER BY id");
     expect(records).toEqual([
       { actor: adminId, action: "lock.set", target: "client:chatWidth", detail: { via: "dashboard", value: 0 } },
       { actor: adminId, action: "lock.organization", target: null, detail: { via: "dashboard", organization: "BloxBlast" } },
@@ -287,16 +287,17 @@ describe("session-authenticated admin lock routes and settings persistence", () 
     ]);
   });
   it("lets an admin clear the reported catalog", async () => {
-    S.settings.update({ lockCatalog: { ...catalog(), reportedAt: 1 } });
+    await S.settings.update({ lockCatalog: { ...catalog(), reportedAt: 1 } });
     const cleared = await adminReq("DELETE", "/api/settings/lock-catalog");
     expect(cleared.status).toBe(200);
     expect(await cleared.json()).toMatchObject({ catalog: null });
     expect(S.settings.raw.lockCatalog).toBeNull();
-    const records = await db.query<{ action: string }>("SELECT action FROM audit_log");
+    const records = await db.query<{ action: string }>("SELECT action FROM audit_log WHERE action LIKE 'lock.%'");
     expect(records).toEqual([{ action: "lock.catalog.clear" }]);
   });
   it("mounts the env API and wakes on admin organization and directory changes", async () => {
-    const envReq = (url: string) => realApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });
+    const envApp = (await import("../server/index")).envApp;
+    const envReq = (url: string) => envApp.request(url, { headers: { Authorization: "Bearer real-env-key" } });
     const first = await (await envReq("/api/env/locks")).json() as EnvLockState;
     expect(first.canManage).toBe(false);
     let pending = envReq(`/api/env/locks?since=${first.version}`);

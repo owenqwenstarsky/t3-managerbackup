@@ -37,13 +37,16 @@ environments over Tailscale.
 
 ```
 Proxmox CT (Docker)
-├── dashboard   tailnet node "t3-manager" ─ HTTPS ─ you
-│   └─ drives Docker, the proxy's management API, and each environment
-├── proxy       internal only (t3-net), pools Claude / ChatGPT / Antigravity accounts, records usage
-└── t3-env-<name> × N
+├── dashboard     tailnet node "t3-manager" ─ HTTPS ─ you
+│   └─ drives Docker (through docker-guard), the proxy's management API, and each environment
+├── docker-guard  the only holder of the Docker socket; allows only T3 Manager's own containers
+├── proxy         internal only (t3-control), pools Claude / ChatGPT / Antigravity accounts, records usage
+├── mcp-hub       MCP tools with credentials, the git/Gitea broker, and every environment's gateway
+└── t3-env-<name> × N, each on its own network shared only with mcp-hub
     ├─ tailscaled (userspace) → node "t3-<name>", Tailscale Serve :443 → T3 Code
     ├─ t3 serve (user dev, loopback)
-    └─ Claude Code + Codex + Gemini CLI → http://proxy:8317 with a per-environment key
+    ├─ Claude Code + Codex + Gemini CLI → http://t3m-gateway:8317 with a per-environment key
+    └─ git and gt → http://t3m-gateway:8318 with the environment's own token (no org tokens inside)
 ```
 
 ## 1. One-time tailnet setup
@@ -128,6 +131,34 @@ kept in Postgres:
      give each group to yourself or to a new user
    - shows each new user's temporary password once
 4. Remove `ADMIN_PASSWORD` from `.env` afterwards; it isn't used any more.
+
+### Upgrading to isolated environments and encrypted settings
+
+This version moves the dashboard's settings into Postgres with encrypted
+secrets, gives every environment its own network, and stops putting git and
+Gitea tokens into environments. Before `git pull && docker compose up -d --build`:
+
+1. Add `T3M_MASTER_KEY` to `.env` (`openssl rand -base64 32`) and keep a copy
+   somewhere safe, apart from your database backups. Without it the dashboard
+   generates `/data/master.key` in the `dashboard-data` volume and warns. Lose
+   the key and every stored secret has to be entered again.
+2. Optionally set `METRICS_TOKEN` (for `/metrics`) and `ENV_SUBNET_POOL` if
+   `10.231.0.0/16` clashes with your network.
+
+On its first start the dashboard imports `settings.json` into Postgres and
+renames it to `settings.json.migrated.<timestamp>`. Check that the dashboard
+reports ready (`docker compose ps` shows it healthy), then delete that file:
+it still holds the old secrets in plaintext. From now on, back up with
+`pg_dump` plus the master key.
+
+Running environments are moved onto their own networks within a minute,
+without an Update. Click **Update** on each environment afterwards anyway, so
+it picks up the new container hardening.
+
+Then **rotate the org git and Gitea tokens** in Settings → Git and
+Settings → Gitea CLI. Earlier versions wrote them into every environment,
+where anyone with `sudo` could read them. Environments now only get their own
+hub token, and pushes to master/main are refused for everyone.
 
 Lost the admin password? Run
 `docker compose exec dashboard node dist/server/cli.js reset-admin <username>`.
@@ -374,19 +405,35 @@ Chromium. There is **no Docker** inside environments.
   The proxy treats an empty key list as "no auth", so it always keeps a reserved
   key and the dashboard never removes the last one.
 - The proxy publishes no ports. Its management API is reachable only on the
-  internal `t3-net` network and requires `PROXY_MANAGEMENT_PASSWORD`.
-- The dashboard controls Docker through its socket, which amounts to root on the
-  host. Only admins can reach anything beyond their own environments; keep
-  admin accounts few, and the dashboard on your tailnet, or set
-  `DASHBOARD_BIND=127.0.0.1`.
+  internal `t3-control` network and requires `PROXY_MANAGEMENT_PASSWORD`.
+- Each environment is on its own Docker network, shared only with the MCP hub.
+  The hub forwards nothing from environments but model requests,
+  `/api/env/*` and its own tools, so environments can't reach each other, the
+  dashboard's login and admin API, or any management port.
+- Only `docker-guard` holds the Docker socket. It lets the dashboard manage
+  T3 Manager's own containers, volumes and networks and nothing else, and
+  refuses privileged containers, host mounts and extra capabilities.
+  Environments run with all Linux capabilities dropped except a short list
+  (see `docs/architecture.md`). Only admins can reach anything beyond their
+  own environments; keep admin accounts few, and the dashboard on your
+  tailnet, or set `DASHBOARD_BIND=127.0.0.1`.
+- Settings and every stored secret are in Postgres; secrets are encrypted
+  with AES-256-GCM under `T3M_MASTER_KEY`. Back the key up separately from
+  the database.
+- Admin and security events (sign-ins, settings, environments, credentials,
+  keys) and agent actions are in the Audit log page, kept for 365 days by
+  default.
 - Postgres is on its own internal Docker network with only the dashboard, so
   environments (where people have `sudo`) can't reach it. Passwords are scrypt
   hashes, and sessions are stored as hashes of their cookie tokens.
 - Auth keys are handed to containers as files, deleted after joining, and never
   set as environment variables.
-- Git tokens are shared by every environment, and anyone with an environment
-  can read them (they have `sudo`). Use tokens limited to the repositories and
-  permissions people should have.
+- Git and Gitea tokens never enter environments. Git and `gt` go through the
+  MCP hub's broker with each environment's own token. The broker limits
+  people to the repositories in Settings → Git → Repository access, refuses
+  pushes to master, main and each repository's default branch, blocks merges
+  and admin calls through the Gitea API, and records every push. The
+  tokens are still the org's, so keep them scoped to what agents may touch.
 - Environments share the model accounts. Anyone with an environment can spend
   from them; the Usage page shows who did, and usage limits (Users page) cap
   each person's share.

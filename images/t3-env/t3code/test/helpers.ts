@@ -72,6 +72,7 @@ export function fixture(initial: Record<string, string | Buffer>): Fixture {
     patch: (p) => path.join(root, "patches", `${p}.patch`),
     output: () => logs.join("\n"),
   };
+  f.ctx.packagesDir = path.join(root, "shared-packages");
   f.pin(f.commit(initial, "initial"));
   return f;
 }

@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n server,web \"tsx watch server/index.ts\" \"vite\"",
-    "build": "vite build && tsc -p tsconfig.server.json",
-    "start": "node dist/server/index.js",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "dev": "concurrently -k -n server,web \"tsx watch server/main.ts\" \"vite\"",
+    "build": "pnpm --filter @t3m/boards-ui build && vite build && tsc -p tsconfig.server.json",
+    "start": "node dist/server/main.js",
+    "typecheck": "pnpm --filter @t3m/boards-core build && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -17,7 +17,9 @@
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "tar-stream": "^3.2.2",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@t3m/boards-core": "workspace:*",
+    "@t3m/boards-ui": "workspace:*"
   },
   "devDependencies": {
     "@codemirror/lang-markdown": "^6.5.2",

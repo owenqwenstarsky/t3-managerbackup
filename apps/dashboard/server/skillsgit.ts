@@ -142,7 +142,7 @@ export async function skillFilesFromTar(archive: Buffer): Promise<{ files: Impor
 
 export interface SkillsGitDeps {
   load(): SkillsGitSettings;
-  save(patch: Partial<SkillsGitSettings>): void;
+  save(patch: Partial<SkillsGitSettings>): void | Promise<void>;
   /** Runs a script as dev in an environment (git uses its tokens). */
   shell(env: string, script: string, vars: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /** The environment to use: the setting's, or a worker from the pool. */
@@ -179,6 +179,12 @@ export class SkillsGitSync {
     void this.poll();
   }
 
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    await this.running;
+  }
+
   /** Syncs when the branch moved since the last sync. */
   async poll(): Promise<void> {
     const s = this.d.load();
@@ -190,7 +196,7 @@ export class SkillsGitSync {
       if (r.exitCode !== 0 || !head) throw new Error((r.stderr || r.stdout).trim().slice(-300) || `git ls-remote exited ${r.exitCode}`);
       if (head !== s.lastSha) await this.sync();
     } catch (e) {
-      this.d.save({ lastError: `Couldn't check the branch: ${(e as Error).message}` });
+      await this.d.save({ lastError: `Couldn't check the branch: ${(e as Error).message}` });
     }
   }
 
@@ -213,7 +219,7 @@ export class SkillsGitSync {
       const { sha, archive } = parseSkillsOutput(r.stdout);
       if (!archive) throw new Error(`The repository has no folder "${s.path}" at ${sha.slice(0, 12)}`);
       if (sha === s.lastSha && !force) {
-        this.d.save({ lastSyncAt: now, lastError: undefined });
+        await this.d.save({ lastSyncAt: now, lastError: undefined });
         return { sha, changed: false, added: [], updated: [], removed: [] };
       }
       const { files, skills } = await skillFilesFromTar(archive);
@@ -221,13 +227,13 @@ export class SkillsGitSync {
       if (files.length) this.d.store.import(files, { replace: true });
       const removed = s.managed.filter((n) => !skills.includes(n) && before.has(n));
       for (const n of removed) this.d.store.deleteSkill(n);
-      this.d.save({ managed: skills, lastSha: sha, lastSyncAt: now, lastError: undefined });
+      await this.d.save({ managed: skills, lastSha: sha, lastSyncAt: now, lastError: undefined });
       await this.d.push();
       const result = { sha, changed: true, added: skills.filter((n) => !before.has(n)), updated: skills.filter((n) => before.has(n)), removed };
       this.d.log?.(`Skills synced from Git at ${sha.slice(0, 12)}: ${skills.length} skill(s), ${removed.length} removed`);
       return result;
     } catch (e) {
-      this.d.save({ lastSyncAt: now, lastError: (e as Error).message });
+      await this.d.save({ lastSyncAt: now, lastError: (e as Error).message });
       throw e;
     }
   }

@@ -1,3 +1,4 @@
+import { allow, defineRoutes } from "./http/policy.js";
 /**
  * Refine a card's description with the small model (smallmodel.ts): mounted into
  * /api/boards and the desktop API. It only answers with the refined text; the
@@ -28,7 +29,7 @@ const refineSchema = z.object({
 /** `small` is read per request, so the routes can be mounted before it's set up. */
 export function refineRoutes(small: () => SmallModel): BoardRoutes {
   return (api: Hono<AuthEnv>, store: BoardStore) => {
-    api.post("/items/:id/refine", async (c) => {
+    defineRoutes(api).post("/items/:id/refine", allow("user"), async (c) => {
       const raw = await c.req.json().catch(() => ({}));
       const parsed = refineSchema.safeParse(raw ?? {});
       if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));

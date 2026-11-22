@@ -1,6 +1,6 @@
 #!/bin/bash
 # Smoke test for the t3-env image. Runs as dev, without starting T3:
-#   docker run --rm --user dev --entrypoint /usr/local/lib/t3m/smoke.sh t3-env:latest
+#   docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID --cap-add KILL --cap-add SETGID --cap-add SETUID --cap-add SETPCAP --cap-add NET_BIND_SERVICE --cap-add AUDIT_WRITE --user dev --entrypoint /usr/local/lib/t3m/smoke.sh t3-env:latest
 # SMOKE_NETWORK=1 also checks on-demand installs (needs internet access).
 set -uo pipefail
 
@@ -25,6 +25,17 @@ work=$(mktemp -d)
 cd "$work" || exit 1
 json=/usr/local/share/t3m/toolchains.json
 
+echo "== Container capabilities"
+check "sudo works with ENV_CAPS" sudo -n true
+check "setpriv switches root to dev" sudo -n setpriv --reuid=dev --regid=dev --init-groups id -u
+# Userspace tailscaled needs no NET_ADMIN or NET_RAW. It must stay up until timeout.
+
+# shellcheck disable=SC2016 # expanded by the inner shell
+check "userspace tailscaled starts with ENV_CAPS" bash -c '
+  sudo -n timeout 3 tailscaled --tun=userspace-networking --state=mem: --socket=/tmp/t3m-smoke-tailscaled.sock >/tmp/t3m-smoke-tailscaled.log 2>&1
+  code=$?
+  [ "$code" = 124 ] || { cat /tmp/t3m-smoke-tailscaled.log; exit 1; }
+'
 echo "== T3 and agents"
 for c in t3 claude codex gemini; do check "$c" "$c" --version; done
 n=/opt/t3m/node

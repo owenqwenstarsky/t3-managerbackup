@@ -47,6 +47,7 @@ function checkUniqueEnvironments(envs: HubState["envs"]): void {
 
 export class StateStore {
   private current: HubState = EMPTY_STATE;
+  private loaded = false;
 
   constructor(private readonly dataDir: string | undefined) {}
 
@@ -62,10 +63,12 @@ export class StateStore {
       const state = hubStateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
       checkUniqueEnvironments(state.envs);
       this.current = state;
+      this.loaded = true;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code !== "ENOENT") log(`ignoring unreadable state file (${code ?? "invalid state"})`);
       this.current = EMPTY_STATE;
+      this.loaded = false;
     }
     return this.current;
   }
@@ -76,7 +79,7 @@ export class StateStore {
 
   /** True once a state was pushed (now or before a restart). */
   get pushed(): boolean {
-    return this.current.updatedAt !== undefined;
+    return this.loaded;
   }
 
   replace(next: HubState): void {
@@ -90,5 +93,6 @@ export class StateStore {
       renameSync(tmp, file);
     }
     this.current = state;
+    this.loaded = true;
   }
 }

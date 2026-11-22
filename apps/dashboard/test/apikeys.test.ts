@@ -1,14 +1,17 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// settings.ts writes settings.json on import: keep it out of the repo.
+// Keep disk-backed skills and other test data outside the checkout.
 const dataDir = mkdtempSync(path.join(tmpdir(), "t3m-apikeys-"));
 process.env.DATA_DIR = dataDir;
 type Mod = typeof import("../server/apikeys");
 let m: Mod;
+let testSettings: Awaited<ReturnType<typeof import("./helpers/settings.js")["settingsDatabase"]>>;
+afterAll(async()=>{await testSettings.close();});
 beforeAll(async () => {
+  testSettings = await (await import("./helpers/settings.js")).settingsDatabase();
   m = await import("../server/apikeys");
 });
 
@@ -54,12 +57,12 @@ describe("API keys", () => {
     expect(m.validateApiKeyInput({ name: "ci", envs: ["alice"] })).toBeNull();
   });
 
-  it("are created once, authenticate, record use, and revoke", () => {
-    const created = m.apiKeys.create({ name: " CI bot ", envs: ["bob", "alice", "bob"] });
+  it("are created once, authenticate, record use, and revoke", async () => {
+    const created = await m.apiKeys.create({ name: " CI bot ", envs: ["bob", "alice", "bob"] });
     if (typeof created === "string") throw new Error(created);
     expect(created.apiKey).toMatchObject({ name: "CI bot", envs: ["alice", "bob"], hint: created.key.slice(-4) });
     // Only the hash is stored.
-    const stored = readFileSync(path.join(dataDir, "settings.json"), "utf8");
+    const stored = JSON.stringify(await testSettings.db.query("SELECT * FROM management_api_keys"));
     expect(stored).not.toContain(created.key);
     expect(stored).toContain(m.hashApiKey(created.key));
     expect(m.apiKeys.list().find((k) => k.id === created.apiKey.id)).not.toHaveProperty("hash");
@@ -69,12 +72,12 @@ describe("API keys", () => {
     expect(m.apiKeys.list().find((k) => k.id === created.apiKey.id)?.lastUsedAt).toBeGreaterThan(0);
     expect(m.apiKeys.authenticate(m.newApiKey())).toBeUndefined();
 
-    expect(m.apiKeys.revoke(created.apiKey.id)?.id).toBe(created.apiKey.id);
-    expect(m.apiKeys.revoke(created.apiKey.id)).toBeUndefined();
+    expect((await m.apiKeys.revoke(created.apiKey.id))?.id).toBe(created.apiKey.id);
+    expect(await m.apiKeys.revoke(created.apiKey.id)).toBeUndefined();
     expect(m.apiKeys.authenticate(created.key)).toBeUndefined();
   });
 
-  it("reject invalid input on create", () => {
-    expect(m.apiKeys.create({ name: "", envs: "*" })).toMatch(/name/);
+  it("reject invalid input on create", async () => {
+    expect(await m.apiKeys.create({ name: "", envs: "*" })).toMatch(/name/);
   });
 });

@@ -1,3 +1,4 @@
+import type { RuntimeSupervisor } from "./runtime/supervisor.js";
 /**
  * Live thread events for the developer API's SSE endpoint.
  *
@@ -61,9 +62,12 @@ export class ThreadPoller {
     startAfter: number,
     private readonly onIdle: () => void,
     private readonly timing: PollerTiming = DEFAULT_TIMING,
+    private readonly supervisor?: RuntimeSupervisor,
   ) {
     this.watermark = startAfter;
   }
+
+  private pending: Promise<void> = Promise.resolve();
 
   get subscriberCount(): number {
     return this.subs.size;
@@ -80,11 +84,15 @@ export class ThreadPoller {
     return () => this.unsubscribe(sub);
   }
 
-  stop(): void {
+  stop(): Promise<void> {
+    if (this.stopped) return this.pending;
     this.stopped = true;
+    for (const sub of this.subs) sub.close();
+    this.subs.clear();
     this.abort.abort();
     if (this.timer) clearTimeout(this.timer);
     if (this.linger) clearTimeout(this.linger);
+    return this.pending;
   }
 
   private unsubscribe(sub: Subscriber): void {
@@ -108,7 +116,10 @@ export class ThreadPoller {
       return;
     }
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.tick(), ms);
+    this.timer = setTimeout(() => {
+      this.pending = this.tick();
+      if (this.supervisor) this.supervisor.track(this.pending);
+    }, ms);
   }
 
   private async tick(): Promise<void> {
@@ -189,14 +200,17 @@ export class StreamRegistry {
   private readonly pollers = new Map<string, ThreadPoller>();
   private readonly openByKey = new Map<string, number>();
   private open = 0;
+  private stopping?: Promise<void>;
 
   constructor(
     private readonly limits = STREAM_LIMITS,
     private readonly timing: PollerTiming = DEFAULT_TIMING,
+    private readonly supervisor?: RuntimeSupervisor,
   ) {}
 
   /** Reserves a stream slot for `keyId`; call the returned release() when it closes. */
   acquire(keyId: string): () => void {
+    if (this.stopping) throw new StreamLimitError("Server is shutting down");
     const mine = this.openByKey.get(keyId) ?? 0;
     if (mine >= this.limits.perKey) throw new StreamLimitError(`This key already has ${mine} open streams (at most ${this.limits.perKey}).`);
     if (this.open >= this.limits.total) throw new StreamLimitError("Too many open streams. Try again later.");
@@ -214,25 +228,30 @@ export class StreamRegistry {
   }
 
   subscribe(env: string, threadId: string, read: PageReader, start: number, send: (e: OutEvent) => void, close: () => void): () => void {
+    if (this.stopping) { close(); return () => undefined; }
     const key = `${env}\u0000${threadId}`;
     let poller = this.pollers.get(key);
     if (!poller) {
       const p = new ThreadPoller(read, start, () => {
         if (this.pollers.get(key) === p) this.pollers.delete(key);
-      }, this.timing);
+      }, this.timing, this.supervisor);
       poller = p;
       this.pollers.set(key, p);
     }
     return poller.subscribe(start, send, close);
   }
 
+  get connectionCount(): number { return this.open; }
+
   get pollerCount(): number {
     return this.pollers.size;
   }
 
   /** Stops every poller (tests, shutdown). */
-  stopAll(): void {
-    for (const p of this.pollers.values()) p.stop();
+  stopAll(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    const work = [...this.pollers.values()].map((p) => p.stop());
     this.pollers.clear();
+    return this.stopping = Promise.all(work).then(() => undefined);
   }
 }

@@ -4,6 +4,7 @@
  * config. To add one: implement HubModule, add it to modules/index.ts, and
  * have the dashboard push its config under state.modules.<id>.
  */
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { z } from "zod";
 import type { AuditInput } from "../audit.js";
@@ -66,6 +67,11 @@ export interface HubModule<C = unknown> {
    * describeError(e, "agent").
    */
   agentApi?: Record<string, (ctx: ApiContext<C>, args: Record<string, unknown>) => Promise<unknown>>;
+  /** Streaming routes, dispatched before JSON body parsing. Prefix includes its leading slash. */
+  agentRaw?: Array<{
+    prefix: string;
+    handle(ctx: ApiContext<C>, req: IncomingMessage, res: ServerResponse, subpath: string): Promise<void>;
+  }>;
   /** Checks a config (credentials, reachability) for the dashboard's Test button. */
   test?(config: C, ctx: AdminContext): Promise<unknown>;
   /** Extra management routes: POST /admin/modules/<id>/<name> with {config?, ...args}. */

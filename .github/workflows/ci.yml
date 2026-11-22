@@ -16,6 +16,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "./packages/*" typecheck
+      - run: pnpm --filter "./packages/*" test
       - run: pnpm --filter @t3m/dashboard typecheck
       - run: pnpm --filter @t3m/dashboard test
       - run: pnpm --filter @t3m/dashboard build
@@ -129,6 +131,7 @@ jobs:
           key: t3code-pnpm-${{ runner.os }}-${{ hashFiles('images/t3-env/t3code/.build/t3code/pnpm-lock.yaml') }}
           restore-keys: t3code-pnpm-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @t3m/boards-ui build
 
       - name: Typecheck
         if: matrix.suite == 'packages'
@@ -220,6 +223,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: images/t3-env
+          build-contexts: t3m-packages=packages
           push: false
           load: true
           tags: t3-env:ci
@@ -227,7 +231,7 @@ jobs:
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=t3-env
           cache-to: type=gha,mode=max,scope=t3-env
-      - run: docker run --rm --user dev --entrypoint /usr/local/lib/t3m/smoke.sh -e SMOKE_NETWORK=1 t3-env:ci
+      - run: docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID --cap-add KILL --cap-add SETGID --cap-add SETUID --cap-add SETPCAP --cap-add NET_BIND_SERVICE --cap-add AUDIT_WRITE --user dev --entrypoint /usr/local/lib/t3m/smoke.sh -e SMOKE_NETWORK=1 t3-env:ci
 
   shell:
     runs-on: ubuntu-latest
@@ -241,3 +245,19 @@ jobs:
       - run: bash images/t3-env/test/php-select.sh
       # The agent config writers (configure-agents, configure-mcp, agent-guidance), offline.
       - run: bash images/t3-env/test/agent-config.sh
+
+  docker-guard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/docker-guard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/docker-guard/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: CGO_ENABLED=0 go build -o /dev/null .

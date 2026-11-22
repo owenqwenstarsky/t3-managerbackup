@@ -28,7 +28,7 @@ export interface EnvBoardDeps extends EnvKeyDeps {
 export const defaultEnvBoardDeps: EnvBoardDeps = {
   board: defaultBoardDeps,
   directory,
-  envKeys: () => Object.entries(settings.raw.envs).flatMap(([env, r]) => (r.proxyKey ? [{ env, key: r.proxyKey }] : [])),
+  envKeys: () => settings.envKeys(),
 };
 
 const MAX_BODY = 512 * 1024;

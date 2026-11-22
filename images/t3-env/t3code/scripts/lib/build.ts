@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { readPatches, sha256 } from "./patches.ts";
 import { c, UserError } from "./report.ts";
-import { readUpstream, sync } from "./workspace.ts";
+import { readUpstream, sharedPackageFiles, sync } from "./workspace.ts";
 import type { Ctx } from "./workspace.ts";
 
 export interface BuildOptions {
@@ -138,10 +138,11 @@ export function toolchain(ctx: Ctx, opts: ToolchainOptions): Toolchain {
   return { env, node, pnpm };
 }
 
-/** Digest of the pinned commit and every patch: the same patches on a new pin are a new build. */
+/** Digest of the pin, patches and shared package inputs: every shipped source affects the build stamp. */
 export function patchesDigest(ctx: Ctx): { sha: string; count: number } {
   const { patches } = readPatches(ctx.patchesDir);
-  const h = `${readUpstream(ctx).commit}\n${patches.map((p) => `${p.rel}\0${sha256(fs.readFileSync(p.file))}\n`).join("")}`;
+  const shared = sharedPackageFiles(ctx).map((rel) => `${rel}\0${sha256(fs.readFileSync(path.join(ctx.packagesDir, rel)))}\n`).join("");
+  const h = `${shared}${readUpstream(ctx).commit}\n${patches.map((p) => `${p.rel}\0${sha256(fs.readFileSync(p.file))}\n`).join("")}`;
   return { sha: sha256(h), count: patches.length };
 }
 
@@ -204,6 +205,10 @@ export function buildJs(ctx: Ctx, tc: Toolchain, version: string, step: (title: 
   // Same order as upstream's release: install first, since the stamp script imports workspace packages.
   step("installing dependencies");
   run("pnpm install", "pnpm", ["install", "--frozen-lockfile"], { cwd, env: tc.env });
+
+  if (fs.existsSync(path.join(cwd, "packages/t3m-boards-core/package.json"))) {
+    run("shared board domain", "pnpm", ["--filter", "@t3m/boards-core", "--filter", "@t3m/boards-ui", "build"], { cwd, env: tc.env });
+  }
 
   step("stamping the release version");
   run("version stamp", "node", ["scripts/update-release-package-versions.ts", version], { cwd, env: tc.env });

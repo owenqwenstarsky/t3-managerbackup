@@ -1,3 +1,4 @@
+import { sseClosers } from "./runtime/shutdown.js";
 /**
  * The developer API (`/api/v1`): threads in environments, for scripts, bots
  * and CI. Authenticated with API keys (Settings → Developer API), never with
@@ -285,6 +286,7 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
       async (stream) => {
         let finish!: () => void;
         const closed = new Promise<void>((r) => (finish = r));
+        const unregisterClose = sseClosers.register(() => { finish(); void stream.close().catch(() => undefined); });
         const keyId = c.get("apiKey").id;
         const revoked = () => {
           // Re-checked with the key as it is now: an edit that removes this environment or
@@ -328,6 +330,7 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
           await closed;
           await chain;
         } finally {
+          unregisterClose();
           clearInterval(ping);
           unsubscribe();
           release();

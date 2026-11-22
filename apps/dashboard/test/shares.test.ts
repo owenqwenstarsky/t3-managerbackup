@@ -30,7 +30,7 @@ beforeAll(async () => {
   const D = await import("../server/db");
   db = await D.pgliteDb();
   await D.migrate(db);
-  D.useDb(db);
+  D.useDb(db); await (await import("./helpers/settings.js")).initializeSettings(db);
   U = await import("../server/users");
   const { envs } = await import("../server/envs");
   vi.spyOn(envs, "list").mockResolvedValue([]);
@@ -42,7 +42,7 @@ beforeAll(async () => {
 afterAll(async () => { vi.restoreAllMocks(); await db.close(); });
 
 beforeEach(async () => {
-  await db.exec("DELETE FROM env_owners; DELETE FROM users; DELETE FROM audit_log; DELETE FROM desktop_session_cleanup; DELETE FROM env_identities;");
+  await db.exec("DELETE FROM environments; DELETE FROM users; DELETE FROM audit_log; DELETE FROM desktop_session_cleanup; DELETE FROM env_identities;");
   now = Date.now();
   revoke.mockReset().mockResolvedValue(undefined);
   admin = await U.users.create({ username: "root", displayName: "Root", password: "password-1", role: "admin" }, null);

@@ -2,8 +2,8 @@
  * Developer API keys. A key is `t3mk_<43 base64url chars>`; only its sha256
  * is stored, and the raw key is shown once, when it's created.
  *
- * - **Management keys** (admins, Settings) live in settings.json, so they
- *   work without the database. Keys made before scopes existed get
+ * - **Management keys** (admins, Settings) live in Postgres with encrypted
+ *   proxy credentials. Keys made before scopes existed get
  *   LEGACY_SCOPES: what they could do then.
  * - **User keys** (each user, Account page) live in Postgres and are mirrored
  *   in memory. They only ever reach environments their user owns right now.
@@ -13,6 +13,8 @@
  * management key's is only counted.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { getSecret, putSecret } from "./secrets/store.js";
+import { audit } from "./users.js";
 import { db, type Queryable } from "./db.js";
 import { HttpError } from "./httperror.js";
 import { validateEnvName } from "./logic.js";
@@ -20,7 +22,7 @@ import { settings } from "./settings.js";
 import { LEGACY_SCOPES, normalizeScopes, validateScopes, type ApiKeyKind, type Scope } from "./shared/scopes.js";
 import type { CreatedApiKey, PublicApiKey } from "./shared/types.js";
 
-/** A management key, as stored in settings.json. */
+/** A management key in the settings snapshot. */
 export interface ApiKeyRecord {
   id: string;
   name: string;
@@ -149,7 +151,7 @@ export function publicUserKey(r: UserKeyRecord, owner?: PublicApiKey["owner"]): 
   return { id: r.id, kind: "user", name: r.name, hint: r.hint, envs: r.envs, scopes: r.scopes, createdAt: r.createdAt, lastUsedAt: r.lastUsedAt, ...(owner ? { owner } : {}) };
 }
 
-// --- management keys (settings.json) ------------------------------------------
+// --- management keys (Postgres) ------------------------------------------
 
 export const apiKeys = {
   list(): PublicApiKey[] {
@@ -157,7 +159,7 @@ export const apiKeys = {
   },
 
   /** Returns the key once; it can't be read back later. */
-  create(input: ApiKeyInput, createdBy?: string): CreatedApiKey | string {
+  async create(input: ApiKeyInput, createdBy?: string): Promise<CreatedApiKey | string> {
     const invalid = validateApiKeyInput(input, "management");
     if (invalid) return invalid;
     if (settings.raw.apiKeys.length >= MAX_API_KEYS) return `You can have at most ${MAX_API_KEYS} keys. Revoke one first.`;
@@ -173,27 +175,29 @@ export const apiKeys = {
       ...(createdBy ? { createdBy } : {}),
       createdAt: Date.now(),
     };
-    settings.update({ apiKeys: [...settings.raw.apiKeys, record] });
+    await settings.saveManagementKey(record);
+    await audit(db(), createdBy ?? null, "apikey.create", record.id, { kind: "management", name: record.name });
     return { key, apiKey: publicApiKey(record) };
   },
 
   /** Renames a key or changes what it may do. */
-  update(id: string, patch: Partial<ApiKeyInput>): PublicApiKey | string {
-    const cur = settings.raw.apiKeys.find((k) => k.id === id);
-    if (!cur) return "No such key";
-    const merged = { name: patch.name ?? cur.name, envs: patch.envs ?? cur.envs, scopes: patch.scopes ?? managementScopes(cur) };
-    const invalid = validateApiKeyInput(merged, "management");
-    if (invalid) return invalid;
-    const next: ApiKeyRecord = { ...cur, name: merged.name.trim(), envs: sortEnvs(merged.envs), scopes: normalizeScopes("management", merged.scopes) };
-    settings.update({ apiKeys: settings.raw.apiKeys.map((k) => (k.id === id ? next : k)) });
-    return publicApiKey(next);
+  async update(id: string, patch: Partial<ApiKeyInput>): Promise<PublicApiKey | string> {
+    const next = await settings.editManagementKey(id, (cur) => {
+      const merged = { name: patch.name ?? cur.name, envs: patch.envs ?? cur.envs, scopes: patch.scopes ?? managementScopes(cur) };
+      const invalid = validateApiKeyInput(merged, "management");
+      if (invalid) return invalid;
+      return { ...cur, name: merged.name.trim(), envs: sortEnvs(merged.envs), scopes: normalizeScopes("management", merged.scopes) };
+    });
+    if (!next) return "No such key";
+    return typeof next === "string" ? next : publicApiKey(next);
   },
 
   /** Removes a key; returns it (for cleaning up its proxy key), or undefined. */
-  revoke(id: string): ApiKeyRecord | undefined {
+  async revoke(id: string, actor: string | null = null): Promise<ApiKeyRecord | undefined> {
     const found = settings.raw.apiKeys.find((k) => k.id === id);
     if (!found) return undefined;
-    settings.update({ apiKeys: settings.raw.apiKeys.filter((k) => k.id !== id) });
+    await settings.removeManagementKey(id);
+    await audit(db(), actor, "apikey.revoke", id, { kind: "management" });
     return found;
   },
 
@@ -207,19 +211,16 @@ export const apiKeys = {
     if (!found) return undefined;
     const now = Date.now();
     if (!found.lastUsedAt || now - found.lastUsedAt > TOUCH_INTERVAL_MS) {
-      settings.update({ apiKeys: settings.raw.apiKeys.map((k) => (k.id === found.id ? { ...k, lastUsedAt: now } : k)) });
+      found.lastUsedAt = now;
+      void settings.touchManagementKey(found.id, now).catch((error) => console.warn("Could not save management key use", (error as Error).message));
     }
     return found;
   },
 
   /** The key's proxy client key, made and saved now for keys from before they had one. */
-  proxyKey(id: string): string | undefined {
-    const cur = settings.raw.apiKeys.find((k) => k.id === id);
-    if (!cur) return undefined;
-    if (cur.proxyKey) return cur.proxyKey;
-    const proxyKey = newProxyKey();
-    settings.update({ apiKeys: settings.raw.apiKeys.map((k) => (k.id === id ? { ...k, proxyKey } : k)) });
-    return proxyKey;
+  async proxyKey(id: string): Promise<string | undefined> {
+    const next = await settings.editManagementKey(id, (cur) => cur.proxyKey ? cur : { ...cur, proxyKey: newProxyKey() });
+    return next && typeof next !== "string" ? next.proxyKey : undefined;
   },
 };
 
@@ -233,13 +234,14 @@ interface UserKeyRow {
   hint: string;
   envs: unknown;
   scopes: unknown;
-  proxy_key: string;
+  proxy_key: string | null;
+  proxy_key_ref: string | null;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
 }
 
-function fromRow(r: UserKeyRow): UserKeyRecord {
+async function fromRow(r: UserKeyRow, q: Queryable = db()): Promise<UserKeyRecord> {
   // jsonb arrives decoded (pg and PGlite both parse it).
   return {
     id: r.id,
@@ -249,7 +251,7 @@ function fromRow(r: UserKeyRow): UserKeyRecord {
     hint: r.hint,
     envs: r.envs as "*" | string[],
     scopes: normalizeScopes("user", r.scopes as string[]),
-    proxyKey: r.proxy_key,
+    proxyKey: r.proxy_key_ref ? await getSecret(r.proxy_key_ref, q) : r.proxy_key!,
     createdAt: Number(r.created_at),
     lastUsedAt: r.last_used_at === null ? undefined : Number(r.last_used_at),
     ...(r.revoked_at === null || r.revoked_at === undefined ? {} : { revokedAt: Number(r.revoked_at) }),
@@ -268,7 +270,7 @@ export const userKeys = {
   async reload(q: Queryable = db()): Promise<void> {
     const run = loadChain.then(async () => {
       const rows = await q.query<UserKeyRow>("SELECT * FROM api_keys ORDER BY created_at DESC");
-      cache = rows.map(fromRow);
+      cache = await Promise.all(rows.map((r) => fromRow(r,q)));
       active = cache.filter((k) => k.revokedAt === undefined);
       cacheLoaded = true;
       for (const l of userKeyListeners) l();
@@ -330,11 +332,12 @@ export const userKeys = {
       const [{ n }] = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
       if (Number(n) >= MAX_USER_API_KEYS) throw new HttpError(409, `You can have at most ${MAX_USER_API_KEYS} keys. Revoke one first.`);
       await q.query(
-        `INSERT INTO api_keys (id, user_id, name, hash, hint, envs, scopes, proxy_key, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [record.id, userId, record.name, record.hash, record.hint, JSON.stringify(record.envs), JSON.stringify(record.scopes), record.proxyKey, record.createdAt],
+        `INSERT INTO api_keys (id, user_id, name, hash, hint, envs, scopes, proxy_key_ref, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [record.id, userId, record.name, record.hash, record.hint, JSON.stringify(record.envs), JSON.stringify(record.scopes), await putSecret(`apikey/${record.id}/proxyKey`,record.proxyKey,q), record.createdAt],
       );
     });
     await this.reload();
+    await audit(db(), userId, "apikey.create", record.id, { kind: "user", name: record.name });
     return { key, apiKey: publicUserKey(record) };
   },
 
@@ -345,7 +348,7 @@ export const userKeys = {
     const next = await db().tx(async (q) => {
       const [row] = await q.query<UserKeyRow>("SELECT * FROM api_keys WHERE id = $1 AND revoked_at IS NULL FOR UPDATE", [id]);
       if (!row || (userId !== null && row.user_id !== userId)) throw new HttpError(404, "No such key");
-      const cur = fromRow(row);
+      const cur = await fromRow(row,q);
       const merged = { name: patch.name ?? cur.name, envs: patch.envs ?? cur.envs, scopes: patch.scopes ?? cur.scopes };
       const invalid = validateApiKeyInput(merged, "user");
       if (invalid) throw new HttpError(400, invalid);
@@ -368,7 +371,7 @@ export const userKeys = {
    * running) is still charged. Returns it (for cleaning up its proxy key).
    * `userId`: only that user's key (null: any).
    */
-  async revoke(id: string, userId: string | null, now = Date.now()): Promise<UserKeyRecord> {
+  async revoke(id: string, userId: string | null, now = Date.now(), actor: string | null = userId): Promise<UserKeyRecord> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, "No such key");
     const rows = await db().query<UserKeyRow>(
       "UPDATE api_keys SET revoked_at = $3 WHERE id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR user_id = $2::uuid) RETURNING *",
@@ -376,6 +379,7 @@ export const userKeys = {
     );
     if (!rows.length) throw new HttpError(404, "No such key");
     await this.reload();
+    await audit(db(), actor, "apikey.revoke", id, { kind: "user" });
     return fromRow(rows[0]);
   },
 

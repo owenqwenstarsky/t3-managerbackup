@@ -1,10 +1,10 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): IPC method wiring the account store to safeStorage, the shell and the window (new file).
 diff --git a/apps/desktop/src/ipc/methods/t3Manager.ts b/apps/desktop/src/ipc/methods/t3Manager.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a31a6ac6a9d3f12049d1728984ddb2c385004653
+index 0000000000000000000000000000000000000000..8ea9bbae5e3a1f4856a558d7804097e235fd08e4
 --- /dev/null
 +++ b/apps/desktop/src/ipc/methods/t3Manager.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,144 @@
 +import * as NodeOS from "node:os";
 +
 +import * as Effect from "effect/Effect";
@@ -42,7 +42,7 @@ index 0000000000000000000000000000000000000000..a31a6ac6a9d3f12049d1728984ddb2c3
 +// Failures come back as values: Electron flattens a rejected invoke into one message string.
 +const Result = Schema.Union([
 +  Schema.Struct({ ok: Schema.Literal(true), value: Schema.Unknown }),
-+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String, code: Schema.String }),
++  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String, code: Schema.String, status: Schema.optional(Schema.Number), data: Schema.optional(Schema.Unknown) }),
 +]);
 +
 +let store: T3ManagerAccountStore | null = null;
@@ -143,6 +143,7 @@ index 0000000000000000000000000000000000000000..a31a6ac6a9d3f12049d1728984ddb2c3
 +          ok: false as const,
 +          error: e instanceof Error ? e.message : String(e),
 +          code: isT3ManagerError(e) ? e.code : "error",
++          ...(isT3ManagerError(e) && e.status !== undefined ? { status: e.status, data: e.data } : {}),
 +        };
 +      }
 +    });
