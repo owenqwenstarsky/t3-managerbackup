@@ -1,6 +1,9 @@
 import http, { type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import https from "node:https";
+import net, { type Socket } from "node:net";
 import type { Readable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import tls from "node:tls";
 
 const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]);
 
@@ -20,10 +23,81 @@ export function requestUrl(req: IncomingMessage): URL {
   return new URL(raw, "http://hub");
 }
 
-/** No redirect following: credentials are only ever sent to the configured origin. */
-export function forward(req: IncomingMessage, res: ServerResponse, target: URL, headers: OutgoingHttpHeaders, body: Readable = req): Promise<number> {
+/**
+ * Connect errors that mean nothing is listening yet: the upstream container is
+ * stopping, being recreated (its name doesn't resolve) or starting.
+ */
+const NOT_LISTENING = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT"]);
+const ATTEMPT_TIMEOUT_MS = 3_000;
+
+function connectOnce(target: URL, timeoutMs: number, signal: AbortSignal): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const upstream = (target.protocol === "https:" ? https : http).request(target, { method: req.method, headers }, (reply) => {
+    const secure = target.protocol === "https:";
+    const host = target.hostname.replace(/^\[|\]$/g, "");
+    const port = Number(target.port || (secure ? 443 : 80));
+    const socket: Socket = secure ? tls.connect({ host, port, servername: net.isIP(host) ? undefined : host }) : net.connect({ host, port });
+    const ready = secure ? "secureConnect" : "connect";
+    const settle = (error?: Error) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      socket.off("error", settle);
+      socket.off(ready, onReady);
+      if (!error) return resolve(socket);
+      socket.destroy();
+      reject(error);
+    };
+    const onReady = () => settle();
+    const onAbort = () => settle(Object.assign(new Error("client aborted"), { code: "ABORT_ERR" }));
+    const timer = setTimeout(() => settle(Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" })), timeoutMs);
+    socket.once(ready, onReady);
+    socket.once("error", settle);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Opens a connection to `target`, trying again for up to `waitMs` while
+ * nothing listens there. Nothing has been sent at that point, so trying again
+ * can't repeat a request. Other errors, and the client leaving, end it at once.
+ */
+export async function connectWithRetry(target: URL, waitMs: number, signal: AbortSignal, onWait?: () => void): Promise<Socket> {
+  const until = Date.now() + waitMs;
+  let delay = 100;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await connectOnce(target, Math.max(1, Math.min(ATTEMPT_TIMEOUT_MS, until - Date.now())), signal);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (signal.aborted || !NOT_LISTENING.has(code) || Date.now() + delay >= until) throw error;
+      if (attempt === 0) onWait?.();
+      await sleep(delay, undefined, { signal });
+      delay = Math.min(delay * 2, 1_000);
+    }
+  }
+}
+
+export interface ForwardOptions {
+  /** How long to keep trying to connect while nothing listens upstream (a restart). 0 fails at once. */
+  waitMs?: number;
+  /** Called once when a request starts waiting for the upstream. */
+  onWait?: () => void;
+}
+
+/** No redirect following: credentials are only ever sent to the configured origin. */
+export async function forward(req: IncomingMessage, res: ServerResponse, target: URL, headers: OutgoingHttpHeaders, body: Readable = req, opts: ForwardOptions = {}): Promise<number> {
+  let connected: Socket | undefined;
+  if (opts.waitMs) {
+    const left = new AbortController();
+    const onClose = () => left.abort();
+    res.once("close", onClose);
+    try { connected = await connectWithRetry(target, opts.waitMs, left.signal, opts.onWait); }
+    finally { res.off("close", onClose); }
+    if (left.signal.aborted) { connected.destroy(); throw new Error("client disconnected"); }
+  }
+  return new Promise((resolve, reject) => {
+    const options: http.RequestOptions = { method: req.method, headers, ...(connected ? { createConnection: () => connected } : {}) };
+    const upstream = (target.protocol === "https:" ? https : http).request(target, options, (reply) => {
       res.writeHead(reply.statusCode ?? 502, stripHopHeaders(reply.headers));
       reply.on("error", (error) => { res.destroy(); reject(error); });
       reply.pipe(res);

@@ -256,6 +256,21 @@ export function ensureEnvNetwork(name: string): Promise<string> {
 async function gateways() {
   return docker.listContainers({ all: true, filters: { label: ["t3m.role=gateway"] } });
 }
+
+/**
+ * The gateway to attach to environment networks. While compose recreates
+ * mcp-hub, the old and new containers both exist for a moment: prefer a
+ * running one, then the newest.
+ */
+export function pickGateway<T extends { State?: string; Created?: number }>(list: T[]): T | undefined {
+  const rank = (c: T) => (c.State === "running" ? 1 : 0);
+  return [...list].sort((x, y) => rank(y) - rank(x) || (y.Created ?? 0) - (x.Created ?? 0))[0];
+}
+
+/** The id of the gateway container networks are attached to, if there is one. */
+export async function gatewayId(): Promise<string | undefined> {
+  return pickGateway(await gateways())?.Id;
+}
 export async function removeEnvNetwork(name: string): Promise<void> {
   const networks = await docker.listNetworks({ filters: { name: [envNetworkName(name)], label: [`${LABEL}=1`] } });
   for (const n of networks.filter((n) => n.Name === envNetworkName(name))) {
@@ -271,7 +286,7 @@ export async function removeEnvNetwork(name: string): Promise<void> {
 /** Converges networks without replacing containers or interrupting their processes. */
 export async function reconcileEnvNetworks(names: string[] = []): Promise<void> {
   const containers = await listEnvContainers();
-  const gateway = (await gateways())[0];
+  const gateway = pickGateway(await gateways());
   if (!gateway && (names.length || containers.length)) throw new Error("Gateway container (t3m.role=gateway) not found");
   const errors: unknown[] = [];
   for (const name of new Set([...names, ...containers.map((c) => c.Labels[LABEL_NAME]).filter((n): n is string => !!n)])) {
@@ -325,7 +340,7 @@ export async function createEnvContainer(input: {
     await docker.createVolume({ Name: vol, Labels: { [LABEL]: "1", [LABEL_NAME]: input.name } });
   }
   const network = await ensureEnvNetwork(input.name);
-  const gateway = (await gateways())[0];
+  const gateway = pickGateway(await gateways());
   if (!gateway) throw new Error("Gateway container (t3m.role=gateway) not found");
   const net = docker.getNetwork(network);
   if (!(await net.inspect()).Containers?.[gateway.Id]) await net.connect({ Container: gateway.Id, EndpointConfig: { Aliases: GATEWAY_ALIASES } });

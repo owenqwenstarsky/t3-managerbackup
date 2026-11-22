@@ -332,7 +332,8 @@ appear after a start.
 
 | Task | How |
 | --- | --- |
-| Update everything | `git pull && docker compose up -d --build`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one) |
+| Update everything | `git pull && deploy/update.sh`, then **Update** on the Environments page to move environments onto the new image (home files, paired devices and the tailnet address stay; if the new image fails to start, the environment is put back on the old one). See [Updating without downtime](#updating-without-downtime) |
+| Update one service | `deploy/update.sh dashboard` (or `proxy`, `mcp-hub`, …): builds and swaps only that one. Updating just the dashboard never interrupts environments' models |
 | Give every agent the same instructions | **Settings → Agent instructions**: markdown added to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md` in every environment (between `t3-manager instructions` markers), applied right away to running ones |
 | Give every agent the same skills | **Skills**: a file manager for skill folders (`SKILL.md` plus reference files and scripts). Create, upload (zip or folder), edit, rename and delete them; they're installed in `~/.claude/skills`, `~/.codex/skills` and `~/.gemini/skills` in every environment, applied right away to running ones |
 | Keep skills in a Git repository | **Skills → Sync from Git**: a repository, branch and folder; an environment (or the worker pool) fetches it every 10 minutes or on a push webhook. Limit a skill to some environments with `t3m-scope:` in its frontmatter (`env:`, `owner:`, `role:worker`, `feature:ptero`, …) |
@@ -348,6 +349,33 @@ appear after a start.
 | Environment files | Docker volumes `t3env-<name>-home` (`/home/dev`) and `t3env-<name>-ts` (tailnet identity). **Delete → Also delete its files** removes them. |
 | Usage retention | `USAGE_EVENT_RETENTION_DAYS` (request log, default 45), `USAGE_HOURLY_RETENTION_DAYS` (charts, default 800) |
 | Back up | volumes `t3-manager_proxy-data` (accounts, usage, keys) and `t3-manager_dashboard-data` (settings) |
+
+### Updating without downtime
+
+Don't `docker compose down` to update. It stops the model proxy, the
+environments' gateway (in `mcp-hub`) and the dashboard for the whole image
+build, which can take many minutes with `t3-env`, and every environment loses
+its models meanwhile. `deploy/update.sh` builds every image while the old stack
+keeps serving, then recreates only the services that changed, one at a time,
+waiting for each to be healthy.
+
+What people notice during an update:
+
+- **Proxy restart:** environments' new requests (through the gateway) and
+  `/api/v1/cpa` requests wait for the proxy to come back instead of failing
+  with 502, for up to 60 s (`GATEWAY_WAIT_SECONDS` on `mcp-hub`). Model
+  streams open at that moment are cut: CLIProxyAPI closes them without
+  draining, and agents retry.
+- **mcp-hub restart:** the gateway and the agents' hub tools are down while it
+  restarts. The dashboard reattaches the new container to environment
+  networks within about 5 s of it appearing.
+- **Dashboard restart:** the UI and `/api/v1/cpa` are unavailable until it's
+  healthy again. Environments' models aren't affected.
+
+Never run a second proxy against the same `proxy-data` volume to avoid the
+restart: the usage store (`usage.db`) allows only one process, so a second
+proxy drops usage events and doesn't load usage-limit blocks, and two proxies
+can race on refreshing the same accounts' sign-ins.
 
 ### Inside an environment
 

@@ -534,6 +534,7 @@ keys; these listeners add no authentication. Ambiguous encoded paths are refused
 | `GATEWAY_PROXY_UPSTREAM` | `http://proxy-control:8317` | Control-network model proxy |
 | `GATEWAY_DASHBOARD_PORT` | `8080` | Environment API gateway; `0` disables |
 | `GATEWAY_DASHBOARD_UPSTREAM` | `http://dashboard-control:8081` | Control-network environment API |
+| `GATEWAY_WAIT_SECONDS` | `60` | How long gateway requests wait for an upstream that isn't accepting connections (a restart) before a 502; `0` fails at once |
 
 The proxy listener forwards only paths starting `/v1/`, `/v1beta/`,
 `/backend-api/codex/` or `/openai/v1/`, including `/v1/models` and

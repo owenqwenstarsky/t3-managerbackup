@@ -10,6 +10,8 @@
  * credentials never reach the proxy. Bodies stream both ways, so SSE works
  * token by token.
  */
+import net from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { HttpError } from "./httperror.js";
 
 export const CPA_PROVIDERS = ["openai", "anthropic", "google"] as const;
@@ -101,6 +103,41 @@ export function downstreamHeaders(upstream: Headers): Headers {
   return out;
 }
 
+/** How long a model request waits for a restarting proxy before it fails with 502. */
+export const CPA_PROXY_WAIT_MS = 60_000;
+
+/** Connect errors that mean nothing listens yet: the proxy is stopping, being recreated or starting. */
+const NOT_LISTENING = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT"]);
+
+function tcpConnect(host: string, port: number, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    const timer = setTimeout(() => socket.destroy(Object.assign(new Error("connect timed out"), { code: "ETIMEDOUT" })), timeoutMs);
+    socket.once("connect", () => { clearTimeout(timer); socket.destroy(); resolve(); });
+    socket.once("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+}
+
+/**
+ * Waits until something accepts connections at `url`, for up to `waitMs`, so
+ * a request sent while the proxy is being updated waits instead of failing.
+ * Resolves early on other errors and leaves them to the request itself.
+ */
+export async function waitForUpstream(url: URL, waitMs: number, signal: AbortSignal): Promise<void> {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  const until = Date.now() + waitMs;
+  let delay = 100;
+  for (;;) {
+    try { return await tcpConnect(host, port, Math.max(1, Math.min(3_000, until - Date.now()))); }
+    catch (error) {
+      if (!NOT_LISTENING.has((error as NodeJS.ErrnoException).code ?? "") || Date.now() + delay >= until) return;
+      await sleep(delay, undefined, { signal });
+      delay = Math.min(delay * 2, 1_000);
+    }
+  }
+}
+
 export interface ForwardInput {
   proxyUrl: string;
   proxyKey: string;
@@ -108,6 +145,8 @@ export interface ForwardInput {
   upstreamPath: string;
   req: Request;
   fetch?: typeof fetch;
+  /** How long to wait for a proxy that isn't accepting connections (default CPA_PROXY_WAIT_MS; 0 doesn't wait). */
+  waitMs?: number;
 }
 
 /** Sends the request to the proxy and streams its answer back, status and body unchanged. */
@@ -121,6 +160,9 @@ export async function forwardToProxy(input: ForwardInput): Promise<Response> {
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && req.body !== null;
   let res: Response;
   try {
+    // The body can only be sent once, so wait for the proxy before fetch starts reading it.
+    const waitMs = input.waitMs ?? CPA_PROXY_WAIT_MS;
+    if (waitMs > 0) await waitForUpstream(url, waitMs, req.signal);
     res = await (input.fetch ?? fetch)(url, {
       method: req.method,
       headers: upstreamHeaders(req.headers, input.proxyKey, input.provider, input.upstreamPath),

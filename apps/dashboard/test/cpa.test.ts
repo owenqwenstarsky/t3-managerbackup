@@ -142,3 +142,48 @@ describe("forwarding over real HTTP", () => {
     expect(aborted).toBe(1);
   });
 });
+
+describe("forwardToProxy while the proxy restarts", () => {
+  async function freePort(): Promise<number> {
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise((r) => probe.close(r));
+    return port;
+  }
+  const post = (port: number, body: string, waitMs: number, signal?: AbortSignal) =>
+    forwardToProxy({ proxyUrl: `http://127.0.0.1:${port}`, proxyKey: "k", provider: "openai", upstreamPath: "/v1/responses", waitMs,
+      req: new Request("http://dash/api/v1/cpa/openai/responses", { method: "POST", body, signal }) });
+
+  it("waits for the proxy to come back and sends the body once", async () => {
+    const port = await freePort();
+    const bodies: string[] = [];
+    const proxy = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => { bodies.push(body); res.end(`ok ${body}`); });
+    });
+    try {
+      const pending = post(port, "after restart", 10_000);
+      await new Promise((r) => setTimeout(r, 400));
+      await new Promise<void>((r) => proxy.listen(port, "127.0.0.1", r));
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("ok after restart");
+      expect(bodies).toEqual(["after restart"]);
+    } finally { await new Promise((r) => proxy.close(r)); }
+  });
+
+  it("gives a 502 once the wait runs out", async () => {
+    const port = await freePort();
+    await expect(post(port, "x", 400)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("answers 499 when the caller leaves while it waits", async () => {
+    const port = await freePort();
+    const aborter = new AbortController();
+    const pending = post(port, "x", 10_000, aborter.signal);
+    setTimeout(() => aborter.abort(), 200);
+    await expect(pending).rejects.toMatchObject({ status: 499 });
+  });
+});
