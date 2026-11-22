@@ -1,0 +1,318 @@
+# Desktop updates (see PATCHING.md → Desktop updates): tests for the updater, its install plans and the token file (new file).
+diff --git a/apps/desktop/src/t3manager/T3ManagerUpdates.test.ts b/apps/desktop/src/t3manager/T3ManagerUpdates.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..991ce46053486eff3da065a15e119c194a4a0ed6
+--- /dev/null
++++ b/apps/desktop/src/t3manager/T3ManagerUpdates.test.ts
+@@ -0,0 +1,311 @@
++// @effect-diagnostics nodeBuiltinImport:off -- Runs the updater against a real git repo with a fake build script.
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFSP from "node:fs/promises";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import type { DesktopUpdateState } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
++import {
++  gitAuthEnv,
++  isAuthFailure,
++  lastErrorLine,
++  macInstallScript,
++  parseStepLine,
++  planInstall,
++  T3ManagerUpdater,
++  UpdaterTokenFile,
++  type InstallHost,
++} from "./T3ManagerUpdates.ts";
++
++const OLD = "a".repeat(64);
++const NEW = "b".repeat(64);
++
++describe("build output", () => {
++  it("reads step headers, with or without colour, and the build's error line", () => {
++    expect(
++      parseStepLine("\u001b[36m\u001b[1m[2/4] stamping the release version\u001b[22m\u001b[39m"),
++    ).toEqual({
++      step: 2,
++      total: 4,
++      title: "stamping the release version",
++    });
++    expect(parseStepLine("[5/4] nonsense")).toBeNull();
++    expect(parseStepLine("$ pnpm install")).toBeNull();
++    expect(
++      lastErrorLine("x\n\u001b[31merror:\u001b[39m the build needs tools\n  → install them"),
++    ).toBe("error: the build needs tools");
++    expect(lastErrorLine("all good")).toBeNull();
++  });
++});
++
++describe("git auth", () => {
++  it("scopes the token to the repo's origin and never prompts", () => {
++    expect(gitAuthEnv("https://git.example.net/BloxBlast/t3-manager.git", "s3cret")).toEqual({
++      GIT_TERMINAL_PROMPT: "0",
++      GCM_INTERACTIVE: "never",
++      GIT_CONFIG_COUNT: "1",
++      GIT_CONFIG_KEY_0: "http.https://git.example.net/.extraHeader",
++      GIT_CONFIG_VALUE_0: "Authorization: token s3cret",
++    });
++    expect(gitAuthEnv("https://git.example.net/x.git", null)).toEqual({
++      GIT_TERMINAL_PROMPT: "0",
++      GCM_INTERACTIVE: "never",
++    });
++    expect(
++      isAuthFailure(
++        "fatal: could not read Username for 'https://git.example.net': terminal prompts disabled",
++      ),
++    ).toBe(true);
++    expect(isAuthFailure("remote: HTTP Basic: Access denied\nfatal: Authentication failed")).toBe(
++      true,
++    );
++    expect(isAuthFailure("fatal: unable to access: Could not resolve host")).toBe(false);
++  });
++});
++
++describe("install plan", () => {
++  const artifacts = (...names: string[]) => names.map((n) => `/c/dist-desktop/x/${n}`);
++  const host = (over: Partial<InstallHost>): InstallHost => ({
++    platform: "linux",
++    execPath: "/tmp/.mount_x/t3manager",
++    appImage: undefined,
++    isDeb: false,
++    writable: () => true,
++    ...over,
++  });
++
++  it("picks the installer for how this app is installed", () => {
++    expect(planInstall(artifacts("T3-Manager-1-x64.exe"), host({ platform: "win32" }))).toEqual({
++      kind: "windows",
++      installer: "/c/dist-desktop/x/T3-Manager-1-x64.exe",
++    });
++    expect(
++      planInstall(
++        artifacts("T3-Manager-1-arm64.dmg", "T3-Manager-1-arm64.zip"),
++        host({
++          platform: "darwin",
++          execPath: "/Applications/T3 Manager.app/Contents/MacOS/T3 Manager",
++        }),
++      ),
++    ).toEqual({
++      kind: "mac",
++      zip: "/c/dist-desktop/x/T3-Manager-1-arm64.zip",
++      app: "/Applications/T3 Manager.app",
++    });
++    const linux = artifacts("T3-Manager-1-x86_64.AppImage", "T3-Manager-1-amd64.deb");
++    expect(planInstall(linux, host({ appImage: "/home/a/Apps/T3.AppImage" }))).toEqual({
++      kind: "appimage",
++      source: "/c/dist-desktop/x/T3-Manager-1-x86_64.AppImage",
++      target: "/home/a/Apps/T3.AppImage",
++    });
++    expect(planInstall(linux, host({ isDeb: true }))).toEqual({
++      kind: "deb",
++      deb: "/c/dist-desktop/x/T3-Manager-1-amd64.deb",
++    });
++  });
++
++  it("falls back to a manual install it can explain", () => {
++    expect(planInstall(artifacts("T3.AppImage"), host({}))).toMatchObject({
++      kind: "manual",
++      folder: "/c/dist-desktop/x",
++    });
++    expect(
++      planInstall(
++        artifacts("T3.AppImage"),
++        host({ appImage: "/opt/T3.AppImage", writable: () => false }),
++      ),
++    ).toMatchObject({
++      kind: "manual",
++      reason: "/opt isn't writable",
++    });
++  });
++
++  it("quotes paths in the mac swap script", () => {
++    const script = macInstallScript(42, "/x/it's.zip", "/Applications/T3 Manager.app");
++    expect(script).toContain("while kill -0 42");
++    expect(script).toContain(`ditto -x -k '/x/it'\\''s.zip' "$tmp"`);
++    expect(script).toContain(
++      `mv '/Applications/T3 Manager.app' '/Applications/T3 Manager.app.t3m-old'`,
++    );
++  });
++});
++
++describe("token file", () => {
++  it("stores only encrypted tokens and refuses without secure storage", async () => {
++    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3m-token-"));
++    const filePath = NodePath.join(dir, "t3manager-updater.json");
++    const reversed = (s: string) => [...s].reverse().join("");
++    const file = new UpdaterTokenFile({
++      filePath,
++      encrypt: async (v) => new TextEncoder().encode(reversed(v)),
++      decrypt: async (v) => reversed(new TextDecoder().decode(v)),
++    });
++    await file.write(" tok123 ");
++    expect(await file.read()).toBe("tok123");
++    expect(await NodeFSP.readFile(filePath, "utf8")).toBe("321kot");
++    await file.write(null);
++    expect(await file.saved()).toBe(false);
++
++    const noKeyring = new UpdaterTokenFile({
++      filePath,
++      encrypt: async () => null,
++      decrypt: async () => null,
++    });
++    await expect(noKeyring.write("tok")).rejects.toThrow(/secure storage/);
++    expect(await noKeyring.saved()).toBe(false);
++  });
++});
++
++const git = (cwd: string, ...args: string[]) =>
++  NodeChildProcess.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
++    cwd,
++    encoding: "utf8",
++  }).trim();
++
++/** A t3-manager-shaped repo whose t3code.ts prints digest.txt and fakes `build-desktop`. */
++async function makeRepo(root: string, digest: string): Promise<string> {
++  const repo = NodePath.join(root, "repo");
++  const tree = NodePath.join(repo, "images", "t3-env", "t3code");
++  await NodeFSP.mkdir(NodePath.join(tree, "scripts"), { recursive: true });
++  await NodeFSP.writeFile(
++    NodePath.join(tree, "upstream.json"),
++    JSON.stringify({ version: "0.1.11" }),
++  );
++  await NodeFSP.writeFile(NodePath.join(tree, "digest.txt"), digest);
++  await NodeFSP.writeFile(
++    NodePath.join(tree, "scripts", "t3code.ts"),
++    `const fs = require("node:fs");
++const digest = fs.readFileSync("digest.txt", "utf8").trim();
++if (process.argv[2] === "digest") { console.log(digest); process.exit(0); }
++if (process.env.FAIL_BUILD) { console.log("[1/2] installing"); console.error("error: the build needs tools that aren't installed"); process.exit(1); }
++console.log("[1/2] installing\\n[2/2] packaging");
++fs.mkdirSync("dist-desktop/linux-x64", { recursive: true });
++fs.writeFileSync("dist-desktop/linux-x64/T3-Manager.AppImage", "new app");
++fs.writeFileSync("dist-desktop/linux-x64/t3m-build.json", JSON.stringify({ patchesSha256: digest, artifacts: [{ name: "T3-Manager.AppImage" }, { name: "t3m-build.json" }] }));
++`,
++  );
++  await NodeFSP.writeFile(
++    NodePath.join(tree, "package.json"),
++    JSON.stringify({ type: "commonjs" }),
++  );
++  // As in the real tree: the updater's `git clean -fd` keeps ignored build output.
++  await NodeFSP.writeFile(NodePath.join(tree, ".gitignore"), ".build/\ndist-desktop/\n");
++  git(repo, "init", "-q", "-b", "master");
++  git(repo, "add", ".");
++  git(repo, "commit", "-qm", "init");
++  return repo;
++}
++
++describe("T3ManagerUpdater", () => {
++  it("offers a new build of the branch, builds it, and swaps the AppImage", async () => {
++    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3m-updater-"));
++    const repo = await makeRepo(root, OLD);
++    const appImage = NodePath.join(root, "T3 Manager.AppImage");
++    await NodeFSP.writeFile(appImage, "old app");
++    const states: DesktopUpdateState[] = [];
++    const quits: unknown[] = [];
++    const env = { ...process.env };
++    const updater = new T3ManagerUpdater({
++      source: { digest: OLD, repo, branch: "master" },
++      disabledReason: null,
++      initialState: createInitialDesktopUpdateState(
++        "0.1.11",
++        { hostArch: "x64", appArch: "x64", runningUnderArm64Translation: false },
++        "latest",
++      ),
++      workDir: NodePath.join(root, "updater"),
++      logFile: NodePath.join(root, "logs", "build.log"),
++      env: () => env,
++      readToken: async () => null,
++      installHost: () => ({
++        platform: "linux",
++        execPath: "/tmp/x",
++        appImage,
++        isDeb: false,
++        writable: () => true,
++      }),
++      pid: 1,
++      onState: (state) => states.push(state),
++      quit: async (relaunch) => {
++        quits.push(relaunch);
++      },
++    });
++
++    expect((await updater.check("test")).state).toMatchObject({
++      status: "up-to-date",
++      availableVersion: null,
++    });
++
++    await NodeFSP.writeFile(NodePath.join(repo, "images/t3-env/t3code/digest.txt"), NEW);
++    git(repo, "commit", "-qam", "new patches");
++    const sha = git(repo, "rev-parse", "--short=10", "HEAD");
++    expect((await updater.check("test")).state).toMatchObject({
++      status: "available",
++      availableVersion: `0.1.11 (${sha})`,
++    });
++
++    env.FAIL_BUILD = "1";
++    expect((await updater.download()).state).toMatchObject({
++      status: "error",
++      errorContext: "download",
++      message: expect.stringMatching(/^error: the build needs tools.*build\.log/),
++    });
++    delete env.FAIL_BUILD;
++
++    const built = await updater.download();
++    expect(built).toMatchObject({
++      accepted: true,
++      completed: true,
++      state: { status: "downloaded", downloadedVersion: `0.1.11 (${sha})` },
++    });
++    expect(
++      states.some(
++        (s) => s.status === "downloading" && s.downloadPercent === 50 && s.message === "packaging",
++      ),
++    ).toBe(true);
++
++    // A later check of the same commit keeps the finished build.
++    expect((await updater.check("test")).state.status).toBe("downloaded");
++
++    expect(await updater.install("some other version")).toMatchObject({ accepted: false });
++    expect(await updater.install()).toMatchObject({ accepted: true, failed: false });
++    expect(await NodeFSP.readFile(appImage, "utf8")).toBe("new app");
++    expect(quits).toEqual([{ execPath: appImage }]);
++  });
++
++  it("stays off with a reason when the build has no update source", async () => {
++    const updater = new T3ManagerUpdater({
++      source: { digest: "", repo: "", branch: "master" },
++      disabledReason: "no source",
++      initialState: createInitialDesktopUpdateState(
++        "0.1.11",
++        { hostArch: "x64", appArch: "x64", runningUnderArm64Translation: false },
++        "latest",
++      ),
++      workDir: "/nonexistent",
++      logFile: "/nonexistent/log",
++      env: () => ({}),
++      readToken: async () => null,
++      installHost: () => ({
++        platform: "linux",
++        execPath: "/x",
++        appImage: undefined,
++        isDeb: false,
++        writable: () => false,
++      }),
++      pid: 1,
++      onState: () => {},
++      quit: async () => {},
++    });
++    expect(updater.current).toMatchObject({
++      enabled: false,
++      status: "disabled",
++      message: "no source",
++    });
++    expect(await updater.check("test")).toMatchObject({ checked: false });
++    expect(await updater.download()).toMatchObject({ accepted: false });
++  });
++});

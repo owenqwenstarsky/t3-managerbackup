@@ -1,6 +1,7 @@
 // Builds the patched checkout into T3 Manager desktop installers (dist-desktop/<platform>-<arch>/).
 // Runs upstream's own steps in their release order (.github/workflows/release.yml build_bundle,
-// then release-desktop.yml "Build desktop artifact"), unsigned and with no update feed.
+// then release-desktop.yml "Build desktop artifact"), unsigned and with no electron-updater feed.
+// The app updates itself instead by rebuilding from the repo (T3ManagerUpdates.ts in the patches).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -34,6 +35,10 @@ export const APP_ID = "com.bloxblast.t3manager";
 export const PRODUCT_NAME = "T3 Manager";
 export const DEB_PACKAGE = "t3manager";
 
+/** Where the app's updater clones from and which branch it follows (override with the env vars). */
+export const DEFAULT_UPDATE_REPO = "https://git.taile67276.ts.net/BloxBlast/t3-manager.git";
+export const DEFAULT_UPDATE_BRANCH = "master";
+
 const PLATFORMS: readonly DesktopPlatform[] = ["linux", "win", "mac"];
 const ARCHES: readonly DesktopArch[] = ["x64", "arm64"];
 
@@ -62,12 +67,12 @@ export function parseDesktopArgs(argv: string[], host: Host): DesktopOptions {
     else throw new UserError(`unknown option for build-desktop: ${arg}\n\n${DESKTOP_USAGE}`);
   }
 
-  if (host.platform !== "linux" && host.platform !== "darwin") {
-    throw new UserError(`desktop builds run on Linux (linux, win) or macOS (mac), not ${host.platform}`);
+  if (host.platform !== "linux" && host.platform !== "darwin" && host.platform !== "win32") {
+    throw new UserError(`desktop builds run on Linux (linux, win), Windows (win) or macOS (mac), not ${host.platform}`);
   }
   const hostArch = host.arch as DesktopArch;
   if (!ARCHES.includes(hostArch)) throw new UserError(`unsupported host architecture ${host.arch}`);
-  platform ??= host.platform === "darwin" ? "mac" : "linux";
+  platform ??= host.platform === "darwin" ? "mac" : host.platform === "win32" ? "win" : "linux";
   arch ??= hostArch;
   if (!PLATFORMS.includes(platform as DesktopPlatform)) throw new UserError(`--platform must be linux, win or mac (got ${platform})`);
   if (!ARCHES.includes(arch as DesktopArch)) throw new UserError(`--arch must be x64 or arm64 (got ${arch})`);
@@ -77,6 +82,12 @@ export function parseDesktopArgs(argv: string[], host: Host): DesktopOptions {
   }
   if (platform !== "mac" && host.platform === "darwin") {
     throw new UserError(`${platform} builds run on Linux; a Mac builds only --platform mac`);
+  }
+  if (host.platform === "win32" && platform !== "win") {
+    throw new UserError(`Windows builds only --platform win (asked for ${platform})`);
+  }
+  if (host.platform === "win32" && arch !== hostArch) {
+    throw new UserError(`a ${hostArch} Windows host builds ${hostArch} only (asked for ${arch})`, ["native modules are compiled for the host"]);
   }
   if (host.platform === "linux" && arch !== hostArch) {
     throw new UserError(`a ${hostArch} Linux host builds ${hostArch} only (asked for ${arch})`, [
@@ -97,13 +108,18 @@ export interface DesktopTarget {
   artifacts: string[];
 }
 
-export function desktopTarget(platform: DesktopPlatform, arch: DesktopArch): DesktopTarget {
+/**
+ * `hostPlatform` matters only for win: cross-built from Linux it embeds the Linux CLI archive as
+ * its WSL runtime; built on Windows it leaves that out (upstream treats it as optional, and the
+ * T3 Manager app never runs a local environment, WSL or not).
+ */
+export function desktopTarget(platform: DesktopPlatform, arch: DesktopArch, hostPlatform: NodeJS.Platform = "linux"): DesktopTarget {
   const cpu = arch === "x64" ? "x86_64" : "aarch64";
   switch (platform) {
     case "linux":
       return { target: "AppImage", rustTarget: `${cpu}-unknown-linux-gnu`, needsCliArchive: false, artifacts: [".AppImage", ".deb"] };
     case "win":
-      return { target: "nsis", rustTarget: `${cpu}-pc-windows-msvc`, needsCliArchive: true, artifacts: [".exe"] };
+      return { target: "nsis", rustTarget: `${cpu}-pc-windows-msvc`, needsCliArchive: hostPlatform !== "win32", artifacts: [".exe"] };
     case "mac":
       return { target: "dmg", rustTarget: `${cpu}-apple-darwin`, needsCliArchive: false, artifacts: [".dmg"] };
   }
@@ -157,7 +173,7 @@ export const hostProbes: Probes = {
 };
 
 /** Everything a desktop build of `platform` needs besides Node and pnpm (which build.ts provides). */
-export function desktopPrereqs(platform: DesktopPlatform, arch: DesktopArch, probes: Probes): Prereq[] {
+export function desktopPrereqs(platform: DesktopPlatform, arch: DesktopArch, probes: Probes, hostPlatform: NodeJS.Platform = "linux"): Prereq[] {
   const tool = (cmd: string, fix: string): Prereq => ({ label: cmd, fix, probe: () => probes.which(cmd) });
   const { rustTarget } = desktopTarget(platform, arch);
   const target: Prereq = { label: `Rust target ${rustTarget}`, fix: `rustup target add ${rustTarget}`, probe: () => probes.rustTarget(rustTarget) };
@@ -178,6 +194,14 @@ export function desktopPrereqs(platform: DesktopPlatform, arch: DesktopArch, pro
         target,
       ];
     case "win":
+      if (hostPlatform === "win32") {
+        return [
+          tool("git", "Git for Windows (https://git-scm.com)"),
+          tool("cargo", "rustup (https://rustup.rs)"),
+          { label: "python", fix: "Python 3 (https://python.org), for node-gyp", probe: () => probes.which("python") || probes.which("py") || probes.which("python3") },
+          target,
+        ];
+      }
       return [
         ...common,
         ...CLI_TOOLS.filter(([cmd]) => !["git", "cargo"].includes(cmd)).map(([cmd, fix]) => tool(cmd, fix)),
@@ -237,8 +261,12 @@ const DROP_EXACT = [
 ];
 const DROP_PREFIXES = ["CSC_", "WIN_CSC_", "APPLE_", "AZURE_", "T3CODE_APPLE_", "T3CODE_MACOS_"];
 
-/** The environment for the desktop build: no update feed, no signing, cloud config on or off. */
-export function desktopBuildEnv(base: NodeJS.ProcessEnv, cloud: Record<string, string> | null, platform: DesktopPlatform): NodeJS.ProcessEnv {
+/**
+ * The environment for the desktop build: no electron-updater feed, no signing, cloud config on or
+ * off, and the repo and branch the app's own updater follows (T3M_UPDATE_REPO, T3M_UPDATE_BRANCH).
+ * `crossWin` is a Windows build on Linux, which cross-builds the resource monitor first.
+ */
+export function desktopBuildEnv(base: NodeJS.ProcessEnv, cloud: Record<string, string> | null, platform: DesktopPlatform, crossWin = platform === "win"): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) {
     if (DROP_EXACT.includes(k) || DROP_PREFIXES.some((p) => k.startsWith(p))) continue;
@@ -248,7 +276,9 @@ export function desktopBuildEnv(base: NodeJS.ProcessEnv, cloud: Record<string, s
   env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
   if (cloud) Object.assign(env, cloud);
   // Cross-built with cargo-xwin first; upstream's script would run plain `cargo build`.
-  if (platform === "win") env.T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = "true";
+  if (crossWin) env.T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = "true";
+  env.T3M_UPDATE_REPO = base.T3M_UPDATE_REPO?.trim() || DEFAULT_UPDATE_REPO;
+  env.T3M_UPDATE_BRANCH = base.T3M_UPDATE_BRANCH?.trim() || DEFAULT_UPDATE_BRANCH;
   return env;
 }
 
@@ -330,20 +360,21 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
   if (!sync(ctx, { force: opts.force })) return false;
   const up = readUpstream(ctx);
   const cwd = ctx.checkout;
-  const t = desktopTarget(opts.platform, opts.arch);
-  const prereqs = desktopPrereqs(opts.platform, opts.arch, hostProbes);
+  const t = desktopTarget(opts.platform, opts.arch, process.platform);
+  const crossWin = opts.platform === "win" && process.platform !== "win32";
+  const prereqs = desktopPrereqs(opts.platform, opts.arch, hostProbes, process.platform);
   const tc = toolchain(ctx, {
-    hosts: opts.platform === "mac" ? ["darwin"] : ["linux"],
+    hosts: opts.platform === "mac" ? ["darwin"] : opts.platform === "win" ? ["linux", "win32"] : ["linux"],
     missing: () => missingPrereqs(prereqs),
     hint: ["install them, then run `npm run build:desktop` again (PATCHING.md → Desktop builds lists them per platform)"],
   });
   const cloud = opts.cloud ? readPublicCloudConfig(fs.readFileSync(path.join(cwd, ".env.example"), "utf8")) : null;
-  tc.env = desktopBuildEnv(tc.env, cloud, opts.platform);
+  tc.env = desktopBuildEnv(tc.env, cloud, opts.platform, crossWin);
 
   const version = typeof up.version === "string" && up.version ? up.version : readJson(path.join(cwd, "apps/server/package.json")).version;
   const key = `${opts.platform}-${opts.arch}`;
   const outDir = path.join(ctx.root, "dist-desktop", key);
-  console.log(c.bold(`\nbuilding ${PRODUCT_NAME} ${version} desktop (${up.commit.slice(0, 12)}) for ${key}: ${t.target}, unsigned, no auto-update, T3 Connect ${cloud ? "on" : "off"}`));
+  console.log(c.bold(`\nbuilding ${PRODUCT_NAME} ${version} desktop (${up.commit.slice(0, 12)}) for ${key}: ${t.target}, unsigned, updates from ${tc.env.T3M_UPDATE_REPO} (${tc.env.T3M_UPDATE_BRANCH}), T3 Connect ${cloud ? "on" : "off"}`));
   const step = stepper(t.needsCliArchive ? 9 : 4);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "t3code-desktop-"));
   return withCheckoutRestored(ctx, scratch, () => {
@@ -375,7 +406,7 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
 
     const names = fs.readdirSync(outDir);
     const feeds = findUpdateFeedFiles(names);
-    if (feeds.length) throw new UserError(`the build wrote update feed files (${feeds.join(", ")}); the app must not auto-update`, ["check that desktopBuildEnv in scripts/lib/desktop.ts still clears every variable resolveGitHubPublishConfig reads"]);
+    if (feeds.length) throw new UserError(`the build wrote update feed files (${feeds.join(", ")}); the app must not follow an electron-updater feed`, ["check that desktopBuildEnv in scripts/lib/desktop.ts still clears every variable resolveGitHubPublishConfig reads"]);
     const installers: string[] = [];
     for (const ext of t.artifacts) {
       const found = names.filter((n) => n.endsWith(ext) && n.startsWith("T3-Manager-"));
@@ -397,6 +428,8 @@ export function buildDesktop(ctx: Ctx, opts: DesktopOptions): boolean {
       target: t.target,
       signed: false,
       autoUpdate: false,
+      updateRepo: tc.env.T3M_UPDATE_REPO,
+      updateBranch: tc.env.T3M_UPDATE_BRANCH,
       t3Connect: cloud !== null,
       node: tc.node,
       builtAt: digest.builtAt,

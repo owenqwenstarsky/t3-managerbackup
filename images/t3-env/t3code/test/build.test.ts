@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { patchesDigest, withCheckoutRestored } from "../scripts/lib/build.ts";
-import { save, sync } from "../scripts/lib/workspace.ts";
+import { execFileSync } from "node:child_process";
+
+import { cmdQuote, patchesDigest, withCheckoutRestored } from "../scripts/lib/build.ts";
+import { makeCtx, save, sync } from "../scripts/lib/workspace.ts";
 import { fixture } from "./helpers.ts";
 
 test("the patch digest changes with the pin even when no patched file changed", () => {
@@ -54,4 +56,17 @@ test("the build digest covers shared sources, but excludes generated package out
   fs.mkdirSync(path.join(dir, "dist"));
   fs.writeFileSync(path.join(dir, "dist/index.js"), "output\n");
   assert.deepEqual(patchesDigest(f.ctx), after);
+});
+
+test("`digest` prints the digest a build bakes in, which the desktop updater compares", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const out = execFileSync(process.execPath, ["scripts/t3code.ts", "digest"], { cwd: root, encoding: "utf8" });
+  assert.equal(out.trim(), patchesDigest(makeCtx(root, () => {})).sha);
+});
+
+test("Windows shim arguments are quoted only when cmd.exe needs it", () => {
+  assert.equal(cmdQuote("--filter"), "--filter");
+  assert.equal(cmdQuote("C:\\Users\\a\\t3\\x.ts"), "C:\\Users\\a\\t3\\x.ts");
+  assert.equal(cmdQuote("C:\\Program Files\\x"), '"C:\\Program Files\\x"');
+  assert.equal(cmdQuote('say "hi" & exit'), '"say ""hi"" & exit"');
 });

@@ -15,6 +15,7 @@
     "upgrade": "node scripts/t3code.ts upgrade",
     "build": "node scripts/t3code.ts build",
     "build:desktop": "node scripts/t3code.ts build-desktop",
+    "digest": "node scripts/t3code.ts digest",
     "clean": "node scripts/t3code.ts clean",
     "test": "node --test --test-reporter=spec \"test/*.test.ts\""
   }

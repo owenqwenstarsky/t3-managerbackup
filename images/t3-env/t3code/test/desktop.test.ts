@@ -6,12 +6,13 @@ import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 
-import { APP_ID, DEB_PACKAGE, desktopBuildEnv, desktopPrereqs, desktopTarget, findUpdateFeedFiles, missingPrereqs, nsisWrapperScript, parseDesktopArgs, readPublicCloudConfig } from "../scripts/lib/desktop.ts";
+import { APP_ID, DEB_PACKAGE, DEFAULT_UPDATE_BRANCH, DEFAULT_UPDATE_REPO, desktopBuildEnv, desktopPrereqs, desktopTarget, findUpdateFeedFiles, missingPrereqs, nsisWrapperScript, parseDesktopArgs, readPublicCloudConfig } from "../scripts/lib/desktop.ts";
 import type { Probes } from "../scripts/lib/desktop.ts";
 import { UserError } from "../scripts/lib/report.ts";
 
 const linux = { platform: "linux" as const, arch: "x64" };
 const mac = { platform: "darwin" as const, arch: "arm64" };
+const windows = { platform: "win32" as const, arch: "x64" };
 const userError = (re: RegExp) => (e: unknown) => e instanceof UserError && re.test(`${e.message}\n${e.hint.join("\n")}`);
 
 test("build-desktop options default to the host and take both value forms", () => {
@@ -20,6 +21,7 @@ test("build-desktop options default to the host and take both value forms", () =
   assert.deepEqual(parseDesktopArgs(["--platform", "win", "--no-cloud", "--force"], linux), { platform: "win", arch: "x64", force: true, cloud: false });
   assert.deepEqual(parseDesktopArgs(["--platform=win", "--arch=x64"], linux), { platform: "win", arch: "x64", force: false, cloud: true });
   assert.deepEqual(parseDesktopArgs(["--arch", "x64"], mac), { platform: "mac", arch: "x64", force: false, cloud: true });
+  assert.deepEqual(parseDesktopArgs([], windows), { platform: "win", arch: "x64", force: false, cloud: true });
 });
 
 test("build-desktop rejects bad options and combinations the host can't build, naming the fix", () => {
@@ -31,13 +33,17 @@ test("build-desktop rejects bad options and combinations the host can't build, n
   assert.throws(() => parseDesktopArgs(["--platform", "mac"], linux), userError(/need a Mac[\s\S]*on a Mac/));
   assert.throws(() => parseDesktopArgs(["--platform", "win"], mac), userError(/run on Linux/));
   assert.throws(() => parseDesktopArgs(["--platform", "win", "--arch", "arm64"], linux), userError(/builds x64 only[\s\S]*arm64 Linux machine/));
-  assert.throws(() => parseDesktopArgs([], { platform: "win32", arch: "x64" }), userError(/not win32/));
+  assert.throws(() => parseDesktopArgs(["--platform", "linux"], windows), userError(/Windows builds only --platform win/));
+  assert.throws(() => parseDesktopArgs(["--arch", "arm64"], windows), userError(/x64 Windows host builds x64 only/));
+  assert.throws(() => parseDesktopArgs([], { platform: "freebsd", arch: "x64" }), userError(/not freebsd/));
 });
 
 test("each platform maps to upstream's target, Rust triple and installers", () => {
   assert.deepEqual(desktopTarget("linux", "x64"), { target: "AppImage", rustTarget: "x86_64-unknown-linux-gnu", needsCliArchive: false, artifacts: [".AppImage", ".deb"] });
   assert.deepEqual(desktopTarget("linux", "arm64").rustTarget, "aarch64-unknown-linux-gnu");
   assert.deepEqual(desktopTarget("win", "x64"), { target: "nsis", rustTarget: "x86_64-pc-windows-msvc", needsCliArchive: true, artifacts: [".exe"] });
+  // Built on Windows it leaves out the WSL runtime: the app never runs a local environment.
+  assert.equal(desktopTarget("win", "x64", "win32").needsCliArchive, false);
   assert.deepEqual(desktopTarget("mac", "arm64"), { target: "dmg", rustTarget: "aarch64-apple-darwin", needsCliArchive: false, artifacts: [".dmg"] });
 });
 
@@ -52,6 +58,10 @@ test("prerequisites report what's missing with how to get it", () => {
   assert.deepEqual(missingPrereqs(desktopPrereqs("linux", "x64", probes)), ["libgbm.so.1 (libgbm1)"]);
   assert.deepEqual(missingPrereqs(desktopPrereqs("win", "x64", probes)), [
     "cargo-xwin (cargo install --locked cargo-xwin)",
+    "Rust target x86_64-pc-windows-msvc (rustup target add x86_64-pc-windows-msvc)",
+  ]);
+  assert.deepEqual(missingPrereqs(desktopPrereqs("win", "x64", { ...probes, which: (cmd) => cmd === "git" || cmd === "py" }, "win32")), [
+    "cargo (rustup (https://rustup.rs))",
     "Rust target x86_64-pc-windows-msvc (rustup target add x86_64-pc-windows-msvc)",
   ]);
   have.delete("convert");
@@ -78,10 +88,16 @@ test("the build env drops update feeds and signing, and sets cloud config only w
     T3CODE_RELAY_URL: "https://stale.example",
   };
   const cloud = { T3CODE_CLERK_PUBLISHABLE_KEY: "pk", T3CODE_CLERK_JWT_TEMPLATE: "t", T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "c", T3CODE_RELAY_URL: "https://relay.example" };
+  const update = { T3M_UPDATE_REPO: DEFAULT_UPDATE_REPO, T3M_UPDATE_BRANCH: DEFAULT_UPDATE_BRANCH };
   const linuxEnv = desktopBuildEnv(base, cloud, "linux");
-  assert.deepEqual(linuxEnv, { PATH: "/bin", HOME: "/home/dev", CSC_IDENTITY_AUTO_DISCOVERY: "false", ...cloud });
+  assert.deepEqual(linuxEnv, { PATH: "/bin", HOME: "/home/dev", CSC_IDENTITY_AUTO_DISCOVERY: "false", ...cloud, ...update });
   const offline = desktopBuildEnv(base, null, "win");
-  assert.deepEqual(offline, { PATH: "/bin", HOME: "/home/dev", CSC_IDENTITY_AUTO_DISCOVERY: "false", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true" });
+  assert.deepEqual(offline, { PATH: "/bin", HOME: "/home/dev", CSC_IDENTITY_AUTO_DISCOVERY: "false", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true", ...update });
+  // Built on Windows, upstream's script builds the resource monitor itself.
+  assert.equal(desktopBuildEnv(base, null, "win", false).T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR, undefined);
+  // The app's updater passes its own source on, so a rebuilt app keeps following it.
+  const own = desktopBuildEnv({ ...base, T3M_UPDATE_REPO: " https://git.example/a/b.git ", T3M_UPDATE_BRANCH: "next" }, null, "linux");
+  assert.deepEqual([own.T3M_UPDATE_REPO, own.T3M_UPDATE_BRANCH], ["https://git.example/a/b.git", "next"]);
 });
 
 test("public cloud config is read from upstream's .env.example", () => {

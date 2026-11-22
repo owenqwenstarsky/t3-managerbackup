@@ -1,0 +1,16 @@
+# Desktop updates (see PATCHING.md → Desktop updates) / Build stamp: bakes T3M_PATCHES_SHA256, T3M_UPDATE_REPO and T3M_UPDATE_BRANCH into the main process for the updater.
+diff --git a/apps/desktop/vite.config.ts b/apps/desktop/vite.config.ts
+index f4e04317e49246522b63a38979c7184a66b3fda0..4f17ceaf92d4cfcfd518e21f91803043878e6534 100644
+--- a/apps/desktop/vite.config.ts
++++ b/apps/desktop/vite.config.ts
+@@ -24,6 +24,10 @@ const publicConfigDefine = {
+   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
+     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
+   ),
++  // T3 Manager: set by images/t3-env/t3code's desktop build; the updater compares and clones with them.
++  __T3M_PATCHES_SHA256__: JSON.stringify(process.env.T3M_PATCHES_SHA256?.trim() ?? ""),
++  __T3M_UPDATE_REPO__: JSON.stringify(process.env.T3M_UPDATE_REPO?.trim() ?? ""),
++  __T3M_UPDATE_BRANCH__: JSON.stringify(process.env.T3M_UPDATE_BRANCH?.trim() ?? ""),
+ };
+ 
+ export default defineConfig({

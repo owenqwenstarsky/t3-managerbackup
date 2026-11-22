@@ -1,6 +1,7 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): exposes desktopBridge.t3Manager.
+# Desktop updates (see PATCHING.md → Desktop updates): also exposes getUpdaterToken and setUpdaterToken.
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 280c5ad6c6716e082df03dcae7787ee17ef7d158..1a78a7138397e420d9a8ff55777ae43afdfd3c0b 100644
+index 280c5ad6c6716e082df03dcae7787ee17ef7d158..e7fbbc19b3bd983a7aee40b69502549f83587e6c 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
 @@ -103,6 +103,10 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
@@ -14,7 +15,7 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..1a78a7138397e420d9a8ff55777ae43a
  contextBridge.exposeInMainWorld("desktopBridge", {
    getAppBranding: () => {
      const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
-@@ -562,4 +566,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -562,4 +566,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
          ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
      },
    },
@@ -32,5 +33,7 @@ index 280c5ad6c6716e082df03dcae7787ee17ef7d158..1a78a7138397e420d9a8ff55777ae43a
 +    boards: (op, args) => t3Manager("boards", { op, args }),
 +    shares: (op, args) => t3Manager("shares", { op, args }),
 +    locks: (op, args) => t3Manager("locks", { op, args }),
++    getUpdaterToken: () => t3Manager("getUpdaterToken"),
++    setUpdaterToken: (token) => t3Manager("setUpdaterToken", { token }),
 +  },
  } satisfies DesktopBridge);

@@ -1,6 +1,7 @@
 # T3 Manager sign-in (see PATCHING.md → T3 Manager sign-in): T3Manager* types and the optional desktopBridge.t3Manager, including the board change ops.
+# Desktop updates (see PATCHING.md → Desktop updates): the optional getUpdaterToken/setUpdaterToken bridge methods.
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 77a523c03608f6de2b0b87afbcb5230e53eec38e..c1637607f68fc3edf9577483a6cbb685b55059ae 100644
+index 77a523c03608f6de2b0b87afbcb5230e53eec38e..1d26a55e9d142a48be5423bab643398bd4309bfd 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1222,6 +1222,8 @@ export interface DesktopBridge {
@@ -12,7 +13,7 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..c1637607f68fc3edf9577483a6cbb685
  }
  
  /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */
-@@ -1423,3 +1425,149 @@ export interface LocalApi {
+@@ -1423,3 +1425,155 @@ export interface LocalApi {
      setClientSettings: (settings: ClientSettings) => Promise<void>;
    };
  }
@@ -161,4 +162,10 @@ index 77a523c03608f6de2b0b87afbcb5230e53eec38e..c1637607f68fc3edf9577483a6cbb685
 +    op: T3ManagerLocksOp,
 +    args: Readonly<Record<string, unknown>>,
 +  ) => Promise<T3ManagerResult<unknown>>;
++  /** The Gitea token the desktop updater clones with: only whether one is saved, never the token. Optional for older desktop apps. */
++  readonly getUpdaterToken?: () => Promise<T3ManagerResult<{ readonly saved: boolean }>>;
++  /** Saves the token encrypted, or removes it with null. */
++  readonly setUpdaterToken?: (
++    token: string | null,
++  ) => Promise<T3ManagerResult<{ readonly saved: boolean }>>;
 +}
