@@ -10,7 +10,7 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { bearerToken, keyAllowsEnv, type ApiPrincipal, type AuthResult } from "./apikeys.js";
-import { CPA_MAX_BODY, cpaUpstreamPath, forwardToProxy, type CpaProvider } from "./cpa.js";
+import { awaitProxy, CPA_MAX_BODY, CPA_PROXY_WAIT_MS, cpaUpstreamPath, forwardToProxy, type CpaProvider } from "./cpa.js";
 import { adminRoutes, type AdminDeps } from "./devapi-admin.js";
 import { intQuery, jsonBody as body, need, type DevEnv } from "./devapi-util.js";
 import { HttpError } from "./httperror.js";
@@ -448,8 +448,11 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
     const rest = relPath(c).slice(`/cpa/${provider}`.length);
     const upstreamPath = cpaUpstreamPath(provider, rest, c.req.method);
     if (!upstreamPath) throw new HttpError(404, `No ${provider} model route ${c.req.method} ${rest || "/"}`);
+    // Wait for a restarting proxy before anything reaches it: the key's first
+    // request registers the key with the proxy, which would fail meanwhile.
+    await awaitProxy(cpa.proxyUrl, cpa.waitMs ?? CPA_PROXY_WAIT_MS, c.req.raw.signal);
     const proxyKey = await cpa.upstreamKey(key);
-    const res = await forwardToProxy({ proxyUrl: cpa.proxyUrl, proxyKey, provider, upstreamPath, req: c.req.raw, fetch: cpa.fetch, waitMs: cpa.waitMs });
+    const res = await forwardToProxy({ proxyUrl: cpa.proxyUrl, proxyKey, provider, upstreamPath, req: c.req.raw, fetch: cpa.fetch, waitMs: 0 });
     // The proxy lost its key list (e.g. a fresh config): the next request registers the key again.
     if (res.status === 401) cpa.rejected?.(proxyKey);
     return res;

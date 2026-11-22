@@ -138,6 +138,20 @@ export async function waitForUpstream(url: URL, waitMs: number, signal: AbortSig
   }
 }
 
+/**
+ * Waits for a restarting proxy (see waitForUpstream), turning the caller
+ * leaving into a 499. Call it before anything talks to the proxy: the key
+ * registration as well as the request.
+ */
+export async function awaitProxy(proxyUrl: string, waitMs: number, signal: AbortSignal): Promise<void> {
+  if (waitMs <= 0) return;
+  try { await waitForUpstream(new URL(proxyUrl), waitMs, signal); }
+  catch (e) {
+    if (signal.aborted) throw new HttpError(499, "The client closed the request");
+    throw e;
+  }
+}
+
 export interface ForwardInput {
   proxyUrl: string;
   proxyKey: string;
@@ -158,11 +172,10 @@ export async function forwardToProxy(input: ForwardInput): Promise<Response> {
     if (!DROP_QUERY.includes(k)) url.searchParams.append(k, v);
   });
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && req.body !== null;
+  // The body can only be sent once, so wait for the proxy before fetch starts reading it.
+  await awaitProxy(input.proxyUrl, input.waitMs ?? CPA_PROXY_WAIT_MS, req.signal);
   let res: Response;
   try {
-    // The body can only be sent once, so wait for the proxy before fetch starts reading it.
-    const waitMs = input.waitMs ?? CPA_PROXY_WAIT_MS;
-    if (waitMs > 0) await waitForUpstream(url, waitMs, req.signal);
     res = await (input.fetch ?? fetch)(url, {
       method: req.method,
       headers: upstreamHeaders(req.headers, input.proxyKey, input.provider, input.upstreamPath),

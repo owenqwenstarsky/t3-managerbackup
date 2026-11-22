@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -556,6 +558,32 @@ describe("developer API model endpoints", () => {
     const r = await down.req("/cpa/openai/models", { key: KEY_USER });
     expect(r.status).toBe(502);
     expect((await r.json()).error).toMatch(/couldn't be reached/);
+  });
+
+  it("waits for a restarting proxy before registering the key", async () => {
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise((r) => probe.close(r));
+    const proxy = createServer((_req, res) => res.end());
+    let upWhenRegistered: boolean | undefined;
+    const t = setup({}, 5, {
+      cpa: {
+        enabled: () => true,
+        proxyUrl: `http://127.0.0.1:${port}`,
+        waitMs: 10_000,
+        upstreamKey: async (p) => { upWhenRegistered = proxy.listening; return `t3m-api-${p.id}`; },
+        fetch: (async () => Response.json({ ok: true })) as unknown as typeof fetch,
+      },
+    });
+    try {
+      const pending = t.req("/cpa/openai/models", { key: KEY_USER });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(upWhenRegistered).toBeUndefined();
+      await new Promise<void>((r) => proxy.listen(port, "127.0.0.1", r));
+      expect((await pending).status).toBe(200);
+      expect(upWhenRegistered).toBe(true);
+    } finally { await new Promise((r) => proxy.close(r)); }
   });
 
   it("allows bodies above the JSON limit on model routes", async () => {
