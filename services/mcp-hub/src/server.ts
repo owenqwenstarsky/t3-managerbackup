@@ -7,7 +7,7 @@
  * Env: MCP_HUB_MANAGEMENT_PASSWORD (required for the admin API), DATA_DIR
  * (/data), AGENT_PORT (8318), ADMIN_PORT (8319), HOST (0.0.0.0),
  * MCP_HUB_PUBLIC_URL (http://mcp-hub:8318, until the dashboard pushes one),
- * GATEWAY_{PROXY,DASHBOARD}_{PORT,UPSTREAM} (see gateway/index.ts).
+ * GATEWAY_{PROXY,DASHBOARD}_{PORT,UPSTREAM}, GATEWAY_WAIT_SECONDS (60) (see gateway/index.ts).
  */
 import { createServer, type Server } from "node:http";
 import { startGateways } from "./gateway/index.js";

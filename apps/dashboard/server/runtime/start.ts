@@ -1,4 +1,5 @@
-import { reconcileEnvNetworks } from "../docker.js";
+import { gatewayId, reconcileEnvNetworks } from "../docker.js";
+import { ENV_NETWORK_CHECK_MS, envNetworkTicker } from "./envnetworks.js";
 import { pruneAudit } from "../audit.js";
 import { settings } from "../settings.js";
 import { config } from "../config.js";
@@ -24,7 +25,7 @@ import type { RuntimeSupervisor } from "./supervisor.js";
 /** Called after migrations and settings are ready. Every background worker has one owner. */
 export function startRuntime(r: AppRuntime, supervisor: RuntimeSupervisor): void {
   superviseDesktopCleanup(supervisor);
-  supervisor.loop({ name: "env-networks", everyMs: 30_000, initialDelayMs: 0, run: () => reconcileEnvNetworks(Object.keys(settings.raw.envs)) });
+  supervisor.loop({ name: "env-networks", everyMs: ENV_NETWORK_CHECK_MS, initialDelayMs: 0, run: envNetworkTicker({ gatewayId, reconcile: () => reconcileEnvNetworks(Object.keys(settings.raw.envs)) }) });
   supervisor.loop({name:"audit-retention",everyMs:3600_000,run:()=>pruneAudit(db(),settings.raw.audit.retentionDays,Date.now(),supervisor.signal).then(()=>undefined)});
   if (config.proxyManagementKey) supervisor.loop({ name: "meter", everyMs: 10_000, initialDelayMs: 1000, run: () => r.meter.tick() });
   supervisor.loop({ name: "key-refresh", everyMs: 60_000, initialDelayMs: 0, run: async () => {

@@ -178,11 +178,21 @@ shared secret.
     webhooks aren't reachable from environments.
   - `:8318` is the hub itself: MCP, the sandbox helper API, and the git and
     Gitea brokers.
-- **Network upkeep.** `reconcileEnvNetworks` (a supervisor loop, every 30 s
-  and at boot) creates missing environment networks, attaches the hub
-  (compose label `t3m.role=gateway`) to each, and moves containers still on
-  the old `t3-net` to their own network without an Update. A recreated hub
-  container loses its attachments until the next run.
+- **Network upkeep.** `reconcileEnvNetworks` (supervisor loop `env-networks`,
+  at boot and every 30 s) creates missing environment networks, attaches the
+  hub (compose label `t3m.role=gateway`; a running container wins over a
+  stopped one, then the newest) to each, and moves containers still on the
+  old `t3-net` to their own network without an Update. A recreated hub
+  container starts without those attachments, so the loop checks the gateway
+  container's id every 5 s and converges at once when it changes
+  (`runtime/envnetworks.ts`); a failed pass is retried on every check.
+- **Restarts during updates.** The gateway connects to its upstream before it
+  sends anything; while the proxy or the dashboard's env API refuses
+  connections or doesn't resolve (being recreated), it keeps trying for up to
+  `GATEWAY_WAIT_SECONDS` (60) and then answers 502. `/api/v1/cpa` does the
+  same for the proxy (`waitForUpstream` in `cpa.ts`). Nothing is sent twice:
+  only the connect is retried. `deploy/update.sh` builds first and recreates
+  only changed services, one at a time.
 - **docker-guard** (`services/docker-guard`) is the only service that mounts
   `/var/run/docker.sock`. The dashboard reaches it at
   `DOCKER_HOST=tcp://docker-guard:2375`. It allows operations only on
