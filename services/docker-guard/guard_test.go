@@ -207,6 +207,9 @@ func TestContainerCreate(t *testing.T) {
 			t.Fatalf("accepted %s", body)
 		}
 	}
+	if status, body := f.request(t, "POST", "/containers/create?name=t3env-alice", `{"name":"t3env-alice","Image":"env","Labels":{"t3m.env":"1","t3m.name":"alice"}}`); status != 200 {
+		t.Fatalf("dockerode-style create with name in body: %d %s", status, body)
+	}
 	if status, body := f.request(t, "POST", "/containers/create", `{"Image":"env","NetworkDisabled":true,"Labels":{"t3m.probe":"1"}}`); status != 200 {
 		t.Fatalf("probe: %d %s", status, body)
 	}

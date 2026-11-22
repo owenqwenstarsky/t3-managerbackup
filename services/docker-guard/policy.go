@@ -15,7 +15,10 @@ var allowedSecurityOpts = map[string]bool{"seccomp=builtin": true, "apparmor=doc
 const caps = "CHOWN DAC_OVERRIDE FOWNER FSETID KILL SETGID SETUID SETPCAP NET_BIND_SERVICE AUDIT_WRITE"
 
 func validateCreate(o object) error {
-	if err := onlyKeys(o, "Hostname Domainname User AttachStdin AttachStdout AttachStderr ExposedPorts Tty OpenStdin StdinOnce Env Cmd Healthcheck ArgsEscaped Image Volumes WorkingDir Entrypoint NetworkDisabled MacAddress OnBuild Labels StopSignal StopTimeout Shell HostConfig NetworkingConfig"); err != nil {
+	// dockerode sends its whole options object as the body, so the container
+	// name (also in the query string, where Docker reads it) arrives as "name".
+	// The body has no Name field, so Docker ignores it.
+	if err := onlyKeys(o, "name Hostname Domainname User AttachStdin AttachStdout AttachStderr ExposedPorts Tty OpenStdin StdinOnce Env Cmd Healthcheck ArgsEscaped Image Volumes WorkingDir Entrypoint NetworkDisabled MacAddress OnBuild Labels StopSignal StopTimeout Shell HostConfig NetworkingConfig"); err != nil {
 		return err
 	}
 	l := labels(o)
