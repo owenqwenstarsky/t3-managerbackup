@@ -439,6 +439,8 @@ describe("developer API model endpoints", () => {
       cpa: {
         enabled: () => enabled,
         proxyUrl: "http://proxy:8317",
+        // The fetch is faked: never probe a real host named "proxy".
+        waitMs: 0,
         upstreamKey: async (p) => (upstream.push(p.id), `t3m-api-${p.id}`),
         fetch: fakeFetch,
       },
@@ -534,6 +536,8 @@ describe("developer API model endpoints", () => {
       cpa: {
         enabled: () => true,
         proxyUrl: "http://proxy:8317",
+        // The fetch is faked: never probe a real host named "proxy".
+        waitMs: 0,
         upstreamKey: async (p) => `t3m-api-${p.id}`,
         rejected: (k) => void rejected.push(k),
         fetch: (async () => Response.json({ error: { message: "Invalid API key" } }, { status: 401 })) as unknown as typeof fetch,

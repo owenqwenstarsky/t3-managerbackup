@@ -76,6 +76,8 @@ export interface DevApiDeps {
     /** The proxy refused that key (401): register it again next time. */
     rejected?(proxyKey: string): void;
     fetch?: typeof fetch;
+    /** How long to wait for a restarting proxy (default CPA_PROXY_WAIT_MS; 0 doesn't wait). */
+    waitMs?: number;
   };
   /** A user's own usage windows, without dollar amounts (usage:read). */
   usage?(userId: string): Promise<UserUsage>;
@@ -447,7 +449,7 @@ export function createDevApi(deps: DevApiDeps): Hono<Env> {
     const upstreamPath = cpaUpstreamPath(provider, rest, c.req.method);
     if (!upstreamPath) throw new HttpError(404, `No ${provider} model route ${c.req.method} ${rest || "/"}`);
     const proxyKey = await cpa.upstreamKey(key);
-    const res = await forwardToProxy({ proxyUrl: cpa.proxyUrl, proxyKey, provider, upstreamPath, req: c.req.raw, fetch: cpa.fetch });
+    const res = await forwardToProxy({ proxyUrl: cpa.proxyUrl, proxyKey, provider, upstreamPath, req: c.req.raw, fetch: cpa.fetch, waitMs: cpa.waitMs });
     // The proxy lost its key list (e.g. a fresh config): the next request registers the key again.
     if (res.status === 401) cpa.rejected?.(proxyKey);
     return res;
