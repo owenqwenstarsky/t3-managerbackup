@@ -1,0 +1,37 @@
+# Why: our @t3m/* workspace packages (boards-core, boards-ui) are first-party like @t3tools/*; without this the web build fails on their missing license field.
+diff --git a/scripts/lib/third-party-licenses.ts b/scripts/lib/third-party-licenses.ts
+index 097ff2cc583ae739564d304a19b40082203e39bc..527c935e439587a89d939428f7a254666a9d96dc 100644
+--- a/scripts/lib/third-party-licenses.ts
++++ b/scripts/lib/third-party-licenses.ts
+@@ -130,7 +130,12 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
+   ".txt",
+   ".unlicense",
+ ]);
+-const FIRST_PARTY_PACKAGE_PREFIX = "@t3tools/";
++// T3 Manager: our @t3m/* workspace packages are first-party too; their dependencies still get notices.
++const FIRST_PARTY_PACKAGE_PREFIXES = ["@t3tools/", "@t3m/"];
++
++function isFirstPartyPackage(name: string): boolean {
++  return FIRST_PARTY_PACKAGE_PREFIXES.some((prefix) => name.startsWith(prefix));
++}
+ 
+ function isNoticeTextFile(fileName: string): boolean {
+   return (
+@@ -601,7 +606,7 @@ async function collectProductionDependencyPackages(
+         typeof resolved.packageJson.name === "string" ? resolved.packageJson.name : dependencyName;
+       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
+       if (
+-        !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
++        !isFirstPartyPackage(name) &&
+         !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
+       ) {
+         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
+@@ -659,7 +664,7 @@ async function addBundledModulePackages(
+       throw error;
+     }
+     if (!found || typeof found.packageJson.name !== "string") continue;
+-    if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
++    if (isFirstPartyPackage(found.packageJson.name)) continue;
+     const identity = packageIdentity(found.packageJson, found.packageRoot);
+     const existing = collection.byIdentity.get(identity);
+     if (existing) {

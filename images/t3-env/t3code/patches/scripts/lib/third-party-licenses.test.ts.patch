@@ -1,0 +1,45 @@
+# Why: covers the @t3m/* first-party exclusion (its own deps must still get notices).
+diff --git a/scripts/lib/third-party-licenses.test.ts b/scripts/lib/third-party-licenses.test.ts
+index c9943ed24987d6789f6ed4273fbf960a2a9bb365..e53eedc05a2cc6fff807aee981af78222b2a2375 100644
+--- a/scripts/lib/third-party-licenses.test.ts
++++ b/scripts/lib/third-party-licenses.test.ts
+@@ -213,7 +213,7 @@ describe("third-party license generation", () => {
+     expect(manifest.entries.some((entry) => entry.name === "demo-dependency")).toBe(true);
+   });
+ 
+-  it("leaves type-only packages out of the notices but still walks their dependencies", async () => {
++  it("leaves type-only and first-party packages out of the notices but still walks their dependencies", async () => {
+     const fixture = await createFixture();
+     const modules = NodePath.join(fixture.root, "node_modules");
+     const write = async (name: string, packageJson: Record<string, unknown>) => {
+@@ -227,8 +227,20 @@ describe("third-party license generation", () => {
+     };
+     await writeJson(fixture.appManifest, {
+       name: "fixture-app",
+-      dependencies: { "demo-dependency": "1.2.3", "@types/demo": "1.0.0" },
++      dependencies: {
++        "demo-dependency": "1.2.3",
++        "@types/demo": "1.0.0",
++        "@t3m/demo-board": "workspace:*",
++      },
++    });
++    await writeJson(NodePath.join(modules, "@t3m/demo-board", "package.json"), {
++      name: "@t3m/demo-board",
++      version: "0.1.0",
++      private: true,
++      main: "index.js",
++      dependencies: { "demo-board-icons": "1.0.0" },
+     });
++    await write("demo-board-icons", { main: "index.js" });
+     await write("@types/demo", {
+       main: "",
+       types: "index.d.ts",
+@@ -251,6 +263,8 @@ describe("third-party license generation", () => {
+     expect(names).toContain("demo-runtime");
+     expect(names).not.toContain("@types/demo");
+     expect(names).not.toContain("demo-css-types");
++    expect(names).toContain("demo-board-icons");
++    expect(names).not.toContain("@t3m/demo-board");
+   });
+ 
+   it.each([
